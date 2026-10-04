@@ -1,0 +1,310 @@
+use super::*;
+use crate::input_conflict::TerminalDisposition;
+use crate::provenance::{ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource};
+use crate::record_encoding::member;
+use crate::{ActivationResolution, Basis};
+use giwri_domain::{ClockQuality, Disposition, ExecutionContinuationId, WakingId};
+use giwri_grammar::{OutputPath, RouteComparison, RouteRule, RouteWhen};
+use giwri_ritual::normalized_route_rule_identity;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+fn record_id(kind: RecordKind) -> RecordId {
+    RecordId::generate(kind)
+}
+
+fn continuation() -> ExecutionContinuationRecord {
+    GraphInstanceRecord::new(
+        record_id(RecordKind::GraphInstance),
+        ContentDigest::compute(DigestDomain::DefinitionText, b"ritual"),
+        ContentDigest::compute(DigestDomain::NormalizedDefinition, b"ritual identity"),
+        None,
+        None,
+        ContentDigest::compute(DigestDomain::ElaboratedGraph, b"graph"),
+        ContentDigest::compute(DigestDomain::EffectiveConfiguration, b"configuration"),
+        record_id(RecordKind::Capture),
+        ContentDigest::compute(DigestDomain::Tree, b"admission tree"),
+        GraphInstanceSource::ExternalLocalPath(PathBuf::from("/outside/ritual")),
+        ObservationTimestamp::new(1_759_500_000_001, ClockQuality::Unknown),
+        "test",
+        "0.1",
+        None,
+    )
+    .and_then(|instance| {
+        ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            instance.id(),
+        )
+    })
+    .unwrap()
+}
+
+fn activation(continuation: RecordId, summon: &str) -> ActivationRecord {
+    let activation_id = record_id(RecordKind::Activation);
+    let bytes = crate::record_encoding::body(vec![
+        member("id", CanonicalJson::string(activation_id.to_string())),
+        member(
+            "continuation",
+            CanonicalJson::string(continuation.to_string()),
+        ),
+        member("summon", CanonicalJson::string(summon)),
+        member(
+            "origin",
+            CanonicalJson::object_of_distinct_members(vec![
+                member("kind", CanonicalJson::string("entry")),
+                member("selected", CanonicalJson::boolean(true)),
+                member("selection", CanonicalJson::string("automatic_sole_entry")),
+            ]),
+        ),
+    ]);
+    ActivationRecord::decode(&bytes).unwrap()
+}
+
+fn resolved_fate(source: &ActivationRecord) -> ActivationFate {
+    let continuation = ExecutionContinuationId::from_uuid(source.continuation().as_uuid()).unwrap();
+    ActivationFate::Resolved(
+        ActivationResolution::new_at(
+            record_id(RecordKind::ActivationResolution),
+            source.activation_id(),
+            Basis::Waking(WakingId::generate()),
+            vec![],
+            ObservationTimestamp::new(1_759_500_000_010, ClockQuality::Unknown),
+        )
+        .in_continuation(continuation),
+    )
+}
+
+fn ordinary_rule(target: &str) -> CanonicalRouteRuleIdentity {
+    let rule = RouteRule {
+        when: RouteWhen::Output {
+            path: OutputPath {
+                slot: Name::new("assessment").unwrap(),
+                fields: vec![Name::new("verdict").unwrap()],
+            },
+            comparison: RouteComparison::Eq(CanonicalJson::string("done")),
+        },
+        targets: BTreeSet::from([Name::new(target).unwrap()]),
+    };
+    CanonicalRouteRuleIdentity::from_rule_identity(&normalized_route_rule_identity(&rule).unwrap())
+        .unwrap()
+}
+
+fn fallback_rule() -> CanonicalRouteRuleIdentity {
+    let rule = RouteRule {
+        when: RouteWhen::Otherwise,
+        targets: BTreeSet::from([Name::new("recover").unwrap()]),
+    };
+    CanonicalRouteRuleIdentity::from_rule_identity(&normalized_route_rule_identity(&rule).unwrap())
+        .unwrap()
+}
+
+fn fixture() -> RouteDecisionRecord {
+    let continuation = continuation();
+    let source = activation(continuation.id(), "decide");
+    let fate = resolved_fate(&source);
+    RouteDecisionRecord::new_at(
+        record_id(RecordKind::RouteDecision),
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::Rules(vec![ordinary_rule("report")]),
+        vec![Name::new("report").unwrap()],
+        vec![Name::new("report").unwrap()],
+        ObservationTimestamp::new(1_759_500_000_123, ClockQuality::Unknown),
+    )
+    .unwrap()
+}
+
+#[test]
+fn route_decision_has_a_closed_canonical_v1_encoding() {
+    let record = fixture();
+    assert_eq!(
+        RouteDecisionRecord::decode(&record.to_canonical_bytes()).unwrap(),
+        record
+    );
+    assert_eq!(
+        record.causal_key().source_activation(),
+        record.source_activation()
+    );
+    assert_eq!(record.causal_key().route_site(), record.route_site());
+    assert_eq!(record.content_references().count(), 0);
+}
+
+#[test]
+fn route_decision_records_typed_value_paths_and_fork_cohort() {
+    let continuation = continuation();
+    let source = activation(continuation.id(), "decide");
+    let fate = resolved_fate(&source);
+    let invocation = record_id(RecordKind::InvocationValues);
+    let resolution = record_id(RecordKind::ActivationResolution);
+    let facts = vec![
+        EvaluatedRouteFact::Value(RouteValueSelector::Invocation {
+            invocation_values: invocation,
+            argument: Name::new("tier").unwrap(),
+            fields: vec![],
+        }),
+        EvaluatedRouteFact::Value(RouteValueSelector::Resolution {
+            resolution,
+            slot: Name::new("assessment").unwrap(),
+            fields: vec![Name::new("score").unwrap()],
+        }),
+    ];
+    assert!(facts.windows(2).all(|pair| pair[0] < pair[1]));
+    let record = RouteDecisionRecord::new(
+        record_id(RecordKind::RouteDecision),
+        &source,
+        &fate,
+        None,
+        Some(record_id(RecordKind::RouteDecision)),
+        None,
+        facts,
+        RouteDecisionMatch::Fallback(fallback_rule()),
+        vec![Name::new("recover").unwrap()],
+        vec![Name::new("recover").unwrap()],
+    )
+    .unwrap();
+    let decoded = RouteDecisionRecord::decode(&record.to_canonical_bytes()).unwrap();
+    assert_eq!(decoded.cohort(), record.cohort());
+    assert_eq!(decoded.admitted_targets(), &[Name::new("recover").unwrap()]);
+    assert_eq!(decoded.evaluated_facts(), record.evaluated_facts());
+}
+
+#[test]
+fn route_decision_rejects_mismatched_fates_typed_refs_and_sets() {
+    let continuation = continuation();
+    let source = activation(continuation.id(), "decide");
+    let other_source = activation(continuation.id(), "other");
+    let wrong_fate = resolved_fate(&other_source);
+    let input_fate = TerminalDisposition::new(
+        record_id(RecordKind::TerminalDisposition),
+        source.activation_id(),
+        Disposition::InputConflicted,
+    );
+    assert!(
+        RouteDecisionRecord::new(
+            record_id(RecordKind::RouteDecision),
+            &source,
+            &wrong_fate,
+            None,
+            None,
+            None,
+            vec![],
+            RouteDecisionMatch::NoMatch,
+            vec![],
+            vec![],
+        )
+        .is_err()
+    );
+    assert!(
+        RouteDecisionRecord::new(
+            record_id(RecordKind::RouteDecision),
+            &source,
+            &ActivationFate::Terminal(input_fate),
+            None,
+            None,
+            None,
+            vec![EvaluatedRouteFact::Attempt {
+                waking_result: record_id(RecordKind::WakingResult),
+            }],
+            RouteDecisionMatch::NoMatch,
+            vec![],
+            vec![],
+        )
+        .is_err()
+    );
+    let fate = resolved_fate(&source);
+    assert!(
+        RouteDecisionRecord::new(
+            record_id(RecordKind::RouteDecision),
+            &source,
+            &fate,
+            None,
+            None,
+            None,
+            vec![],
+            RouteDecisionMatch::Fallback(fallback_rule()),
+            vec![Name::new("report").unwrap()],
+            vec![],
+        )
+        .is_err()
+    );
+    assert!(
+        RouteDecisionRecord::new(
+            record_id(RecordKind::RouteDecision),
+            &source,
+            &fate,
+            None,
+            None,
+            None,
+            vec![],
+            RouteDecisionMatch::Fallback(fallback_rule()),
+            vec![Name::new("recover").unwrap()],
+            vec![Name::new("absent").unwrap()],
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn route_decision_decoder_rejects_tampering_and_unknown_members() {
+    let record = fixture();
+    let value = CanonicalJson::parse(&record.to_canonical_bytes()).unwrap();
+    let mut members = value.members().unwrap().to_vec();
+    members.push(member("future_member", CanonicalJson::boolean(true)));
+    let unknown = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+    assert!(matches!(
+        RouteDecisionRecord::decode(&unknown),
+        Err(RecordDecodeError::UnclaimedMember(name)) if name == "future_member"
+    ));
+
+    let mut members = value.members().unwrap().to_vec();
+    let admitted = members
+        .iter_mut()
+        .find(|(name, _)| name == "admitted_targets")
+        .unwrap();
+    admitted.1 = CanonicalJson::array([CanonicalJson::string("stranger")]);
+    let divergent = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+    assert!(RouteDecisionRecord::decode(&divergent).is_err());
+
+    let mut members = value.members().unwrap().to_vec();
+    let malformed_rule = CanonicalJson::object_of_distinct_members(vec![
+        member(
+            "to",
+            CanonicalJson::array([CanonicalJson::string("report")]),
+        ),
+        member(
+            "when",
+            CanonicalJson::object_of_distinct_members(vec![
+                member("kind", CanonicalJson::string("output")),
+                member("unknown", CanonicalJson::boolean(true)),
+            ]),
+        ),
+    ]);
+    let matching = CanonicalJson::object_of_distinct_members(vec![
+        member("kind", CanonicalJson::string("rules")),
+        member("rules", CanonicalJson::array([malformed_rule])),
+    ]);
+    let matching_member = members
+        .iter_mut()
+        .find(|(name, _)| name == "matching")
+        .unwrap();
+    matching_member.1 = matching;
+    let invalid_rule = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+    assert!(RouteDecisionRecord::decode(&invalid_rule).is_err());
+}
+
+#[test]
+fn route_match_records_distinguish_empty_match_from_fallback_and_no_match() {
+    let fallback = RouteDecisionMatch::Fallback(fallback_rule());
+    let json = matching_value(&fallback);
+    let matched = object_member(&json, "kind").and_then(CanonicalJson::text);
+    assert_eq!(matched, Some("fallback"));
+    assert_ne!(fallback, RouteDecisionMatch::NoMatch);
+    assert_ne!(
+        RouteDecisionMatch::Rules(vec![ordinary_rule("report")]),
+        fallback
+    );
+}

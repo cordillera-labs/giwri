@@ -1,8 +1,9 @@
 use super::*;
 use crate::record_encoding::{body, body_with_schema, member, timestamp_value};
 use crate::{
-    ActivationResolution, CaptureRetention, EffectiveConfigurationSnapshot, EntrySelectionSource,
-    GraphInstanceSource, SlotCandidate, SlotObservation, StdioFacts, StdioFragment, StreamFact,
+    ActivationFate, ActivationRecord, ActivationResolution, CaptureRetention,
+    EffectiveConfigurationSnapshot, EntrySelectionSource, GraphInstanceSource, RouteDecisionMatch,
+    RouteDecisionRecord, SlotCandidate, SlotObservation, StdioFacts, StdioFragment, StreamFact,
 };
 use giwri_domain::{
     ActivationId, AuthorityContext, CanonicalJson, CaptureObservationId, ClockQuality,
@@ -124,6 +125,59 @@ fn graph_instance(source: GraphInstanceSource) -> GraphInstanceRecord {
 }
 
 #[test]
+fn route_decision_uses_typed_fact_references_without_claiming_duplicate_cas_values() {
+    let (_root, content) = local_store();
+    let continuation = RecordId::generate(RecordKind::ExecutionContinuation);
+    let activation_record_id = RecordId::generate(RecordKind::Activation);
+    let activation = ActivationRecord::decode(&body(vec![
+        member("id", text(&activation_record_id)),
+        member("continuation", text(&continuation)),
+        member("summon", text("review")),
+        member(
+            "origin",
+            CanonicalJson::object_of_distinct_members(vec![
+                member("kind", text("entry")),
+                member("selected", CanonicalJson::boolean(true)),
+                member("selection", text("explicit")),
+            ]),
+        ),
+    ]))
+    .unwrap();
+    let resolution = ActivationResolution::new(
+        RecordId::generate(RecordKind::ActivationResolution),
+        ActivationId::from_uuid(activation_record_id.as_uuid()).unwrap(),
+        crate::Basis::Waking(WakingId::generate()),
+        vec![],
+    )
+    .in_continuation(ExecutionContinuationId::from_uuid(continuation.as_uuid()).unwrap());
+    let fate = ActivationFate::Resolved(resolution);
+    let route = RouteDecisionRecord::new(
+        RecordId::generate(RecordKind::RouteDecision),
+        &activation,
+        &fate,
+        None,
+        None,
+        None,
+        vec![crate::EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::NoMatch,
+        vec![],
+        vec![],
+    )
+    .unwrap();
+
+    assert_eq!(
+        decode_body(
+            &content,
+            route.id(),
+            RouteDecisionRecord::DOMAIN,
+            &route.to_canonical_bytes(),
+        )
+        .unwrap(),
+        [] as [ContentDigest; 0]
+    );
+}
+
+#[test]
 fn graph_instance_pins_captured_file_and_tree_values_but_not_identity_digests() {
     let (_root, content) = local_store();
     for (kind, captured_value, matches_loaded_text) in [
@@ -179,7 +233,7 @@ fn graph_instance_pins_captured_file_and_tree_values_but_not_identity_digests() 
 fn capture_record_directly_roots_its_tree() {
     let (_root, content) = local_store();
     let config = giwri_grammar::ProjectConfig::parse(concat!(
-        "giwri_schema = \"0.5.0\"\n",
+        "giwri_schema = \"0.5.1\"\n",
         "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n",
         "[capture]\ninclude = []\n"
     ))

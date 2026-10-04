@@ -6,8 +6,9 @@ use crate::record_encoding::RecordDecodeError;
 use crate::{
     ActivationResolution, BoundaryFailure, CaptureRecord, ExecutionContinuationRecord,
     GraphInstanceRecord, GraphInstanceSource, ImmutableValue, InputConflictFact,
-    InvocationValuesRecord, PublishAttempt, ResolvedInputSet, RuntimeResolution,
-    RuntimeResolutionResult, StdioFragment, TerminalDisposition, Waking, WakingResult,
+    InvocationValuesRecord, PublishAttempt, ResolvedInputSet, RouteDecisionRecord,
+    RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition, Waking,
+    WakingResult,
 };
 use giwri_domain::{ContentDigest, DigestDomain, RecordId, RecordKind};
 use giwri_history::HistoryRecord;
@@ -60,6 +61,7 @@ fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationErro
         RecordKind::GraphInstance => GraphInstanceRecord::DOMAIN,
         RecordKind::InvocationValues => InvocationValuesRecord::DOMAIN,
         RecordKind::LoopVisit => crate::LoopVisitRecord::DOMAIN,
+        RecordKind::RouteDecision => RouteDecisionRecord::DOMAIN,
         RecordKind::ExecutionContinuation => ExecutionContinuationRecord::DOMAIN,
         RecordKind::Activation => crate::ActivationRecord::DOMAIN,
         RecordKind::ResolvedInputSet => ResolvedInputSet::DOMAIN,
@@ -68,7 +70,6 @@ fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationErro
         RecordKind::RuntimeResolutionResult => RuntimeResolutionResult::DOMAIN,
         RecordKind::ExpansionInstance
         | RecordKind::MappedOccurrence
-        | RecordKind::RouteDecision
         | RecordKind::Promotion
         | RecordKind::Interment
         | RecordKind::Resurrection => {
@@ -102,6 +103,7 @@ fn decode_typed_body(
         | RecordKind::InvocationValues
         | RecordKind::ExecutionContinuation
         | RecordKind::LoopVisit
+        | RecordKind::RouteDecision
         | RecordKind::Activation => decode_provenance(kind, bytes),
         RecordKind::ResolvedInputSet | RecordKind::InputConflict => decode_inputs(kind, bytes),
         RecordKind::RuntimeResolution
@@ -117,7 +119,6 @@ fn decode_typed_body(
         | RecordKind::ReuseDecision => decode_boundary(kind, bytes),
         RecordKind::ExpansionInstance
         | RecordKind::MappedOccurrence
-        | RecordKind::RouteDecision
         | RecordKind::Promotion
         | RecordKind::Interment
         | RecordKind::Resurrection => Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),
@@ -176,6 +177,11 @@ fn decode_provenance(
         RecordKind::LoopVisit => {
             let body = crate::LoopVisitRecord::decode(bytes)
                 .map_err(|error| decode_error(kind, &error))?;
+            Ok((body.id(), body.content_references().collect()))
+        }
+        RecordKind::RouteDecision => {
+            let body =
+                RouteDecisionRecord::decode(bytes).map_err(|error| decode_error(kind, &error))?;
             Ok((body.id(), body.content_references().collect()))
         }
         RecordKind::ExecutionContinuation => {

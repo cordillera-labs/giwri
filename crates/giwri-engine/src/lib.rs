@@ -225,6 +225,7 @@ mod resource_ceilings;
 mod reuse_decision;
 mod reuse_key;
 mod reuse_lookup;
+mod route_decision_record;
 mod route_evaluator;
 mod runtime_realization;
 mod runtime_resolution;
@@ -438,6 +439,10 @@ pub use reuse_decision::{
 };
 pub use reuse_key::{KeyedInput, REUSE_KEY_LAYOUT, ReuseKey, ReuseKeyBody};
 pub use reuse_lookup::{FaultPresence, LookupFailure, Substitution, find_substitution};
+pub use route_decision_record::{
+    CanonicalRouteRuleIdentity, EvaluatedRouteFact, RouteDecisionKey, RouteDecisionMatch,
+    RouteDecisionRecord, RouteDetailEvidenceMember, RouteValueSelector, VisitValueSelector,
+};
 pub use route_evaluator::{
     RouteEvaluation, RouteEvaluationError, RouteFactInputs, SuccessfulJsonOutput, evaluate_route,
 };
