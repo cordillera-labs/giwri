@@ -298,7 +298,9 @@ impl fmt::Display for ExecErrorKind {
                 "'{name}' is not a Summon, and only a Summon reaches a terminal disposition \
                  awaken can route on"
             ),
-            Self::UnsupportedExecution(message) => f.write_str(message),
+            Self::UnsupportedExecution(message) | Self::InvocationArgument(message) => {
+                f.write_str(message)
+            }
             Self::GraphUnorderable(remaining) => {
                 write!(f, "the derived edges admit no order over {remaining}")
             }
@@ -448,7 +450,6 @@ impl fmt::Display for ExecErrorKind {
                 f,
                 "'--secret' must be '<reference>=<VARIABLE>': '{value}' is not"
             ),
-            Self::InvocationArgument(message) => f.write_str(message),
             Self::RecordKindMismatch {
                 value,
                 asked,

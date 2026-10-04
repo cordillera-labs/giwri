@@ -1640,8 +1640,7 @@ pub fn run_anchored_with_arguments(
     let selections = arguments
         .iter()
         .map(|(name, value)| {
-            let json = String::from_utf8(value.to_canonical_bytes())
-                .expect("CanonicalJson always encodes as UTF-8");
+            let json = String::from_utf8_lossy(&value.to_canonical_bytes()).into_owned();
             format!("{}={json}", name.as_str())
         })
         .collect::<Vec<_>>();

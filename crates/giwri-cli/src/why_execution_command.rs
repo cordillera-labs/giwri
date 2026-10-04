@@ -629,7 +629,7 @@ pub struct WhyGraphInstance {
     pub normalized_run_metadata: Option<String>,
     pub elaborated_graph: String,
     pub effective_configuration: WhyPinnedContent,
-    /// Canonical JSON values frozen by the root InvocationValues fact.
+    /// Canonical JSON values frozen by the root `InvocationValues` fact.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invocation_arguments: Vec<WhyInvocationArgument>,
     pub source: WhyGraphInstanceSource,
@@ -651,7 +651,7 @@ pub struct WhyGraphInstance {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhyInvocationArgument {
     pub name: String,
-    /// Canonical JSON source text for the immutable JsonValue object.
+    /// Canonical JSON source text for the immutable `JsonValue` object.
     pub json: String,
     pub origin: String,
 }
@@ -2036,45 +2036,11 @@ pub fn explain_graph_instance(
             "GraphInstance root has multiple matching InvocationValues facts",
         ));
     }
-    let invocation_arguments = root_invocations
-        .first()
-        .map(|record| {
-            record
-                .arguments()
-                .iter()
-                .map(|argument| {
-                    let bytes = recorded.content.load(&argument.value()).map_err(|error| {
-                        unreadable(location, &giwri_engine::RecoveryFailure::Storage(error))
-                    })?;
-                    let value = CanonicalJson::parse(&bytes).map_err(|error| {
-                        corrupt_provenance(
-                            location,
-                            &format!(
-                                "pinned invocation argument '{}' is not canonical JSON: {error}",
-                                argument.name()
-                            ),
-                        )
-                    })?;
-                    if value.to_canonical_bytes() != bytes {
-                        return Err(corrupt_provenance(
-                            location,
-                            &format!(
-                                "pinned invocation argument '{}' is not canonically encoded",
-                                argument.name()
-                            ),
-                        ));
-                    }
-                    Ok(WhyInvocationArgument {
-                        name: argument.name().as_str().to_owned(),
-                        json: String::from_utf8(bytes)
-                            .map_err(|error| corrupt_provenance(location, &error.to_string()))?,
-                        origin: argument.origin().keyword().to_owned(),
-                    })
-                })
-                .collect::<Result<Vec<_>, GiwriError>>()
-        })
-        .transpose()?
-        .unwrap_or_default();
+    let invocation_arguments = load_graph_instance_invocation_arguments(
+        recorded,
+        root_invocations.first().copied(),
+        location,
+    )?;
     let branch_recoveries = giwri_engine::reconstruct_branches_from_snapshot(
         recorded.content.as_ref(),
         &recorded.snapshot,
@@ -2086,36 +2052,7 @@ pub fn explain_graph_instance(
         .iter()
         .map(|branch| graph_instance_branch(recorded, branch))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut depth_by_continuation = BTreeMap::new();
-    for branch in &branches {
-        for (depth, continuation) in branch.lineage.iter().enumerate() {
-            depth_by_continuation
-                .entry(continuation.clone())
-                .or_insert(depth);
-        }
-    }
-    let mut continuations: Vec<_> = recorded
-        .continuations
-        .iter()
-        .filter(|record| record.graph_instance() == id)
-        .map(|record| WhyGraphInstanceContinuation {
-            continuation: record.id().to_string(),
-            observed_at_utc_ms: record.observed_at().map(ObservationTimestamp::utc_ms),
-            clock_quality: record
-                .observed_at()
-                .map(|time| clock_quality_keyword(time.clock()).to_owned()),
-            parent: record.parent().map(|parent| parent.to_string()),
-            frontier: record
-                .frontier()
-                .map(|records| records.iter().map(ToString::to_string).collect()),
-        })
-        .collect();
-    continuations.sort_by(|left, right| {
-        depth_by_continuation
-            .get(&left.continuation)
-            .cmp(&depth_by_continuation.get(&right.continuation))
-            .then_with(|| left.continuation.cmp(&right.continuation))
-    });
+    let continuations = graph_instance_continuations(recorded, id, &branches);
     // Preserve the existing compact field for an unbranched, root-only run.
     // Once a child exists, an Activation's lifecycle is a property of a
     // selected branch, so the branch-scoped projections are the only truthful
@@ -2162,6 +2099,89 @@ pub fn explain_graph_instance(
         branches,
         activations,
     })
+}
+
+fn graph_instance_continuations(
+    recorded: &Recorded,
+    id: RecordId,
+    branches: &[WhyGraphInstanceBranch],
+) -> Vec<WhyGraphInstanceContinuation> {
+    let mut depth_by_continuation = BTreeMap::new();
+    for branch in branches {
+        for (depth, continuation) in branch.lineage.iter().enumerate() {
+            depth_by_continuation
+                .entry(continuation.clone())
+                .or_insert(depth);
+        }
+    }
+    let mut continuations: Vec<_> = recorded
+        .continuations
+        .iter()
+        .filter(|record| record.graph_instance() == id)
+        .map(|record| WhyGraphInstanceContinuation {
+            continuation: record.id().to_string(),
+            observed_at_utc_ms: record.observed_at().map(ObservationTimestamp::utc_ms),
+            clock_quality: record
+                .observed_at()
+                .map(|time| clock_quality_keyword(time.clock()).to_owned()),
+            parent: record.parent().map(|parent| parent.to_string()),
+            frontier: record
+                .frontier()
+                .map(|records| records.iter().map(ToString::to_string).collect()),
+        })
+        .collect();
+    continuations.sort_by(|left, right| {
+        depth_by_continuation
+            .get(&left.continuation)
+            .cmp(&depth_by_continuation.get(&right.continuation))
+            .then_with(|| left.continuation.cmp(&right.continuation))
+    });
+    continuations
+}
+
+fn load_graph_instance_invocation_arguments(
+    recorded: &Recorded,
+    record: Option<&InvocationValuesRecord>,
+    location: &str,
+) -> Result<Vec<WhyInvocationArgument>, GiwriError> {
+    record.map_or_else(
+        || Ok(Vec::new()),
+        |record| {
+            record
+                .arguments()
+                .iter()
+                .map(|argument| {
+                    let bytes = recorded.content.load(&argument.value()).map_err(|error| {
+                        unreadable(location, &giwri_engine::RecoveryFailure::Storage(error))
+                    })?;
+                    let value = CanonicalJson::parse(&bytes).map_err(|error| {
+                        corrupt_provenance(
+                            location,
+                            &format!(
+                                "pinned invocation argument '{}' is not canonical JSON: {error}",
+                                argument.name()
+                            ),
+                        )
+                    })?;
+                    if value.to_canonical_bytes() != bytes {
+                        return Err(corrupt_provenance(
+                            location,
+                            &format!(
+                                "pinned invocation argument '{}' is not canonically encoded",
+                                argument.name()
+                            ),
+                        ));
+                    }
+                    Ok(WhyInvocationArgument {
+                        name: argument.name().as_str().to_owned(),
+                        json: String::from_utf8(bytes)
+                            .map_err(|error| corrupt_provenance(location, &error.to_string()))?,
+                        origin: argument.origin().keyword().to_owned(),
+                    })
+                })
+                .collect()
+        },
+    )
 }
 
 #[expect(
@@ -3245,39 +3265,7 @@ fn render_activation_provenance(provenance: &WhyActivationProvenance, lines: &mu
 /// Renders a `GraphInstance` and its immutable Activation origins.
 #[must_use]
 pub fn render_graph_instance(answer: &WhyGraphInstance) -> String {
-    let mut lines = vec![format!(
-        "graph instance {} started at {} ms UTC ({}; advisory, not causal order)",
-        answer.graph_instance, answer.started_at_utc_ms, answer.clock_quality
-    )];
-    lines.push(format!("  root continuation: {}", answer.continuation));
-    render_admission_capture(answer, &mut lines);
-    lines.push(format!(
-        "  source snapshot {} from {} path '{}'",
-        answer.definition_text.identity, answer.source.kind, answer.source.path
-    ));
-    if let Some(matches) = answer.source.matches_loaded_text {
-        lines.push(format!(
-            "  admission Capture source bytes {} the loaded snapshot",
-            if matches { "match" } else { "do not match" }
-        ));
-    }
-    lines.push(format!(
-        "  Ritual {}, graph {}, effective configuration {}",
-        answer.normalized_ritual, answer.elaborated_graph, answer.effective_configuration.identity
-    ));
-    for argument in &answer.invocation_arguments {
-        lines.push(format!(
-            "  invocation argument {} ({}) = {}",
-            argument.name, argument.origin, argument.json
-        ));
-    }
-    lines.push(format!(
-        "  executor profile {}, GIWRI {}",
-        answer.executor_profile, answer.giwri_version
-    ));
-    if let Some(revision) = &answer.ritual_revision {
-        lines.push(format!("  semantic history association: {revision}"));
-    }
+    let mut lines = render_graph_instance_overview(answer);
     if !answer.continuations.is_empty() {
         lines.push("  continuation tree:".to_owned());
         for continuation in &answer.continuations {
@@ -3347,6 +3335,43 @@ pub fn render_graph_instance(answer: &WhyGraphInstance) -> String {
         }
     }
     lines.join("\n")
+}
+
+fn render_graph_instance_overview(answer: &WhyGraphInstance) -> Vec<String> {
+    let mut lines = vec![format!(
+        "graph instance {} started at {} ms UTC ({}; advisory, not causal order)",
+        answer.graph_instance, answer.started_at_utc_ms, answer.clock_quality
+    )];
+    lines.push(format!("  root continuation: {}", answer.continuation));
+    render_admission_capture(answer, &mut lines);
+    lines.push(format!(
+        "  source snapshot {} from {} path '{}'",
+        answer.definition_text.identity, answer.source.kind, answer.source.path
+    ));
+    if let Some(matches) = answer.source.matches_loaded_text {
+        lines.push(format!(
+            "  admission Capture source bytes {} the loaded snapshot",
+            if matches { "match" } else { "do not match" }
+        ));
+    }
+    lines.push(format!(
+        "  Ritual {}, graph {}, effective configuration {}",
+        answer.normalized_ritual, answer.elaborated_graph, answer.effective_configuration.identity
+    ));
+    for argument in &answer.invocation_arguments {
+        lines.push(format!(
+            "  invocation argument {} ({}) = {}",
+            argument.name, argument.origin, argument.json
+        ));
+    }
+    lines.push(format!(
+        "  executor profile {}, GIWRI {}",
+        answer.executor_profile, answer.giwri_version
+    ));
+    if let Some(revision) = &answer.ritual_revision {
+        lines.push(format!("  semantic history association: {revision}"));
+    }
+    lines
 }
 
 fn render_admission_capture(answer: &WhyGraphInstance, lines: &mut Vec<String>) {
