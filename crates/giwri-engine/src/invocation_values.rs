@@ -165,6 +165,46 @@ pub struct InvocationValues {
 }
 
 impl InvocationValues {
+    /// Rebuild a previously admitted invocation set from its pinned canonical
+    /// values. Resume uses this rather than consulting current defaults.
+    ///
+    /// The caller must additionally compare the resulting digests to the
+    /// effective configuration and `InvocationValues` record that named them.
+    ///
+    /// # Errors
+    ///
+    /// Refuses unknown, missing, or shape-invalid pinned values.
+    pub fn from_pinned(
+        declarations: &BTreeMap<Name, ArgumentDeclaration>,
+        pinned: &BTreeMap<Name, (InvocationValueOrigin, CanonicalJson)>,
+    ) -> Result<Self, InvocationValuesError> {
+        if let Some(unknown) = pinned.keys().find(|name| !declarations.contains_key(*name)) {
+            return Err(InvocationValuesError::UnknownArgument(unknown.clone()));
+        }
+        let mut values = Vec::with_capacity(declarations.len());
+        for (name, declaration) in declarations {
+            let (origin, value) = pinned
+                .get(name)
+                .ok_or_else(|| InvocationValuesError::MissingRequiredArgument(name.clone()))?;
+            if let Some(shape) = declaration.shape() {
+                shape.validate(value).map_err(|violation| {
+                    InvocationValuesError::ShapeViolation {
+                        name: name.clone(),
+                        violation,
+                    }
+                })?;
+            }
+            let canonical_bytes = value.to_canonical_bytes();
+            values.push(EffectiveInvocationValue {
+                name: name.clone(),
+                origin: *origin,
+                digest: ContentDigest::compute(DigestDomain::JsonValue, &canonical_bytes),
+                canonical_bytes,
+            });
+        }
+        Ok(Self { values })
+    }
+
     /// Resolve every declaration before any value is preserved or any
     /// `GraphInstance` fact becomes authoritative.
     ///

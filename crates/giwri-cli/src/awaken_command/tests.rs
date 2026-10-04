@@ -93,6 +93,99 @@ fn invocation_arguments_reject_bad_json_duplicates_unknowns_and_missing_values()
 }
 
 #[test]
+fn invocation_typed_env_and_canonical_json_file_reach_a_real_payload() {
+    let project = project();
+    let document = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"typed-delivery\"\nentries = [\"build\"]\n\n",
+        "[ritual.argument.tier]\nkind = \"json\"\n",
+        "shape = { type = \"enum\", values = [\"high\"] }\n\n",
+        "[ritual.argument.settings]\nkind = \"json\"\n\n",
+        "[ritual.summon.build]\n",
+        "command = [\"sh\", \"-c\", \"printf '%s|' \\\"$MODEL_TIER\\\" > out/report.txt; cat in/settings.json >> out/report.txt\"]\n",
+        "input = [",
+        "{ from = \"invocation.tier\", env = \"MODEL_TIER\" }, ",
+        "{ from = \"invocation.settings\", target = \"/in/settings.json\", access = \"read\" }",
+        "]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.report = { path = \"/out/report.txt\", kind = \"file\" }\n",
+    );
+    let ritual = write_ritual(project.path(), document);
+    let anchor = held(project.path());
+    let workspace_root = default_workspace_root();
+    let search = crate::local_config::LocalConfigSearch::of_this_process();
+    let mut choose = unlinked_association_answer;
+    let (payload, sound) = run_observed_with_local_config(
+        &anchor,
+        &ritual,
+        &[],
+        &[
+            "tier=\"high\"".to_owned(),
+            "settings={\"round\":2,\"enabled\":true}".to_owned(),
+        ],
+        true,
+        &[],
+        None,
+        DurabilityObservation::unobserved(),
+        &workspace_root,
+        &mut Vec::new(),
+        &search,
+        crate::history_association::AssociationRequest::Unlinked,
+        &mut choose,
+    )
+    .expect("the invocation-typed payload runs");
+    assert!(sound);
+    assert_eq!(payload.visits.len(), 1);
+    assert_eq!(payload.visits[0].disposition, "resolved");
+
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) = open_content_substrate(project.path(), &observation).unwrap();
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
+    let input_sets = registry
+        .enumerate(Some(RecordKind::ResolvedInputSet))
+        .unwrap();
+    let [input_set] = input_sets.as_slice() else {
+        panic!("the one payload Waking has one durable typed input set");
+    };
+    let inputs =
+        giwri_engine::ResolvedInputSet::decode(&content.load(&input_set.digest()).unwrap())
+            .unwrap();
+    assert_eq!(inputs.typed_deliveries().len(), 2);
+    assert!(inputs.typed_deliveries().iter().any(|delivery| {
+        delivery.source().to_string() == "invocation.tier"
+            && matches!(delivery.target(), giwri_engine::TypedDeliveryTarget::Environment(name) if name.as_str() == "MODEL_TIER")
+            && delivery.encoding() == giwri_engine::TypedDeliveryEncoding::JsonEnvironmentUtf8
+    }));
+    assert!(inputs.typed_deliveries().iter().any(|delivery| {
+        delivery.source().to_string() == "invocation.settings"
+            && matches!(delivery.target(), giwri_engine::TypedDeliveryTarget::View(path) if path.as_node() == "/in/settings.json")
+            && delivery.encoding() == giwri_engine::TypedDeliveryEncoding::CanonicalJsonFile
+    }));
+
+    let resolutions = registry
+        .enumerate(Some(RecordKind::ActivationResolution))
+        .unwrap();
+    let [resolution] = resolutions.as_slice() else {
+        panic!("the completed payload has one resolution");
+    };
+    let slots =
+        giwri_engine::recorded_slot_values(&content.load(&resolution.digest()).unwrap()).unwrap();
+    let report = slots
+        .into_iter()
+        .find_map(|(slot, value)| (slot.as_str() == "report").then_some(value))
+        .unwrap();
+    assert_eq!(
+        content.load(&report).unwrap(),
+        br#"high|{"enabled":true,"round":2}"#,
+    );
+}
+
+#[test]
 fn json_input_projection_preserves_typed_source_and_materializes_canonical_file() {
     let root = TempDir::new().unwrap();
     let content = source_test_store(root.path());

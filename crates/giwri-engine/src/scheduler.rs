@@ -445,15 +445,24 @@ fn unsupported_execution_on_reach(
         {
             return Some(UnsupportedExecution::Route(summon_name.clone()));
         }
-        if summon.typed_inputs.len() != summon.inputs.len() {
+        let invocation_typed_inputs = summon
+            .typed_inputs
+            .iter()
+            .filter(|input| {
+                matches!(
+                    &input.source,
+                    giwri_grammar::InputValueSource::Semantic(
+                        giwri_grammar::ValueSource::Invocation(_)
+                    )
+                )
+            })
+            .count();
+        if summon.typed_inputs.len() != summon.inputs.len() + invocation_typed_inputs {
             return Some(UnsupportedExecution::TypedInput(summon_name.clone()));
         }
         if summon.typed_stdin.is_some() && summon.stdin.is_none() {
             return Some(UnsupportedExecution::TypedStdin(summon_name.clone()));
         }
-    }
-    if let Some(argument) = graph.ritual().arguments.keys().next() {
-        return Some(UnsupportedExecution::InvocationArgument(argument.clone()));
     }
     None
 }

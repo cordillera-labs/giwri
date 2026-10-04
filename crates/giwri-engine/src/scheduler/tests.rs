@@ -250,29 +250,6 @@ fn unsupported_execution_semantics_are_refused_before_any_decider_hook() {
             UnsupportedExecution::BoundedCycle(name("build")),
         ),
         (
-            "typed environment delivery",
-            concat!(
-                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
-                "name = \"typed\"\nentries = [\"build\"]\n\n",
-                "[ritual.argument.tier]\nkind = \"json\"\n",
-                "shape = { type = \"enum\", values = [\"high\"] }\ndefault = \"high\"\n\n",
-                "[ritual.summon.build]\ncommand = [\"make\"]\n",
-                "input = [{ from = \"invocation.tier\", env = \"TIER\" }]\n",
-            ),
-            UnsupportedExecution::TypedInput(name("build")),
-        ),
-        (
-            "a declared invocation argument",
-            concat!(
-                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
-                "name = \"unused-argument\"\nentries = [\"build\"]\n\n",
-                "[ritual.argument.tier]\nkind = \"json\"\n",
-                "shape = { type = \"enum\", values = [\"high\"] }\ndefault = \"high\"\n\n",
-                "[ritual.summon.build]\ncommand = [\"make\"]\n",
-            ),
-            UnsupportedExecution::InvocationArgument(name("tier")),
-        ),
-        (
             "JSON output slots",
             concat!(
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
@@ -305,6 +282,46 @@ fn unsupported_execution_semantics_are_refused_before_any_decider_hook() {
             "{label} admitted an Activation"
         );
     }
+}
+
+#[test]
+fn invocation_typed_environment_is_supported_and_invocation_stdin_fails_before_admission() {
+    let typed_env = graph(concat!(
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"typed-env\"\nentries = [\"build\"]\n\n",
+        "[ritual.argument.tier]\nkind = \"json\"\n",
+        "shape = { type = \"enum\", values = [\"high\"] }\ndefault = \"high\"\n\n",
+        "[ritual.summon.build]\ncommand = [\"make\"]\n",
+        "input = [{ from = \"invocation.tier\", env = \"TIER\" }]\n",
+    ));
+    assert_eq!(
+        unsupported_execution(&typed_env, &BTreeSet::from([name("build")])),
+        None
+    );
+
+    let invocation_stdin = graph(concat!(
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"typed-stdin\"\nentries = [\"build\"]\n\n",
+        "[ritual.argument.prompt]\nkind = \"json\"\ndefault = \"hello\"\n\n",
+        "[ritual.summon.build]\ncommand = [\"make\"]\n",
+        "stdin = { from = \"invocation.prompt\" }\n",
+    ));
+    let expected = UnsupportedExecution::TypedStdin(name("build"));
+    assert_eq!(
+        unsupported_execution(&invocation_stdin, &BTreeSet::from([name("build")])),
+        Some(expected.clone())
+    );
+    let mut decider = Tabulated::default();
+    assert!(matches!(
+        traverse(
+            &invocation_stdin,
+            &BTreeSet::from([name("build")]),
+            &mut decider
+        ),
+        Err(TraversalError::UnsupportedExecution(actual)) if actual == expected
+    ));
+    assert!(decider.lifecycle.is_empty());
+    assert!(decider.contexts.is_empty());
 }
 
 #[test]

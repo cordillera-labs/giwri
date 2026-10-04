@@ -58,6 +58,7 @@
 
 use crate::exec_records::EnvelopeSummary;
 use crate::record_encoding::member;
+use crate::typed_input_delivery::TypedDeliveryProvenance;
 use giwri_domain::CanonicalJson;
 use giwri_domain::{ContentDigest, DigestDomain};
 use giwri_grammar::{AccessMode, Adapter, Name, SecretRequirement, SummonSlot};
@@ -69,7 +70,7 @@ use std::fmt;
 /// Owned by the key rather than by any record family: two builds that compute
 /// over different member sets must not accidentally agree, and a build reading
 /// a stored key must be able to see which set produced it.
-pub const REUSE_KEY_LAYOUT: i32 = 2;
+pub const REUSE_KEY_LAYOUT: i32 = 3;
 
 /// One resolved input, as the payload could observe it.
 ///
@@ -160,6 +161,7 @@ pub struct ReuseKeyBody {
     command: Vec<String>,
     environment: BTreeMap<String, String>,
     inputs: Vec<KeyedInput>,
+    typed_inputs: Vec<TypedDeliveryProvenance>,
     stdin: Option<ContentDigest>,
     slots: BTreeMap<Name, SummonSlot>,
     secrets: Vec<SecretRequirement>,
@@ -187,6 +189,7 @@ impl ReuseKeyBody {
         command: Vec<String>,
         environment: BTreeMap<String, String>,
         inputs: Vec<KeyedInput>,
+        typed_inputs: Vec<TypedDeliveryProvenance>,
         stdin: Option<ContentDigest>,
         slots: BTreeMap<Name, SummonSlot>,
         secrets: Vec<SecretRequirement>,
@@ -197,6 +200,7 @@ impl ReuseKeyBody {
             command,
             environment,
             inputs,
+            typed_inputs,
             stdin,
             slots,
             secrets,
@@ -226,6 +230,14 @@ impl ReuseKeyBody {
             member(
                 "inputs",
                 CanonicalJson::array(self.inputs.iter().map(KeyedInput::to_canonical_value)),
+            ),
+            member(
+                "typed_inputs",
+                CanonicalJson::array(
+                    self.typed_inputs
+                        .iter()
+                        .map(TypedDeliveryProvenance::to_reuse_key_value),
+                ),
             ),
             member("layout", CanonicalJson::integer(REUSE_KEY_LAYOUT)),
             member("runtime", CanonicalJson::string(&self.runtime)),
@@ -349,6 +361,7 @@ mod tests {
                 AccessMode::Read,
                 digest(b"the source"),
             )],
+            Vec::new(),
             None,
             BTreeMap::from([(Name::new("report").unwrap(), slot("/dist/report.txt"))]),
             vec![SecretRequirement {
@@ -380,7 +393,7 @@ mod tests {
                 r#""inputs":[{{"access":"read","target":"/in/source.txt","value":"{}"}}]"#,
                 digest(b"the source")
             ),
-            r#""layout":2"#,
+            r#""layout":3"#,
             r#""runtime":"sha256:abcdef""#,
             r#""secrets":[{"delivery":"file","destination":"token","reference":"agent-api"}]"#,
             r#""slots":{"report":{"adapter":{"kind":"path","path":"/dist/report.txt"},"kind":"file"}}"#,
@@ -395,7 +408,7 @@ mod tests {
             "a payload whose standard input is empty reads nothing, and a null would claim \
              it reads something unnamed"
         );
-        assert_eq!(REUSE_KEY_LAYOUT, 2);
+        assert_eq!(REUSE_KEY_LAYOUT, 3);
         assert_eq!(body().key().digest().domain(), DigestDomain::ReuseKey);
         assert_eq!(body(), body().clone());
         assert!(format!("{:?}", body()).contains("ReuseKeyBody"));
@@ -698,6 +711,7 @@ mod tests {
                 body().command,
                 body().environment,
                 body().inputs,
+                Vec::new(),
                 None,
                 BTreeMap::from([(Name::new("report").unwrap(), slot)]),
                 body().secrets,

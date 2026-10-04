@@ -92,6 +92,8 @@ pub(super) struct PreparedResume {
     effective: EffectiveConfigurationSnapshot,
     selected: std::collections::BTreeSet<Name>,
     config: ProjectConfig,
+    invocation_values: giwri_engine::InvocationValues,
+    invocation_record: Option<giwri_engine::InvocationValuesRecord>,
     projection: ResumeProjection,
     pub(super) sandbox_kind: SandboxKind,
     has_work: bool,
@@ -121,6 +123,8 @@ pub(super) fn prepare_resume(
         load_pinned_selection(content, instance, &loaded.graph, project_root)?;
     let (projection, has_work) =
         project_resumable_branch(&branch, content, &loaded.graph, &selected, project_root)?;
+    let (invocation_values, invocation_record) =
+        load_pinned_invocation(content, &branch, &effective, &loaded.graph, project_root)?;
     let sandbox_kind = SandboxKind::from_keyword(instance.executor_profile()).ok_or_else(|| {
         graph_instance_admission_error(
             project_root,
@@ -136,6 +140,8 @@ pub(super) fn prepare_resume(
         effective,
         selected,
         config,
+        invocation_values,
+        invocation_record,
         projection,
         sandbox_kind,
         has_work,
@@ -263,6 +269,126 @@ pub(super) fn load_pinned_selection(
     Ok((effective, selected))
 }
 
+/// Reconstruct the exact root invocation value set from the immutable
+/// configuration and its admitted `InvocationValues` fact.  Current defaults
+/// are deliberately not consulted on resume.
+fn load_pinned_invocation(
+    content: &ContentStore<LocalObjectStore>,
+    branch: &giwri_engine::BranchRecovery,
+    effective: &EffectiveConfigurationSnapshot,
+    graph: &ValidatedRitual,
+    project_root: &Path,
+) -> Result<
+    (
+        giwri_engine::InvocationValues,
+        Option<giwri_engine::InvocationValuesRecord>,
+    ),
+    GiwriError,
+> {
+    let Some(arguments) = effective.arguments() else {
+        return Ok((
+            giwri_engine::InvocationValues::from_pinned(&BTreeMap::new(), &BTreeMap::new())
+                .expect("an empty legacy invocation set is valid"),
+            None,
+        ));
+    };
+    let records = branch
+        .selected_records()
+        .iter()
+        .filter(|record| record.kind() == RecordKind::InvocationValues)
+        .map(|registered| {
+            let bytes = branch_record_body(content, branch, registered.id())?;
+            giwri_engine::InvocationValuesRecord::decode(&bytes).map_err(|error| {
+                format!(
+                    "cannot decode InvocationValues {}: {error}",
+                    registered.id()
+                )
+            })
+        })
+        .filter(|record| match record {
+            Ok(record) => record.graph_instance() == branch.graph_instance(),
+            Err(_) => true,
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| graph_instance_admission_error(project_root, error))?;
+    if records.is_empty() && arguments.is_empty() {
+        // Pre-typed-input histories can carry the V2 empty-argument
+        // configuration shape without an InvocationValues observation.  They
+        // cannot possibly deliver an invocation value, so retain readability.
+        return Ok((
+            giwri_engine::InvocationValues::from_pinned(&BTreeMap::new(), &BTreeMap::new())
+                .expect("an empty legacy invocation set is valid"),
+            None,
+        ));
+    }
+    let [record] = records.as_slice() else {
+        return Err(graph_instance_admission_error(
+            project_root,
+            "the selected lineage must contain exactly one InvocationValues fact for its GraphInstance"
+                .to_owned(),
+        ));
+    };
+    if !record.matches_configuration(effective) {
+        return Err(graph_instance_admission_error(
+            project_root,
+            "the InvocationValues fact does not match the pinned effective configuration"
+                .to_owned(),
+        ));
+    }
+
+    let mut declarations = BTreeMap::new();
+    for (name, definition) in &graph.ritual().arguments {
+        declarations.insert(
+            name.clone(),
+            giwri_engine::ArgumentDeclaration::try_from(definition).map_err(|error| {
+                graph_instance_admission_error(
+                    project_root,
+                    format!("pinned argument '{name}' has an invalid declaration: {error:?}"),
+                )
+            })?,
+        );
+    }
+    let mut pinned = BTreeMap::new();
+    for argument in arguments {
+        let bytes = content
+            .load(&argument.value())
+            .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
+        let value = giwri_domain::CanonicalJson::parse(&bytes).map_err(|error| {
+            graph_instance_admission_error(
+                project_root,
+                format!(
+                    "pinned invocation value '{}' is not canonical JSON: {error}",
+                    argument.name()
+                ),
+            )
+        })?;
+        if value.to_canonical_bytes() != bytes
+            || giwri_domain::ContentDigest::compute(giwri_domain::DigestDomain::JsonValue, &bytes)
+                != argument.value()
+        {
+            return Err(graph_instance_admission_error(
+                project_root,
+                format!(
+                    "pinned invocation value '{}' does not match its digest",
+                    argument.name()
+                ),
+            ));
+        }
+        if pinned
+            .insert(argument.name().clone(), (argument.origin(), value))
+            .is_some()
+        {
+            return Err(graph_instance_admission_error(
+                project_root,
+                "the pinned effective configuration repeats an invocation argument".to_owned(),
+            ));
+        }
+    }
+    let values = giwri_engine::InvocationValues::from_pinned(&declarations, &pinned)
+        .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
+    Ok((values, Some(record.clone())))
+}
+
 pub(super) fn project_resumable_branch(
     branch: &giwri_engine::BranchRecovery,
     content: &ContentStore<LocalObjectStore>,
@@ -386,6 +512,8 @@ pub(super) fn execute_resumed_branch_with(
         effective,
         selected,
         config,
+        invocation_values,
+        invocation_record,
         projection,
         sandbox_kind,
         has_work: _,
@@ -439,6 +567,9 @@ pub(super) fn execute_resumed_branch_with(
         graph: &loaded.graph,
         executor,
         continuation: child_id,
+        invocation_values: &invocation_values,
+        invocation_record: invocation_record.as_ref(),
+        graph_instance: branch.graph_instance(),
         prior_activations: projection.prior_activations,
         prior_inputs: projection.prior_inputs,
         retry_coordinates: projection.retry_coordinates,

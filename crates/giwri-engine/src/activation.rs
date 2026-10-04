@@ -382,6 +382,14 @@ impl ActivationPlan {
         &self.environment
     }
 
+    /// Adds already validated semantic input variables to this attempt's
+    /// process environment. The typed-input preflight owns collision refusal.
+    #[must_use]
+    pub fn with_environment_additions(mut self, additions: &BTreeMap<String, String>) -> Self {
+        self.environment.extend(additions.clone());
+        self
+    }
+
     /// The selected Runtime's declared payload-secret requirements.
     ///
     /// Requirements, never values: which secret the engine must resolve, how it

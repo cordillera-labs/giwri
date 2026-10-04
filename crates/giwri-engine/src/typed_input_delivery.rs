@@ -28,6 +28,8 @@ pub enum VerifiedTypedValueKind {
         value: CanonicalJson,
         shape: JsonShape,
     },
+    /// Canonical JSON without a declared shape; file delivery only.
+    OpaqueJson(CanonicalJson),
     /// Immutable regular file content.
     File(ContentDigest),
     /// Immutable complete tree content.
@@ -67,6 +69,30 @@ impl VerifiedTypedValue {
             source,
             provenance,
             kind: VerifiedTypedValueKind::Json { value, shape },
+        })
+    }
+
+    /// An opaque invocation JSON value, admissible for file materialization.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a provenance record outside the `InvocationValues` family.
+    pub fn opaque_json(
+        source: ValueSource,
+        provenance: RecordId,
+        value: CanonicalJson,
+    ) -> Result<Self, TypedInputDeliveryError> {
+        check_provenance(&source, provenance)?;
+        if !matches!(source, ValueSource::Invocation(_)) {
+            return Err(TypedInputDeliveryError::IncompatibleValueKind {
+                source,
+                expected: "an invocation JSON value",
+            });
+        }
+        Ok(Self {
+            source,
+            provenance,
+            kind: VerifiedTypedValueKind::OpaqueJson(value),
         })
     }
 
@@ -186,6 +212,148 @@ impl TypedDeliveryProvenance {
     pub const fn encoding(&self) -> TypedDeliveryEncoding {
         self.encoding
     }
+
+    pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
+        let (target_kind, target) = match &self.target {
+            TypedDeliveryTarget::View(path) => ("view", path.as_node()),
+            TypedDeliveryTarget::Environment(name) => ("environment", name.as_str()),
+            TypedDeliveryTarget::Stdin => ("stdin", ""),
+        };
+        CanonicalJson::object_of_distinct_members(vec![
+            (
+                "encoding".to_owned(),
+                CanonicalJson::string(self.encoding.keyword()),
+            ),
+            (
+                "provenance".to_owned(),
+                CanonicalJson::string(self.record.to_string()),
+            ),
+            (
+                "semantic_content".to_owned(),
+                CanonicalJson::string(self.semantic_content.to_string()),
+            ),
+            (
+                "source".to_owned(),
+                CanonicalJson::string(self.source.to_string()),
+            ),
+            ("target".to_owned(), CanonicalJson::string(target)),
+            ("target_kind".to_owned(), CanonicalJson::string(target_kind)),
+        ])
+    }
+
+    /// Canonical durable descriptor bytes, for comparison with a pinned
+    /// authored delivery contract during replay.
+    #[must_use]
+    pub fn canonical_bytes(&self) -> Vec<u8> {
+        self.to_canonical_value().to_canonical_bytes()
+    }
+
+    /// The reuse contract observes semantic source selection, immutable value
+    /// content, destination, and encoding — never the UUID of the historical
+    /// `InvocationValues` observation that happened to name the same value.
+    pub(crate) fn to_reuse_key_value(&self) -> CanonicalJson {
+        let (target_kind, target) = match &self.target {
+            TypedDeliveryTarget::View(path) => ("view", path.as_node()),
+            TypedDeliveryTarget::Environment(name) => ("environment", name.as_str()),
+            TypedDeliveryTarget::Stdin => ("stdin", ""),
+        };
+        CanonicalJson::object_of_distinct_members(vec![
+            (
+                "encoding".to_owned(),
+                CanonicalJson::string(self.encoding.keyword()),
+            ),
+            (
+                "semantic_content".to_owned(),
+                CanonicalJson::string(self.semantic_content.to_string()),
+            ),
+            (
+                "source".to_owned(),
+                CanonicalJson::string(self.source.to_string()),
+            ),
+            ("target".to_owned(), CanonicalJson::string(target)),
+            ("target_kind".to_owned(), CanonicalJson::string(target_kind)),
+        ])
+    }
+
+    pub(crate) fn decode(
+        value: &CanonicalJson,
+    ) -> Result<Self, crate::record_encoding::RecordDecodeError> {
+        use crate::record_encoding::{BodyReader, RecordDecodeError};
+
+        BodyReader::item("typed_inputs", value, |reader| {
+            let source: ValueSource =
+                reader.named("source", |text| ValueSource::parse(text).ok())?;
+            let record: RecordId = reader.named("provenance", |text| text.parse().ok())?;
+            check_provenance(&source, record).map_err(|_| RecordDecodeError::UnexpectedShape {
+                member: "provenance".to_owned(),
+                expected: "an InvocationValues record for an invocation source",
+            })?;
+            if !matches!(source, ValueSource::Invocation(_)) {
+                return Err(RecordDecodeError::UnexpectedShape {
+                    member: "source".to_owned(),
+                    expected: "an invocation source in this execution slice",
+                });
+            }
+            let semantic_content: ContentDigest =
+                reader.named("semantic_content", |text| text.parse().ok())?;
+            if semantic_content.domain() != DigestDomain::JsonValue {
+                return Err(RecordDecodeError::UnexpectedShape {
+                    member: "semantic_content".to_owned(),
+                    expected: "a canonical JSON value digest",
+                });
+            }
+            let encoding = reader.named("encoding", TypedDeliveryEncoding::of_keyword)?;
+            let target_kind = reader.named("target_kind", |text| Some(text.to_owned()))?;
+            let target_text = reader.named("target", |text| Some(text.to_owned()))?;
+            let target = match target_kind.as_str() {
+                "view" => TypedDeliveryTarget::View(ViewPath::new(&target_text).map_err(|_| {
+                    RecordDecodeError::UnexpectedShape {
+                        member: "target".to_owned(),
+                        expected: "a canonical view path",
+                    }
+                })?),
+                "environment" => TypedDeliveryTarget::Environment(
+                    EnvironmentVariableName::new(&target_text).map_err(|_| {
+                        RecordDecodeError::UnexpectedShape {
+                            member: "target".to_owned(),
+                            expected: "a valid environment variable name",
+                        }
+                    })?,
+                ),
+                "stdin" if target_text.is_empty() => TypedDeliveryTarget::Stdin,
+                _ => {
+                    return Err(RecordDecodeError::UnexpectedShape {
+                        member: "target_kind".to_owned(),
+                        expected: "view, environment, or stdin",
+                    });
+                }
+            };
+            if matches!(target, TypedDeliveryTarget::Stdin)
+                || !matches!(
+                    (&target, encoding),
+                    (
+                        TypedDeliveryTarget::View(_),
+                        TypedDeliveryEncoding::CanonicalJsonFile
+                    ) | (
+                        TypedDeliveryTarget::Environment(_),
+                        TypedDeliveryEncoding::JsonEnvironmentUtf8
+                    )
+                )
+            {
+                return Err(RecordDecodeError::UnexpectedShape {
+                    member: "encoding".to_owned(),
+                    expected: "canonical JSON file or scalar environment delivery",
+                });
+            }
+            Ok(Self {
+                source,
+                record,
+                semantic_content,
+                target,
+                encoding,
+            })
+        })
+    }
 }
 
 /// Closed byte/text encoding used for one prepared typed value.
@@ -201,6 +369,29 @@ pub enum TypedDeliveryEncoding {
     JsonEnvironmentUtf8,
     /// Immutable file bytes supplied through stdin.
     StdinFile,
+}
+
+impl TypedDeliveryEncoding {
+    pub(crate) const fn keyword(self) -> &'static str {
+        match self {
+            Self::CanonicalJsonFile => "canonical_json_file",
+            Self::FileContent => "file_content",
+            Self::TreeContent => "tree_content",
+            Self::JsonEnvironmentUtf8 => "json_environment_utf8",
+            Self::StdinFile => "stdin_file",
+        }
+    }
+
+    pub(crate) fn of_keyword(value: &str) -> Option<Self> {
+        Some(match value {
+            "canonical_json_file" => Self::CanonicalJsonFile,
+            "file_content" => Self::FileContent,
+            "tree_content" => Self::TreeContent,
+            "json_environment_utf8" => Self::JsonEnvironmentUtf8,
+            "stdin_file" => Self::StdinFile,
+            _ => return None,
+        })
+    }
 }
 
 /// The complete prepared additions for one command's typed input contract.
@@ -238,6 +429,77 @@ impl PreparedTypedInputs {
     pub fn provenance(&self) -> &[TypedDeliveryProvenance] {
         &self.provenance
     }
+}
+
+/// Rebuilds the invocation-source delivery portion of a resolved input set.
+/// The descriptor carries the `InvocationValues` identity and JSON digest; the
+/// bytes are always read back from immutable storage.
+///
+/// # Errors
+///
+/// Refuses malformed/noncanonical JSON, unsupported delivery combinations,
+/// or unavailable immutable content.
+pub fn materialize_recorded_typed_inputs<P: PhysicalObjectStore>(
+    content: &ContentStore<P>,
+    deliveries: &[TypedDeliveryProvenance],
+) -> Result<PreparedTypedInputs, TypedInputDeliveryError> {
+    let mut prepared = PreparedTypedInputs::default();
+    for delivery in deliveries {
+        if !matches!(delivery.source, ValueSource::Invocation(_))
+            || delivery.record.kind() != RecordKind::InvocationValues
+        {
+            return Err(TypedInputDeliveryError::WrongProvenance {
+                source: delivery.source.clone(),
+                found: delivery.record.kind(),
+            });
+        }
+        let bytes = content.load(&delivery.semantic_content)?;
+        let json = CanonicalJson::parse(&bytes).map_err(|_| {
+            TypedInputDeliveryError::IncompatibleValueKind {
+                source: delivery.source.clone(),
+                expected: "canonical JSON content",
+            }
+        })?;
+        if json.to_canonical_bytes() != bytes {
+            return Err(TypedInputDeliveryError::IncompatibleValueKind {
+                source: delivery.source.clone(),
+                expected: "canonical JSON content",
+            });
+        }
+        match (&delivery.target, delivery.encoding) {
+            (TypedDeliveryTarget::View(target), TypedDeliveryEncoding::CanonicalJsonFile) => {
+                let file = content
+                    .preserve(DigestDomain::FileContent, &bytes)?
+                    .digest();
+                prepared.view_scopes.push(BoundScope::inheriting(
+                    BindingKind::Read,
+                    target.clone(),
+                    MaterializationSource::File {
+                        content: file,
+                        executable: false,
+                    },
+                ));
+            }
+            (
+                TypedDeliveryTarget::Environment(name),
+                TypedDeliveryEncoding::JsonEnvironmentUtf8,
+            ) => {
+                let encoded = encode_process_environment_value(&json)
+                    .map_err(TypedInputDeliveryError::EnvironmentEncoding)?;
+                prepared
+                    .environment
+                    .insert(name.as_str().to_owned(), encoded);
+            }
+            _ => {
+                return Err(TypedInputDeliveryError::IncompatibleValueKind {
+                    source: delivery.source.clone(),
+                    expected: "an invocation JSON file or scalar environment delivery",
+                });
+            }
+        }
+        prepared.provenance.push(delivery.clone());
+    }
+    Ok(prepared)
 }
 
 /// Why one typed value could not be prepared for a Waking.
@@ -592,7 +854,8 @@ fn materialize_view_value<P: PhysicalObjectStore>(
     result: &mut PreparedTypedInputs,
 ) -> Result<(), TypedInputDeliveryError> {
     let (materialization, semantic, encoding) = match value.kind() {
-        VerifiedTypedValueKind::Json { value: json, .. } => {
+        VerifiedTypedValueKind::Json { value: json, .. }
+        | VerifiedTypedValueKind::OpaqueJson(json) => {
             let bytes = canonical_json_file_bytes(json);
             let semantic = content.preserve(DigestDomain::JsonValue, &bytes)?.digest();
             let file = content
@@ -743,6 +1006,29 @@ mod tests {
             reference.encoding(),
             TypedDeliveryEncoding::JsonEnvironmentUtf8
         );
+    }
+
+    #[test]
+    fn reuse_identity_omits_the_historical_invocation_record_id() {
+        let source = source("invocation.model_tier");
+        let semantic_content = ContentDigest::compute(DigestDomain::JsonValue, br#"\"high\""#);
+        let first = TypedDeliveryProvenance {
+            source: source.clone(),
+            record: invocation_record(),
+            semantic_content,
+            target: TypedDeliveryTarget::Environment(
+                EnvironmentVariableName::new("MODEL_TIER").unwrap(),
+            ),
+            encoding: TypedDeliveryEncoding::JsonEnvironmentUtf8,
+        };
+        let second = TypedDeliveryProvenance {
+            record: invocation_record(),
+            ..first.clone()
+        };
+
+        assert_ne!(first.record(), second.record());
+        assert_ne!(first.to_canonical_value(), second.to_canonical_value());
+        assert_eq!(first.to_reuse_key_value(), second.to_reuse_key_value());
     }
 
     #[test]

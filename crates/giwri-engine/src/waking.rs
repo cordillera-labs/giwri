@@ -742,6 +742,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                     )
                 })
                 .collect(),
+            inputs.typed_deliveries().to_vec(),
             plan.stdin_value(),
             plan.slots().clone(),
             plan.secrets().to_vec(),

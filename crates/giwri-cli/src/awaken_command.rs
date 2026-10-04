@@ -438,6 +438,9 @@ struct Engine<'engine, 'ev, S: Sandbox> {
     graph: &'engine ValidatedRitual,
     executor: Executor<'engine, LocalObjectStore, DurableRecordRegistry, S>,
     continuation: ExecutionContinuationId,
+    invocation_values: &'engine InvocationValues,
+    invocation_record: Option<&'engine InvocationValuesRecord>,
+    graph_instance: RecordId,
     /// Original Activation records already admitted on the selected lineage.
     /// They retain their identities/origins but are not re-admitted under the
     /// new child continuation.
@@ -644,6 +647,141 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             .collect()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "typed invocation preflight keeps all validation before durable input admission"
+    )]
+    fn prepare_invocation_typed_inputs(
+        &self,
+        summon_name: &Name,
+        summon: &giwri_grammar::Summon,
+    ) -> Result<giwri_engine::PreparedTypedInputs, ExecError> {
+        let declarations: Vec<_> = summon
+            .typed_inputs
+            .iter()
+            .filter(|input| {
+                matches!(
+                    &input.source,
+                    giwri_grammar::InputValueSource::Semantic(
+                        giwri_grammar::ValueSource::Invocation(_)
+                    )
+                )
+            })
+            .cloned()
+            .collect();
+        if declarations.is_empty() {
+            return Ok(giwri_engine::PreparedTypedInputs::default());
+        }
+
+        let mut supplied = Vec::with_capacity(declarations.len());
+        for declaration in &declarations {
+            let (source, name) = match &declaration.source {
+                giwri_grammar::InputValueSource::Semantic(
+                    source @ giwri_grammar::ValueSource::Invocation(name),
+                ) => (source.clone(), name),
+                _ => continue,
+            };
+            let effective = self.invocation_values.get(name).ok_or_else(|| {
+                ExecError::new(
+                    format!("ritual.summon.{summon_name}"),
+                    ExecErrorKind::InputResolution(format!(
+                        "no admitted invocation value supplies '{source}'"
+                    )),
+                )
+            })?;
+            let record = self.invocation_record.ok_or_else(|| {
+                ExecError::new(
+                    format!("ritual.summon.{summon_name}"),
+                    ExecErrorKind::InputResolution(
+                        "invocation typed input has no pinned InvocationValues fact".to_owned(),
+                    ),
+                )
+            })?;
+            if record.graph_instance() != self.graph_instance
+                || record
+                    .arguments()
+                    .iter()
+                    .find(|recorded| recorded.name() == name)
+                    .is_none_or(|recorded| recorded.value() != effective.digest())
+            {
+                return Err(ExecError::new(
+                    format!("ritual.summon.{summon_name}"),
+                    ExecErrorKind::InputResolution(format!(
+                        "the pinned InvocationValues fact does not supply '{source}' for this GraphInstance"
+                    )),
+                ));
+            }
+            let value = CanonicalJson::parse(effective.canonical_bytes()).map_err(|error| {
+                ExecError::new(
+                    format!("ritual.summon.{summon_name}"),
+                    ExecErrorKind::InputResolution(format!(
+                        "the pinned invocation value '{source}' is not canonical JSON: {error}"
+                    )),
+                )
+            })?;
+            let authored = self.graph.ritual().arguments.get(name).ok_or_else(|| {
+                ExecError::new(
+                    format!("ritual.summon.{summon_name}"),
+                    ExecErrorKind::InputResolution(format!(
+                        "invocation source '{source}' has no pinned declaration"
+                    )),
+                )
+            })?;
+            let verified = match authored.shape.clone() {
+                Some(shape) => giwri_engine::VerifiedTypedValue::json(
+                    source.clone(),
+                    record.id(),
+                    value,
+                    shape,
+                ),
+                None => giwri_engine::VerifiedTypedValue::opaque_json(
+                    source.clone(),
+                    record.id(),
+                    value,
+                ),
+            }
+            .map_err(|error| {
+                ExecError::new(
+                    format!("ritual.summon.{summon_name}"),
+                    ExecErrorKind::InputResolution(error.to_string()),
+                )
+            })?;
+            supplied.push(verified);
+        }
+
+        let runtime = giwri_ritual::effective_runtime(self.graph, summon_name)
+            .expect("every declared Summon resolves to one Runtime");
+        let secret_env: Vec<_> = runtime
+            .definition()
+            .secrets
+            .iter()
+            .filter_map(|secret| match &secret.delivery {
+                giwri_grammar::SecretDelivery::Environment(name) => Some(name.clone()),
+                giwri_grammar::SecretDelivery::File(_) => None,
+            })
+            .collect();
+        let existing_targets: Vec<_> = summon
+            .inputs
+            .iter()
+            .map(|input| input.target.clone())
+            .collect();
+        giwri_engine::prepare_typed_inputs(
+            self.content,
+            &declarations,
+            None,
+            &supplied,
+            &runtime.definition().env,
+            &secret_env,
+            &existing_targets,
+        )
+        .map_err(|error| {
+            ExecError::new(
+                format!("ritual.summon.{summon_name}"),
+                ExecErrorKind::InputResolution(error.to_string()),
+            )
+        })
+    }
+
     /// Resolves a Summon's `stdin` declaration, when it makes one.
     ///
     /// On the same path an ordinary `from` takes, because the source *is* an
@@ -831,6 +969,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
     fn view_spec(
         summon: &giwri_grammar::Summon,
         resolved: &giwri_engine::ResolvedInputSet,
+        typed_scopes: &[BoundScope],
     ) -> ViewSpec {
         let mut scopes = Vec::new();
         for input in resolved.inputs() {
@@ -854,13 +993,26 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 source,
             ));
         }
+        scopes.extend_from_slice(typed_scopes);
         for binding in &summon.bindings {
             scopes.push(BoundScope::fresh(binding.kind, binding.path.clone()));
         }
         ViewSpec::new(scopes)
     }
 
+    fn sorted_typed_descriptors(
+        prepared: &giwri_engine::PreparedTypedInputs,
+    ) -> Vec<giwri_engine::TypedDeliveryProvenance> {
+        let mut descriptors = prepared.provenance().to_vec();
+        descriptors.sort_by_key(giwri_engine::TypedDeliveryProvenance::canonical_bytes);
+        descriptors
+    }
+
     /// What this Activation reached, and what stood behind it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one Activation decision must keep its durable input and Waking sequence together"
+    )]
     fn decide_inner(
         &mut self,
         name: &Name,
@@ -893,11 +1045,14 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 .map_err(|error| map_input_resolution_error(name, &error))?;
             match resolution {
                 Resolution::Coherent(set) => {
+                    let prepared = self.prepare_invocation_typed_inputs(name, summon)?;
                     // The Waking about to be authorized names this set, and
                     // §4.1 requires the inputs it names to be durably
                     // reconstructable rather than rediscovered later — so the
                     // set becomes authoritative before that attempt.
-                    let set = set.in_continuation(self.continuation);
+                    let set = set
+                        .with_typed_deliveries(prepared.provenance().to_vec())
+                        .in_continuation(self.continuation);
                     record_resolved_inputs(self.content, self.registry, &set)
                         .map_err(|error| map_input_resolution_error(name, &error))?;
                     set
@@ -923,7 +1078,71 @@ impl<S: Sandbox> Engine<'_, '_, S> {
 
         let runtime = giwri_ritual::effective_runtime(self.graph, name)
             .expect("every declared Summon resolves to one Runtime");
-        let view = Self::view_spec(summon, &resolved_set);
+        let expected_typed =
+            Self::sorted_typed_descriptors(&self.prepare_invocation_typed_inputs(name, summon)?);
+        if resolved_set.typed_deliveries() != expected_typed {
+            return Err(ExecError::new(
+                format!("ritual.summon.{name}"),
+                ExecErrorKind::InputResolution(
+                    "the resolved input set's typed descriptors do not match the pinned Summon contract"
+                        .to_owned(),
+                ),
+            ));
+        }
+        for delivery in resolved_set.typed_deliveries() {
+            let giwri_grammar::ValueSource::Invocation(argument) = delivery.source() else {
+                return Err(ExecError::new(
+                    format!("ritual.summon.{name}"),
+                    ExecErrorKind::InputResolution(
+                        "this execution slice only replays invocation-sourced typed inputs"
+                            .to_owned(),
+                    ),
+                ));
+            };
+            let effective = self.invocation_values.get(argument).ok_or_else(|| {
+                ExecError::new(
+                    format!("ritual.summon.{name}"),
+                    ExecErrorKind::InputResolution(format!(
+                        "the resolved input set names absent invocation source '{argument}'"
+                    )),
+                )
+            })?;
+            let record = self.invocation_record.ok_or_else(|| {
+                ExecError::new(
+                    format!("ritual.summon.{name}"),
+                    ExecErrorKind::InputResolution(
+                        "invocation typed input has no pinned InvocationValues fact".to_owned(),
+                    ),
+                )
+            })?;
+            let recorded = record
+                .arguments()
+                .iter()
+                .find(|recorded| recorded.name() == argument);
+            if record.graph_instance() != self.graph_instance
+                || delivery.record() != record.id()
+                || recorded.is_none_or(|recorded| recorded.value() != effective.digest())
+                || delivery.semantic_content() != effective.digest()
+            {
+                return Err(ExecError::new(
+                    format!("ritual.summon.{name}"),
+                    ExecErrorKind::InputResolution(format!(
+                        "the resolved input set does not match pinned invocation source '{argument}'"
+                    )),
+                ));
+            }
+        }
+        let typed = giwri_engine::materialize_recorded_typed_inputs(
+            self.content,
+            resolved_set.typed_deliveries(),
+        )
+        .map_err(|error| {
+            ExecError::new(
+                format!("ritual.summon.{name}"),
+                ExecErrorKind::InputResolution(error.to_string()),
+            )
+        })?;
+        let view = Self::view_spec(summon, &resolved_set, typed.view_scopes());
         let plan = ActivationPlan::of_summon(
             activation,
             self.continuation,
@@ -937,7 +1156,8 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             self.graph.ritual().diagnostic_capture,
             resolved_set.id(),
             view,
-        );
+        )
+        .with_environment_additions(typed.environment());
         let plan = match self.retry_coordinates.get(&activation).copied() {
             Some(coordinates) => plan.at(coordinates),
             None => plan,
@@ -2112,6 +2332,9 @@ fn run_observed_with_local_config(
         graph: &loaded.graph,
         executor,
         continuation,
+        invocation_values: &invocation_values,
+        invocation_record: Some(&invocation),
+        graph_instance: instance.id(),
         prior_activations: std::collections::BTreeSet::new(),
         prior_inputs: BTreeMap::new(),
         retry_coordinates: BTreeMap::new(),

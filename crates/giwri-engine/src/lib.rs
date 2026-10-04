@@ -522,7 +522,8 @@ pub use terminal::{
 };
 pub use typed_input_delivery::{
     PreparedTypedInputs, TypedDeliveryEncoding, TypedDeliveryProvenance, TypedDeliveryTarget,
-    TypedInputDeliveryError, VerifiedTypedValue, VerifiedTypedValueKind, prepare_typed_inputs,
+    TypedInputDeliveryError, VerifiedTypedValue, VerifiedTypedValueKind,
+    materialize_recorded_typed_inputs, prepare_typed_inputs,
 };
 pub use view_assembly::{
     AssemblyError, AssemblyErrorKind, BoundScope, FailureClass, MaterializationSource, ViewSpec,
