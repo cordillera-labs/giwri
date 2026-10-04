@@ -174,6 +174,9 @@ fn graph_code(kind: &GraphErrorKind) -> &'static str {
             "publish_ambiguous_on_non_publish_summon"
         }
         GraphErrorKind::AutomaticPublishRecovery(_) => "automatic_publish_recovery",
+        GraphErrorKind::InvalidTypedControl { .. } => "invalid_typed_control",
+        GraphErrorKind::RouteTargetHasNoDerivedEdge { .. } => "route_target_has_no_derived_edge",
+        GraphErrorKind::InvalidRecurrence { .. } => "invalid_recurrence",
     }
 }
 
@@ -225,6 +228,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::NoEntrySelected(_) => "no_entry_selected",
         ExecErrorKind::InvalidEntryName(_) => "invalid_entry_name",
         ExecErrorKind::UndecidableProducer(_) => "undecidable_producer",
+        ExecErrorKind::UnsupportedExecution(_) => "unsupported_execution",
         ExecErrorKind::GraphUnorderable(_) => "graph_unorderable",
         ExecErrorKind::UnsupportedEvidenceInput { .. } => "unsupported_evidence_input",
         ExecErrorKind::UnsupportedCollectionInput { .. } => "unsupported_collection_input",
@@ -1078,6 +1082,10 @@ mod tests {
             (
                 ExecErrorKind::UndecidableProducer(String::new()),
                 "undecidable_producer",
+            ),
+            (
+                ExecErrorKind::UnsupportedExecution(String::new()),
+                "unsupported_execution",
             ),
             (
                 ExecErrorKind::GraphUnorderable(String::new()),

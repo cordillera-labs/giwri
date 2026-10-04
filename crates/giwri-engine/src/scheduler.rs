@@ -364,6 +364,10 @@ pub enum TraversalError<E> {
     /// have no terminal disposition and no output policy, so a sequential
     /// Summon traversal cannot route through one.
     UndecidableProducer(Name),
+    /// The selected branch declares execution semantics this sequential
+    /// traversal does not implement. This is checked before the first
+    /// decider hook so an unsupported definition cannot admit partial state.
+    UnsupportedExecution(UnsupportedExecution),
     /// The derived edges do not admit an order. Validation rejects cycles, so
     /// reaching this from a validated graph would itself be the bug it names.
     Unorderable(BTreeSet<Name>),
@@ -377,6 +381,100 @@ pub enum TraversalError<E> {
     ResumeDispositionMismatch(Name),
     /// A prior Activation names no visitable Summon in this graph.
     UnknownPriorActivation(Name),
+}
+
+/// A validated execution feature the sequential V1 traversal cannot honor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnsupportedExecution {
+    /// Value-sensitive routing requires evaluating recorded slot values.
+    Route(Name),
+    /// Bounded recurrence requires per-visit state and cycle-aware scheduling.
+    BoundedCycle(Name),
+    /// An input uses a typed source or delivery with no legacy executor
+    /// projection, such as invocation/visit values or environment delivery.
+    TypedInput(Name),
+    /// Standard input uses a typed invocation/visit source rather than the
+    /// legacy producer-slot binding.
+    TypedStdin(Name),
+    /// Invocation arguments are not yet admitted into effective configuration.
+    InvocationArgument(Name),
+    /// JSON output slots are not yet bound into execution provenance.
+    JsonOutputSlot { summon: Name, slot: Name },
+}
+
+/// Checks the selected, already-resolved entry set for semantics the current
+/// sequential scheduler cannot execute. CLI callers can use this before
+/// creating an admission Capture or `GraphInstance`; [`traverse`] repeats the
+/// same check at its own durable-admission boundary.
+#[must_use]
+pub fn unsupported_execution(
+    graph: &ValidatedRitual,
+    resolved_entries: &BTreeSet<Name>,
+) -> Option<UnsupportedExecution> {
+    let reached = routed_reach(graph, resolved_entries.iter().collect());
+    unsupported_execution_on_reach(graph, &reached)
+}
+
+fn unsupported_execution_on_reach(
+    graph: &ValidatedRitual,
+    reached: &BTreeSet<&Name>,
+) -> Option<UnsupportedExecution> {
+    if let Some(cycle) = graph.cycle()
+        && cycle.members.iter().any(|member| reached.contains(member))
+    {
+        return Some(UnsupportedExecution::BoundedCycle(cycle.entry.clone()));
+    }
+    for summon_name in graph.summons() {
+        if !reached.contains(summon_name) {
+            continue;
+        }
+        let summon = &graph.ritual().summons[summon_name];
+        if let Some((slot, _)) = summon
+            .slots
+            .iter()
+            .find(|(_, slot)| slot.kind == giwri_grammar::SlotKind::Json)
+        {
+            return Some(UnsupportedExecution::JsonOutputSlot {
+                summon: summon_name.clone(),
+                slot: slot.clone(),
+            });
+        }
+        if graph
+            .policy(summon_name)
+            .is_some_and(|policy| policy.route().is_some())
+        {
+            return Some(UnsupportedExecution::Route(summon_name.clone()));
+        }
+        if summon.typed_inputs.len() != summon.inputs.len() {
+            return Some(UnsupportedExecution::TypedInput(summon_name.clone()));
+        }
+        if summon.typed_stdin.is_some() && summon.stdin.is_none() {
+            return Some(UnsupportedExecution::TypedStdin(summon_name.clone()));
+        }
+    }
+    if let Some(argument) = graph.ritual().arguments.keys().next() {
+        return Some(UnsupportedExecution::InvocationArgument(argument.clone()));
+    }
+    None
+}
+
+impl fmt::Display for UnsupportedExecution {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Route(name) => write!(f, "Summon '{name}' uses value-sensitive routing"),
+            Self::BoundedCycle(name) => write!(f, "Ritual contains a bounded cycle at '{name}'"),
+            Self::TypedInput(name) => write!(f, "Summon '{name}' uses typed input delivery"),
+            Self::TypedStdin(name) => {
+                write!(f, "Summon '{name}' uses a typed standard-input source")
+            }
+            Self::InvocationArgument(name) => {
+                write!(f, "Ritual declares invocation argument '{name}'")
+            }
+            Self::JsonOutputSlot { summon, slot } => {
+                write!(f, "Summon '{summon}' declares JSON output slot '{slot}'")
+            }
+        }
+    }
 }
 
 /// A root-entry selection that does not resolve against a Ritual's declared
@@ -441,6 +539,10 @@ impl<E: fmt::Display> fmt::Display for TraversalError<E> {
                 f,
                 "'{name}' is not a Summon, and only a Summon reaches a terminal disposition this \
                  traversal can route on"
+            ),
+            Self::UnsupportedExecution(unsupported) => write!(
+                f,
+                "the selected execution path is not supported: {unsupported}"
             ),
             Self::Unorderable(remaining) => write!(
                 f,
@@ -564,6 +666,15 @@ fn traverse_inner<D: ActivationDecider>(
     // avoid. Select that branch and the refusal is back, at the same edge, for
     // the same reason.
     let reached = routed_reach(graph, selected.clone());
+    // The legacy sequential scheduler knows only disposition-wide output
+    // policies and producer-slot input bindings. New typed control and value
+    // declarations must not fall through those approximations: in particular,
+    // a route cannot be treated as an empty/default policy and a cycle cannot
+    // be linearized by the ordinary topological visit order. Refuse the whole
+    // selected invocation before `visit` can admit even its entry Activation.
+    if let Some(unsupported) = unsupported_execution_on_reach(graph, &reached) {
+        return Err(TraversalError::UnsupportedExecution(unsupported));
+    }
     for edge in graph.edges() {
         if !reached.contains(&edge.producer) && !reached.contains(&edge.consumer) {
             continue;

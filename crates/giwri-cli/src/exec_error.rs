@@ -25,6 +25,9 @@ pub enum ExecErrorKind {
     /// has no runtime expansion, so a Gather ends an `awaken` invocation here
     /// rather than mid-execution.
     UndecidableProducer(String),
+    /// The selected branch declares typed control or value semantics this
+    /// executor cannot honor, so admission must stop before Capture.
+    UnsupportedExecution(String),
     /// The derived edges admit no order to walk. Validation rejects cycles,
     /// so reaching this from a validated graph would itself be a bug.
     GraphUnorderable(String),
@@ -292,6 +295,7 @@ impl fmt::Display for ExecErrorKind {
                 "'{name}' is not a Summon, and only a Summon reaches a terminal disposition \
                  awaken can route on"
             ),
+            Self::UnsupportedExecution(message) => f.write_str(message),
             Self::GraphUnorderable(remaining) => {
                 write!(f, "the derived edges admit no order over {remaining}")
             }

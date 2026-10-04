@@ -1452,6 +1452,10 @@ fn traversal_error_to_giwri(error: TraversalError<ExecError>) -> GiwriError {
             "ritual",
             ExecErrorKind::UndecidableProducer(name.to_string()),
         ),
+        TraversalError::UnsupportedExecution(unsupported) => ExecError::new(
+            "ritual",
+            ExecErrorKind::UnsupportedExecution(unsupported.to_string()),
+        ),
         TraversalError::Unorderable(remaining) => ExecError::new(
             "ritual",
             ExecErrorKind::GraphUnorderable(
@@ -1813,6 +1817,13 @@ fn run_observed_with_local_config(
         };
         GiwriError::from(ExecError::new("--entry", kind))
     })?;
+    if let Some(unsupported) = giwri_engine::unsupported_execution(&loaded.graph, &resolved_entries)
+    {
+        return Err(GiwriError::from(ExecError::new(
+            "Ritual",
+            ExecErrorKind::UnsupportedExecution(unsupported.to_string()),
+        )));
+    }
     let ritual_revision = crate::history_association::resolve(
         project_root,
         ritual_path,

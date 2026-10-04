@@ -223,6 +223,91 @@ fn a_chain_is_walked_in_dependency_order_one_activation_at_a_time() {
 }
 
 #[test]
+fn unsupported_execution_semantics_are_refused_before_any_decider_hook() {
+    let cases = [
+        (
+            "an ordered route",
+            concat!(
+                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+                "name = \"routed\"\nentries = [\"build\"]\n\n",
+                "[ritual.summon.build]\ncommand = [\"make\"]\n",
+                "route = [{ when = \"otherwise\", to = [\"report\"] }]\n\n",
+                "[ritual.summon.report]\ncommand = [\"report\"]\nafter = [\"build\"]\n",
+            ),
+            UnsupportedExecution::Route(name("build")),
+        ),
+        (
+            "a bounded visit cycle",
+            concat!(
+                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+                "name = \"cycle\"\nentries = [\"build\"]\n\n",
+                "[ritual.argument.rounds]\nkind = \"json\"\n",
+                "shape = { type = \"integer\", min = 1, max = 4 }\ndefault = 3\n\n",
+                "[ritual.summon.build]\ncommand = [\"true\"]\n",
+                "max_visits = { from = \"invocation.rounds\" }\n",
+                "policy.resolved = [\"build\"]\n",
+            ),
+            UnsupportedExecution::BoundedCycle(name("build")),
+        ),
+        (
+            "typed environment delivery",
+            concat!(
+                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+                "name = \"typed\"\nentries = [\"build\"]\n\n",
+                "[ritual.argument.tier]\nkind = \"json\"\n",
+                "shape = { type = \"enum\", values = [\"high\"] }\ndefault = \"high\"\n\n",
+                "[ritual.summon.build]\ncommand = [\"make\"]\n",
+                "input = [{ from = \"invocation.tier\", env = \"TIER\" }]\n",
+            ),
+            UnsupportedExecution::TypedInput(name("build")),
+        ),
+        (
+            "a declared invocation argument",
+            concat!(
+                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+                "name = \"unused-argument\"\nentries = [\"build\"]\n\n",
+                "[ritual.argument.tier]\nkind = \"json\"\n",
+                "shape = { type = \"enum\", values = [\"high\"] }\ndefault = \"high\"\n\n",
+                "[ritual.summon.build]\ncommand = [\"make\"]\n",
+            ),
+            UnsupportedExecution::InvocationArgument(name("tier")),
+        ),
+        (
+            "JSON output slots",
+            concat!(
+                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+                "name = \"json-output\"\nentries = [\"build\"]\n\n",
+                "[ritual.summon.build]\ncommand = [\"make\"]\n",
+                "slots.result = { path = \"/result.json\", kind = \"json\" }\n",
+            ),
+            UnsupportedExecution::JsonOutputSlot {
+                summon: name("build"),
+                slot: name("result"),
+            },
+        ),
+    ];
+
+    for (label, body, expected) in cases {
+        let ritual = graph(body);
+        let mut decider = Tabulated::default();
+        assert_eq!(
+            unsupported_execution(&ritual, &BTreeSet::from([name("build")])),
+            Some(expected.clone()),
+            "preflight identifies {label}"
+        );
+        assert!(matches!(
+            traverse(&ritual, &BTreeSet::from([name("build")]), &mut decider),
+            Err(TraversalError::UnsupportedExecution(actual)) if actual == expected
+        ));
+        assert!(decider.lifecycle.is_empty(), "{label} reached a hook");
+        assert!(
+            decider.contexts.is_empty(),
+            "{label} admitted an Activation"
+        );
+    }
+}
+
+#[test]
 fn an_unknown_pending_outcome_does_not_guess_successor_routing() {
     struct UnknownOutcome;
 
