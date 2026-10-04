@@ -30,6 +30,7 @@ mod document;
 mod error;
 mod fault_overlay;
 mod input_declaration;
+mod input_validation;
 mod json_shape;
 mod name;
 mod path_overlap;
@@ -59,6 +60,7 @@ pub use document::{
 pub use error::{DefinitionError, DefinitionErrorKind};
 pub use fault_overlay::{FaultOverlay, FaultRule};
 pub use input_declaration::{InputDelivery, InputValueSource, TypedInput, TypedStdin};
+pub use input_validation::{TypedInputDeliveryError, validate_typed_input_deliveries};
 pub use json_shape::{JsonShape, JsonShapeViolation, JsonShapeViolationKind, MAX_JSON_SHAPE_DEPTH};
 pub use name::{
     Name, NameError, RESERVED_PRODUCER_NAME, RESERVED_PROJECT_SLOT, SlotRef, SlotRefError,
