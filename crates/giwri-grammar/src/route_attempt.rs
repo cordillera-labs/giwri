@@ -6,7 +6,8 @@
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::{Result, ValueReader};
 use giwri_domain::{
-    AttemptKind, PreLaunchReason, SecretUnavailable, SetupStage, SetupStep, UnavailableReason,
+    AttemptKind, Disposition, PreLaunchReason, SecretUnavailable, SetupStage, SetupStep,
+    UnavailableReason,
 };
 
 /// A route test against one governing `WakingResult.outcome`.
@@ -62,6 +63,22 @@ impl PreLaunchMatch {
 }
 
 impl RouteAttempt {
+    /// Whether this attempt kind can coexist with the stated terminal class.
+    /// An exit-zero process can still fail its output contract or capture
+    /// boundary, while nonzero/signal/timeout/non-launch are physical failures.
+    #[must_use]
+    pub const fn permits_disposition(self, disposition: Disposition) -> bool {
+        match self {
+            Self::Exited(0) => matches!(
+                disposition,
+                Disposition::Resolved | Disposition::ContractFailed | Disposition::ExecutionFailed
+            ),
+            Self::Exited(_) | Self::Signalled(_) | Self::TimedOut | Self::NeverLaunched(_) => {
+                matches!(disposition, Disposition::ExecutionFailed)
+            }
+        }
+    }
+
     /// Parse an authored `attempt = { ... }` table.
     ///
     /// # Errors
@@ -247,5 +264,13 @@ mod tests {
         ] {
             assert!(parse(text).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn physical_attempts_admit_only_possible_terminal_classes() {
+        assert!(RouteAttempt::Exited(0).permits_disposition(Disposition::ContractFailed));
+        assert!(RouteAttempt::Exited(0).permits_disposition(Disposition::ExecutionFailed));
+        assert!(!RouteAttempt::Exited(2).permits_disposition(Disposition::Resolved));
+        assert!(!RouteAttempt::TimedOut.permits_disposition(Disposition::Skipped));
     }
 }

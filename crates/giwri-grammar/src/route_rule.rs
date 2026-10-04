@@ -191,10 +191,13 @@ impl RouteWhen {
                 ClassifiedTest::Detail(detail)
             } else {
                 let attempt = attempt.expect("one of value, detail, or attempt is present");
-                ClassifiedTest::Attempt(RouteAttempt::from_authored(
-                    attempt.value(),
-                    attempt.location(),
-                )?)
+                let attempt = RouteAttempt::from_authored(attempt.value(), attempt.location())?;
+                if !attempt.permits_disposition(disposition) {
+                    return Err(value.error(DefinitionErrorKind::InvalidRouteRule(
+                        "physical attempt cannot have the stated disposition".to_owned(),
+                    )));
+                }
+                ClassifiedTest::Attempt(attempt)
             };
             Self::Classified { disposition, test }
         };
@@ -254,6 +257,7 @@ mod tests {
             "when = { disposition = 'resolved', detail = { code = 'slot_missing' } }\nto = []",
             "when = { disposition = 'resolved', value = 'invocation.tier', detail = { code = 'timeout' }, eq = 1 }\nto = []",
             "when = { disposition = 'resolved', attempt = { kind = 'timed_out' }, eq = 1 }\nto = []",
+            "when = { disposition = 'resolved', attempt = { kind = 'timed_out' } }\nto = []",
             "when = 'other'\nto = []",
             "when = { output = 'assessment.score', eq = 1 }\nto = ['bad name']",
         ] {
