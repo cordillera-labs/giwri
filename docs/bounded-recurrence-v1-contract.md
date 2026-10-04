@@ -34,35 +34,35 @@ default = 5
 command = ["scripts/review"]
 max_visits = { from = "invocation.max_rounds" }
 carry.plan = { kind = "tree", first = "project.capture", next = "fold.plan" }
-binding = [{ kind = "create", path = "out/" }]
+binding = [{ kind = "create", path = "/out/" }]
 input = [
-  { from = "visit.plan", target = "in/plan", access = "read" },
+  { from = "visit.plan", target = "/in/plan", access = "read" },
   { from = "invocation.model_tier", env = "MODEL_TIER" },
   { from = "visit.number", env = "ROUND" },
 ]
-slots.notes = { path = "out/notes.json", kind = "file" }
+slots.notes = { path = "/out/notes.json", kind = "file" }
 policy.resolved = ["summarize", "check"]
 
 [ritual.summon.summarize]
 command = ["scripts/summarize"]
-input = [{ from = "review.notes", target = "in/notes.json", access = "read" }]
-binding = [{ kind = "create", path = "out/" }]
-slots.summary = { path = "out/summary.txt", kind = "file" }
+input = [{ from = "review.notes", target = "/in/notes.json", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.summary = { path = "/out/summary.txt", kind = "file" }
 
 [ritual.summon.check]
 command = ["scripts/check"]
-input = [{ from = "review.notes", target = "in/notes.json", access = "read" }]
-binding = [{ kind = "create", path = "out/" }]
-slots.findings = { path = "out/findings.json", kind = "file" }
+input = [{ from = "review.notes", target = "/in/notes.json", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.findings = { path = "/out/findings.json", kind = "file" }
 
 [ritual.summon.decide]
 command = ["scripts/decide"]
 input = [
-  { from = "summarize.summary", target = "in/summary.txt", access = "read" },
-  { from = "check.findings", target = "in/findings.json", access = "read" },
+  { from = "summarize.summary", target = "/in/summary.txt", access = "read" },
+  { from = "check.findings", target = "/in/findings.json", access = "read" },
 ]
-binding = [{ kind = "create", path = "out/" }]
-slots.assessment = { path = "out/assessment.json", kind = "json", shape = { type = "object", fields = { verdict = { type = "enum", values = ["revise", "done"] } } } }
+binding = [{ kind = "create", path = "/out/" }]
+slots.assessment = { path = "/out/assessment.json", kind = "json", shape = { type = "object", fields = { verdict = { type = "enum", values = ["revise", "done"] } } } }
 route = [
   { when = { output = "assessment.verdict", eq = "revise" }, to = ["fold"] },
   { when = { output = "assessment.verdict", eq = "done" }, to = ["report"] },
@@ -70,19 +70,19 @@ route = [
 
 [ritual.summon.fold]
 command = ["scripts/fold"]
-binding = [{ kind = "create", path = "out/" }]
+binding = [{ kind = "create", path = "/out/" }]
 input = [
-  { from = "visit.plan", target = "in/plan", access = "read" },
-  { from = "decide.assessment", target = "in/assessment.json", access = "read" },
+  { from = "visit.plan", target = "/in/plan", access = "read" },
+  { from = "decide.assessment", target = "/in/assessment.json", access = "read" },
 ]
-slots.plan = { path = "out/plan", kind = "tree" }
+slots.plan = { path = "/out/plan", kind = "tree" }
 policy.resolved = ["review"]
 
 [ritual.summon.report]
 command = ["scripts/report"]
 input = [
-  { from = "visit.plan", target = "in/plan", access = "read" },
-  { from = "decide.assessment", target = "in/assessment.json", access = "read" },
+  { from = "visit.plan", target = "/in/plan", access = "read" },
+  { from = "decide.assessment", target = "/in/assessment.json", access = "read" },
 ]
 ```
 
@@ -122,10 +122,10 @@ The author specifies only the inputs and ordinary selector/merger Summon, not a 
 [ritual.summon.choose]
 command = ["scripts/choose"]
 input = [
-  { from = "inspect_draft.plan", target = "in/draft", access = "read" },
-  { from = "inspect_revision.plan", target = "in/revision", access = "read" },
+  { from = "inspect_draft.plan", target = "/in/draft", access = "read" },
+  { from = "inspect_revision.plan", target = "/in/revision", access = "read" },
 ]
-slots.plan = { path = "out/plan", kind = "tree" }
+slots.plan = { path = "/out/plan", kind = "tree" }
 ```
 
 The fork decision must select the branches that reach `inspect_draft` and `inspect_revision` together. `choose` computes its own selected/merged plan and exposes it through a normal resolution. The snippet assumes its ordinary writable output binding and Runtime declarations are supplied elsewhere in the full Ritual.

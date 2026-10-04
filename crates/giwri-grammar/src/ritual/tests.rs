@@ -1339,7 +1339,7 @@ fn an_input_entry_declares_exactly_one_source_class() {
 }
 
 #[test]
-fn bounded_recurrence_example_parses_after_slash_prefixing_view_paths() {
+fn bounded_recurrence_example_parses_absolute_view_paths() {
     let contract = include_str!("../../../../docs/bounded-recurrence-v1-contract.md");
     let sample = contract
         .split("```toml\n")
@@ -1348,12 +1348,6 @@ fn bounded_recurrence_example_parses_after_slash_prefixing_view_paths() {
         .split("\n```")
         .next()
         .expect("the approved TOML example is fenced");
-    // The contract's path coordinates are under owner review. Prefixing only
-    // the existing absolute-view path fields lets this gate exercise every
-    // other authored construct without choosing that policy here.
-    let sample = sample
-        .replace("target = \"in/", "target = \"/in/")
-        .replace("path = \"out/", "path = \"/out/");
     let document: toml::Table = toml::from_str(&sample).expect("the approved sample is TOML");
     let ritual_value = document
         .get("ritual")
@@ -1371,6 +1365,11 @@ fn bounded_recurrence_example_parses_after_slash_prefixing_view_paths() {
         br#""mid""#
     );
     let review = &parsed.summons[&name("review")];
+    assert_eq!(review.bindings[0].path.to_string(), "/out/");
+    assert_eq!(
+        review.slots[&name("notes")].path().unwrap().to_string(),
+        "/out/notes.json"
+    );
     assert_eq!(
         review.max_visits.as_ref().unwrap().argument,
         name("max_rounds")
@@ -1381,6 +1380,10 @@ fn bounded_recurrence_example_parses_after_slash_prefixing_view_paths() {
     );
     assert_eq!(review.carry[&name("plan")].next.to_string(), "fold.plan");
     assert_eq!(review.typed_inputs.len(), 3);
+    assert!(matches!(
+        &review.typed_inputs[0].delivery,
+        InputDelivery::Materialized { target, .. } if target.to_string() == "/in/plan"
+    ));
     assert_eq!(
         review.typed_inputs[0].source,
         InputValueSource::Semantic(crate::ValueSource::Visit(crate::VisitValue::Carry(name(
@@ -1394,6 +1397,10 @@ fn bounded_recurrence_example_parses_after_slash_prefixing_view_paths() {
     assert_eq!(review.inputs.len(), 0);
 
     let decide = &parsed.summons[&name("decide")];
+    assert!(decide.typed_inputs.iter().any(|input| matches!(
+        &input.delivery,
+        InputDelivery::Materialized { target, .. } if target.to_string() == "/in/summary.txt"
+    )));
     assert!(decide.policy.is_none());
     assert_eq!(decide.route.as_ref().unwrap().0.len(), 2);
     assert!(parsed.summons[&name("review")].route.is_none());
