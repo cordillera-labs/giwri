@@ -148,6 +148,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         Command::Awaken {
             path,
             entry,
+            argument,
             events,
             unsandboxed,
             secret,
@@ -158,6 +159,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                 &cli,
                 path,
                 entry,
+                argument,
                 *events,
                 *unsandboxed,
                 secret,
@@ -291,6 +293,7 @@ fn report_awaken(
     anchored: &giwri_engine::ProjectAnchor,
     path: &Path,
     entry: &[String],
+    argument: &[String],
     events: bool,
     unsandboxed: bool,
     secret: &[String],
@@ -322,6 +325,7 @@ fn report_awaken(
         anchored,
         path,
         entry,
+        argument,
         unsandboxed,
         secret,
         association_request,
@@ -463,6 +467,7 @@ fn dispatch_awaken(
     cli: &Cli,
     path: &Path,
     entry: &[String],
+    argument: &[String],
     events: bool,
     unsandboxed: bool,
     secret: &[String],
@@ -502,6 +507,7 @@ fn dispatch_awaken(
         &anchored,
         path,
         entry,
+        argument,
         events,
         unsandboxed,
         secret,
@@ -1977,6 +1983,40 @@ mod tests {
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn awaken_rejects_invalid_invocation_values_before_creating_engine_state() {
+        let (project, ritual) = awaken_project();
+        std::fs::write(
+            &ritual,
+            concat!(
+                "giwri_schema = \"0.5.1\"\n\n",
+                "[ritual]\nruntime.local.capabilities = []\n",
+                "default-runtime = \"local\"\nname = \"args\"\nentries = [\"build\"]\n\n",
+                "[ritual.summon.build]\ncommand = [\"true\"]\n\n",
+                "[ritual.argument.count]\nkind = \"json\"\n",
+                "shape = { type = \"integer\", min = 0, max = 5 }\n",
+            ),
+        )
+        .unwrap();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "awaken",
+            &ritual,
+            "--argument",
+            "count=6",
+            "--unlinked",
+        ]);
+        assert_eq!(stdout, "");
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+        assert!(stderr.contains("violates its JSON shape"), "{stderr}");
+        assert!(
+            !project.path().join(".giwri").exists(),
+            "argument validation precedes Capture and CAS/registry creation"
         );
     }
 

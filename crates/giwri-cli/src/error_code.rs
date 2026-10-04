@@ -277,6 +277,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::UnknownRuntimeResolution(_) => "unknown_runtime_resolution",
         ExecErrorKind::UnknownGraphInstance(_) => "unknown_graph_instance",
         ExecErrorKind::MalformedSecretSelection(_) => "malformed_secret_selection",
+        ExecErrorKind::InvocationArgument(_) => "invocation_argument_refused",
         ExecErrorKind::RecordKindMismatch { .. } => "record_kind_mismatch",
         ExecErrorKind::ActivationNotConflicted { .. } => "activation_not_conflicted",
         ExecErrorKind::ActivationNotBoundary { .. } => "activation_not_boundary",
@@ -1329,6 +1330,10 @@ mod tests {
             (
                 ExecErrorKind::MalformedSecretSelection(String::new()),
                 "malformed_secret_selection",
+            ),
+            (
+                ExecErrorKind::InvocationArgument(String::new()),
+                "invocation_argument_refused",
             ),
             (
                 ExecErrorKind::RecordKindMismatch {

@@ -105,6 +105,7 @@
 //! not, matching how `clap` reports its own usage errors.
 
 mod awaken_command;
+pub use awaken_command::{AwakenPayload, run_anchored_with_arguments};
 mod capture_command;
 mod capture_warning_report;
 mod cli;

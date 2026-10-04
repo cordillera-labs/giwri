@@ -45,18 +45,19 @@ use crate::content_substrate::open_content_substrate_anchored;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::sandbox_warning_report::shadowed_helper_warning;
 use giwri_domain::{
-    ActivationId, ClockQuality, ContentDigest, DigestDomain, ExecutionContinuationId,
-    ExecutorInstanceId, ObservationTimestamp, RecordId, RecordKind, TreeEntryKind,
+    ActivationId, CanonicalJson, ClockQuality, ContentDigest, DigestDomain,
+    ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp, RecordId, RecordKind,
+    TreeEntryKind,
 };
 use giwri_engine::{
-    ActivationDecider, ActivationPlan, ActivationRecord, ActivationResolution, BoundScope,
-    BoundaryCrossing, BoundaryFailure, EffectiveConfigurationSnapshot, ExecutionContinuationRecord,
-    ExecutionFailure, Executor, GraphInstanceRecord, GraphInstanceSource, ImmutableValue,
+    ActivationDecider, ActivationPlan, ActivationRecord, ActivationResolution, ArgumentDeclaration,
+    BoundScope, BoundaryCrossing, BoundaryFailure, EffectiveConfigurationSnapshot,
+    ExecutionContinuationRecord, ExecutionFailure, Executor, GraphInstanceRecord,
+    GraphInstanceSource, ImmutableValue, InvocationValues, InvocationValuesRecord,
     MaterializationCache, MaterializationSource, PredecessorValue, ProjectAnchor, PublishFailure,
     Resolution, ResolvedStdin, RoutedInput, TerminalDisposition, TraversalError, ViewSpec,
-    admit_execution_root, record_activation, record_boundary_terminal, record_input_conflict,
-    record_resolved_inputs, resolve_entry_selection, resolve_inputs, safe_publish_disposition,
-    traverse,
+    record_activation, record_boundary_terminal, record_input_conflict, record_resolved_inputs,
+    resolve_entry_selection, resolve_inputs, safe_publish_disposition, traverse,
 };
 use giwri_grammar::{
     BoundarySummon, CapturePattern, CaptureSummon, Disposition, Name, ProjectConfig, PublishSummon,
@@ -1556,6 +1557,7 @@ pub(crate) fn run_anchored(
         anchored,
         ritual_path,
         entry,
+        &[],
         unsandboxed,
         secret,
         crate::history_association::AssociationRequest::Unlinked,
@@ -1583,6 +1585,7 @@ pub(crate) fn run_anchored_with_association(
     anchored: &ProjectAnchor,
     ritual_path: &Path,
     entry: &[String],
+    arguments: &[String],
     unsandboxed: bool,
     secret: &[String],
     request: crate::history_association::AssociationRequest,
@@ -1597,6 +1600,7 @@ pub(crate) fn run_anchored_with_association(
         anchored,
         ritual_path,
         entry,
+        arguments,
         unsandboxed,
         secret,
         events_out,
@@ -1606,6 +1610,55 @@ pub(crate) fn run_anchored_with_association(
         &search,
         request,
         choose,
+    )
+}
+
+/// Runs `awaken` against an already-held project root with repeatable named
+/// JSON argument selections. This public library entry point is the
+/// zero-interaction form: it records the execution as unlinked to definition
+/// history, just as `--unlinked` does on the command line.
+///
+/// Values are parsed and resolved against the pinned Ritual declarations
+/// before Capture or durable writes. Typed delivery can still be refused by
+/// the sequential scheduler after that validation.
+///
+/// # Errors
+///
+/// Returns the same errors as the command path, including malformed,
+/// duplicate, unknown, missing, and out-of-shape arguments.
+#[allow(clippy::too_many_arguments)]
+pub fn run_anchored_with_arguments(
+    anchored: &ProjectAnchor,
+    ritual_path: &Path,
+    entry: &[String],
+    arguments: &BTreeMap<Name, CanonicalJson>,
+    unsandboxed: bool,
+    secret: &[String],
+    events_out: Option<&mut dyn Write>,
+    warnings: &mut Vec<MachineWarning>,
+) -> Result<(AwakenPayload, bool), GiwriError> {
+    let selections = arguments
+        .iter()
+        .map(|(name, value)| {
+            let json = String::from_utf8(value.to_canonical_bytes())
+                .expect("CanonicalJson always encodes as UTF-8");
+            format!("{}={json}", name.as_str())
+        })
+        .collect::<Vec<_>>();
+    let mut choose = |_: &crate::history_association::AssociationQuestion| {
+        Ok(crate::history_association::AssociationAnswer::Unlinked)
+    };
+    run_anchored_with_association(
+        anchored,
+        ritual_path,
+        entry,
+        &selections,
+        unsandboxed,
+        secret,
+        crate::history_association::AssociationRequest::Unlinked,
+        &mut choose,
+        events_out,
+        warnings,
     )
 }
 
@@ -1677,6 +1730,70 @@ fn secret_source(
     Ok(source)
 }
 
+/// Resolves the command's repeatable `<NAME>=<JSON>` operands against the
+/// Ritual's declarations. This is deliberately pure and runs before any
+/// Capture or content/registry write.
+fn resolve_invocation_arguments(
+    graph: &ValidatedRitual,
+    selections: &[String],
+) -> Result<InvocationValues, GiwriError> {
+    let mut provided = BTreeMap::new();
+    for selection in selections {
+        let (name, json) = selection.split_once('=').ok_or_else(|| {
+            GiwriError::from(ExecError::new(
+                "--argument",
+                ExecErrorKind::InvocationArgument(format!(
+                    "expected '<name>=<json>', got '{selection}'"
+                )),
+            ))
+        })?;
+        let name = Name::new(name).map_err(|error| {
+            GiwriError::from(ExecError::new(
+                "--argument",
+                ExecErrorKind::InvocationArgument(format!(
+                    "invalid argument name in '{selection}': {error}"
+                )),
+            ))
+        })?;
+        let value = CanonicalJson::parse(json.as_bytes()).map_err(|error| {
+            GiwriError::from(ExecError::new(
+                "--argument",
+                ExecErrorKind::InvocationArgument(format!(
+                    "argument '{name}' is not valid JSON: {error}"
+                )),
+            ))
+        })?;
+        if provided.insert(name.clone(), value).is_some() {
+            return Err(GiwriError::from(ExecError::new(
+                "--argument",
+                ExecErrorKind::InvocationArgument(format!(
+                    "argument '{name}' was provided more than once"
+                )),
+            )));
+        }
+    }
+
+    let mut declarations = BTreeMap::new();
+    for (name, definition) in &graph.ritual().arguments {
+        let declaration = ArgumentDeclaration::try_from(definition).map_err(|error| {
+            GiwriError::from(ExecError::new(
+                "Ritual",
+                ExecErrorKind::InvocationArgument(format!(
+                    "argument '{name}' has an invalid declaration: {error:?}"
+                )),
+            ))
+        })?;
+        declarations.insert(name.clone(), declaration);
+    }
+    let values = InvocationValues::resolve(&declarations, &provided).map_err(|error| {
+        GiwriError::from(ExecError::new(
+            "--argument",
+            ExecErrorKind::InvocationArgument(error.to_string()),
+        ))
+    })?;
+    Ok(values)
+}
+
 /// Where [`run`] puts the executor's own private, ephemeral workspace: the
 /// system temporary root, beneath which [`run_observed`] creates one fresh
 /// directory per invocation, named for no project the engine tracks, so it is
@@ -1721,6 +1838,7 @@ fn run_observed(
         anchored,
         ritual_path,
         entry,
+        &[],
         unsandboxed,
         secret,
         events_out,
@@ -1747,6 +1865,7 @@ fn run_observed_with_local_config(
     anchored: &ProjectAnchor,
     ritual_path: &Path,
     entry: &[String],
+    argument_selections: &[String],
     unsandboxed: bool,
     secret: &[String],
     events_out: Option<&mut dyn Write>,
@@ -1817,6 +1936,12 @@ fn run_observed_with_local_config(
         };
         GiwriError::from(ExecError::new("--entry", kind))
     })?;
+    // Resolve every declared JSON argument before the scheduler's typed
+    // semantics refusal and, critically, before opening the content substrate
+    // or taking the admission Capture. This slice records the validated
+    // effective set at root admission, while actual typed delivery remains a
+    // scheduler refusal below.
+    let invocation_values = resolve_invocation_arguments(&loaded.graph, argument_selections)?;
     if let Some(unsupported) = giwri_engine::unsupported_execution(&loaded.graph, &resolved_entries)
     {
         return Err(GiwriError::from(ExecError::new(
@@ -1918,8 +2043,11 @@ fn run_observed_with_local_config(
         giwri_engine::EntrySelectionSource::Explicit
     };
     let effective_names: Vec<Name> = resolved_entries.iter().cloned().collect();
-    let effective_configuration =
-        EffectiveConfigurationSnapshot::new(&effective_names, selection_source);
+    let effective_configuration = EffectiveConfigurationSnapshot::with_invocation_values(
+        &effective_names,
+        selection_source,
+        &invocation_values,
+    );
     let source_result = graph_instance_source(
         ritual_path,
         anchored,
@@ -1953,14 +2081,25 @@ fn run_observed_with_local_config(
     let continuation_result =
         ExecutionContinuationRecord::root(continuation_record_id, instance.id());
     let continuation_record = graph_instance_admission_result(ritual_path, continuation_result)?;
-    match admit_execution_root(
+    let invocation_id = RecordId::generate(RecordKind::InvocationValues);
+    let invocation = InvocationValuesRecord::new(
+        invocation_id,
+        &instance,
+        &continuation_record,
+        &effective_configuration,
+    )
+    .map_err(|error| graph_instance_admission_error(ritual_path, error.to_string()))?;
+    let admission_result = giwri_engine::admit_execution_root_with_invocation(
         content.as_ref(),
         &registry,
         &instance,
         &continuation_record,
         loaded.source_text.as_bytes(),
         &effective_configuration,
-    ) {
+        &invocation_values,
+        &invocation,
+    );
+    match admission_result {
         Ok(_) => {}
         Err(error) => {
             return Err(graph_instance_admission_error(

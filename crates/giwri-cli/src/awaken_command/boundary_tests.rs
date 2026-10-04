@@ -4180,6 +4180,20 @@ fn admit_corrupt_graph_root(
         DurabilityObservation::unobserved(),
         index.as_ref(),
     );
+    let invocation = content
+        .load(&configuration)
+        .ok()
+        .and_then(|bytes| EffectiveConfigurationSnapshot::decode(&bytes).ok())
+        .filter(|effective| effective.arguments().is_some())
+        .map(|effective| {
+            giwri_engine::InvocationValuesRecord::new(
+                giwri_domain::RecordId::generate(RecordKind::InvocationValues),
+                &instance,
+                &root,
+                &effective,
+            )
+            .expect("typed fixture configuration gets a matching invocation fact")
+        });
     let graph_body = content
         .preserve(GraphInstanceRecord::DOMAIN, &instance.to_canonical_bytes())
         .expect("the GraphInstance body is preserved");
@@ -4196,6 +4210,17 @@ fn admit_corrupt_graph_root(
     transaction
         .admit(root.id(), root_body)
         .expect("root admitted");
+    if let Some(invocation) = invocation {
+        let invocation_body = content
+            .preserve(
+                giwri_engine::InvocationValuesRecord::DOMAIN,
+                &invocation.to_canonical_bytes(),
+            )
+            .expect("the InvocationValues body is preserved");
+        transaction
+            .admit(invocation.id(), invocation_body)
+            .expect("InvocationValues admitted");
+    }
     transaction
         .finalize()
         .expect("the pair becomes authoritative");

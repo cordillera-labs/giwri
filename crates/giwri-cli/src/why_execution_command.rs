@@ -43,16 +43,16 @@ use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::publish_transition::PublishTransition;
 use giwri_domain::{ActivationId, ContentDigest, ContentRef, RecordId, RecordKind, WakingId};
 use giwri_domain::{
-    AuthorityContext, InvocationCause, ObservationTimestamp, clock_quality_keyword,
+    AuthorityContext, CanonicalJson, InvocationCause, ObservationTimestamp, clock_quality_keyword,
 };
 use giwri_domain::{assurance_keyword, principal_kind_keyword, selection_source_keyword};
 use giwri_engine::{
     ActivationOrigin, ActivationRecord, ActivationResolutionFacts, BoundaryFailure, CaptureRecord,
     ExecutionContinuationRecord, ExecutionFrontier, GraphInstanceRecord, GraphInstanceSource,
-    InputConflictFact, ProjectAnchor, ProviderFacts, PublishAttempt, RealizationIdentity,
-    RecordedSlot, ResolutionOutcome, ResolvedInput, ResolvedInputSet, ReuseDecision,
-    RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition, Waking,
-    WakingResultEvidence, relation_keyword,
+    InputConflictFact, InvocationValuesRecord, ProjectAnchor, ProviderFacts, PublishAttempt,
+    RealizationIdentity, RecordedSlot, ResolutionOutcome, ResolvedInput, ResolvedInputSet,
+    ReuseDecision, RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition,
+    Waking, WakingResultEvidence, relation_keyword,
 };
 use giwri_history::{HistoryClosure, HistoryIdentity, RitualRevisionId};
 use giwri_ritual::ProducerKind;
@@ -629,6 +629,9 @@ pub struct WhyGraphInstance {
     pub normalized_run_metadata: Option<String>,
     pub elaborated_graph: String,
     pub effective_configuration: WhyPinnedContent,
+    /// Canonical JSON values frozen by the root InvocationValues fact.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invocation_arguments: Vec<WhyInvocationArgument>,
     pub source: WhyGraphInstanceSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ritual_revision: Option<String>,
@@ -642,6 +645,15 @@ pub struct WhyGraphInstance {
     /// Compatibility projection for root-only histories. When the run has
     /// descendants, use `branches` because the Activation state is branch-local.
     pub activations: Vec<WhyGraphInstanceActivation>,
+}
+
+/// One effective named value pinned by a root invocation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyInvocationArgument {
+    pub name: String,
+    /// Canonical JSON source text for the immutable JsonValue object.
+    pub json: String,
+    pub origin: String,
 }
 
 /// One node in a `GraphInstance`'s recorded continuation tree.
@@ -902,6 +914,7 @@ pub struct Recorded {
     /// resolved keyword is the explanation rather than a gap.
     reuse_decisions: Vec<ReuseDecision>,
     graph_instances: Vec<GraphInstanceRecord>,
+    invocation_values: Vec<InvocationValuesRecord>,
     continuations: Vec<ExecutionContinuationRecord>,
     activations: Vec<ActivationRecord>,
     snapshot: Vec<RegisteredRecord>,
@@ -1060,6 +1073,8 @@ impl Recorded {
         let reuse_decisions = reads.family(RecordKind::ReuseDecision, ReuseDecision::decode)?;
         let graph_instances =
             reads.family(RecordKind::GraphInstance, GraphInstanceRecord::decode)?;
+        let invocation_values =
+            reads.family(RecordKind::InvocationValues, InvocationValuesRecord::decode)?;
         let continuations = reads.family(
             RecordKind::ExecutionContinuation,
             ExecutionContinuationRecord::decode,
@@ -1083,6 +1098,7 @@ impl Recorded {
             fragments,
             reuse_decisions,
             graph_instances,
+            invocation_values,
             continuations,
             activations,
             snapshot,
@@ -2007,6 +2023,58 @@ pub fn explain_graph_instance(
     validate_revision_association(recorded, instance, location)?;
     let (continuation, capture) = graph_instance_links(recorded, id, instance, location)?;
     let (definition_text, configuration_text) = pinned_instance_text(recorded, instance, location)?;
+    let root_invocations: Vec<_> = recorded
+        .invocation_values
+        .iter()
+        .filter(|record| {
+            record.graph_instance() == id && record.continuation() == continuation.id()
+        })
+        .collect();
+    if root_invocations.len() > 1 {
+        return Err(corrupt_provenance(
+            location,
+            "GraphInstance root has multiple matching InvocationValues facts",
+        ));
+    }
+    let invocation_arguments = root_invocations
+        .first()
+        .map(|record| {
+            record
+                .arguments()
+                .iter()
+                .map(|argument| {
+                    let bytes = recorded.content.load(&argument.value()).map_err(|error| {
+                        unreadable(location, &giwri_engine::RecoveryFailure::Storage(error))
+                    })?;
+                    let value = CanonicalJson::parse(&bytes).map_err(|error| {
+                        corrupt_provenance(
+                            location,
+                            &format!(
+                                "pinned invocation argument '{}' is not canonical JSON: {error}",
+                                argument.name()
+                            ),
+                        )
+                    })?;
+                    if value.to_canonical_bytes() != bytes {
+                        return Err(corrupt_provenance(
+                            location,
+                            &format!(
+                                "pinned invocation argument '{}' is not canonically encoded",
+                                argument.name()
+                            ),
+                        ));
+                    }
+                    Ok(WhyInvocationArgument {
+                        name: argument.name().as_str().to_owned(),
+                        json: String::from_utf8(bytes)
+                            .map_err(|error| corrupt_provenance(location, &error.to_string()))?,
+                        origin: argument.origin().keyword().to_owned(),
+                    })
+                })
+                .collect::<Result<Vec<_>, GiwriError>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
     let branch_recoveries = giwri_engine::reconstruct_branches_from_snapshot(
         recorded.content.as_ref(),
         &recorded.snapshot,
@@ -2085,6 +2153,7 @@ pub fn explain_graph_instance(
             identity: instance.effective_configuration().to_string(),
             content: configuration_text,
         },
+        invocation_arguments,
         source: why_graph_instance_source(instance.source()),
         ritual_revision: instance
             .ritual_revision()
@@ -3196,6 +3265,12 @@ pub fn render_graph_instance(answer: &WhyGraphInstance) -> String {
         "  Ritual {}, graph {}, effective configuration {}",
         answer.normalized_ritual, answer.elaborated_graph, answer.effective_configuration.identity
     ));
+    for argument in &answer.invocation_arguments {
+        lines.push(format!(
+            "  invocation argument {} ({}) = {}",
+            argument.name, argument.origin, argument.json
+        ));
+    }
     lines.push(format!(
         "  executor profile {}, GIWRI {}",
         answer.executor_profile, answer.giwri_version
@@ -7575,6 +7650,7 @@ mod tests {
                 &anchor,
                 &ritual,
                 &[],
+                &[],
                 true,
                 &[],
                 crate::history_association::AssociationRequest::Automatic,
@@ -7795,6 +7871,7 @@ mod tests {
                     identity: "configuration".to_owned(),
                     content: "{}".to_owned(),
                 },
+                invocation_arguments: Vec::new(),
                 source: WhyGraphInstanceSource {
                     kind: "external_local_path".to_owned(),
                     path: "/outside/ritual.toml".to_owned(),
@@ -7812,6 +7889,17 @@ mod tests {
         let empty = render_graph_instance(&answer(Vec::new()));
         assert!(empty.contains("no Activation visits were recorded"));
         assert!(empty.contains("external_local_path path '/outside/ritual.toml'"));
+
+        let mut with_arguments = answer(Vec::new());
+        with_arguments.invocation_arguments = vec![WhyInvocationArgument {
+            name: "region".to_owned(),
+            json: "\"west\"".to_owned(),
+            origin: "default".to_owned(),
+        }];
+        assert!(
+            render_graph_instance(&with_arguments)
+                .contains("invocation argument region (default) = \"west\"")
+        );
 
         let skipped_entry = WhyGraphInstanceActivation {
             continuation: "continuation".to_owned(),

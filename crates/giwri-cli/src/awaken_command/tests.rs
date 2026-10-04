@@ -20,6 +20,79 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use tempfile::TempDir;
 
 #[test]
+fn invocation_arguments_resolve_defaults_and_build_the_v2_configuration() {
+    let loaded = crate::document_loading::load_text(
+        concat!(
+            "giwri_schema = \"0.5.1\"\n",
+            "[ritual]\nruntime.local.capabilities = []\n",
+            "default-runtime = \"local\"\nname = \"args\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"true\"]\n\n",
+            "[ritual.argument.region]\nkind = \"json\"\ndefault = \"west\"\n\n",
+            "[ritual.argument.retries]\nkind = \"json\"\n",
+        )
+        .to_owned(),
+    )
+    .unwrap();
+
+    let values = resolve_invocation_arguments(
+        &loaded.graph,
+        &["retries=3".to_owned(), "region=\"east\"".to_owned()],
+    )
+    .unwrap();
+    assert_eq!(values.values().len(), 2);
+    assert_eq!(
+        String::from_utf8(
+            values
+                .get(&Name::new("region").unwrap())
+                .unwrap()
+                .canonical_bytes()
+                .to_vec()
+        )
+        .unwrap(),
+        "\"east\""
+    );
+    let config = EffectiveConfigurationSnapshot::with_invocation_values(
+        &[Name::new("build").unwrap()],
+        giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
+        &values,
+    );
+    assert_eq!(config.arguments().unwrap().len(), 2);
+}
+
+#[test]
+fn invocation_arguments_reject_bad_json_duplicates_unknowns_and_missing_values() {
+    let loaded = crate::document_loading::load_text(
+        concat!(
+            "giwri_schema = \"0.5.1\"\n",
+            "[ritual]\nruntime.local.capabilities = []\n",
+            "default-runtime = \"local\"\nname = \"args\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"true\"]\n\n",
+            "[ritual.argument.count]\nkind = \"json\"\nshape = { type = \"integer\", min = 0, max = 5 }\n",
+        )
+        .to_owned(),
+    )
+    .unwrap();
+    let resolve = |values: &[&str]| {
+        resolve_invocation_arguments(
+            &loaded.graph,
+            &values
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect::<Vec<_>>(),
+        )
+    };
+    for values in [
+        vec!["count=not-json"],
+        vec!["count=6"],
+        vec!["count=1", "count=2"],
+        vec!["missing=1"],
+        vec![],
+    ] {
+        assert!(resolve(&values).is_err(), "{values:?}");
+    }
+}
+
+#[test]
 fn json_input_projection_preserves_typed_source_and_materializes_canonical_file() {
     let root = TempDir::new().unwrap();
     let content = source_test_store(root.path());
@@ -430,6 +503,7 @@ fn an_unreadable_machine_config_stops_awaken_before_loading_the_ritual() {
     let error = run_observed_with_local_config(
         &held(project.path()),
         &project.path().join("not-read.r.toml"),
+        &[],
         &[],
         true,
         &[],

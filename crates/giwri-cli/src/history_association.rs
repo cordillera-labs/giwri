@@ -703,6 +703,7 @@ mod tests {
             &anchored,
             &ritual,
             &[],
+            &[],
             true,
             &[],
             AssociationRequest::Automatic,

@@ -219,6 +219,9 @@ pub enum ExecErrorKind {
     /// `awaken --secret`: the given value is not `<reference>=<VARIABLE>`, or
     /// names a reference that is not a valid authored name.
     MalformedSecretSelection(String),
+    /// `awaken --argument`: the selection is malformed, duplicated, unknown,
+    /// missing, or does not satisfy its declared JSON shape.
+    InvocationArgument(String),
     /// The given identity names a recorded fact of a family the question is
     /// not about — a Waking handed to `why activation`, or the reverse.
     RecordKindMismatch {
@@ -445,6 +448,7 @@ impl fmt::Display for ExecErrorKind {
                 f,
                 "'--secret' must be '<reference>=<VARIABLE>': '{value}' is not"
             ),
+            Self::InvocationArgument(message) => f.write_str(message),
             Self::RecordKindMismatch {
                 value,
                 asked,
@@ -774,6 +778,10 @@ mod tests {
             (
                 ExecErrorKind::MalformedSecretSelection("agent-api".to_owned()),
                 "'--secret' must be '<reference>=<VARIABLE>': 'agent-api' is not",
+            ),
+            (
+                ExecErrorKind::InvocationArgument("invalid selection".to_owned()),
+                "invalid selection",
             ),
             (
                 ExecErrorKind::RecordKindMismatch {

@@ -108,6 +108,10 @@ pub enum Command {
         /// more than one; repeatable to select several.
         #[arg(long = "entry")]
         entry: Vec<String>,
+        /// Supply one declared JSON invocation argument as `<name>=<json>`.
+        /// Repeatable, once per named argument.
+        #[arg(long = "argument", value_name = "NAME=JSON")]
+        argument: Vec<String>,
         /// Stream one `EventEnvelope` NDJSON line per authoritative
         /// execution fact as it is recorded, ending with the same terminal
         /// envelope `--json` alone would print.
@@ -925,6 +929,7 @@ mod tests {
             Command::Awaken {
                 path: PathBuf::from("r.toml"),
                 entry: vec!["a".to_owned(), "b".to_owned()],
+                argument: Vec::new(),
                 events: false,
                 unsandboxed: true,
                 secret: Vec::new(),
@@ -945,6 +950,7 @@ mod tests {
             Command::Awaken {
                 path: PathBuf::from("r.toml"),
                 entry: Vec::new(),
+                argument: Vec::new(),
                 events: false,
                 unsandboxed: false,
                 secret: Vec::new(),
@@ -995,6 +1001,7 @@ mod tests {
             Command::Awaken {
                 path: PathBuf::from("r.toml"),
                 entry: Vec::new(),
+                argument: Vec::new(),
                 events: false,
                 unsandboxed: false,
                 secret: vec![
@@ -1005,6 +1012,25 @@ mod tests {
                 unlinked: false,
             }
         );
+    }
+
+    #[test]
+    fn awaken_parses_repeated_named_json_arguments() {
+        let cli = Cli::try_parse_from([
+            "giwri",
+            "awaken",
+            "r.toml",
+            "--argument",
+            "region=\"west\"",
+            "--argument",
+            "retries=3",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Awaken { argument, .. }
+                if argument == vec!["region=\"west\"", "retries=3"]
+        ));
     }
 
     #[test]
@@ -1020,6 +1046,7 @@ mod tests {
             Command::Awaken {
                 path: PathBuf::from("r.toml"),
                 entry: Vec::new(),
+                argument: Vec::new(),
                 events: true,
                 unsandboxed: false,
                 secret: Vec::new(),
