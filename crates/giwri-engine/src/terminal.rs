@@ -747,6 +747,69 @@ impl AttemptOutcome {
     }
 }
 
+/// The closed physical-attempt fact a durable result can state without
+/// fabricating a live sandbox error from its diagnostic rendering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordedAttempt {
+    Exited(i32),
+    Signalled(i32),
+    TimedOut(u64),
+    NeverLaunched(Option<PreLaunchReason>),
+}
+
+impl RecordedAttempt {
+    /// Read a validated attempt member, preserving unknown historical
+    /// pre-launch subtypes as `None` rather than guessing from prose.
+    ///
+    /// # Errors
+    ///
+    /// Refuses every member shape the `AttemptOutcome` encoder cannot write.
+    pub fn decode(value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
+        let reason = AttemptOutcome::validate("outcome", value)?;
+        BodyReader::item("outcome", value, |outcome| {
+            let kind = outcome.named("kind", AttemptKind::of_keyword)?;
+            match kind {
+                AttemptKind::Exited => Ok(Self::Exited(
+                    i32::try_from(outcome.integral("detail")?)
+                        .map_err(|_| BodyReader::wrong_shape("detail", "an i32 exit code"))?,
+                )),
+                AttemptKind::Signalled => Ok(Self::Signalled(
+                    i32::try_from(outcome.integral("detail")?)
+                        .map_err(|_| BodyReader::wrong_shape("detail", "an i32 signal"))?,
+                )),
+                AttemptKind::TimedOut => Ok(Self::TimedOut(
+                    u64::try_from(outcome.integral("detail")?).map_err(|_| {
+                        BodyReader::wrong_shape("detail", "a non-negative millisecond count")
+                    })?,
+                )),
+                AttemptKind::NeverLaunched => {
+                    outcome.text("detail")?;
+                    let _ = outcome.optional_member("reason");
+                    Ok(Self::NeverLaunched(reason))
+                }
+            }
+        })
+    }
+
+    /// Evaluate one authored physical-attempt predicate. A historical
+    /// pre-launch record lacking a typed cause satisfies none of them.
+    #[must_use]
+    pub fn matches(self, predicate: giwri_grammar::RouteAttempt) -> bool {
+        match (self, predicate) {
+            (Self::Exited(actual), giwri_grammar::RouteAttempt::Exited(expected))
+            | (Self::Signalled(actual), giwri_grammar::RouteAttempt::Signalled(expected)) => {
+                actual == expected
+            }
+            (Self::TimedOut(_), giwri_grammar::RouteAttempt::TimedOut) => true,
+            (
+                Self::NeverLaunched(Some(reason)),
+                giwri_grammar::RouteAttempt::NeverLaunched(predicate),
+            ) => predicate.matches(reason),
+            _ => false,
+        }
+    }
+}
+
 impl AttemptOutcome {
     /// States that one recorded `outcome` member is a shape this encoder writes.
     ///
@@ -1061,6 +1124,40 @@ mod tests {
             ),
             Ok(None),
             "a historical outcome without structured reason remains readable"
+        );
+    }
+
+    #[test]
+    fn recorded_attempts_match_typed_predicates_without_reading_diagnostics() {
+        let refused = AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(
+            SandboxError::Refused("arbitrary host diagnostic".to_owned()),
+        ));
+        let fact = RecordedAttempt::decode(&refused.to_canonical_value()).unwrap();
+        assert_eq!(
+            fact,
+            RecordedAttempt::NeverLaunched(Some(PreLaunchReason::SandboxRefused))
+        );
+        assert!(fact.matches(giwri_grammar::RouteAttempt::NeverLaunched(
+            giwri_grammar::PreLaunchMatch::SandboxRefused
+        )));
+        assert!(!fact.matches(giwri_grammar::RouteAttempt::NeverLaunched(
+            giwri_grammar::PreLaunchMatch::SandboxSpawnFailed
+        )));
+        let legacy = outcome("never_launched", CanonicalJson::string("historical prose"));
+        assert_eq!(
+            RecordedAttempt::decode(&legacy),
+            Ok(RecordedAttempt::NeverLaunched(None))
+        );
+        assert!(!RecordedAttempt::NeverLaunched(None).matches(
+            giwri_grammar::RouteAttempt::NeverLaunched(
+                giwri_grammar::PreLaunchMatch::SandboxRefused
+            )
+        ));
+        let exited = AttemptOutcome::Ended(TerminalOutcome::Exited { code: 2 });
+        assert!(
+            RecordedAttempt::decode(&exited.to_canonical_value())
+                .unwrap()
+                .matches(giwri_grammar::RouteAttempt::Exited(2))
         );
     }
 

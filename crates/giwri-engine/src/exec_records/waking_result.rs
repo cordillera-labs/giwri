@@ -4,7 +4,9 @@ use crate::record_encoding::{
 };
 use crate::secret_resolution::SecretDeliveryProvenance;
 use crate::slot_observation::{SlotCandidate, SlotFailure, SlotObservation};
-use crate::terminal::{AttemptOutcome, DetailCode, DispositionDetail, TerminalClassification};
+use crate::terminal::{
+    AttemptOutcome, DetailCode, DispositionDetail, RecordedAttempt, TerminalClassification,
+};
 use giwri_domain::{
     ActivationId, CanonicalJson, ContentDigest, DigestDomain, ObservationDuration,
     ObservationTimestamp, RecordId, RecordKind, WakingId,
@@ -336,6 +338,65 @@ impl WakingResult {
             member("stdio", self.stdio.to_canonical_value()),
             member("waking", CanonicalJson::string(self.waking.to_string())),
         ])
+    }
+}
+
+/// The closed facts a route may inspect from one authoritative attempt.
+/// Full-body validation runs first, so the classification and attempt agree
+/// with the record's terminal detail before either is used to select edges.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WakingResultRoutingFacts {
+    id: RecordId,
+    waking: WakingId,
+    activation: ActivationId,
+    classification: TerminalClassification,
+    attempt: RecordedAttempt,
+}
+
+impl WakingResultRoutingFacts {
+    /// Project route-safe physical facts from a validated durable result.
+    ///
+    /// # Errors
+    ///
+    /// Refuses any malformed member, unknown classification, or incompatible
+    /// structured pre-launch cause in the complete record body.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        WakingResult::validate_body(bytes)?;
+        let body = parsed(bytes)?;
+        BodyReader::of_record_projection(&body, |reader| {
+            Ok(Self {
+                id: record_identity(reader, RecordKind::WakingResult)?,
+                waking: reader.named("waking", |id| id.parse().ok())?,
+                activation: reader.named("activation", |id| id.parse().ok())?,
+                classification: TerminalClassification::decode(reader)?,
+                attempt: RecordedAttempt::decode(reader.required_member("outcome")?)?,
+            })
+        })
+    }
+
+    #[must_use]
+    pub const fn id(&self) -> RecordId {
+        self.id
+    }
+
+    #[must_use]
+    pub const fn waking(&self) -> WakingId {
+        self.waking
+    }
+
+    #[must_use]
+    pub const fn activation(&self) -> ActivationId {
+        self.activation
+    }
+
+    #[must_use]
+    pub const fn classification(&self) -> &TerminalClassification {
+        &self.classification
+    }
+
+    #[must_use]
+    pub const fn attempt(&self) -> RecordedAttempt {
+        self.attempt
     }
 }
 

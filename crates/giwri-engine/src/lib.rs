@@ -364,8 +364,9 @@ pub use exec_records::{
     CleanupOutcome, EnvelopeScope, EnvelopeSummary, EvidenceRetention, ExecutionRecordError,
     HarvestEvidenceError, HarvestedChange, HarvestedValue, ObtainedRuntimeReference, RecordedSlot,
     StdioFacts, StreamEnvelope, StreamFact, TerminalGroupError, WAKING_RECORD_SCHEMA, Waking,
-    WakingAdmissions, WakingResult, WakingResultEvidence, WakingResultFacts, harvest_evidence,
-    record_terminal, record_waking, recorded_slot_values,
+    WakingAdmissions, WakingResult, WakingResultEvidence, WakingResultFacts,
+    WakingResultRoutingFacts, harvest_evidence, record_terminal, record_waking,
+    recorded_slot_values,
 };
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope, discard_tree,
@@ -481,8 +482,8 @@ pub use slot_observation::{
 };
 pub use terminal::{
     AttemptAuthority, AttemptOutcome, ConflictBinding, DetailCode, DispositionDetail,
-    EvidenceShape, PreLaunchFailure, SecretUnavailable, TerminalClassification, TerminalEvidence,
-    classify,
+    EvidenceShape, PreLaunchFailure, RecordedAttempt, SecretUnavailable, TerminalClassification,
+    TerminalEvidence, classify,
 };
 pub use view_assembly::{
     AssemblyError, AssemblyErrorKind, BoundScope, FailureClass, MaterializationSource, ViewSpec,

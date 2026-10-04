@@ -2624,6 +2624,43 @@ fn structured_prelaunch_reason_must_agree_with_terminal_detail() {
         Err(crate::RecordDecodeError::UnexpectedShape { member, .. })
             if member == "outcome.reason"
     ));
+    assert!(WakingResultRoutingFacts::decode(&contradictory.to_canonical_bytes()).is_err());
+}
+
+#[test]
+fn route_projection_reads_validated_attempt_without_reconstructing_sandbox_error() {
+    let plan = planned();
+    let outcome = AttemptOutcome::NeverLaunched(crate::PreLaunchFailure::Sandbox(
+        giwri_sandbox::SandboxError::Refused("free-form host text".to_owned()),
+    ));
+    let result = WakingResult::new(
+        plan.mint_record(RecordKind::WakingResult),
+        WakingId::generate(),
+        plan.activation(),
+        TerminalClassification::detailed(DispositionDetail::spawn_failed()),
+        outcome,
+        Vec::new(),
+        StdioFacts::undrained(),
+        EvidenceRetention::Always,
+        Vec::new(),
+        CleanupOutcome::Removed,
+        SecretDeliveryProvenance::default(),
+        ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+        ObservationDuration::from_millis(4),
+    );
+    let bytes = result.to_canonical_bytes();
+    assert!(!String::from_utf8_lossy(&bytes).contains("free-form host text"));
+    let facts = WakingResultRoutingFacts::decode(&bytes).unwrap();
+    assert_eq!(facts.id(), result.id());
+    assert_eq!(facts.activation(), plan.activation());
+    assert_eq!(
+        facts.classification().disposition(),
+        Disposition::ExecutionFailed
+    );
+    assert_eq!(
+        facts.attempt(),
+        crate::RecordedAttempt::NeverLaunched(Some(giwri_domain::PreLaunchReason::SandboxRefused,))
+    );
 }
 
 /// The full pass covers the whole evidence vocabulary and both harvested

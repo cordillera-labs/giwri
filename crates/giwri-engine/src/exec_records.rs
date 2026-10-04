@@ -80,7 +80,9 @@ pub use harvest_evidence::{
 };
 pub use stdio::{CaptureRetention, StdioFacts, StreamFact};
 pub use waking::{ObtainedRuntimeReference, WAKING_RECORD_SCHEMA, Waking};
-pub use waking_result::{RecordedSlot, WakingResult, WakingResultEvidence, WakingResultFacts};
+pub use waking_result::{
+    RecordedSlot, WakingResult, WakingResultEvidence, WakingResultFacts, WakingResultRoutingFacts,
+};
 #[cfg(test)]
 use waking_result::{elapsed_millis, milliseconds};
 
