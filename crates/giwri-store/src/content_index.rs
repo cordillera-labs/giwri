@@ -51,6 +51,8 @@ impl ContentKind {
             | DigestDomain::HistoryGrimoireDerivation
             | DigestDomain::GraphInstance
             | DigestDomain::InvocationValues
+            | DigestDomain::LoopVisit
+            | DigestDomain::RouteDecision
             | DigestDomain::ExecutionContinuation
             | DigestDomain::Activation
             | DigestDomain::ResolvedInputSet

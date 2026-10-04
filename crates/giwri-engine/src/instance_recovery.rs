@@ -1601,6 +1601,8 @@ impl BranchOwnership {
                 | RecordKind::GrimoireDerivation
                 | RecordKind::GraphInstance
                 | RecordKind::InvocationValues
+                | RecordKind::LoopVisit
+                | RecordKind::RouteDecision
                 | RecordKind::ExecutionContinuation
                 | RecordKind::ExpansionInstance
                 | RecordKind::MappedOccurrence

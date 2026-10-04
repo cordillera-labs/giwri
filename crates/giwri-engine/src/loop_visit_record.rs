@@ -1,0 +1,771 @@
+//! The independently timestamped fact for one entry into a bounded cycle.
+//!
+//! A visit is an observation with its own `UUIDv7` identity. Its ordinal is
+//! explicit data, never reconstructed from that UUID or its timestamp. The
+//! body records both the exact immutable value references visible at this
+//! entry and the provenance that supplied each value.
+
+use crate::record_encoding::{
+    BodyReader, RecordDecodeError, body_with_schema, current_timestamp, decode_timestamp, member,
+    parsed, record_identity, timestamp_value,
+};
+use crate::{ExecutionContinuationRecord, GraphInstanceRecord};
+use giwri_domain::{
+    CanonicalJson, ContentDigest, DigestDomain, ObservationTimestamp, RecordId, RecordKind,
+};
+use giwri_grammar::Name;
+
+/// The first-slice hard ceiling on an authored recurrence budget.
+pub const MAX_LOOP_VISITS: u32 = 100;
+
+/// Which authored carry source applies to one visit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopCarryStage {
+    /// The value bound on ordinal one.
+    First,
+    /// The value carried from the immediately preceding visit.
+    Next,
+}
+
+impl LoopCarryStage {
+    const fn keyword(self) -> &'static str {
+        match self {
+            Self::First => "first",
+            Self::Next => "next",
+        }
+    }
+
+    fn from_keyword(value: &str) -> Option<Self> {
+        match value {
+            "first" => Some(Self::First),
+            "next" => Some(Self::Next),
+            _ => None,
+        }
+    }
+}
+
+/// The authoritative fact and named field that supplied one carried value.
+///
+/// `ProjectCapture` points through the `GraphInstance` to its pinned admission
+/// tree. `ActivationResolution` names a specific resolved output and, on a
+/// later visit, also names the visit that produced it. That visit reference is
+/// required to be the immediately previous `LoopVisit`, so a same-visit or
+/// earlier-visit output cannot be silently treated as the back-edge value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoopCarryValueOrigin {
+    /// The `GraphInstance`'s pinned `project.capture` tree and its admission
+    /// Capture observation.
+    ProjectCapture {
+        graph_instance: RecordId,
+        capture: RecordId,
+    },
+    /// One effective named invocation argument.
+    InvocationArgument {
+        invocation_values: RecordId,
+        argument: Name,
+    },
+    /// One slot in a resolved Activation output.
+    ActivationResolution {
+        resolution: RecordId,
+        slot: Name,
+        /// The exact prior visit whose path produced this output. This is
+        /// required on `next`; a first value cannot come from a visit-scoped
+        /// source because the cycle entry has no incoming edge except its
+        /// back edge.
+        visit: RecordId,
+    },
+}
+
+/// Exact provenance for one named carry value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoopCarryOrigin {
+    stage: LoopCarryStage,
+    source: LoopCarryValueOrigin,
+}
+
+impl LoopCarryOrigin {
+    /// Provenance for a visit-one carry source.
+    #[must_use]
+    pub const fn first(source: LoopCarryValueOrigin) -> Self {
+        Self {
+            stage: LoopCarryStage::First,
+            source,
+        }
+    }
+
+    /// Provenance for a value carried from a prior visit's resolved output.
+    #[must_use]
+    pub const fn next(source: LoopCarryValueOrigin) -> Self {
+        Self {
+            stage: LoopCarryStage::Next,
+            source,
+        }
+    }
+
+    /// Whether this value came from the authored `first` or `next` source.
+    #[must_use]
+    pub const fn stage(&self) -> LoopCarryStage {
+        self.stage
+    }
+
+    /// The exact fact and field that supplied the value.
+    #[must_use]
+    pub const fn source(&self) -> &LoopCarryValueOrigin {
+        &self.source
+    }
+}
+
+/// One exact immutable value bound under a carry name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoopCarryValueReference {
+    name: Name,
+    value: ContentDigest,
+    origin: LoopCarryOrigin,
+}
+
+impl LoopCarryValueReference {
+    /// Names one carry value and the exact provenance that selected it.
+    #[must_use]
+    pub const fn new(name: Name, value: ContentDigest, origin: LoopCarryOrigin) -> Self {
+        Self {
+            name,
+            value,
+            origin,
+        }
+    }
+
+    /// The authored carry name.
+    #[must_use]
+    pub const fn name(&self) -> &Name {
+        &self.name
+    }
+
+    /// The immutable content identity bound to this carry name.
+    #[must_use]
+    pub const fn value(&self) -> ContentDigest {
+        self.value
+    }
+
+    /// The first/next source and its exact origin.
+    #[must_use]
+    pub const fn origin(&self) -> &LoopCarryOrigin {
+        &self.origin
+    }
+}
+
+/// The prior cycle visit and the decision that selected its back edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreviousLoopVisit {
+    visit: RecordId,
+    back_edge_decision: RecordId,
+}
+
+impl PreviousLoopVisit {
+    /// The immediately preceding `LoopVisit` identity.
+    #[must_use]
+    pub const fn visit(self) -> RecordId {
+        self.visit
+    }
+
+    /// The `RouteDecision` that selected the cycle's back edge.
+    #[must_use]
+    pub const fn back_edge_decision(self) -> RecordId {
+        self.back_edge_decision
+    }
+}
+
+/// One immutable, independently observed visit to a bounded cycle entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoopVisitRecord {
+    id: RecordId,
+    continuation: RecordId,
+    cycle_entry: Name,
+    ordinal: u32,
+    previous: Option<PreviousLoopVisit>,
+    budget: u32,
+    carries: Vec<LoopCarryValueReference>,
+    observed_at: ObservationTimestamp,
+}
+
+impl LoopVisitRecord {
+    /// The digest domain for canonical `LoopVisit` bodies.
+    pub const DOMAIN: DigestDomain = DigestDomain::LoopVisit;
+    /// This family's closed canonical body schema.
+    pub const SCHEMA: i32 = 1;
+
+    /// Creates ordinal one from the continuation that owns the visit.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a wrong record family, an invalid budget, unsorted or duplicate
+    /// carry names, a value outside the immutable value domains, or a carry
+    /// whose first-source origin is visit-scoped.
+    pub fn first(
+        id: RecordId,
+        instance: &GraphInstanceRecord,
+        continuation: &ExecutionContinuationRecord,
+        cycle_entry: Name,
+        budget: u32,
+        carries: Vec<LoopCarryValueReference>,
+    ) -> Result<Self, RecordDecodeError> {
+        Self::first_at(
+            id,
+            instance,
+            continuation,
+            cycle_entry,
+            budget,
+            carries,
+            current_timestamp(),
+        )
+    }
+
+    /// Creates ordinal one with a caller-captured chronology value.
+    ///
+    /// # Errors
+    ///
+    /// Has the same validation as [`Self::first`].
+    pub fn first_at(
+        id: RecordId,
+        instance: &GraphInstanceRecord,
+        continuation: &ExecutionContinuationRecord,
+        cycle_entry: Name,
+        budget: u32,
+        carries: Vec<LoopCarryValueReference>,
+        observed_at: ObservationTimestamp,
+    ) -> Result<Self, RecordDecodeError> {
+        validate_record_kind(id, RecordKind::LoopVisit, "id")?;
+        if continuation.graph_instance() != instance.id() {
+            return Err(BodyReader::wrong_shape(
+                "continuation.graph_instance",
+                "the GraphInstance pinned by this visit",
+            ));
+        }
+        validate_budget(budget)?;
+        validate_carries(&carries, 1, budget, None)?;
+        for carry in &carries {
+            if let LoopCarryValueOrigin::ProjectCapture {
+                graph_instance,
+                capture,
+            } = &carry.origin.source
+                && (*graph_instance != instance.id()
+                    || *capture != instance.admission_capture()
+                    || carry.value != instance.admission_tree())
+            {
+                return Err(BodyReader::wrong_shape(
+                    "carries.origin.project_capture",
+                    "the exact admission Capture and tree pinned by the GraphInstance",
+                ));
+            }
+        }
+        Ok(Self {
+            id,
+            continuation: continuation.id(),
+            cycle_entry,
+            ordinal: 1,
+            previous: None,
+            budget,
+            carries,
+            observed_at,
+        })
+    }
+
+    /// Creates the next visit from the exact prior visit and back-edge choice.
+    ///
+    /// The ordinal, continuation, entry, and budget are inherited from the
+    /// prior visit. A carried output must name that same prior visit, which
+    /// closes the lineage without deriving it from timestamps or IDs.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a wrong record family, a prior visit already at budget, an
+    /// incorrectly typed back-edge decision, or a carry not sourced from the
+    /// immediately preceding visit.
+    pub fn next(
+        id: RecordId,
+        previous: &Self,
+        back_edge_decision: RecordId,
+        carries: Vec<LoopCarryValueReference>,
+    ) -> Result<Self, RecordDecodeError> {
+        Self::next_at(
+            id,
+            previous,
+            back_edge_decision,
+            carries,
+            current_timestamp(),
+        )
+    }
+
+    /// Creates the next visit with a caller-captured chronology value.
+    ///
+    /// # Errors
+    ///
+    /// Has the same validation as [`Self::next`].
+    pub fn next_at(
+        id: RecordId,
+        previous: &Self,
+        back_edge_decision: RecordId,
+        carries: Vec<LoopCarryValueReference>,
+        observed_at: ObservationTimestamp,
+    ) -> Result<Self, RecordDecodeError> {
+        validate_record_kind(id, RecordKind::LoopVisit, "id")?;
+        validate_record_kind(
+            back_edge_decision,
+            RecordKind::RouteDecision,
+            "previous.back_edge_decision",
+        )?;
+        let ordinal = previous.ordinal.checked_add(1).ok_or_else(|| {
+            BodyReader::wrong_shape("ordinal", "a one-based visit within its budget")
+        })?;
+        if ordinal > previous.budget {
+            return Err(BodyReader::wrong_shape(
+                "ordinal",
+                "a visit no greater than the hard bounded recurrence budget",
+            ));
+        }
+        let previous_ref = PreviousLoopVisit {
+            visit: previous.id,
+            back_edge_decision,
+        };
+        validate_carries(&carries, ordinal, previous.budget, Some(previous_ref))?;
+        Ok(Self {
+            id,
+            continuation: previous.continuation,
+            cycle_entry: previous.cycle_entry.clone(),
+            ordinal,
+            previous: Some(previous_ref),
+            budget: previous.budget,
+            carries,
+            observed_at,
+        })
+    }
+
+    /// This visit's immutable record identity.
+    #[must_use]
+    pub const fn id(&self) -> RecordId {
+        self.id
+    }
+
+    /// The continuation that owns this cycle visit.
+    #[must_use]
+    pub const fn continuation(&self) -> RecordId {
+        self.continuation
+    }
+
+    /// The statically identified cycle entry Summon.
+    #[must_use]
+    pub const fn cycle_entry(&self) -> &Name {
+        &self.cycle_entry
+    }
+
+    /// The one-based ordinal of this visit.
+    #[must_use]
+    pub const fn ordinal(&self) -> u32 {
+        self.ordinal
+    }
+
+    /// The prior visit and its back-edge decision, absent only on ordinal one.
+    #[must_use]
+    pub const fn previous(&self) -> Option<PreviousLoopVisit> {
+        self.previous
+    }
+
+    /// The hard visit budget pinned by this cycle.
+    #[must_use]
+    pub const fn budget(&self) -> u32 {
+        self.budget
+    }
+
+    /// The exact sorted carried value references visible at this entry.
+    #[must_use]
+    pub fn carries(&self) -> &[LoopCarryValueReference] {
+        &self.carries
+    }
+
+    /// The chronology observation, independent of visit order and causality.
+    #[must_use]
+    pub const fn observed_at(&self) -> ObservationTimestamp {
+        self.observed_at
+    }
+
+    /// The carried CAS identities this body keeps live.
+    pub fn content_references(&self) -> impl Iterator<Item = ContentDigest> + '_ {
+        self.carries.iter().map(LoopCarryValueReference::value)
+    }
+
+    /// The one closed canonical V1 body for this visit.
+    #[must_use]
+    pub fn to_canonical_bytes(&self) -> Vec<u8> {
+        let mut members = vec![
+            member(
+                "budget",
+                CanonicalJson::saturating_integer(i128::from(self.budget)),
+            ),
+            member(
+                "carries",
+                CanonicalJson::array(self.carries.iter().map(carry_value)),
+            ),
+            member(
+                "continuation",
+                CanonicalJson::string(self.continuation.to_string()),
+            ),
+            member(
+                "cycle_entry",
+                CanonicalJson::string(self.cycle_entry.as_str()),
+            ),
+            member("id", CanonicalJson::string(self.id.to_string())),
+            member("observed_at", timestamp_value(self.observed_at)),
+            member(
+                "ordinal",
+                CanonicalJson::saturating_integer(i128::from(self.ordinal)),
+            ),
+        ];
+        if let Some(previous) = self.previous {
+            members.push(member("previous", previous_value(previous)));
+        }
+        body_with_schema(Self::SCHEMA, members)
+    }
+
+    /// Decodes one complete, canonical, closed `LoopVisit` V1 body.
+    ///
+    /// # Errors
+    ///
+    /// Refuses noncanonical bytes, unknown members or schemas, wrong typed
+    /// references, unsupported digest domains, invalid ordinal/budget pairs,
+    /// and malformed carry lineage.
+    pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
+        let value = parsed(bytes)?;
+        let record = BodyReader::of_record_schema(&value, Self::SCHEMA, |reader| {
+            let id = record_identity(reader, RecordKind::LoopVisit)?;
+            let continuation =
+                typed_reference(reader, "continuation", RecordKind::ExecutionContinuation)?;
+            let cycle_entry = reader.named("cycle_entry", |value| value.parse::<Name>().ok())?;
+            let ordinal = read_u32(reader, "ordinal")?;
+            let budget = read_u32(reader, "budget")?;
+            let previous = match reader.optional_member("previous") {
+                None => None,
+                Some(_) => Some(reader.object("previous", decode_previous)?),
+            };
+            let carries = reader
+                .array("carries")?
+                .iter()
+                .map(|item| BodyReader::item("carries", item, decode_carry))
+                .collect::<Result<Vec<_>, _>>()?;
+            let observed_at = reader.object("observed_at", decode_timestamp)?;
+            Ok(Self {
+                id,
+                continuation,
+                cycle_entry,
+                ordinal,
+                previous,
+                budget,
+                carries,
+                observed_at,
+            })
+        })?;
+        validate_budget(record.budget)?;
+        validate_ordinal(record.ordinal, record.budget, record.previous)?;
+        validate_carries(
+            &record.carries,
+            record.ordinal,
+            record.budget,
+            record.previous,
+        )?;
+        if record.to_canonical_bytes() != bytes {
+            return Err(BodyReader::wrong_shape("loop_visit", "canonical V1 bytes"));
+        }
+        Ok(record)
+    }
+}
+
+fn validate_budget(budget: u32) -> Result<(), RecordDecodeError> {
+    if (1..=MAX_LOOP_VISITS).contains(&budget) {
+        Ok(())
+    } else {
+        Err(BodyReader::wrong_shape(
+            "budget",
+            "an integer from 1 through the hard ceiling of 100 visits",
+        ))
+    }
+}
+
+fn validate_ordinal(
+    ordinal: u32,
+    budget: u32,
+    previous: Option<PreviousLoopVisit>,
+) -> Result<(), RecordDecodeError> {
+    if ordinal == 1 {
+        if previous.is_none() {
+            return Ok(());
+        }
+        return Err(BodyReader::wrong_shape(
+            "previous",
+            "absent on the first one-based visit",
+        ));
+    }
+    if ordinal <= budget
+        && let Some(previous) = previous
+    {
+        validate_record_kind(previous.visit, RecordKind::LoopVisit, "previous.visit")?;
+        validate_record_kind(
+            previous.back_edge_decision,
+            RecordKind::RouteDecision,
+            "previous.back_edge_decision",
+        )?;
+        return Ok(());
+    }
+    Err(BodyReader::wrong_shape(
+        "ordinal/previous",
+        "ordinal one without a previous visit, or a later ordinal within budget with both prior references",
+    ))
+}
+
+fn validate_carries(
+    carries: &[LoopCarryValueReference],
+    ordinal: u32,
+    budget: u32,
+    previous: Option<PreviousLoopVisit>,
+) -> Result<(), RecordDecodeError> {
+    validate_budget(budget)?;
+    validate_ordinal(ordinal, budget, previous)?;
+    if carries.windows(2).any(|pair| pair[0].name >= pair[1].name) {
+        return Err(BodyReader::wrong_shape(
+            "carries",
+            "strictly sorted unique carry names",
+        ));
+    }
+    for carry in carries {
+        if !matches!(
+            carry.value.domain(),
+            DigestDomain::FileContent
+                | DigestDomain::Tree
+                | DigestDomain::JsonValue
+                | DigestDomain::CollectionValue
+        ) {
+            return Err(BodyReader::wrong_shape(
+                "carries.value",
+                "an immutable file, tree, JSON, or collection value digest",
+            ));
+        }
+        let expected_stage = if ordinal == 1 {
+            LoopCarryStage::First
+        } else {
+            LoopCarryStage::Next
+        };
+        if carry.origin.stage != expected_stage {
+            return Err(BodyReader::wrong_shape(
+                "carries.origin.stage",
+                "first on ordinal one and next on later visits",
+            ));
+        }
+        match &carry.origin.source {
+            LoopCarryValueOrigin::ProjectCapture {
+                graph_instance,
+                capture,
+            } => {
+                validate_record_kind(
+                    *graph_instance,
+                    RecordKind::GraphInstance,
+                    "carries.origin.graph_instance",
+                )?;
+                validate_record_kind(*capture, RecordKind::Capture, "carries.origin.capture")?;
+                if ordinal != 1 {
+                    return Err(BodyReader::wrong_shape(
+                        "carries.origin.source",
+                        "a resolved output from the immediately previous visit",
+                    ));
+                }
+            }
+            LoopCarryValueOrigin::InvocationArgument {
+                invocation_values, ..
+            } => {
+                validate_record_kind(
+                    *invocation_values,
+                    RecordKind::InvocationValues,
+                    "carries.origin.invocation_values",
+                )?;
+                if ordinal != 1 {
+                    return Err(BodyReader::wrong_shape(
+                        "carries.origin.source",
+                        "a resolved output from the immediately previous visit",
+                    ));
+                }
+            }
+            LoopCarryValueOrigin::ActivationResolution {
+                resolution, visit, ..
+            } => {
+                validate_record_kind(
+                    *resolution,
+                    RecordKind::ActivationResolution,
+                    "carries.origin.resolution",
+                )?;
+                if ordinal == 1 {
+                    return Err(BodyReader::wrong_shape(
+                        "carries.origin.source",
+                        "project.capture or an invocation argument for a first visit",
+                    ));
+                }
+                let expected = previous.map(PreviousLoopVisit::visit);
+                if Some(*visit) != expected {
+                    return Err(BodyReader::wrong_shape(
+                        "carries.origin.visit",
+                        "the immediately previous LoopVisit identity",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn carry_value(carry: &LoopCarryValueReference) -> CanonicalJson {
+    CanonicalJson::object_of_distinct_members(vec![
+        member("name", CanonicalJson::string(carry.name.as_str())),
+        member("origin", origin_value(&carry.origin)),
+        member("value", CanonicalJson::string(carry.value.to_string())),
+    ])
+}
+
+fn origin_value(origin: &LoopCarryOrigin) -> CanonicalJson {
+    CanonicalJson::object_of_distinct_members(vec![
+        member("source", value_origin(&origin.source)),
+        member("stage", CanonicalJson::string(origin.stage.keyword())),
+    ])
+}
+
+fn value_origin(source: &LoopCarryValueOrigin) -> CanonicalJson {
+    let members = match source {
+        LoopCarryValueOrigin::ProjectCapture {
+            graph_instance,
+            capture,
+        } => vec![
+            member("capture", CanonicalJson::string(capture.to_string())),
+            member(
+                "graph_instance",
+                CanonicalJson::string(graph_instance.to_string()),
+            ),
+            member("kind", CanonicalJson::string("project_capture")),
+        ],
+        LoopCarryValueOrigin::InvocationArgument {
+            invocation_values,
+            argument,
+        } => vec![
+            member("argument", CanonicalJson::string(argument.as_str())),
+            member(
+                "invocation_values",
+                CanonicalJson::string(invocation_values.to_string()),
+            ),
+            member("kind", CanonicalJson::string("invocation_argument")),
+        ],
+        LoopCarryValueOrigin::ActivationResolution {
+            resolution,
+            slot,
+            visit,
+        } => vec![
+            member("kind", CanonicalJson::string("activation_resolution")),
+            member("resolution", CanonicalJson::string(resolution.to_string())),
+            member("slot", CanonicalJson::string(slot.as_str())),
+            member("visit", CanonicalJson::string(visit.to_string())),
+        ],
+    };
+    CanonicalJson::object_of_distinct_members(members)
+}
+
+fn previous_value(previous: PreviousLoopVisit) -> CanonicalJson {
+    CanonicalJson::object_of_distinct_members(vec![
+        member(
+            "back_edge_decision",
+            CanonicalJson::string(previous.back_edge_decision.to_string()),
+        ),
+        member("visit", CanonicalJson::string(previous.visit.to_string())),
+    ])
+}
+
+fn decode_carry(reader: &BodyReader<'_>) -> Result<LoopCarryValueReference, RecordDecodeError> {
+    Ok(LoopCarryValueReference {
+        name: reader.named("name", |value| value.parse::<Name>().ok())?,
+        value: reader.named("value", |value| value.parse::<ContentDigest>().ok())?,
+        origin: reader.object("origin", decode_origin)?,
+    })
+}
+
+fn decode_origin(reader: &BodyReader<'_>) -> Result<LoopCarryOrigin, RecordDecodeError> {
+    Ok(LoopCarryOrigin {
+        stage: reader.named("stage", LoopCarryStage::from_keyword)?,
+        source: reader.object("source", decode_value_origin)?,
+    })
+}
+
+fn decode_value_origin(reader: &BodyReader<'_>) -> Result<LoopCarryValueOrigin, RecordDecodeError> {
+    let kind = reader.text("kind")?.to_owned();
+    match kind.as_str() {
+        "project_capture" => Ok(LoopCarryValueOrigin::ProjectCapture {
+            graph_instance: typed_reference(reader, "graph_instance", RecordKind::GraphInstance)?,
+            capture: typed_reference(reader, "capture", RecordKind::Capture)?,
+        }),
+        "invocation_argument" => Ok(LoopCarryValueOrigin::InvocationArgument {
+            invocation_values: typed_reference(
+                reader,
+                "invocation_values",
+                RecordKind::InvocationValues,
+            )?,
+            argument: reader.named("argument", |value| value.parse::<Name>().ok())?,
+        }),
+        "activation_resolution" => Ok(LoopCarryValueOrigin::ActivationResolution {
+            resolution: typed_reference(reader, "resolution", RecordKind::ActivationResolution)?,
+            slot: reader.named("slot", |value| value.parse::<Name>().ok())?,
+            visit: typed_reference(reader, "visit", RecordKind::LoopVisit)?,
+        }),
+        _ => Err(RecordDecodeError::UnreadableValue {
+            member: "carries.origin.source.kind".to_owned(),
+            value: kind,
+        }),
+    }
+}
+
+fn decode_previous(reader: &BodyReader<'_>) -> Result<PreviousLoopVisit, RecordDecodeError> {
+    Ok(PreviousLoopVisit {
+        visit: typed_reference(reader, "visit", RecordKind::LoopVisit)?,
+        back_edge_decision: typed_reference(
+            reader,
+            "back_edge_decision",
+            RecordKind::RouteDecision,
+        )?,
+    })
+}
+
+fn read_u32(reader: &BodyReader<'_>, member: &str) -> Result<u32, RecordDecodeError> {
+    u32::try_from(reader.integral(member)?)
+        .map_err(|_| BodyReader::wrong_shape(member, "a positive bounded whole number"))
+}
+
+fn validate_record_kind(
+    id: RecordId,
+    expected: RecordKind,
+    member: &str,
+) -> Result<(), RecordDecodeError> {
+    if id.kind() == expected {
+        Ok(())
+    } else {
+        Err(BodyReader::wrong_shape(
+            member,
+            "a typed reference to the required record family",
+        ))
+    }
+}
+
+fn typed_reference(
+    reader: &BodyReader<'_>,
+    member: &str,
+    expected: RecordKind,
+) -> Result<RecordId, RecordDecodeError> {
+    reader.named(member, |value| {
+        value
+            .parse::<RecordId>()
+            .ok()
+            .filter(|id| id.kind() == expected)
+    })
+}
+
+#[cfg(test)]
+#[path = "loop_visit_record/tests.rs"]
+mod tests;

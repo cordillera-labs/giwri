@@ -1,0 +1,238 @@
+use super::*;
+use crate::record_encoding::member;
+use giwri_domain::ClockQuality;
+use std::path::PathBuf;
+
+fn record_id(kind: RecordKind, suffix: &str) -> RecordId {
+    format!(
+        "{}:01890f3e-7c00-7000-8000-0000000000{suffix}",
+        kind.keyword()
+    )
+    .parse()
+    .unwrap()
+}
+
+fn graph_instance() -> GraphInstanceRecord {
+    let admission_tree = ContentDigest::compute(DigestDomain::Tree, b"immutable plan");
+    GraphInstanceRecord::new(
+        record_id(RecordKind::GraphInstance, "01"),
+        ContentDigest::compute(DigestDomain::DefinitionText, b"ritual"),
+        ContentDigest::compute(DigestDomain::NormalizedDefinition, b"normalized"),
+        None,
+        None,
+        ContentDigest::compute(DigestDomain::ElaboratedGraph, b"graph"),
+        ContentDigest::compute(DigestDomain::EffectiveConfiguration, b"configuration"),
+        record_id(RecordKind::Capture, "14"),
+        admission_tree,
+        crate::GraphInstanceSource::ExternalLocalPath(PathBuf::from("/outside/ritual")),
+        ObservationTimestamp::new(1_759_500_000_001, ClockQuality::Unknown),
+        "test",
+        "0.1",
+        None,
+    )
+    .unwrap()
+}
+
+fn continuation(graph_instance: RecordId) -> ExecutionContinuationRecord {
+    ExecutionContinuationRecord::root(
+        record_id(RecordKind::ExecutionContinuation, "02"),
+        graph_instance,
+    )
+    .unwrap()
+}
+
+fn first_carry(
+    graph_instance: RecordId,
+    capture: RecordId,
+    value: ContentDigest,
+) -> LoopCarryValueReference {
+    LoopCarryValueReference::new(
+        Name::new("plan").unwrap(),
+        value,
+        LoopCarryOrigin::first(LoopCarryValueOrigin::ProjectCapture {
+            graph_instance,
+            capture,
+        }),
+    )
+}
+
+fn first_visit() -> LoopVisitRecord {
+    let instance = graph_instance();
+    let continuation = continuation(instance.id());
+    LoopVisitRecord::first_at(
+        record_id(RecordKind::LoopVisit, "03"),
+        &instance,
+        &continuation,
+        Name::new("review").unwrap(),
+        4,
+        vec![first_carry(
+            instance.id(),
+            instance.admission_capture(),
+            instance.admission_tree(),
+        )],
+        ObservationTimestamp::new(1_759_500_000_123, ClockQuality::Unknown),
+    )
+    .unwrap()
+}
+
+#[test]
+fn first_visit_has_a_closed_canonical_v1_encoding() {
+    let record = first_visit();
+    let digest = record.carries()[0].value();
+    let expected = format!(
+        r#"{{"budget":4,"carries":[{{"name":"plan","origin":{{"source":{{"capture":"capture:01890f3e-7c00-7000-8000-000000000014","graph_instance":"graph_instance:01890f3e-7c00-7000-8000-000000000001","kind":"project_capture"}},"stage":"first"}},"value":"{digest}"}}],"continuation":"execution_continuation:01890f3e-7c00-7000-8000-000000000002","cycle_entry":"review","id":"loop_visit:01890f3e-7c00-7000-8000-000000000003","observed_at":{{"clock":"unknown","utc_ms":1759500000123}},"ordinal":1,"schema":1}}"#
+    );
+    assert_eq!(record.to_canonical_bytes(), expected.as_bytes());
+    assert_eq!(
+        LoopVisitRecord::decode(&record.to_canonical_bytes()).unwrap(),
+        record
+    );
+}
+
+#[test]
+fn next_visit_names_the_immediate_prior_visit_and_back_edge_decision() {
+    let previous = first_visit();
+    let resolution = record_id(RecordKind::ActivationResolution, "04");
+    let carry = LoopCarryValueReference::new(
+        Name::new("plan").unwrap(),
+        ContentDigest::compute(DigestDomain::Tree, b"next plan"),
+        LoopCarryOrigin::next(LoopCarryValueOrigin::ActivationResolution {
+            resolution,
+            slot: Name::new("plan").unwrap(),
+            visit: previous.id(),
+        }),
+    );
+    let next = LoopVisitRecord::next_at(
+        record_id(RecordKind::LoopVisit, "05"),
+        &previous,
+        record_id(RecordKind::RouteDecision, "06"),
+        vec![carry],
+        ObservationTimestamp::new(1_759_500_000_456, ClockQuality::Unknown),
+    )
+    .unwrap();
+    assert_eq!(next.ordinal(), 2);
+    assert_eq!(next.previous().unwrap().visit(), previous.id());
+    assert_eq!(
+        next.previous().unwrap().back_edge_decision(),
+        record_id(RecordKind::RouteDecision, "06")
+    );
+    assert_eq!(
+        LoopVisitRecord::decode(&next.to_canonical_bytes()).unwrap(),
+        next
+    );
+}
+
+#[test]
+fn tampered_closed_body_is_refused() {
+    let record = first_visit();
+    let bytes = record.to_canonical_bytes();
+    let parsed = CanonicalJson::parse(&bytes).unwrap();
+    let mut members = parsed.members().unwrap().to_vec();
+    let ordinal = members
+        .iter_mut()
+        .find(|(name, _)| name == "ordinal")
+        .unwrap();
+    ordinal.1 = CanonicalJson::integer(0);
+    let tampered = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+    assert!(LoopVisitRecord::decode(&tampered).is_err());
+
+    let mut members = parsed.members().unwrap().to_vec();
+    members.push(member("future_member", CanonicalJson::boolean(true)));
+    let unknown = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+    assert!(matches!(
+        LoopVisitRecord::decode(&unknown),
+        Err(RecordDecodeError::UnclaimedMember(name)) if name == "future_member"
+    ));
+}
+
+#[test]
+fn invalid_budget_lineage_and_carry_origin_are_refused() {
+    let instance = graph_instance();
+    let continuation = continuation(instance.id());
+    assert!(
+        LoopVisitRecord::first(
+            record_id(RecordKind::LoopVisit, "07"),
+            &instance,
+            &continuation,
+            Name::new("review").unwrap(),
+            101,
+            vec![],
+        )
+        .is_err()
+    );
+
+    let cycle_entry_output = LoopCarryValueReference::new(
+        Name::new("plan").unwrap(),
+        ContentDigest::compute(DigestDomain::Tree, b"self-sourced first value"),
+        LoopCarryOrigin::first(LoopCarryValueOrigin::ActivationResolution {
+            resolution: record_id(RecordKind::ActivationResolution, "15"),
+            slot: Name::new("plan").unwrap(),
+            visit: record_id(RecordKind::LoopVisit, "16"),
+        }),
+    );
+    assert!(
+        LoopVisitRecord::first(
+            record_id(RecordKind::LoopVisit, "17"),
+            &instance,
+            &continuation,
+            Name::new("review").unwrap(),
+            4,
+            vec![cycle_entry_output],
+        )
+        .is_err()
+    );
+
+    let mut previous = first_visit();
+    previous.ordinal = previous.budget;
+    assert!(
+        LoopVisitRecord::next(
+            record_id(RecordKind::LoopVisit, "08"),
+            &previous,
+            record_id(RecordKind::RouteDecision, "09"),
+            vec![],
+        )
+        .is_err()
+    );
+
+    let previous = first_visit();
+    let stale_carry = LoopCarryValueReference::new(
+        Name::new("plan").unwrap(),
+        ContentDigest::compute(DigestDomain::Tree, b"wrong origin"),
+        LoopCarryOrigin::next(LoopCarryValueOrigin::ActivationResolution {
+            resolution: record_id(RecordKind::ActivationResolution, "10"),
+            slot: Name::new("plan").unwrap(),
+            visit: record_id(RecordKind::LoopVisit, "11"),
+        }),
+    );
+    assert!(
+        LoopVisitRecord::next(
+            record_id(RecordKind::LoopVisit, "12"),
+            &previous,
+            record_id(RecordKind::RouteDecision, "13"),
+            vec![stale_carry],
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn project_capture_origin_must_match_the_pinned_graph_instance() {
+    let instance = graph_instance();
+    let continuation = continuation(instance.id());
+    let mismatched = first_carry(
+        instance.id(),
+        record_id(RecordKind::Capture, "18"),
+        instance.admission_tree(),
+    );
+    assert!(
+        LoopVisitRecord::first(
+            record_id(RecordKind::LoopVisit, "19"),
+            &instance,
+            &continuation,
+            Name::new("review").unwrap(),
+            4,
+            vec![mismatched],
+        )
+        .is_err()
+    );
+}

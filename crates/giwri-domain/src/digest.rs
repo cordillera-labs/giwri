@@ -46,6 +46,10 @@ pub enum DigestDomain {
     GraphInstance,
     /// Canonical `InvocationValues` record bodies for one continuation.
     InvocationValues,
+    /// Canonical `LoopVisit` record bodies for one bounded recurrence visit.
+    LoopVisit,
+    /// Canonical route-decision record bodies for one control decision.
+    RouteDecision,
     /// Canonical `ExecutionContinuation` record bodies: one physical run of
     /// a pinned graph instance from a recorded frontier.
     ExecutionContinuation,
@@ -142,7 +146,7 @@ pub enum DigestDomain {
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 38] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -154,6 +158,8 @@ impl DigestDomain {
         Self::EffectiveConfiguration,
         Self::GraphInstance,
         Self::InvocationValues,
+        Self::LoopVisit,
+        Self::RouteDecision,
         Self::ExecutionContinuation,
         Self::Activation,
         Self::CollectionValue,
@@ -195,6 +201,8 @@ impl DigestDomain {
             Self::EffectiveConfiguration => "effective-configuration",
             Self::GraphInstance => "graph-instance",
             Self::InvocationValues => "invocation-values",
+            Self::LoopVisit => "loop-visit",
+            Self::RouteDecision => "route-decision",
             Self::ExecutionContinuation => "execution-continuation",
             Self::Activation => "activation",
             Self::CollectionValue => "collection-value",
@@ -242,6 +250,8 @@ impl DigestDomain {
             Self::EffectiveConfiguration => "giwri:v1:effective-configuration",
             Self::GraphInstance => "giwri:v1:graph-instance",
             Self::InvocationValues => "giwri:v1:invocation-values",
+            Self::LoopVisit => "giwri:v1:loop-visit",
+            Self::RouteDecision => "giwri:v1:route-decision",
             Self::ExecutionContinuation => "giwri:v1:execution-continuation",
             Self::Activation => "giwri:v1:activation",
             Self::CollectionValue => "giwri:v1:collection-value",
@@ -607,6 +617,8 @@ mod tests {
             ),
             (DigestDomain::GraphInstance, "graph-instance"),
             (DigestDomain::InvocationValues, "invocation-values"),
+            (DigestDomain::LoopVisit, "loop-visit"),
+            (DigestDomain::RouteDecision, "route-decision"),
             (
                 DigestDomain::ExecutionContinuation,
                 "execution-continuation",

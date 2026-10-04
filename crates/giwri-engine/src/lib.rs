@@ -211,6 +211,7 @@ mod instance_recovery;
 mod invocation_record;
 mod invocation_values;
 mod local_cas_reclamation;
+mod loop_visit_record;
 mod materialization_cache;
 mod name_acquisition;
 mod process_environment;
@@ -399,6 +400,10 @@ pub use invocation_values::{
 pub use local_cas_reclamation::{
     LocalCasReclamationCandidate, LocalCasReclamationError, LocalCasReclamationPlan,
     LocalCasReclamationReport, apply_local_cas_reclamation, plan_local_cas_reclamation,
+};
+pub use loop_visit_record::{
+    LoopCarryOrigin, LoopCarryStage, LoopCarryValueOrigin, LoopCarryValueReference,
+    LoopVisitRecord, MAX_LOOP_VISITS, PreviousLoopVisit,
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
 pub use process_environment::{
