@@ -36,9 +36,12 @@ impl<'a> ValueReader<'a> {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn location(&self) -> &str {
         &self.location
+    }
+
+    pub(crate) const fn value(&self) -> &'a toml::Value {
+        self.value
     }
 
     pub(crate) fn error(&self, kind: DefinitionErrorKind) -> DefinitionError {

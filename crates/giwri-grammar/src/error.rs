@@ -75,6 +75,8 @@ pub enum DefinitionErrorKind {
     InvalidRouteAttempt(String),
     /// A route's terminal-detail predicate has an invalid code/evidence pairing.
     InvalidRouteDetail(String),
+    /// A route rule has an invalid local predicate or target shape.
+    InvalidRouteRule(String),
     /// A non-JSON slot attempted to declare a JSON value constraint.
     ShapeOnNonJsonSlot,
     ConflictingInputSource,
@@ -227,6 +229,7 @@ impl fmt::Display for DefinitionErrorKind {
             Self::InvalidRouteDetail(message) => {
                 write!(f, "invalid route detail predicate: {message}")
             }
+            Self::InvalidRouteRule(message) => write!(f, "invalid route rule: {message}"),
             Self::ShapeOnNonJsonSlot => f.write_str("only a 'json' slot may declare 'shape'"),
             Self::ConflictingInputSource => {
                 f.write_str("input entry declares both 'from' and 'evidence-from'")

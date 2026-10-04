@@ -39,6 +39,7 @@ mod ritual;
 mod route_attempt;
 mod route_comparison;
 mod route_detail;
+mod route_rule;
 mod runtime_source;
 mod scope;
 mod secret_requirement;
@@ -75,6 +76,7 @@ pub use ritual::{
 pub use route_attempt::{PreLaunchMatch, RouteAttempt};
 pub use route_comparison::RouteComparison;
 pub use route_detail::{RouteDetail, RouteDetailEvidence};
+pub use route_rule::{ClassifiedTest, OutputPath, RouteRule, RouteWhen};
 pub use runtime_source::{
     NixInstallableError, NixRuntimeSource, OciDigest, OciImmutability, OciReference,
     OciReferenceError, OciRuntimeSource, OciTag, RuntimeSource,

@@ -1,0 +1,227 @@
+//! One unordered route rule, including its exact local predicate shape.
+//!
+//! Graph validation later proves slot shape, visit scope, and target edges.
+//! This parser refuses contradictory or malformed local authoring first.
+
+use crate::error::{DefinitionError, DefinitionErrorKind};
+use crate::reader::{Result, ValueReader};
+use crate::{Name, RouteAttempt, RouteComparison, RouteDetail, ValuePath};
+use giwri_domain::Disposition;
+use std::collections::BTreeSet;
+
+/// A slot of the source Summon, optionally projected through required JSON
+/// object fields. It does not repeat the producer's name in authored syntax.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OutputPath {
+    pub slot: Name,
+    pub fields: Vec<Name>,
+}
+
+impl OutputPath {
+    /// Parse `slot[.required_field...]` without resolving the slot's shape.
+    ///
+    /// # Errors
+    ///
+    /// Refuses empty or noncanonical path components.
+    pub fn parse(text: &str) -> std::result::Result<Self, crate::NameError> {
+        let mut names = text.split('.').map(Name::new);
+        let slot = names.next().unwrap_or_else(|| Name::new(""))?;
+        let fields = names.collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(Self { slot, fields })
+    }
+}
+
+/// The additional typed fact conjoined with an explicit disposition.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ClassifiedTest {
+    Value {
+        source: ValuePath,
+        comparison: RouteComparison,
+    },
+    Detail(RouteDetail),
+    Attempt(RouteAttempt),
+}
+
+/// The three local forms of one routing condition.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RouteWhen {
+    /// Matches a required, successful own-output JSON scalar.
+    Output {
+        path: OutputPath,
+        comparison: RouteComparison,
+    },
+    /// Matches a disposition and exactly one additional typed fact.
+    Classified {
+        disposition: Disposition,
+        test: ClassifiedTest,
+    },
+    /// Matches only if no ordinary rule matched, even one with no targets.
+    Otherwise,
+}
+
+/// One rule contributes an unordered target set when its predicate matches.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteRule {
+    pub when: RouteWhen,
+    pub targets: BTreeSet<Name>,
+}
+
+impl RouteRule {
+    /// Parse one authored `{ when = ..., to = [...] }` value.
+    ///
+    /// # Errors
+    ///
+    /// Refuses unknown keys, duplicate or misspelled targets, and malformed
+    /// or contradictory local predicate forms.
+    pub fn from_authored(
+        value: &toml::Value,
+        location: &str,
+    ) -> std::result::Result<Self, DefinitionError> {
+        let value = ValueReader::new(location, value);
+        let mut reader = value.table()?;
+        let when = RouteWhen::parse(&reader.required("when")?)?;
+        let targets = reader
+            .required("to")?
+            .array()?
+            .into_iter()
+            .map(|entry| entry.name())
+            .collect::<Result<BTreeSet<_>>>()?;
+        reader.finish()?;
+        Ok(Self { when, targets })
+    }
+}
+
+impl RouteWhen {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        if let Ok(text) = value.string() {
+            return if text == "otherwise" {
+                Ok(Self::Otherwise)
+            } else {
+                Err(value.error(DefinitionErrorKind::InvalidRouteRule(
+                    "the only string predicate is 'otherwise'".to_owned(),
+                )))
+            };
+        }
+        let mut reader = value.table()?;
+        let output = reader.optional("output");
+        let disposition = reader.optional("disposition");
+        let source = reader.optional("value");
+        let detail = reader.optional("detail");
+        let attempt = reader.optional("attempt");
+        let predicate = if let Some(output) = output {
+            if disposition.is_some() || source.is_some() || detail.is_some() || attempt.is_some() {
+                return Err(value.error(DefinitionErrorKind::InvalidRouteRule(
+                    "output cannot be combined with disposition, value, detail, or attempt"
+                        .to_owned(),
+                )));
+            }
+            let path = OutputPath::parse(output.string()?).map_err(|error| {
+                output.error(DefinitionErrorKind::InvalidRouteRule(error.to_string()))
+            })?;
+            let comparison = RouteComparison::parse_from(&mut reader, value)?;
+            Self::Output { path, comparison }
+        } else {
+            let disposition = disposition.ok_or_else(|| {
+                value.error(DefinitionErrorKind::InvalidRouteRule(
+                    "a table predicate requires output or disposition".to_owned(),
+                ))
+            })?;
+            let disposition = Disposition::from_key(disposition.string()?).ok_or_else(|| {
+                disposition.error(DefinitionErrorKind::InvalidRouteRule(
+                    "unknown terminal disposition".to_owned(),
+                ))
+            })?;
+            let count = usize::from(source.is_some())
+                + usize::from(detail.is_some())
+                + usize::from(attempt.is_some());
+            if count != 1 {
+                return Err(value.error(DefinitionErrorKind::InvalidRouteRule(
+                    "disposition requires exactly one of value, detail, or attempt".to_owned(),
+                )));
+            }
+            let test = if let Some(source) = source {
+                let source = ValuePath::parse(source.string()?).map_err(|error| {
+                    source.error(DefinitionErrorKind::InvalidValueSource(error))
+                })?;
+                let comparison = RouteComparison::parse_from(&mut reader, value)?;
+                ClassifiedTest::Value { source, comparison }
+            } else if let Some(detail) = detail {
+                let detail = RouteDetail::from_authored(detail.value(), detail.location())?;
+                if detail.code.disposition() != disposition {
+                    return Err(value.error(DefinitionErrorKind::InvalidRouteRule(
+                        "detail code does not belong to the stated disposition".to_owned(),
+                    )));
+                }
+                ClassifiedTest::Detail(detail)
+            } else {
+                let attempt = attempt.expect("one of value, detail, or attempt is present");
+                ClassifiedTest::Attempt(RouteAttempt::from_authored(
+                    attempt.value(),
+                    attempt.location(),
+                )?)
+            };
+            Self::Classified { disposition, test }
+        };
+        reader.finish()?;
+        Ok(predicate)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> std::result::Result<RouteRule, DefinitionError> {
+        let value = toml::Value::Table(toml::from_str(text).unwrap());
+        RouteRule::from_authored(&value, "ritual.summon.review.route[0]")
+    }
+
+    #[test]
+    fn parses_output_classified_and_otherwise_rules() {
+        let output = parse(
+            "when = { output = 'assessment.score', ge = 80 }\nto = ['report', 'publish', 'report']",
+        )
+        .unwrap();
+        assert_eq!(output.targets.len(), 2);
+        assert!(matches!(output.when, RouteWhen::Output { .. }));
+        let classified = parse("when = { disposition = 'contract_failed', detail = { code = 'slot_missing' } }\nto = ['recover']").unwrap();
+        assert!(matches!(
+            classified.when,
+            RouteWhen::Classified {
+                test: ClassifiedTest::Detail(_),
+                ..
+            }
+        ));
+        let value = parse(
+            "when = { disposition = 'resolved', value = 'invocation.tier', eq = 'high' }\nto = []",
+        )
+        .unwrap();
+        assert!(matches!(
+            value.when,
+            RouteWhen::Classified {
+                test: ClassifiedTest::Value { .. },
+                ..
+            }
+        ));
+        assert!(value.targets.is_empty());
+        assert_eq!(
+            parse("when = 'otherwise'\nto = []").unwrap().when,
+            RouteWhen::Otherwise
+        );
+    }
+
+    #[test]
+    fn local_contradictions_and_extra_fields_refuse() {
+        for text in [
+            "when = { output = 'score', eq = 1, disposition = 'resolved' }\nto = []",
+            "when = { disposition = 'resolved' }\nto = []",
+            "when = { disposition = 'resolved', detail = { code = 'slot_missing' } }\nto = []",
+            "when = { disposition = 'resolved', value = 'invocation.tier', detail = { code = 'timeout' }, eq = 1 }\nto = []",
+            "when = { disposition = 'resolved', attempt = { kind = 'timed_out' }, eq = 1 }\nto = []",
+            "when = 'other'\nto = []",
+            "when = { output = 'assessment.score', eq = 1 }\nto = ['bad name']",
+        ] {
+            assert!(parse(text).is_err(), "{text}");
+        }
+    }
+}
