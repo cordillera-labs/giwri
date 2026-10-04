@@ -366,106 +366,16 @@ pub fn prepare_typed_inputs<P: PhysicalObjectStore>(
     secret_names: &[EnvironmentVariableName],
     existing_input_targets: &[ViewPath],
 ) -> Result<PreparedTypedInputs, TypedInputDeliveryError> {
-    let mut values = BTreeMap::new();
-    for value in supplied {
-        if values.insert(value.source.clone(), value).is_some() {
-            return Err(TypedInputDeliveryError::DuplicateSource(
-                value.source.clone(),
-            ));
-        }
-    }
-
-    // Complete every author/source/environment check before preserving JSON
-    // projections. Store preservation is intentionally below this pass so a
-    // late missing source or collision cannot leave partially prepared values
-    // behind in CAS.
-    let mut checked_targets = existing_input_targets.to_vec();
-    let mut checked_env_names = BTreeSet::new();
-    let reserved_secret_names: BTreeSet<&str> = secret_names
-        .iter()
-        .map(EnvironmentVariableName::as_str)
-        .collect();
-    for declaration in declarations {
-        let source = match &declaration.source {
-            InputValueSource::Semantic(source) => source,
-            InputValueSource::Evidence(_) => {
-                return Err(TypedInputDeliveryError::EvidenceSourceUnsupported);
-            }
-        };
-        let value = values
-            .get(source)
-            .copied()
-            .ok_or_else(|| TypedInputDeliveryError::MissingSource(source.clone()))?;
-        match &declaration.delivery {
-            InputDelivery::Environment(name) => {
-                let name_text = name.as_str();
-                if name_text.starts_with("GIWRI_") {
-                    return Err(TypedInputDeliveryError::EngineEnvironmentName(
-                        name_text.to_owned(),
-                    ));
-                }
-                if existing_environment.contains_key(name_text)
-                    || reserved_secret_names.contains(name_text)
-                {
-                    return Err(TypedInputDeliveryError::EnvironmentCollision(
-                        name_text.to_owned(),
-                    ));
-                }
-                if !checked_env_names.insert(name_text.to_owned()) {
-                    return Err(TypedInputDeliveryError::DuplicateEnvironment(
-                        name_text.to_owned(),
-                    ));
-                }
-                let VerifiedTypedValueKind::Json { value: json, shape } = value.kind() else {
-                    return Err(TypedInputDeliveryError::IncompatibleValueKind {
-                        source: source.clone(),
-                        expected: "a constrained JSON scalar for environment delivery",
-                    });
-                };
-                if !matches!(
-                    shape,
-                    JsonShape::Boolean
-                        | JsonShape::Integer { .. }
-                        | JsonShape::String { .. }
-                        | JsonShape::Enum { .. }
-                ) {
-                    return Err(TypedInputDeliveryError::IncompatibleValueKind {
-                        source: source.clone(),
-                        expected: "a constrained JSON string, enum, integer, or boolean for environment delivery",
-                    });
-                }
-                encode_process_environment_value(json)
-                    .map_err(TypedInputDeliveryError::EnvironmentEncoding)?;
-            }
-            InputDelivery::Materialized { target, access } => {
-                match access {
-                    giwri_grammar::AccessMode::Read => {}
-                }
-                reject_target_collision(target, &checked_targets)?;
-                checked_targets.push(target.clone());
-            }
-        }
-    }
-    if let Some(stdin_declaration) = stdin_declaration {
-        let value = values
-            .get(&stdin_declaration.source)
-            .copied()
-            .ok_or_else(|| {
-                TypedInputDeliveryError::MissingSource(stdin_declaration.source.clone())
-            })?;
-        if !matches!(value.kind(), VerifiedTypedValueKind::File(_)) {
-            return Err(TypedInputDeliveryError::StdinMustBeFile);
-        }
-    }
-
+    let values = index_supplied_values(supplied)?;
+    validate_typed_input_preflight(
+        declarations,
+        stdin_declaration,
+        &values,
+        existing_environment,
+        secret_names,
+        existing_input_targets,
+    )?;
     let mut result = PreparedTypedInputs::default();
-    let mut targets: Vec<ViewPath> = existing_input_targets.to_vec();
-    let mut env_names = BTreeSet::new();
-    let reserved_secret_names: BTreeSet<&str> = secret_names
-        .iter()
-        .map(EnvironmentVariableName::as_str)
-        .collect();
-
     for declaration in declarations {
         let source = match &declaration.source {
             InputValueSource::Semantic(source) => source,
@@ -484,122 +394,7 @@ pub fn prepare_typed_inputs<P: PhysicalObjectStore>(
             });
         }
 
-        match &declaration.delivery {
-            InputDelivery::Environment(name) => {
-                let name_text = name.as_str();
-                if name_text.starts_with("GIWRI_") {
-                    return Err(TypedInputDeliveryError::EngineEnvironmentName(
-                        name_text.to_owned(),
-                    ));
-                }
-                if existing_environment.contains_key(name_text)
-                    || reserved_secret_names.contains(name_text)
-                {
-                    return Err(TypedInputDeliveryError::EnvironmentCollision(
-                        name_text.to_owned(),
-                    ));
-                }
-                if !env_names.insert(name_text.to_owned()) {
-                    return Err(TypedInputDeliveryError::DuplicateEnvironment(
-                        name_text.to_owned(),
-                    ));
-                }
-                let VerifiedTypedValueKind::Json { value: json, shape } = value.kind() else {
-                    return Err(TypedInputDeliveryError::IncompatibleValueKind {
-                        source: source.clone(),
-                        expected: "a constrained JSON scalar for environment delivery",
-                    });
-                };
-                if !matches!(
-                    shape,
-                    JsonShape::Boolean
-                        | JsonShape::Integer { .. }
-                        | JsonShape::String { .. }
-                        | JsonShape::Enum { .. }
-                ) {
-                    return Err(TypedInputDeliveryError::IncompatibleValueKind {
-                        source: source.clone(),
-                        expected: "a constrained JSON string, enum, integer, or boolean for environment delivery",
-                    });
-                }
-                let encoded = encode_process_environment_value(json)
-                    .map_err(TypedInputDeliveryError::EnvironmentEncoding)?;
-                let digest =
-                    ContentDigest::compute(DigestDomain::JsonValue, &json.to_canonical_bytes());
-                result.environment.insert(name_text.to_owned(), encoded);
-                result.provenance.push(TypedDeliveryProvenance {
-                    source: source.clone(),
-                    record: value.provenance(),
-                    semantic_content: digest,
-                    target: TypedDeliveryTarget::Environment(name.clone()),
-                    encoding: TypedDeliveryEncoding::JsonEnvironmentUtf8,
-                });
-            }
-            InputDelivery::Materialized { target, access } => {
-                match access {
-                    giwri_grammar::AccessMode::Read => {}
-                }
-                reject_target_collision(target, &targets)?;
-                targets.push(target.clone());
-                match value.kind() {
-                    VerifiedTypedValueKind::Json { value: json, .. } => {
-                        let json_bytes = canonical_json_file_bytes(json);
-                        let semantic = content
-                            .preserve(DigestDomain::JsonValue, &json_bytes)?
-                            .digest();
-                        let file = content
-                            .preserve(DigestDomain::FileContent, &json_bytes)?
-                            .digest();
-                        result.view_scopes.push(BoundScope::inheriting(
-                            BindingKind::Read,
-                            target.clone(),
-                            MaterializationSource::File {
-                                content: file,
-                                executable: false,
-                            },
-                        ));
-                        result.provenance.push(TypedDeliveryProvenance {
-                            source: source.clone(),
-                            record: value.provenance(),
-                            semantic_content: semantic,
-                            target: TypedDeliveryTarget::View(target.clone()),
-                            encoding: TypedDeliveryEncoding::CanonicalJsonFile,
-                        });
-                    }
-                    VerifiedTypedValueKind::File(digest) => {
-                        result.view_scopes.push(BoundScope::inheriting(
-                            BindingKind::Read,
-                            target.clone(),
-                            MaterializationSource::File {
-                                content: *digest,
-                                executable: false,
-                            },
-                        ));
-                        result.provenance.push(TypedDeliveryProvenance {
-                            source: source.clone(),
-                            record: value.provenance(),
-                            semantic_content: *digest,
-                            target: TypedDeliveryTarget::View(target.clone()),
-                            encoding: TypedDeliveryEncoding::FileContent,
-                        });
-                    }
-                    VerifiedTypedValueKind::Tree(digest) => {
-                        result.view_scopes.push(BoundScope::inheriting(
-                            BindingKind::Read,
-                            target.clone(),
-                            MaterializationSource::Tree(*digest),
-                        ));
-                        result.provenance.push(TypedDeliveryProvenance {
-                            source: source.clone(),
-                            record: value.provenance(),
-                            semantic_content: *digest,
-                            target: TypedDeliveryTarget::View(target.clone()),
-                            encoding: TypedDeliveryEncoding::TreeContent,
-                        });
-                    }
-                }
-            }
-        }
+        materialize_typed_delivery(content, source, value, &declaration.delivery, &mut result)?;
     }
 
     if let Some(stdin_declaration) = stdin_declaration {
@@ -629,6 +424,216 @@ pub fn prepare_typed_inputs<P: PhysicalObjectStore>(
         ))
     });
     Ok(result)
+}
+
+fn index_supplied_values(
+    supplied: &[VerifiedTypedValue],
+) -> Result<BTreeMap<ValueSource, &VerifiedTypedValue>, TypedInputDeliveryError> {
+    let mut values = BTreeMap::new();
+    for value in supplied {
+        if values.insert(value.source.clone(), value).is_some() {
+            return Err(TypedInputDeliveryError::DuplicateSource(
+                value.source.clone(),
+            ));
+        }
+    }
+    Ok(values)
+}
+
+fn validate_typed_input_preflight(
+    declarations: &[TypedInput],
+    stdin_declaration: Option<&TypedStdin>,
+    values: &BTreeMap<ValueSource, &VerifiedTypedValue>,
+    existing_environment: &BTreeMap<String, String>,
+    secret_names: &[EnvironmentVariableName],
+    existing_input_targets: &[ViewPath],
+) -> Result<(), TypedInputDeliveryError> {
+    let mut targets = existing_input_targets.to_vec();
+    let mut env_names = BTreeSet::new();
+    let reserved: BTreeSet<&str> = secret_names
+        .iter()
+        .map(EnvironmentVariableName::as_str)
+        .collect();
+    for declaration in declarations {
+        let source = semantic_source(&declaration.source)?;
+        let value = lookup_value(values, source)?;
+        match &declaration.delivery {
+            InputDelivery::Environment(name) => {
+                validate_environment_delivery(
+                    source,
+                    value,
+                    name,
+                    existing_environment,
+                    &reserved,
+                    &mut env_names,
+                )?;
+            }
+            InputDelivery::Materialized { target, access } => {
+                match access {
+                    giwri_grammar::AccessMode::Read => {}
+                }
+                reject_target_collision(target, &targets)?;
+                targets.push(target.clone());
+            }
+        }
+    }
+    if let Some(stdin) = stdin_declaration {
+        let value = lookup_value(values, &stdin.source)?;
+        if !matches!(value.kind(), VerifiedTypedValueKind::File(_)) {
+            return Err(TypedInputDeliveryError::StdinMustBeFile);
+        }
+    }
+    Ok(())
+}
+
+fn semantic_source(source: &InputValueSource) -> Result<&ValueSource, TypedInputDeliveryError> {
+    match source {
+        InputValueSource::Semantic(source) => Ok(source),
+        InputValueSource::Evidence(_) => Err(TypedInputDeliveryError::EvidenceSourceUnsupported),
+    }
+}
+
+fn lookup_value<'a>(
+    values: &BTreeMap<ValueSource, &'a VerifiedTypedValue>,
+    source: &ValueSource,
+) -> Result<&'a VerifiedTypedValue, TypedInputDeliveryError> {
+    values
+        .get(source)
+        .copied()
+        .ok_or_else(|| TypedInputDeliveryError::MissingSource(source.clone()))
+}
+
+fn validate_environment_delivery(
+    source: &ValueSource,
+    value: &VerifiedTypedValue,
+    name: &EnvironmentVariableName,
+    existing_environment: &BTreeMap<String, String>,
+    reserved: &BTreeSet<&str>,
+    names: &mut BTreeSet<String>,
+) -> Result<(), TypedInputDeliveryError> {
+    let text = name.as_str();
+    if text.starts_with("GIWRI_") {
+        return Err(TypedInputDeliveryError::EngineEnvironmentName(
+            text.to_owned(),
+        ));
+    }
+    if existing_environment.contains_key(text) || reserved.contains(text) {
+        return Err(TypedInputDeliveryError::EnvironmentCollision(
+            text.to_owned(),
+        ));
+    }
+    if !names.insert(text.to_owned()) {
+        return Err(TypedInputDeliveryError::DuplicateEnvironment(
+            text.to_owned(),
+        ));
+    }
+    let VerifiedTypedValueKind::Json { value: json, shape } = value.kind() else {
+        return Err(TypedInputDeliveryError::IncompatibleValueKind {
+            source: source.clone(),
+            expected: "a constrained JSON scalar for environment delivery",
+        });
+    };
+    if !matches!(
+        shape,
+        JsonShape::Boolean
+            | JsonShape::Integer { .. }
+            | JsonShape::String { .. }
+            | JsonShape::Enum { .. }
+    ) {
+        return Err(TypedInputDeliveryError::IncompatibleValueKind {
+            source: source.clone(),
+            expected: "a constrained JSON string, enum, integer, or boolean for environment delivery",
+        });
+    }
+    encode_process_environment_value(json).map_err(TypedInputDeliveryError::EnvironmentEncoding)?;
+    Ok(())
+}
+
+fn materialize_typed_delivery<P: PhysicalObjectStore>(
+    content: &ContentStore<P>,
+    source: &ValueSource,
+    value: &VerifiedTypedValue,
+    delivery: &InputDelivery,
+    result: &mut PreparedTypedInputs,
+) -> Result<(), TypedInputDeliveryError> {
+    match delivery {
+        InputDelivery::Environment(name) => {
+            let VerifiedTypedValueKind::Json { value: json, .. } = value.kind() else {
+                return Err(TypedInputDeliveryError::IncompatibleValueKind {
+                    source: source.clone(),
+                    expected: "a constrained JSON scalar for environment delivery",
+                });
+            };
+            let encoded = encode_process_environment_value(json)
+                .map_err(TypedInputDeliveryError::EnvironmentEncoding)?;
+            let digest =
+                ContentDigest::compute(DigestDomain::JsonValue, &json.to_canonical_bytes());
+            result.environment.insert(name.as_str().to_owned(), encoded);
+            result.provenance.push(TypedDeliveryProvenance {
+                source: source.clone(),
+                record: value.provenance(),
+                semantic_content: digest,
+                target: TypedDeliveryTarget::Environment(name.clone()),
+                encoding: TypedDeliveryEncoding::JsonEnvironmentUtf8,
+            });
+        }
+        InputDelivery::Materialized { target, access: _ } => {
+            materialize_view_value(content, source, value, target, result)?;
+        }
+    }
+    Ok(())
+}
+
+fn materialize_view_value<P: PhysicalObjectStore>(
+    content: &ContentStore<P>,
+    source: &ValueSource,
+    value: &VerifiedTypedValue,
+    target: &ViewPath,
+    result: &mut PreparedTypedInputs,
+) -> Result<(), TypedInputDeliveryError> {
+    let (materialization, semantic, encoding) = match value.kind() {
+        VerifiedTypedValueKind::Json { value: json, .. } => {
+            let bytes = canonical_json_file_bytes(json);
+            let semantic = content.preserve(DigestDomain::JsonValue, &bytes)?.digest();
+            let file = content
+                .preserve(DigestDomain::FileContent, &bytes)?
+                .digest();
+            (
+                MaterializationSource::File {
+                    content: file,
+                    executable: false,
+                },
+                semantic,
+                TypedDeliveryEncoding::CanonicalJsonFile,
+            )
+        }
+        VerifiedTypedValueKind::File(digest) => (
+            MaterializationSource::File {
+                content: *digest,
+                executable: false,
+            },
+            *digest,
+            TypedDeliveryEncoding::FileContent,
+        ),
+        VerifiedTypedValueKind::Tree(digest) => (
+            MaterializationSource::Tree(*digest),
+            *digest,
+            TypedDeliveryEncoding::TreeContent,
+        ),
+    };
+    result.view_scopes.push(BoundScope::inheriting(
+        BindingKind::Read,
+        target.clone(),
+        materialization,
+    ));
+    result.provenance.push(TypedDeliveryProvenance {
+        source: source.clone(),
+        record: value.provenance(),
+        semantic_content: semantic,
+        target: TypedDeliveryTarget::View(target.clone()),
+        encoding,
+    });
+    Ok(())
 }
 
 fn reject_target_collision(
@@ -876,9 +881,9 @@ mod tests {
         assert!(matches!(
             prepare_typed_inputs(
                 &content,
-                &[env.clone()],
+                std::slice::from_ref(&env),
                 None,
-                &[value.clone()],
+                std::slice::from_ref(&value),
                 &BTreeMap::from([("TIER".to_owned(), "runtime".to_owned())]),
                 &[],
                 &[],
@@ -890,7 +895,7 @@ mod tests {
                 &content,
                 &[env],
                 None,
-                &[value.clone()],
+                std::slice::from_ref(&value),
                 &BTreeMap::new(),
                 &[EnvironmentVariableName::new("TIER").unwrap()],
                 &[],
@@ -901,18 +906,18 @@ mod tests {
         let a = typed_input("from = 'invocation.tier'\ntarget = '/in/value'\naccess = 'read'");
         let b =
             typed_input("from = 'invocation.tier'\ntarget = '/in/value/child'\naccess = 'read'");
-        assert!(matches!(
+        assert!(
             prepare_typed_inputs(
                 &content,
                 &[a],
                 None,
-                &[value.clone()],
+                std::slice::from_ref(&value),
                 &BTreeMap::new(),
                 &[],
                 &[],
-            ),
-            Ok(_)
-        ));
+            )
+            .is_ok()
+        );
         let file = content
             .preserve(DigestDomain::FileContent, b"file")
             .unwrap()
@@ -982,7 +987,7 @@ mod tests {
                 &content,
                 &[env],
                 None,
-                &[object.clone()],
+                std::slice::from_ref(&object),
                 &BTreeMap::new(),
                 &[],
                 &[],
@@ -1021,7 +1026,7 @@ mod tests {
                 &content,
                 &[input],
                 None,
-                &[value.clone()],
+                std::slice::from_ref(&value),
                 &BTreeMap::new(),
                 &[],
                 &[],
