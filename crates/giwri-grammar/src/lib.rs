@@ -45,6 +45,7 @@ mod route_rule;
 mod runtime_source;
 mod scope;
 mod secret_requirement;
+mod value_contract;
 mod value_source;
 pub mod vocabulary;
 mod worked_example;
@@ -91,6 +92,10 @@ pub use scope::{
 pub use secret_requirement::{
     EnvironmentVariableName, EnvironmentVariableNameError, SecretDelivery, SecretFileName,
     SecretFileNameError, SecretRequirement, secret_path_variable,
+};
+pub use value_contract::{
+    ContractSide, ValueContract, ValueContractCompatibilityError,
+    validate_value_contract_compatibility,
 };
 pub use value_source::{ValuePath, ValueSource, ValueSourceError, VisitValue};
 pub use vocabulary::reserved::ReservedPaths;
