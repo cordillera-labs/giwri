@@ -224,11 +224,13 @@ mod resource_ceilings;
 mod reuse_decision;
 mod reuse_key;
 mod reuse_lookup;
+mod route_evaluator;
 mod runtime_realization;
 mod runtime_resolution;
 mod scheduler;
 mod secret_placement;
 mod secret_resolution;
+mod semantic_delivery;
 mod slot_observation;
 mod stdio_fragment;
 mod terminal;
@@ -431,6 +433,12 @@ pub use reuse_decision::{
 };
 pub use reuse_key::{KeyedInput, REUSE_KEY_LAYOUT, ReuseKey, ReuseKeyBody};
 pub use reuse_lookup::{FaultPresence, LookupFailure, Substitution, find_substitution};
+pub use route_evaluator::{
+    RouteEvaluation, RouteEvaluationError, RouteFactInputs, SuccessfulJsonOutput, evaluate_route,
+};
+pub use semantic_delivery::{
+    SemanticDeliveryEncodingError, canonical_json_file_bytes, encode_process_environment_value,
+};
 
 pub use runtime_realization::{
     EnvironmentContribution, PROVIDER_TEXT_LIMIT, ProviderAuthority, ProviderFacts,

@@ -14,6 +14,37 @@ use giwri_grammar::{
     RouteDetailEvidence, RouteRule, RouteRules, RouteWhen,
 };
 
+/// Stable identity of one rule, encoded as its canonical full-rule record.
+///
+/// The record includes both the predicate and its target set, so rules that
+/// contribute different targets have different identities. Its bytes do not
+/// depend on authored rule order or target order.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RouteRuleIdentity(Vec<u8>);
+
+impl RouteRuleIdentity {
+    /// The canonical JSON bytes that identify this rule.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// Return the stable canonical identity of one route rule.
+///
+/// # Errors
+///
+/// Returns [`CanonicalJsonError::InexactInteger`] if a directly constructed
+/// ordering comparison uses a threshold outside canonical JSON's exact integer
+/// range.
+pub fn normalized_route_rule_identity(
+    rule: &RouteRule,
+) -> Result<RouteRuleIdentity, CanonicalJsonError> {
+    Ok(RouteRuleIdentity(
+        route_rule_record(rule)?.to_canonical_bytes(),
+    ))
+}
+
 /// The version-neutral canonical JSON record of a parsed set of route rules.
 ///
 /// Rules and targets are ordered by their canonical JSON bytes and duplicate
@@ -257,6 +288,36 @@ mod tests {
             { when = { output = "review.score", ge = 4 }, to = ["notify", "publish"] }
         ]"#;
         assert_eq!(bytes(authored), bytes(permuted));
+    }
+
+    #[test]
+    fn individual_rule_identity_does_not_depend_on_its_position() {
+        let authored = parse_rules(
+            r#"[
+                { when = { output = "review.score", ge = 4 }, to = ["publish", "notify"] },
+                { when = "otherwise", to = ["archive"] }
+            ]"#,
+        );
+        let permuted = parse_rules(
+            r#"[
+                { when = "otherwise", to = ["archive"] },
+                { when = { output = "review.score", ge = 4 }, to = ["notify", "publish"] }
+            ]"#,
+        );
+        let authored_rule = authored
+            .0
+            .iter()
+            .find(|rule| matches!(rule.when, RouteWhen::Output { .. }))
+            .unwrap();
+        let permuted_rule = permuted
+            .0
+            .iter()
+            .find(|rule| matches!(rule.when, RouteWhen::Output { .. }))
+            .unwrap();
+        assert_eq!(
+            normalized_route_rule_identity(authored_rule).unwrap(),
+            normalized_route_rule_identity(permuted_rule).unwrap()
+        );
     }
 
     #[test]
