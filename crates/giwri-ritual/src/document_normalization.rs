@@ -431,10 +431,10 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
     // Producer-slot stdin is already stated by the established `stdin`
     // record. The typed member adds the invocation/visit forms that have no
     // legacy projection, leaving existing 0.5.0 bytes intact.
-    if summon.stdin.is_none() {
-        if let Some(stdin) = &summon.typed_stdin {
-            members.push(member("typed_stdin", normalized_typed_stdin_record(stdin)));
-        }
+    if summon.stdin.is_none()
+        && let Some(stdin) = &summon.typed_stdin
+    {
+        members.push(member("typed_stdin", normalized_typed_stdin_record(stdin)));
     }
     if let Some(capture) = summon.diagnostic_capture {
         members.push(member(

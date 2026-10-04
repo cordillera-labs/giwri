@@ -1348,7 +1348,7 @@ fn bounded_recurrence_example_parses_absolute_view_paths() {
         .split("\n```")
         .next()
         .expect("the approved TOML example is fenced");
-    let document: toml::Table = toml::from_str(&sample).expect("the approved sample is TOML");
+    let document: toml::Table = toml::from_str(sample).expect("the approved sample is TOML");
     let ritual_value = document
         .get("ritual")
         .expect("the sample declares its Ritual table");
