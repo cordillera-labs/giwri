@@ -1,9 +1,10 @@
 use super::*;
 use crate::record_encoding::{body, body_with_schema, member, timestamp_value};
 use crate::{
-    ActivationFate, ActivationRecord, ActivationResolution, CaptureRetention,
-    EffectiveConfigurationSnapshot, EntrySelectionSource, GraphInstanceSource, RouteDecisionMatch,
-    RouteDecisionRecord, SlotCandidate, SlotObservation, StdioFacts, StdioFragment, StreamFact,
+    ActivationFate, ActivationRecord, ActivationResolution, CaptureRetention, EdgeObligationOrigin,
+    EdgeObligationRecord, EffectiveConfigurationSnapshot, EntrySelectionSource,
+    GraphInstanceSource, RouteDecisionMatch, RouteDecisionRecord, SlotCandidate, SlotObservation,
+    StdioFacts, StdioFragment, StreamFact,
 };
 use giwri_domain::{
     ActivationId, AuthorityContext, CanonicalJson, CaptureObservationId, ClockQuality,
@@ -122,6 +123,39 @@ fn graph_instance(source: GraphInstanceSource) -> GraphInstanceRecord {
         None,
     )
     .expect("the typed GraphInstance fixture is valid")
+}
+
+#[test]
+fn edge_obligation_is_decoded_by_its_typed_family_traversal() {
+    let (_root, content) = local_store();
+    let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(
+        std::path::PathBuf::from("/outside/ritual"),
+    ));
+    let continuation = crate::ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        instance.id(),
+    )
+    .unwrap();
+    let obligation = EdgeObligationRecord::new(
+        RecordId::generate(RecordKind::EdgeObligation),
+        &continuation,
+        EdgeObligationOrigin::InitialEntry {
+            invocation_values: RecordId::generate(RecordKind::InvocationValues),
+        },
+        None,
+        "entry".parse::<Name>().unwrap(),
+        None,
+        None,
+        vec![],
+    )
+    .unwrap();
+
+    assert_no_references(
+        &content,
+        obligation.id(),
+        EdgeObligationRecord::DOMAIN,
+        &obligation.to_canonical_bytes(),
+    );
 }
 
 #[test]

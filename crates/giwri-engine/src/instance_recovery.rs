@@ -1405,6 +1405,21 @@ impl BranchOwnership {
                 continue;
             }
             let fact = match registered.kind() {
+                RecordKind::EdgeObligation => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        crate::EdgeObligationRecord::decode,
+                        crate::EdgeObligationRecord::id,
+                    )?;
+                    OwnerFact {
+                        owner: Some(value.continuation()),
+                        activation: None,
+                        legacy_root_owner: false,
+                        joined_record: None,
+                        other_joined_record: None,
+                    }
+                }
                 RecordKind::ResolvedInputSet => {
                     let value = decode_admitted_identity(
                         content,

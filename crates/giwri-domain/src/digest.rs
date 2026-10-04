@@ -50,6 +50,8 @@ pub enum DigestDomain {
     LoopVisit,
     /// Canonical route-decision record bodies for one control decision.
     RouteDecision,
+    /// Canonical edge-obligation record bodies authorizing one successor path.
+    EdgeObligation,
     /// Canonical `ExecutionContinuation` record bodies: one physical run of
     /// a pinned graph instance from a recorded frontier.
     ExecutionContinuation,
@@ -146,7 +148,7 @@ pub enum DigestDomain {
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 39] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -160,6 +162,7 @@ impl DigestDomain {
         Self::InvocationValues,
         Self::LoopVisit,
         Self::RouteDecision,
+        Self::EdgeObligation,
         Self::ExecutionContinuation,
         Self::Activation,
         Self::CollectionValue,
@@ -203,6 +206,7 @@ impl DigestDomain {
             Self::InvocationValues => "invocation-values",
             Self::LoopVisit => "loop-visit",
             Self::RouteDecision => "route-decision",
+            Self::EdgeObligation => "edge-obligation",
             Self::ExecutionContinuation => "execution-continuation",
             Self::Activation => "activation",
             Self::CollectionValue => "collection-value",
@@ -252,6 +256,7 @@ impl DigestDomain {
             Self::InvocationValues => "giwri:v1:invocation-values",
             Self::LoopVisit => "giwri:v1:loop-visit",
             Self::RouteDecision => "giwri:v1:route-decision",
+            Self::EdgeObligation => "giwri:v1:edge-obligation",
             Self::ExecutionContinuation => "giwri:v1:execution-continuation",
             Self::Activation => "giwri:v1:activation",
             Self::CollectionValue => "giwri:v1:collection-value",
@@ -619,6 +624,7 @@ mod tests {
             (DigestDomain::InvocationValues, "invocation-values"),
             (DigestDomain::LoopVisit, "loop-visit"),
             (DigestDomain::RouteDecision, "route-decision"),
+            (DigestDomain::EdgeObligation, "edge-obligation"),
             (
                 DigestDomain::ExecutionContinuation,
                 "execution-continuation",

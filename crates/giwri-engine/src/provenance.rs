@@ -1494,6 +1494,7 @@ pub(crate) const fn is_execution_segment_family(kind: RecordKind) -> bool {
             | RecordKind::ActivationResolution
             | RecordKind::LoopVisit
             | RecordKind::RouteDecision
+            | RecordKind::EdgeObligation
             | RecordKind::TerminalDisposition
             | RecordKind::Capture
             | RecordKind::PublishAttempt

@@ -53,6 +53,7 @@ impl ContentKind {
             | DigestDomain::InvocationValues
             | DigestDomain::LoopVisit
             | DigestDomain::RouteDecision
+            | DigestDomain::EdgeObligation
             | DigestDomain::ExecutionContinuation
             | DigestDomain::Activation
             | DigestDomain::ResolvedInputSet

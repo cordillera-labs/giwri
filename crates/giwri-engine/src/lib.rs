@@ -199,6 +199,7 @@ mod bootstrap_runtime;
 mod boundary_failure;
 mod capture;
 mod capture_walk;
+mod edge_obligation_record;
 mod engine_private_location;
 mod exec_records;
 mod execution_view;
@@ -361,6 +362,10 @@ pub use capture_walk::{
     Boundary, BoundaryDisposition, CaptureBoundary, CaptureError, Classification, ExcludedRoot,
     ExclusionReason, IncludedRoot, PatternOrigin, RefinedBoundary, UnmatchedPattern, WholeRoot,
     classify_root_at, preserve_anchored, preserve_root, preserve_subtree, preserve_subtree_at,
+};
+pub use edge_obligation_record::{
+    EdgeBindingReference, EdgeBindingSourceReference, EdgeObligationOrigin, EdgeObligationRecord,
+    VisitValueReference,
 };
 pub use engine_private_location::EnginePrivateLocation;
 pub use exec_records::{
