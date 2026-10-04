@@ -73,6 +73,8 @@ pub enum DefinitionErrorKind {
     InvalidRouteComparison(String),
     /// A route's physical-attempt predicate has an invalid kind or typed subtype.
     InvalidRouteAttempt(String),
+    /// A route's terminal-detail predicate has an invalid code/evidence pairing.
+    InvalidRouteDetail(String),
     /// A non-JSON slot attempted to declare a JSON value constraint.
     ShapeOnNonJsonSlot,
     ConflictingInputSource,
@@ -221,6 +223,9 @@ impl fmt::Display for DefinitionErrorKind {
             }
             Self::InvalidRouteAttempt(message) => {
                 write!(f, "invalid route attempt predicate: {message}")
+            }
+            Self::InvalidRouteDetail(message) => {
+                write!(f, "invalid route detail predicate: {message}")
             }
             Self::ShapeOnNonJsonSlot => f.write_str("only a 'json' slot may declare 'shape'"),
             Self::ConflictingInputSource => {

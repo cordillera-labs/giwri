@@ -83,6 +83,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::InvalidRecurrenceAnnotation(_) => "invalid_recurrence_annotation",
         DefinitionErrorKind::InvalidRouteComparison(_) => "invalid_route_comparison",
         DefinitionErrorKind::InvalidRouteAttempt(_) => "invalid_route_attempt",
+        DefinitionErrorKind::InvalidRouteDetail(_) => "invalid_route_detail",
         DefinitionErrorKind::ShapeOnNonJsonSlot => "shape_on_non_json_slot",
         DefinitionErrorKind::ConflictingInputSource => "conflicting_input_source",
         DefinitionErrorKind::MissingInputSource => "missing_input_source",

@@ -1,0 +1,110 @@
+//! Closed terminal-detail predicates validated against the shared registry.
+
+use crate::Name;
+use crate::error::{DefinitionError, DefinitionErrorKind};
+use crate::reader::ValueReader;
+use giwri_domain::{DetailCode, EvidenceShape};
+
+/// A detail code, optionally narrowed by one scalar member its registry owns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteDetail {
+    pub code: DetailCode,
+    pub evidence: Option<RouteDetailEvidence>,
+}
+
+/// A scalar field of registered terminal evidence. Binding collections may
+/// currently be matched by code but not by an authored collection literal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RouteDetailEvidence {
+    ExitCode(i32),
+    Signal(i32),
+    Slot(Name),
+}
+
+impl RouteDetail {
+    /// Parse an authored `detail = { code = ..., ... }` table.
+    ///
+    /// # Errors
+    ///
+    /// Refuses unknown codes, evidence members not registered for that code,
+    /// wrong scalar types, and evidence outside the encoder's numeric domain.
+    pub fn from_authored(
+        value: &toml::Value,
+        location: &str,
+    ) -> std::result::Result<Self, DefinitionError> {
+        let value = ValueReader::new(location, value);
+        let mut reader = value.table()?;
+        let code_entry = reader.required("code")?;
+        let code = DetailCode::of_keyword(code_entry.string()?).ok_or_else(|| {
+            code_entry.error(DefinitionErrorKind::InvalidRouteDetail(
+                "unknown terminal detail code".to_owned(),
+            ))
+        })?;
+        let evidence = match code.evidence_shape() {
+            EvidenceShape::ExitCode => reader
+                .optional("exit_code")
+                .map(|entry| narrow(&entry, "exit_code").map(RouteDetailEvidence::ExitCode))
+                .transpose()?,
+            EvidenceShape::Signal => reader
+                .optional("signal")
+                .map(|entry| narrow(&entry, "signal").map(RouteDetailEvidence::Signal))
+                .transpose()?,
+            EvidenceShape::Slot => reader
+                .optional("slot")
+                .map(|entry| entry.name().map(RouteDetailEvidence::Slot))
+                .transpose()?,
+            EvidenceShape::Absent | EvidenceShape::Bindings => None,
+        };
+        reader.finish()?;
+        Ok(Self { code, evidence })
+    }
+}
+
+fn narrow(value: &ValueReader<'_>, member: &str) -> std::result::Result<i32, DefinitionError> {
+    i32::try_from(value.integer()?).map_err(|_| {
+        value.error(DefinitionErrorKind::InvalidRouteDetail(format!(
+            "{member} is outside the i32 range"
+        )))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> std::result::Result<RouteDetail, DefinitionError> {
+        let table = toml::Value::Table(toml::from_str(text).unwrap());
+        RouteDetail::from_authored(&table, "ritual.summon.review.route[0].when.detail")
+    }
+
+    #[test]
+    fn registered_evidence_can_narrow_but_is_not_required() {
+        assert_eq!(
+            parse("code = 'nonzero_exit'\nexit_code = 2").unwrap(),
+            RouteDetail {
+                code: DetailCode::NonzeroExit,
+                evidence: Some(RouteDetailEvidence::ExitCode(2)),
+            }
+        );
+        assert_eq!(parse("code = 'slot_missing'").unwrap().evidence, None);
+        assert_eq!(
+            parse("code = 'slot_missing'\nslot = 'report'")
+                .unwrap()
+                .evidence,
+            Some(RouteDetailEvidence::Slot(Name::new("report").unwrap()))
+        );
+    }
+
+    #[test]
+    fn wrong_evidence_shape_and_unknown_codes_refuse() {
+        for text in [
+            "code = 'not_registered'",
+            "code = 'timeout'\nexit_code = 2",
+            "code = 'signalled'\nexit_code = 9",
+            "code = 'nonzero_exit'\nexit_code = 2147483648",
+            "code = 'slot_missing'\nslot = 'bad name'",
+        ] {
+            assert!(parse(text).is_err(), "{text}");
+        }
+    }
+}
