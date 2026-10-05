@@ -289,6 +289,28 @@ for (const profile of profiles) {
       ).toBeFocused();
     });
 
+    test("a lens summoned from the keyboard takes focus", async ({ page }) => {
+      await viewer(page, profile);
+      for (const [seal, lens] of [
+        [".schema-lens-seal", ".schema-lens"],
+        [".legend-seal", ".legend"],
+      ] as const) {
+        await page.locator(seal).focus();
+        await page.keyboard.press("Enter");
+        await expect(page.locator(lens)).toBeVisible();
+        // The lens sits above its seal and earlier in tab order; focus moves
+        // to its first control rather than leaving the reader behind it.
+        await expect(page.locator(`${lens} button`).first()).toBeFocused();
+        // The slot scrolls vertically only: no sideways scrolling or scrollbar.
+        const overflowX = await page
+          .locator(lens)
+          .evaluate((el) => getComputedStyle(el).overflowX);
+        expect
+          .soft(overflowX, `${lens} never scrolls sideways`)
+          .toMatch(/^(hidden|clip)$/);
+      }
+    });
+
     test("pinned and expanded inspection join the rail without collisions", async ({
       page,
     }) => {

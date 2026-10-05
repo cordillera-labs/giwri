@@ -107,6 +107,15 @@ if ! pnpm --filter giwri-desktop lint; then
     exit 1
 fi
 pnpm --filter giwri-desktop build
+# The layout witness (apps/giwri-desktop/tests/layout): the real frontend in
+# Playwright's WebKit, the engine family the Tauri host ships on Linux, at the
+# native capture size, with host facts from a test-only fixture. It asserts
+# component geometry (no overlaps, nothing clipped, readable sizes and
+# contrast) and waits only on observable state. The browser build is pinned by
+# the exact @playwright/test version and cached per host; `install` is a no-op
+# once it is present.
+pnpm --filter giwri-desktop exec playwright install webkit
+pnpm --filter giwri-desktop layout-check
 bash ./scripts/node-supply-chain.sh
 
 # --- the Rust half ---------------------------------------------------------

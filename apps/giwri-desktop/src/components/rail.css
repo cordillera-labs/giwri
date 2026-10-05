@@ -59,15 +59,23 @@
   flex: 0 1 auto;
   min-height: 0;
   width: 100%;
-  overflow: auto;
+  /* Tall wards scroll; nothing scrolls sideways. */
+  overflow: hidden auto;
 }
 
+/* A fixed grid, not a wrapping row: where a row wraps depends on each
+   engine's text metrics, and the seals' places must not. Hypillary takes the
+   top row; Static Plan and Key share the bottom row, right-aligned. */
 #app .profile-host .rail-seals {
   flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: flex-end;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  justify-items: end;
+  align-items: end;
   gap: 8px;
   pointer-events: none;
+}
+
+#app .profile-host .rail-seals > .hypillary-seal {
+  grid-column: 1 / -1;
 }

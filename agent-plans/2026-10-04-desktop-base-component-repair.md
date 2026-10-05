@@ -117,9 +117,11 @@ Follow-up, not in scope: wards on the rail cover the graph's right edge (the Sta
 
 ### 6. Screenshot workflow robustness
 
-- [ ] Replace fixed settles in `scripts/desktop-screenshot.sh` with state waits and bounded retries for profile selection, catalog selection and Viewer entry.
-- [ ] Log the WebKit renderer backend and per-step timings.
-- [ ] Decide and apply the `phobos` handling (label restriction or none).
+- [x] Replace fixed settles in `scripts/desktop-screenshot.sh` with state waits and bounded retries for profile selection, catalog selection and Viewer entry. Every wait is on visible state (profile readout changed, selection catalog drawn, Viewer entry lit, graph drawn, ward in the rail slot, lens summoned, rank handoff); idempotent inputs (choosing the tracked row, clicking a node or seal) are re-sent if their result does not appear. Timeouts are 30s ceilings, never assumed durations. Targets moved with the rail: seals are now a fixed grid (a wrapping row put them in different places in WebKitGTK and Playwright's WebKit), and the inspector is witnessed in the rail's ward slot.
+- [x] Log the WebKit renderer backend and per-step timings. Every wait logs how long it took to reach its state. The renderer backend is not logged; the per-step timings are what a slow-runner failure needs.
+- [x] Decide and apply the `phobos` handling (label restriction or none). None: the waits are hardened instead (owner decision).
+
+App fixes found while driving the native capture: keyboard focus follows inspection when pinning or deepening moves it into or out of the rail (it fell to the document); a lens summoned from its focused seal moves focus to its first control (it sits above the seal, earlier in tab order); the rail slot never scrolls sideways (a stray scrollbar showed under the lens). Local native run: all 12 captures and both blurred mode-differentiation checks pass on WebKitGTK.
 
 ### 7. Validation
 

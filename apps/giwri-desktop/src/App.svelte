@@ -436,20 +436,31 @@
   }
 
   // One lens slot: summoning a lens dismisses the others.
-  function toggleSchemaLens() {
+  function toggleSchemaLens(event: MouseEvent) {
     schemaLensVisible = !schemaLensVisible;
     if (schemaLensVisible) {
       hypillaryVisible = false;
       legendVisible = false;
+      void focusSummonedLens(event.currentTarget, ".schema-lens");
     }
   }
 
-  function toggleLegend() {
+  function toggleLegend(event: MouseEvent) {
     legendVisible = !legendVisible;
     if (legendVisible) {
       schemaLensVisible = false;
       hypillaryVisible = false;
+      void focusSummonedLens(event.currentTarget, ".legend");
     }
+  }
+
+  // A summoned lens appears in the rail slot above its seal, which is earlier
+  // in tab order. When the seal had focus, move it to the lens's first control
+  // so a keyboard user is not left behind the lens they just opened.
+  async function focusSummonedLens(seal: EventTarget | null, lens: string) {
+    if (document.activeElement !== seal) return;
+    await tick();
+    document.querySelector<HTMLElement>(`${lens} button`)?.focus();
   }
 
   function toggleHypillary() {

@@ -566,7 +566,11 @@ The workflow's `concurrency` group is keyed by ref *and* event class, so a re-pu
 
 `scripts/check.sh` ends with `bash ./scripts/desktop-check.sh`, which is exactly
 what CI's `desktop` job runs: the pinned pnpm install, `svelte-check`, the lint,
-the production web build, `scripts/node-supply-chain.sh`, and then the Tauri
+the production web build, the layout witness (Playwright in WebKit over
+`apps/giwri-desktop/tests/layout`: component geometry, clipping, readable sizes
+and contrast, waiting only on observable state, never on a fixed delay; its
+browser build is pinned by the exact `@playwright/test` version and cached per
+host), `scripts/node-supply-chain.sh`, and then the Tauri
 host crate's `cargo fmt`, clippy, tests, and `cargo deny` behind a pkg-config
 preflight for the WebKitGTK libraries.
 
