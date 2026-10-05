@@ -25,17 +25,20 @@ export async function settle(page: Page): Promise<void> {
   await expect
     .poll(
       () =>
-        page.evaluate(
-          () =>
-            document.getAnimations().filter((animation) => {
-              const timing = animation.effect?.getComputedTiming();
-              return (
-                animation.playState === "running" &&
-                timing !== undefined &&
-                timing.iterations !== Infinity
-              );
-            }).length,
-        ),
+        page.evaluate(async () => {
+          // Two frames, so animations started by the last DOM change exist.
+          for (let frame = 0; frame < 2; frame++)
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+          return document.getAnimations().filter((animation) => {
+            const timing = animation.effect?.getComputedTiming();
+            // A just-mounted animation is pending before it runs; both count.
+            return (
+              (animation.playState === "running" || animation.pending) &&
+              timing !== undefined &&
+              timing.iterations !== Infinity
+            );
+          }).length;
+        }),
       { message: "finite animations and transitions to finish" },
     )
     .toBe(0);
@@ -370,4 +373,33 @@ export async function expectBundledFonts(page: Page): Promise<void> {
       '--font-mono: "IBM Plex Mono", ui-monospace, monospace',
       '--font-serif: "IBM Plex Serif", Georgia, serif',
     ]);
+}
+
+/**
+ * Assert every element matching `selector` receives pointer input at its
+ * centre: nothing else is stacked over it.
+ */
+export async function expectHittable(
+  page: Page,
+  selector: string,
+): Promise<void> {
+  const blocked = await page.evaluate((selector) => {
+    const out: string[] = [];
+    document
+      .querySelectorAll<HTMLElement>(selector)
+      .forEach((element, index) => {
+        const r = element.getBoundingClientRect();
+        if (r.width === 0) return;
+        const hit = document.elementFromPoint(
+          r.left + r.width / 2,
+          r.top + r.height / 2,
+        );
+        if (!hit || !(hit === element || element.contains(hit)))
+          out.push(
+            `${selector}[${index}] is covered by ${hit ? `${hit.tagName.toLowerCase()}.${[...hit.classList].join(".")}` : "nothing"}`,
+          );
+      });
+    return out;
+  }, selector);
+  expect.soft(blocked, `${selector} must receive pointer input`).toEqual([]);
 }

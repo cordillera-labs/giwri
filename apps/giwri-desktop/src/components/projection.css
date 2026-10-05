@@ -21,10 +21,6 @@
 }
 
 .profile-host .mode-anchor {
-  top: 25px;
-  right: 28px;
-  min-width: 0;
-  width: 338px;
   padding: 9px 0 10px 44px;
   border-right: 1px solid
     color-mix(in srgb, var(--giwri-color-inspection) 34%, transparent);
@@ -70,9 +66,6 @@
 /* --- originally in viewer-periphery-focus.css --- */
 
 .profile-host .mode-anchor {
-  top: 19px;
-  right: 24px;
-  width: 294px;
   padding: 7px 0 8px 34px;
   background: linear-gradient(
     270deg,
@@ -101,7 +94,6 @@
 }
 
 .profile-host .mode-anchor {
-  width: 310px;
   padding-left: 38px;
   border-right-color: color-mix(
     in srgb,
@@ -177,9 +169,6 @@
 }
 
 .profile-host .mode-anchor {
-  top: 14px;
-  right: 18px;
-  width: 306px;
   min-height: 52px;
   padding: 6px 18px 7px 34px;
 }
@@ -190,18 +179,9 @@
 }
 
 @media (max-width: 1180px) {
-  .profile-host .mode-anchor {
-    width: 286px;
-  }
 }
 
 /* --- originally in ritual-operational-art-direction.css --- */
-
-.profile-host[data-intensity="ritual"] .mode-anchor {
-  top: 12px;
-  right: 14px;
-  width: 324px;
-}
 
 .profile-host[data-intensity="ritual"] .mode-anchor::after {
   content: "";
@@ -243,9 +223,6 @@
 
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
   .mode-anchor {
-  top: 12px;
-  right: 14px;
-  width: 348px;
   min-height: 78px;
   padding: 9px 14px 12px 34px;
   overflow: visible;
@@ -349,7 +326,6 @@
 /* --- originally in deranged-operational-art-direction.css --- */
 
 .profile-host[data-intensity="deranged"] .mode-anchor {
-  right: 9px;
   border-left-color: rgba(170, 124, 255, 0.2);
   border-bottom-color: rgba(101, 217, 223, 0.12);
   background: linear-gradient(

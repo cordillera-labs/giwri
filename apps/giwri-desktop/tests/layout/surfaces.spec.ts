@@ -4,6 +4,7 @@ import {
   expectContrast,
   expectBundledFonts,
   expectDisjoint,
+  expectHittable,
   expectNoPseudoOrnament,
   expectPathsClearOf,
   expectReadable,
@@ -193,21 +194,24 @@ for (const profile of profiles) {
       );
     });
 
-    test("summoned lenses, key and chips never overlap", async ({ page }) => {
+    test("the instrument rail holds one lens at a time without overlap", async ({
+      page,
+    }) => {
+      const rail =
+        ".mode-anchor, .camera-instrument, .hypillary-seal, .schema-lens-seal, .legend-seal, .attention-rail";
       await viewer(page, profile);
       await page.locator(".schema-lens-seal").click();
       await expect(page.locator(".schema-lens")).toBeVisible();
+      await settle(page);
+      await expectDisjoint(page, ".schema-lens", rail);
       await page.locator(".legend-seal").click();
       await expect(page.locator(".legend")).toBeVisible();
+      // One lens slot: summoning the Key replaces the Static Plan lens.
+      await expect(page.locator(".schema-lens")).toHaveCount(0);
       await settle(page);
-      await expectDisjoint(page, ".schema-lens", ".legend");
-      for (const surface of [".schema-lens", ".legend"]) {
-        await expectDisjoint(
-          page,
-          surface,
-          ".hypillary-seal, .schema-lens-seal, .legend-seal, .attention-rail",
-        );
-      }
+      await expectDisjoint(page, ".legend", rail);
+      await page.locator(".hypillary-seal").click();
+      await expect(page.locator(".legend")).toHaveCount(0);
       await expectDisjoint(
         page,
         ".schema-lens-seal strong",
@@ -217,6 +221,44 @@ for (const profile of profiles) {
           inkB: true,
         },
       );
+      await expectHittable(
+        page,
+        ".hypillary-seal, .schema-lens-seal, .legend-seal",
+      );
+    });
+
+    test("pinned and expanded inspection join the rail without collisions", async ({
+      page,
+    }) => {
+      const rail =
+        ".mode-anchor, .camera-instrument, .hypillary-seal, .schema-lens-seal, .legend-seal, .attention-rail";
+      await viewer(page, profile);
+      await page.getByRole("button", { name: /^Inspect vigil-report/ }).click();
+      await expect(page.locator(".local-inspector")).toBeVisible();
+      await page.getByRole("button", { name: /Pin inspector/ }).click();
+      await expect(page.locator(".local-inspector")).toHaveAttribute(
+        "data-pinned",
+        "true",
+      );
+      await settle(page);
+      await expectDisjoint(page, ".local-inspector", rail);
+      await expectHittable(page, ".inspector-actions button");
+      await page.locator(".inspector-actions button").nth(1).click();
+      await expect(page.locator(".local-inspector")).toHaveAttribute(
+        "data-expanded",
+        "true",
+      );
+      await settle(page);
+      await expectDisjoint(page, ".local-inspector", rail);
+      await expectHittable(
+        page,
+        ".inspector-actions button, .inspector-tabs button",
+      );
+      await page.locator(".schema-lens-seal").click();
+      await expect(page.locator(".schema-lens")).toBeVisible();
+      await settle(page);
+      await expectDisjoint(page, ".local-inspector", ".schema-lens");
+      await expectDisjoint(page, ".schema-lens", rail);
     });
   });
 }

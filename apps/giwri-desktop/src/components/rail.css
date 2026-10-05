@@ -1,0 +1,73 @@
+/*
+ * instrument rail: the one layout that places the Viewer's peripheral
+ * instruments (agent-plans/2026-10-04-desktop-base-component-repair.md).
+ *
+ * Projection, Field Camera, one ward slot and the seals stack in a single
+ * column, so no instrument can overlap another. Instruments inside the rail
+ * carry no position, offset or width of their own; profiles vary their
+ * material, not their placement. The slot holds pinned or expanded
+ * inspection and at most one summoned lens, bottom-aligned above the seals,
+ * and scrolls rather than overflowing into its neighbours.
+ *
+ * #app raises these above per-profile instrument rules, as
+ * presentation-tokens.css does for the shared token bridge.
+ */
+
+#app .profile-host .instrument-rail {
+  position: absolute;
+  z-index: 16;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  width: var(--giwri-rail-width, 320px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none;
+}
+
+#app
+  .profile-host
+  .instrument-rail
+  > :not(.viewer-peripheral-rail, .rail-slot, .rail-seals),
+#app .profile-host .rail-slot > *,
+#app .profile-host .rail-seals > * {
+  position: relative;
+  inset: auto;
+  translate: none;
+  margin: 0;
+  pointer-events: auto;
+}
+
+#app .profile-host .instrument-rail > .mode-anchor,
+#app .profile-host .instrument-rail > .camera-instrument {
+  flex: none;
+  width: 100%;
+}
+
+#app .profile-host .rail-slot {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 10px;
+  pointer-events: none;
+}
+
+#app .profile-host .rail-slot > * {
+  flex: 0 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow: auto;
+}
+
+#app .profile-host .rail-seals {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}

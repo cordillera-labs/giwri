@@ -30,11 +30,17 @@ import "./components/lenses.css";
 import "./components/footer.css";
 import "./components/first-run.css";
 import "./components/selection.css";
+import "./components/rail.css";
 
 const target = document.getElementById("app");
 if (!target) {
   throw new Error("#app element not found");
 }
+
+// Load every bundled face up front. Faces otherwise load on first use, so a
+// surface that first shows a face (Subdued's serif) would lay out in a
+// fallback and reflow when it arrives. These are local assets, not network.
+for (const face of document.fonts) void face.load();
 
 const disconnectPresentationTokens = installPresentationTokenRuntime(document);
 const derangedField = mount(DerangedField, { target: document.body });

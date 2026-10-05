@@ -14,9 +14,6 @@
 }
 
 .profile-host .camera-instrument {
-  top: 111px;
-  right: 28px;
-  width: 166px;
   padding: 8px 0 8px 12px;
   border-top: 1px solid
     color-mix(in srgb, var(--giwri-color-inspection) 26%, transparent);
@@ -44,9 +41,6 @@
 /* --- originally in viewer-periphery-focus.css --- */
 
 .profile-host .camera-instrument {
-  top: 92px;
-  right: 24px;
-  width: 150px;
   padding: 6px 0 6px 10px;
   background: color-mix(in srgb, var(--giwri-color-field) 54%, transparent);
   border-top-color: color-mix(
@@ -80,9 +74,6 @@
 }
 
 .profile-host .camera-instrument {
-  top: 87px;
-  right: 24px;
-  width: 176px;
   padding: 8px 0 7px 16px;
   overflow: visible;
   border-top-color: color-mix(
@@ -159,7 +150,6 @@
 }
 
 .profile-host[data-intensity="subdued"] .camera-instrument {
-  width: 238px;
   border-left: 1px solid rgba(143, 199, 202, 0.22);
   background: rgba(5, 10, 12, 0.9);
 }
@@ -177,9 +167,6 @@
 /* --- originally in prototype-convergence.css --- */
 
 .profile-host .camera-instrument {
-  top: 80px;
-  right: 42px;
-  width: 168px;
   padding: 7px 12px 7px 9px;
   border-right: 0;
   border-left-color: color-mix(
@@ -211,10 +198,6 @@
 
 .profile-host .camera-instrument > small {
   opacity: 0.62;
-}
-
-.profile-host .camera-instrument {
-  width: 232px;
 }
 
 .profile-host .camera-instrument > div:first-of-type {
@@ -290,12 +273,6 @@
 
 /* --- originally in ritual-operational-art-direction.css --- */
 
-.profile-host[data-intensity="ritual"] .camera-instrument {
-  top: 79px;
-  right: 40px;
-  width: 248px;
-}
-
 .profile-host[data-intensity="ritual"] .camera-instrument > .eyebrow {
   display: block;
   margin-bottom: 4px;
@@ -314,9 +291,6 @@
 
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
   .camera-instrument {
-  top: 82px;
-  right: 31px;
-  width: 270px;
   padding: 8px 0 8px 18px;
   border-left: 0;
   background: linear-gradient(
@@ -362,9 +336,6 @@
 
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
   .camera-instrument {
-  top: 84px;
-  right: 31px;
-  width: 270px;
   padding: 8px 0 8px 18px;
   overflow: visible;
   border-left: 0;
@@ -450,7 +421,6 @@
 /* --- originally in deranged-operational-art-direction.css --- */
 
 .profile-host[data-intensity="deranged"] .camera-instrument {
-  width: 232px;
   background: linear-gradient(
     270deg,
     rgba(9, 8, 16, 0.94),
@@ -468,9 +438,6 @@
 }
 
 .profile-host[data-intensity="deranged"] .camera-instrument {
-  top: 86px;
-  right: 23px;
-  width: 258px;
   border-top-color: rgba(101, 217, 223, 0.2);
   border-bottom-color: rgba(170, 124, 255, 0.12);
   background: linear-gradient(

@@ -224,7 +224,9 @@
   .hypillary-instrument {
     position: absolute;
     z-index: 18;
-    right: 86px;
+    /* Left of the instrument rail (components/rail.css), so the open
+       instrument never covers the rail's seals. */
+    right: calc(var(--giwri-rail-width, 320px) + 24px);
     bottom: 62px;
     width: min(640px, 58vw);
     min-width: 560px;
@@ -770,7 +772,6 @@
   }
 
   :global(.profile-host[data-intensity="subdued"]) .hypillary-instrument {
-    right: 84px;
     min-width: 500px;
     border-color: color-mix(
       in srgb,
@@ -812,7 +813,6 @@
   }
 
   :global(.profile-host[data-intensity="deranged"]) .hypillary-instrument {
-    right: 78px;
     border-top-color: color-mix(
       in srgb,
       var(--giwri-color-authority) 42%,
@@ -870,7 +870,6 @@
     .hypillary-instrument {
       width: 610px;
       min-width: 0;
-      right: 70px;
     }
 
     .instrument-body {

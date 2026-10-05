@@ -95,9 +95,11 @@ New defect found while snapshotting: the pinned inspector's DEEPEN action sits u
 
 ### 4. Periphery layout
 
-- [ ] Put Projection, Field Camera, lens slot, Key, Static Plan chip and Hypillary chip on one rail layout with explicit order.
-- [ ] Define lens stacking: one lower lens slot, or non-overlapping stack.
-- [ ] Witness collision assertions for the periphery pass.
+- [x] Put Projection, Field Camera, lens slot, Key, Static Plan chip and Hypillary chip on one rail layout with explicit order. `.instrument-rail` (`src/components/rail.css`) is a flex column: Projection, Field Camera, one ward slot, then the seals. 143 per-profile position/offset/width declarations on these instruments were removed, so profiles vary material, not placement. The Hypillary instrument stays a wide overlay, now anchored left of the rail.
+- [x] Define lens stacking: one lower lens slot, or non-overlapping stack. One slot: Static Plan, Key and Hypillary dismiss each other (Hypillary already did). Pinned or expanded inspection is a Ward rendered into the same slot via a Svelte snippet; compact inspection stays registered beside its node in the field.
+- [x] Witness collision assertions for the periphery pass. Added: one lens at a time; pinned and expanded inspection disjoint from every rail instrument and the footer; rail controls receive pointer input. All green in all three profiles. Fixing `settle()` was part of this: it now also waits for animations that are pending (just mounted) rather than only running; without that the ward's clip-path apparition made hit-testing flaky (4 of 5 runs).
+
+Follow-up, not in scope: wards on the rail cover the graph's right edge (the Static Plan lens already did). A graph fit that avoids an open ward would need a camera-fit change.
 
 ### 5. Per-component fixes
 

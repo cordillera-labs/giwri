@@ -124,6 +124,9 @@
   const selected = $derived(
     graphNodes.find((node) => node.name === selectedNodeName),
   );
+  // Pinned or expanded inspection is a Ward on the instrument rail; compact
+  // inspection stays registered beside its node in the field.
+  const inspectorWard = $derived(inspectorPinned || inspectorExpanded);
   const selectedViewportPosition = $derived(
     selected
       ? ritualWorldToViewportPercent(cameraViewport, selected.x, selected.y)
@@ -398,12 +401,25 @@
     if (nextMode === "schema") {
       schemaLensVisible = true;
       hypillaryVisible = false;
+      legendVisible = false;
     }
   }
 
+  // One lens slot: summoning a lens dismisses the others.
   function toggleSchemaLens() {
     schemaLensVisible = !schemaLensVisible;
-    if (schemaLensVisible) hypillaryVisible = false;
+    if (schemaLensVisible) {
+      hypillaryVisible = false;
+      legendVisible = false;
+    }
+  }
+
+  function toggleLegend() {
+    legendVisible = !legendVisible;
+    if (legendVisible) {
+      schemaLensVisible = false;
+      hypillaryVisible = false;
+    }
   }
 
   function toggleHypillary() {
@@ -497,6 +513,127 @@
 <svelte:head>
   <title>GIWRI Desktop</title>
 </svelte:head>
+
+{#snippet inspectorPanel(node: RitualLayoutNode, placement: string)}
+  <div
+    class="local-inspector instrument motif-rail-host"
+    class:expanded={inspectorExpanded}
+    class:pinned={inspectorPinned}
+    data-pinned={inspectorPinned ? "true" : "false"}
+    data-expanded={inspectorExpanded ? "true" : "false"}
+    style={placement}
+  >
+    <FrameMotif kind="rail" />
+    <div class="instrument-heading">
+      <span class="eyebrow">STATIC DEFINITION / RANK {node.rank}</span>
+      <div class="inspector-actions">
+        <button
+          class:active={inspectorPinned}
+          type="button"
+          aria-pressed={inspectorPinned}
+          aria-label={inspectorPinned
+            ? "Return inspector to local node registration"
+            : "Pin inspector to the right instrument rail"}
+          title={inspectorPinned
+            ? "Return to local node registration"
+            : "Pin to instrument rail"}
+          onclick={() => (inspectorPinned = !inspectorPinned)}
+          >{inspectorPinned ? "PINNED" : "PIN"}</button
+        >
+        <button
+          type="button"
+          onclick={() => (inspectorExpanded = !inspectorExpanded)}
+          >{inspectorExpanded ? "CONDENSE" : "DEEPEN"}</button
+        >
+        <button
+          class="inspector-dismiss"
+          type="button"
+          aria-label="Dismiss inspector"
+          onclick={() => (inspectorVisible = false)}>×</button
+        >
+      </div>
+    </div>
+    <strong>{node.name}</strong>
+    <p>
+      {nodeRole(node)} · {node.is_entry ? "entry" : "non-entry"} ·
+      {node.is_template ? "template" : "ordinary plan node"}
+    </p>
+    {#if inspectorExpanded}
+      <nav class="inspector-tabs" aria-label="Node inspection depth">
+        <button
+          class:active={inspectorTab === "why"}
+          type="button"
+          onclick={() => (inspectorTab = "why")}>WHY</button
+        >
+        <button
+          class:active={inspectorTab === "values"}
+          type="button"
+          onclick={() => (inspectorTab = "values")}>VALUES</button
+        >
+        <button
+          class:active={inspectorTab === "history"}
+          type="button"
+          onclick={() => (inspectorTab = "history")}>HISTORY</button
+        >
+      </nav>
+      <div class="static-readout inspector-detail">
+        {#if inspectorTab === "why"}
+          <span>STRUCTURAL CAUSE</span>
+          <dl>
+            <dt>RANK</dt>
+            <dd>{node.rank}</dd>
+            <dt>INBOUND</dt>
+            <dd>{incomingCount(node.name)}</dd>
+            <dt>OUTBOUND</dt>
+            <dd>{outgoingCount(node.name)}</dd>
+            <dt>ROLE</dt>
+            <dd>{nodeRole(node)}</dd>
+          </dl>
+          <small>
+            Position follows the analyzer-derived topological rank. The node
+            plate is registered to the canonical static plan.
+          </small>
+        {:else if inspectorTab === "values"}
+          <span>DECLARED BINDINGS</span>
+          <div class="binding-list">
+            {#if selectedIncomingEdges.length === 0 && selectedOutgoingEdges.length === 0 && selectedRelations.length === 0}
+              <small>No incident bindings are exposed for this node.</small>
+            {/if}
+            {#each selectedIncomingEdges as edge (`in:${edge.producer}:${edge.order_only}`)}
+              <p>
+                <b>IN</b><span>{edge.producer}</span><i
+                  >{edge.order_only ? "ORDER" : "VALUE"}</i
+                >
+              </p>
+            {/each}
+            {#each selectedOutgoingEdges as edge (`out:${edge.consumer}:${edge.order_only}`)}
+              <p>
+                <b>OUT</b><span>{edge.consumer}</span><i
+                  >{edge.order_only ? "ORDER" : "VALUE"}</i
+                >
+              </p>
+            {/each}
+            {#each selectedRelations as relation (`relation:${relation.producer}:${relation.consumer}:${relation.kind}`)}
+              <p>
+                <b>REL</b><span>{relation.producer} → {relation.consumer}</span
+                ><i>{relation.kind}</i>
+              </p>
+            {/each}
+          </div>
+          <small
+            >Binding values themselves are outside this static projection.</small
+          >
+        {:else}
+          <span>HISTORY CHANNEL LATENT</span>
+          <small>
+            The current host contract exposes no execution, retry, reuse,
+            revenance, or longitudinal history for this node.
+          </small>
+        {/if}
+      </div>
+    {/if}
+  </div>
+{/snippet}
 
 <main
   class="workstation"
@@ -805,39 +942,6 @@
         </span>
       </div>
     </header>
-
-    <section
-      class="mode-anchor instrument frame-temple motif-rail-host motif-right"
-      aria-label={groundedVocabulary
-        ? "Workflow view mode"
-        : "Ritual view mode"}
-    >
-      <FrameMotif kind="rail" />
-      <span class="eyebrow">PROJECTION</span>
-      <div class="mode-switch">
-        <button
-          class:active={mode === "structure"}
-          type="button"
-          onclick={() => activateMode("structure")}>STRUCTURE</button
-        >
-        <button
-          class:active={mode === "schema"}
-          type="button"
-          onclick={() => activateMode("schema")}>SCHEMA</button
-        >
-        <button
-          type="button"
-          disabled
-          title="Requires authoritative execution state">REALIZED</button
-        >
-        <button
-          type="button"
-          disabled
-          title="Requires authoritative empirical measurements"
-          >EMPIRICAL</button
-        >
-      </div>
-    </section>
 
     <section
       class="ritual-field"
@@ -1234,320 +1338,256 @@
           {/each}
         </svg>
 
-        {#if selected && selectedViewportPosition && inspectorVisible}
-          <div
-            class="local-inspector instrument motif-rail-host"
-            class:expanded={inspectorExpanded}
-            class:pinned={inspectorPinned}
-            data-pinned={inspectorPinned ? "true" : "false"}
-            data-expanded={inspectorExpanded ? "true" : "false"}
-            style={`--node-x: ${selectedViewportPosition.x}%; --node-y: ${selectedViewportPosition.y}%;`}
-          >
-            <FrameMotif kind="rail" />
-            <div class="instrument-heading">
-              <span class="eyebrow"
-                >STATIC DEFINITION / RANK {selected.rank}</span
-              >
-              <div class="inspector-actions">
-                <button
-                  class:active={inspectorPinned}
-                  type="button"
-                  aria-pressed={inspectorPinned}
-                  aria-label={inspectorPinned
-                    ? "Return inspector to local node registration"
-                    : "Pin inspector to the right instrument rail"}
-                  title={inspectorPinned
-                    ? "Return to local node registration"
-                    : "Pin to instrument rail"}
-                  onclick={() => (inspectorPinned = !inspectorPinned)}
-                  >{inspectorPinned ? "PINNED" : "PIN"}</button
-                >
-                <button
-                  type="button"
-                  onclick={() => (inspectorExpanded = !inspectorExpanded)}
-                  >{inspectorExpanded ? "CONDENSE" : "DEEPEN"}</button
-                >
-                <button
-                  class="inspector-dismiss"
-                  type="button"
-                  aria-label="Dismiss inspector"
-                  onclick={() => (inspectorVisible = false)}>×</button
-                >
-              </div>
-            </div>
-            <strong>{selected.name}</strong>
-            <p>
-              {nodeRole(selected)} · {selected.is_entry ? "entry" : "non-entry"} ·
-              {selected.is_template ? "template" : "ordinary plan node"}
-            </p>
-            {#if inspectorExpanded}
-              <nav class="inspector-tabs" aria-label="Node inspection depth">
-                <button
-                  class:active={inspectorTab === "why"}
-                  type="button"
-                  onclick={() => (inspectorTab = "why")}>WHY</button
-                >
-                <button
-                  class:active={inspectorTab === "values"}
-                  type="button"
-                  onclick={() => (inspectorTab = "values")}>VALUES</button
-                >
-                <button
-                  class:active={inspectorTab === "history"}
-                  type="button"
-                  onclick={() => (inspectorTab = "history")}>HISTORY</button
-                >
-              </nav>
-              <div class="static-readout inspector-detail">
-                {#if inspectorTab === "why"}
-                  <span>STRUCTURAL CAUSE</span>
-                  <dl>
-                    <dt>RANK</dt>
-                    <dd>{selected.rank}</dd>
-                    <dt>INBOUND</dt>
-                    <dd>{incomingCount(selected.name)}</dd>
-                    <dt>OUTBOUND</dt>
-                    <dd>{outgoingCount(selected.name)}</dd>
-                    <dt>ROLE</dt>
-                    <dd>{nodeRole(selected)}</dd>
-                  </dl>
-                  <small>
-                    Position follows the analyzer-derived topological rank. The
-                    selected plate is registered to the canonical static plan.
-                  </small>
-                {:else if inspectorTab === "values"}
-                  <span>DECLARED BINDINGS</span>
-                  <div class="binding-list">
-                    {#if selectedIncomingEdges.length === 0 && selectedOutgoingEdges.length === 0 && selectedRelations.length === 0}
-                      <small
-                        >No incident bindings are exposed for this node.</small
-                      >
-                    {/if}
-                    {#each selectedIncomingEdges as edge (`in:${edge.producer}:${edge.order_only}`)}
-                      <p>
-                        <b>IN</b><span>{edge.producer}</span><i
-                          >{edge.order_only ? "ORDER" : "VALUE"}</i
-                        >
-                      </p>
-                    {/each}
-                    {#each selectedOutgoingEdges as edge (`out:${edge.consumer}:${edge.order_only}`)}
-                      <p>
-                        <b>OUT</b><span>{edge.consumer}</span><i
-                          >{edge.order_only ? "ORDER" : "VALUE"}</i
-                        >
-                      </p>
-                    {/each}
-                    {#each selectedRelations as relation (`relation:${relation.producer}:${relation.consumer}:${relation.kind}`)}
-                      <p>
-                        <b>REL</b><span
-                          >{relation.producer} → {relation.consumer}</span
-                        ><i>{relation.kind}</i>
-                      </p>
-                    {/each}
-                  </div>
-                  <small
-                    >Binding values themselves are outside this static
-                    projection.</small
-                  >
-                {:else}
-                  <span>HISTORY CHANNEL LATENT</span>
-                  <small>
-                    The current host contract exposes no execution, retry,
-                    reuse, revenance, or longitudinal history for this node.
-                  </small>
-                {/if}
-              </div>
-            {/if}
-          </div>
+        {#if selected && selectedViewportPosition && inspectorVisible && !inspectorWard}
+          {@render inspectorPanel(
+            selected,
+            `--node-x: ${selectedViewportPosition.x}%; --node-y: ${selectedViewportPosition.y}%;`,
+          )}
         {/if}
       {/if}
     </section>
 
-    <div class="viewer-peripheral-rail" aria-hidden="true">
-      <i class="rail-spine"></i>
-      <i class="rail-locus locus-camera"></i>
-      <i class="rail-locus locus-plan"></i>
-      <i class="rail-locus locus-key"></i>
-    </div>
-
-    <aside
-      class="camera-instrument instrument frame-rail motif-rail-host motif-right"
-      aria-label={groundedVocabulary
-        ? "Workflow graph camera"
-        : "Ritual graph camera"}
-    >
-      <FrameMotif kind="rail" />
-      <span class="eyebrow">FIELD CAMERA</span>
-      <div>
-        <button
-          type="button"
-          onclick={() => zoomGraphBy(1 / 1.25)}
-          aria-label="Zoom out">−</button
-        >
-        <strong>{graphCamera.zoom.toFixed(2)}×</strong>
-        <button
-          type="button"
-          onclick={() => zoomGraphBy(1.25)}
-          aria-label="Zoom in">+</button
-        >
-        <button class="fit-camera" type="button" onclick={resetGraphCamera}
-          >FIT</button
-        >
+    <!--
+      The instrument rail: Projection, Field Camera, one ward slot (pinned or
+      expanded inspection, or one summoned lens) and the seals. Its flex
+      layout places every instrument, so none can overlap another.
+    -->
+    <div class="instrument-rail">
+      <div class="viewer-peripheral-rail" aria-hidden="true">
+        <i class="rail-spine"></i>
+        <i class="rail-locus locus-camera"></i>
+        <i class="rail-locus locus-plan"></i>
+        <i class="rail-locus locus-key"></i>
       </div>
-      <small>WHEEL TO ZOOM · DRAG FIELD TO PAN</small>
-      <div class="trace-control">
-        <span>TRACE</span>
-        <div role="radiogroup" aria-label="Connector routing style">
-          {#each edgeRoutingChoices as choice (choice.id)}
-            <button
-              type="button"
-              role="radio"
-              title={choice.label}
-              aria-label={choice.label}
-              aria-checked={edgeRouting === choice.id}
-              class:active={edgeRouting === choice.id}
-              onclick={() => setEdgeRouting(choice.id)}>{choice.short}</button
-            >
-          {/each}
-        </div>
-        <small>
-          {edgeRouting === "auto"
-            ? `AUTO → ${resolvedEdgeStyle.toUpperCase()}`
-            : "VIEW OVERRIDE"}
-          · {edgeRoutingPersistence === "local" ? "LOCAL" : "SESSION"}
-        </small>
-      </div>
-    </aside>
-
-    <button
-      type="button"
-      class="legend-seal"
-      class:active={legendVisible}
-      aria-expanded={legendVisible}
-      onclick={() => (legendVisible = !legendVisible)}><span>◇</span>KEY</button
-    >
-    {#if legendVisible}
-      <aside class="legend instrument frame-ward">
-        <div class="instrument-heading">
-          <span class="eyebrow">
-            {groundedVocabulary
-              ? "WORKFLOW KEY / STATIC"
-              : "RITUAL KEY / STATIC"}
-          </span><button type="button" onclick={() => (legendVisible = false)}
-            >DISMISS</button
+      <section
+        class="mode-anchor instrument frame-temple motif-rail-host motif-right"
+        aria-label={groundedVocabulary
+          ? "Workflow view mode"
+          : "Ritual view mode"}
+      >
+        <FrameMotif kind="rail" />
+        <span class="eyebrow">PROJECTION</span>
+        <div class="mode-switch">
+          <button
+            class:active={mode === "structure"}
+            type="button"
+            onclick={() => activateMode("structure")}>STRUCTURE</button
+          >
+          <button
+            class:active={mode === "schema"}
+            type="button"
+            onclick={() => activateMode("schema")}>SCHEMA</button
+          >
+          <button
+            type="button"
+            disabled
+            title="Requires authoritative execution state">REALIZED</button
+          >
+          <button
+            type="button"
+            disabled
+            title="Requires authoritative empirical measurements"
+            >EMPIRICAL</button
           >
         </div>
+      </section>
+      <aside
+        class="camera-instrument instrument frame-rail motif-rail-host motif-right"
+        aria-label={groundedVocabulary
+          ? "Workflow graph camera"
+          : "Ritual graph camera"}
+      >
+        <FrameMotif kind="rail" />
+        <span class="eyebrow">FIELD CAMERA</span>
         <div>
-          <i class="sample cyan"></i><span>derived value-carrying edge</span>
-        </div>
-        <div>
-          <i class="sample gold dashed"></i><span>derived order-only edge</span>
-        </div>
-        <div>
-          <i class="sample structural"></i><span>expansion wiring relation</span
+          <button
+            type="button"
+            onclick={() => zoomGraphBy(1 / 1.25)}
+            aria-label="Zoom out">−</button
+          >
+          <strong>{graphCamera.zoom.toFixed(2)}×</strong>
+          <button
+            type="button"
+            onclick={() => zoomGraphBy(1.25)}
+            aria-label="Zoom in">+</button
+          >
+          <button class="fit-camera" type="button" onclick={resetGraphCamera}
+            >FIT</button
           >
         </div>
-        <div>
-          <i class="sample green box"></i><span>current UI selection</span>
-        </div>
-        {#if mode === "schema"}
-          <div>
-            <i class="sample rank"></i><span
-              >analyzer-derived topological rank</span
-            >
+        <small>WHEEL TO ZOOM · DRAG FIELD TO PAN</small>
+        <div class="trace-control">
+          <span>TRACE</span>
+          <div role="radiogroup" aria-label="Connector routing style">
+            {#each edgeRoutingChoices as choice (choice.id)}
+              <button
+                type="button"
+                role="radio"
+                title={choice.label}
+                aria-label={choice.label}
+                aria-checked={edgeRouting === choice.id}
+                class:active={edgeRouting === choice.id}
+                onclick={() => setEdgeRouting(choice.id)}>{choice.short}</button
+              >
+            {/each}
           </div>
-          {#if expansionBasin}
-            <div>
-              <i class="sample basin"></i><span
-                >derived Expansion / Gather basin</span
+          <small>
+            {edgeRouting === "auto"
+              ? `AUTO → ${resolvedEdgeStyle.toUpperCase()}`
+              : "VIEW OVERRIDE"}
+            · {edgeRoutingPersistence === "local" ? "LOCAL" : "SESSION"}
+          </small>
+        </div>
+      </aside>
+      <div class="rail-slot">
+        {#if selected && inspectorVisible && inspectorWard}
+          {@render inspectorPanel(selected, "")}
+        {/if}
+        {#if legendVisible}
+          <aside class="legend instrument frame-ward">
+            <div class="instrument-heading">
+              <span class="eyebrow">
+                {groundedVocabulary
+                  ? "WORKFLOW KEY / STATIC"
+                  : "RITUAL KEY / STATIC"}
+              </span><button
+                type="button"
+                onclick={() => (legendVisible = false)}>DISMISS</button
               >
             </div>
-          {/if}
-        {/if}
-        <p>
-          {groundedVocabulary
-            ? "All graph structure comes from the host's validated static workflow projection."
-            : "All graph structure comes from the host's validated static Ritual projection."}
-        </p>
-      </aside>
-    {/if}
-
-    <button
-      type="button"
-      class="schema-lens-seal"
-      class:active={schemaLensVisible}
-      aria-expanded={schemaLensVisible}
-      aria-controls="static-plan-lens"
-      onclick={toggleSchemaLens}
-    >
-      <span aria-hidden="true">◇</span>
-      <strong>STATIC PLAN</strong>
-      <small>{mode === "schema" ? "RANKS" : "STRUCTURE"}</small>
-    </button>
-    {#if schemaLensVisible}
-      <aside class="schema-lens instrument frame-ward" id="static-plan-lens">
-        <div class="instrument-heading">
-          <span class="eyebrow">LENS / STATIC PLAN</span>
-          <button type="button" onclick={() => (schemaLensVisible = false)}
-            >DISMISS</button
-          >
-        </div>
-        <strong
-          >{mode === "schema" ? "STRUCTURAL PROJECTION" : "STRUCTURE"}</strong
-        >
-        <span>
-          {graphNodes.length}
-          {groundedVocabulary ? "operations" : "summons"}
-          · {rankColumns.length} ranks · {ritualDefinition?.expansions.length ??
-            0}
-          expansions · {ritualDefinition?.gathers.length ?? 0} gathers
-        </span>
-        <div class="rank-register" aria-label="Topological rank isolation">
-          {#each rankColumns as column (column.rank)}
-            <button
-              type="button"
-              class:active={focusedRank === column.rank}
-              aria-pressed={mode === "schema" && focusedRank === column.rank}
-              onclick={() => focusRankFromStaticPlan(column.rank)}
-            >
-              <b>R{column.rank}</b>
-              <small
-                >{graphNodes.filter((node) => node.rank === column.rank)
-                  .length}</small
+            <div>
+              <i class="sample cyan"></i><span>derived value-carrying edge</span
               >
-            </button>
-          {/each}
-        </div>
-        <p>
-          Rank strata and Expansion / Gather geometry are rebuilt from the
-          validated plan. Select a rank to enter Schema projection and isolate
-          its plates.
-        </p>
-      </aside>
-    {/if}
-    <button
-      type="button"
-      class="hypillary-seal"
-      class:active={hypillaryVisible}
-      data-renderer={renderPolicy.instrumentGpu}
-      aria-expanded={hypillaryVisible}
-      aria-controls="hypillary-instrument"
-      title="Whole-machine resource telemetry"
-      aria-label={`${groundedVocabulary ? "Resource sphere" : "Hypillary"} live host resource telemetry instrument`}
-      onclick={toggleHypillary}
-    >
-      <span class="hypillary-glyph" aria-hidden="true">
-        <i class="ring ring-a"></i>
-        <i class="ring ring-b"></i>
-        <i class="ring ring-c"></i>
-        <i class="hypillary-core"></i>
-      </span>
-      <span class="hypillary-copy">
-        <strong>{groundedVocabulary ? "RESOURCE SPHERE" : "HYPILLARY"}</strong>
-        <small>HOST RESOURCE TELEMETRY</small>
-      </span>
-      <b>{hypillaryVisible ? "LIVE" : "HOST"}</b>
-    </button>
+            </div>
+            <div>
+              <i class="sample gold dashed"></i><span
+                >derived order-only edge</span
+              >
+            </div>
+            <div>
+              <i class="sample structural"></i><span
+                >expansion wiring relation</span
+              >
+            </div>
+            <div>
+              <i class="sample green box"></i><span>current UI selection</span>
+            </div>
+            {#if mode === "schema"}
+              <div>
+                <i class="sample rank"></i><span
+                  >analyzer-derived topological rank</span
+                >
+              </div>
+              {#if expansionBasin}
+                <div>
+                  <i class="sample basin"></i><span
+                    >derived Expansion / Gather basin</span
+                  >
+                </div>
+              {/if}
+            {/if}
+            <p>
+              {groundedVocabulary
+                ? "All graph structure comes from the host's validated static workflow projection."
+                : "All graph structure comes from the host's validated static Ritual projection."}
+            </p>
+          </aside>
+        {/if}
+        {#if schemaLensVisible}
+          <aside
+            class="schema-lens instrument frame-ward"
+            id="static-plan-lens"
+          >
+            <div class="instrument-heading">
+              <span class="eyebrow">LENS / STATIC PLAN</span>
+              <button type="button" onclick={() => (schemaLensVisible = false)}
+                >DISMISS</button
+              >
+            </div>
+            <strong
+              >{mode === "schema"
+                ? "STRUCTURAL PROJECTION"
+                : "STRUCTURE"}</strong
+            >
+            <span>
+              {graphNodes.length}
+              {groundedVocabulary ? "operations" : "summons"}
+              · {rankColumns.length} ranks · {ritualDefinition?.expansions
+                .length ?? 0}
+              expansions · {ritualDefinition?.gathers.length ?? 0} gathers
+            </span>
+            <div class="rank-register" aria-label="Topological rank isolation">
+              {#each rankColumns as column (column.rank)}
+                <button
+                  type="button"
+                  class:active={focusedRank === column.rank}
+                  aria-pressed={mode === "schema" &&
+                    focusedRank === column.rank}
+                  onclick={() => focusRankFromStaticPlan(column.rank)}
+                >
+                  <b>R{column.rank}</b>
+                  <small
+                    >{graphNodes.filter((node) => node.rank === column.rank)
+                      .length}</small
+                  >
+                </button>
+              {/each}
+            </div>
+            <p>
+              Rank strata and Expansion / Gather geometry are rebuilt from the
+              validated plan. Select a rank to enter Schema projection and
+              isolate its plates.
+            </p>
+          </aside>
+        {/if}
+      </div>
+      <div class="rail-seals">
+        <button
+          type="button"
+          class="hypillary-seal"
+          class:active={hypillaryVisible}
+          data-renderer={renderPolicy.instrumentGpu}
+          aria-expanded={hypillaryVisible}
+          aria-controls="hypillary-instrument"
+          title="Whole-machine resource telemetry"
+          aria-label={`${groundedVocabulary ? "Resource sphere" : "Hypillary"} live host resource telemetry instrument`}
+          onclick={toggleHypillary}
+        >
+          <span class="hypillary-glyph" aria-hidden="true">
+            <i class="ring ring-a"></i>
+            <i class="ring ring-b"></i>
+            <i class="ring ring-c"></i>
+            <i class="hypillary-core"></i>
+          </span>
+          <span class="hypillary-copy">
+            <strong
+              >{groundedVocabulary ? "RESOURCE SPHERE" : "HYPILLARY"}</strong
+            >
+            <small>HOST RESOURCE TELEMETRY</small>
+          </span>
+          <b>{hypillaryVisible ? "LIVE" : "HOST"}</b>
+        </button>
+        <button
+          type="button"
+          class="schema-lens-seal"
+          class:active={schemaLensVisible}
+          aria-expanded={schemaLensVisible}
+          aria-controls="static-plan-lens"
+          onclick={toggleSchemaLens}
+        >
+          <span aria-hidden="true">◇</span>
+          <strong>STATIC PLAN</strong>
+          <small>{mode === "schema" ? "RANKS" : "STRUCTURE"}</small>
+        </button>
+        <button
+          type="button"
+          class="legend-seal"
+          class:active={legendVisible}
+          aria-expanded={legendVisible}
+          onclick={toggleLegend}><span>◇</span>KEY</button
+        >
+      </div>
+    </div>
     {#if hypillaryVisible}
       <HypillaryInstrument
         {groundedVocabulary}
@@ -2151,12 +2191,8 @@
     cursor: pointer;
   }
   .mode-anchor {
-    position: absolute;
     z-index: 10;
-    top: 24px;
-    right: 28px;
     padding: 10px 12px;
-    min-width: 390px;
   }
   .mode-switch {
     display: flex;
@@ -2286,9 +2322,6 @@
     padding: 10px 12px;
     z-index: 8;
   }
-  .local-inspector.expanded {
-    width: 340px;
-  }
   .local-inspector > strong {
     display: block;
     margin: 9px 0 4px;
@@ -2340,11 +2373,7 @@
     color: var(--refusal);
   }
   .camera-instrument {
-    position: absolute;
     z-index: 10;
-    right: 30px;
-    top: 112px;
-    width: 188px;
     padding: 9px 10px;
   }
   .camera-instrument > div {
@@ -2381,10 +2410,7 @@
     letter-spacing: 0.08em;
   }
   .legend-seal {
-    position: absolute;
     z-index: 10;
-    right: 30px;
-    bottom: 30px;
     border: 1px solid rgba(170, 124, 255, 0.42);
     background: #090c0e;
     color: var(--violet);
@@ -2396,11 +2422,7 @@
     margin-right: 7px;
   }
   .legend {
-    position: absolute;
     z-index: 12;
-    right: 30px;
-    bottom: 76px;
-    width: 280px;
     padding: 12px;
   }
   .legend > div:not(.instrument-heading) {
@@ -2439,11 +2461,7 @@
     border: 1px solid var(--green);
   }
   .schema-lens-seal {
-    position: absolute;
     z-index: 11;
-    left: 286px;
-    bottom: 30px;
-    min-width: 118px;
     min-height: 35px;
     display: grid;
     grid-template-columns: 18px 1fr;
@@ -2490,10 +2508,6 @@
     box-shadow: inset 0 1px rgba(101, 217, 223, 0.08);
   }
   .schema-lens {
-    position: absolute;
-    left: 29px;
-    bottom: 30px;
-    width: 255px;
     padding: 10px 12px;
     display: grid;
     gap: 4px;
@@ -2548,13 +2562,6 @@
     }
     .selection-footnote {
       display: none;
-    }
-    .mode-anchor {
-      min-width: 350px;
-    }
-    .camera-instrument {
-      top: 108px;
-      right: 24px;
     }
   }
 </style>

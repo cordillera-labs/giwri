@@ -12,11 +12,6 @@
   translate: -50% 0;
 }
 
-.ritual-field .local-inspector.expanded {
-  left: clamp(170px, var(--node-x), calc(100% - 170px));
-  top: clamp(8%, calc(var(--node-y) - 33%), 46%);
-}
-
 .local-inspector::before {
   content: "";
   position: absolute;
@@ -98,11 +93,7 @@
   .ritual-field
   .local-inspector.expanded:not([data-pinned="true"]) {
   --expanded-registration-corridor: 64px;
-  left: clamp(18px, calc(var(--node-x) - 112px), calc(100% - 438px));
-  top: clamp(84px, calc(var(--node-y) - 196px), calc(100% - 198px));
-  width: 420px;
   padding-bottom: calc(10px + var(--expanded-registration-corridor));
-  translate: 0;
   background:
     linear-gradient(
         color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent),
@@ -217,11 +208,7 @@
 .profile-host
   .ritual-field
   .local-inspector:not(.expanded):not([data-pinned="true"]) {
-  left: clamp(18px, calc(var(--node-x) - 105px), calc(100% - 228px));
-  top: clamp(5%, calc(var(--node-y) - 32%), 48%);
-  width: 210px;
   padding: 9px 12px 11px 15px;
-  translate: 0;
   background:
     linear-gradient(
       90deg,
@@ -414,14 +401,6 @@
 
 /* --- originally in viewer-inspector-positioning.css --- */
 
-.profile-host
-  .ritual-field
-  .local-inspector.expanded:not([data-pinned="true"]) {
-  left: clamp(18px, calc(var(--node-x) + 5%), calc(100% - 438px));
-  top: clamp(18px, calc(var(--node-y) - 8%), calc(100% - 250px));
-  translate: 0;
-}
-
 /* --- originally in subdued-operational-art-direction.css --- */
 
 .profile-host[data-intensity="subdued"] .local-inspector > strong {
@@ -458,8 +437,6 @@
 }
 
 .profile-host .ritual-field .local-inspector.expanded {
-  left: clamp(18px, calc(var(--node-x) - 125px), calc(100% - 540px));
-  width: min(522px, 58vw);
   min-height: 262px;
 }
 
@@ -500,9 +477,6 @@
 }
 
 @media (max-width: 1180px) {
-  .profile-host .ritual-field .local-inspector.expanded {
-    width: 500px;
-  }
 }
 
 /* --- originally in frame-system.css --- */
@@ -543,20 +517,9 @@
   width: 220px;
 }
 
-.profile-host .ritual-field .local-inspector.expanded[data-pinned="false"] {
-  left: clamp(18px, calc(var(--node-x) - 237px), calc(100% - 492px));
-  top: clamp(84px, calc(var(--node-y) - 196px), calc(100% - 290px));
-  width: 474px;
-}
-
 .profile-host .ritual-field .local-inspector[data-pinned="true"] {
-  left: auto;
-  right: 14px;
-  top: clamp(132px, 24%, 168px);
-  width: 316px;
   max-height: calc(100% - 190px);
   overflow: auto;
-  translate: 0;
   padding: 12px 14px 14px 18px;
   border-color: color-mix(
     in srgb,
@@ -574,7 +537,6 @@
 .profile-host
   .ritual-field
   .local-inspector[data-pinned="true"][data-expanded="true"] {
-  width: min(462px, 46vw);
   min-height: 268px;
 }
 
@@ -674,11 +636,6 @@
 }
 
 @media (max-width: 1180px) {
-  .profile-host
-    .ritual-field
-    .local-inspector[data-pinned="true"][data-expanded="true"] {
-    width: min(430px, 48vw);
-  }
 }
 
 /* --- originally in ritual-operational-art-direction.css --- */
@@ -692,7 +649,6 @@
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
   .ritual-field
   .local-inspector[data-pinned="true"][data-expanded="true"] {
-  width: min(430px, 43vw);
   min-height: 202px;
   max-height: 226px;
   padding: 11px 12px 12px 16px;
