@@ -259,6 +259,36 @@ for (const profile of profiles) {
       );
     });
 
+    test("keyboard focus follows inspection into the rail", async ({
+      page,
+    }) => {
+      await viewer(page, profile);
+      await page.getByRole("button", { name: /^Inspect vigil-report/ }).click();
+      await expect(page.locator(".local-inspector")).toBeVisible();
+      // Deepening compact inspection moves it into the rail as a Ward.
+      await page.getByRole("button", { name: "DEEPEN" }).focus();
+      await page.keyboard.press("Enter");
+      await expect(page.locator(".local-inspector")).toHaveAttribute(
+        "data-expanded",
+        "true",
+      );
+      await expect(
+        page.getByRole("button", { name: "CONDENSE" }),
+      ).toBeFocused();
+      // Condensing moves it back beside its node; pinning moves it again.
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("button", { name: "DEEPEN" })).toBeFocused();
+      await page.getByRole("button", { name: /Pin inspector/ }).focus();
+      await page.keyboard.press("Enter");
+      await expect(page.locator(".local-inspector")).toHaveAttribute(
+        "data-pinned",
+        "true",
+      );
+      await expect(
+        page.getByRole("button", { name: /Return inspector/ }),
+      ).toBeFocused();
+    });
+
     test("pinned and expanded inspection join the rail without collisions", async ({
       page,
     }) => {

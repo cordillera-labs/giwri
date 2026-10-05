@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import SubstrateProbe from "./lib/SubstrateProbe.svelte";
   import HypillaryInstrument from "./lib/HypillaryInstrument.svelte";
   import FrameMotif from "./lib/FrameMotif.svelte";
@@ -416,6 +416,25 @@
     }
   }
 
+  // Pinning or deepening can move inspection between the field and the
+  // instrument rail, which re-creates it. Keep keyboard focus on the action
+  // the operator used instead of dropping it to the document.
+  async function toggleInspector(
+    action: "pin" | "depth",
+    button: HTMLButtonElement,
+  ) {
+    const hadFocus = document.activeElement === button;
+    if (action === "pin") inspectorPinned = !inspectorPinned;
+    else inspectorExpanded = !inspectorExpanded;
+    if (!hadFocus) return;
+    await tick();
+    document
+      .querySelector<HTMLButtonElement>(
+        `.local-inspector [data-inspector-action="${action}"]`,
+      )
+      ?.focus();
+  }
+
   // One lens slot: summoning a lens dismisses the others.
   function toggleSchemaLens() {
     schemaLensVisible = !schemaLensVisible;
@@ -548,12 +567,14 @@
           title={inspectorPinned
             ? "Return to local node registration"
             : "Pin to instrument rail"}
-          onclick={() => (inspectorPinned = !inspectorPinned)}
+          data-inspector-action="pin"
+          onclick={(event) => toggleInspector("pin", event.currentTarget)}
           >{inspectorPinned ? "PINNED" : "PIN"}</button
         >
         <button
           type="button"
-          onclick={() => (inspectorExpanded = !inspectorExpanded)}
+          data-inspector-action="depth"
+          onclick={(event) => toggleInspector("depth", event.currentTarget)}
           >{inspectorExpanded ? "CONDENSE" : "DEEPEN"}</button
         >
         <button
