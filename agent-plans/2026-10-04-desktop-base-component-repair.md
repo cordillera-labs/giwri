@@ -127,5 +127,7 @@ App fixes found while driving the native capture: keyboard focus follows inspect
 
 - [x] `scripts/desktop-check.sh` (svelte-check, lint, production build, Tauri cargo check/clippy/fmt). Passes locally, now including the layout witness; it found two pre-existing pedantic Clippy failures in `host_telemetry.rs` (fixed) and a `Cargo.lock` missing `sysinfo` (recorded).
 - [x] Layout witness green in all three profiles: 24 of 24.
-- [ ] Native screenshot workflow green, including the blurred mode-differentiation checks; inspect every captured surface by eye against the audit table. Green locally on WebKitGTK (12 of 12 captures, both differentiation checks); CI run pending on push.
+- [x] Native screenshot workflow green, including the blurred mode-differentiation checks; inspect every captured surface by eye against the audit table. CI run 37297387912 green (on `zebes`); locally green on WebKitGTK, which renders slower than `zebes`. Not yet exercised on `phobos` in CI, since the runner cannot be chosen.
+
+CI's `desktop` job (run 37297387853) landed on `phobos` and could not start Playwright's WebKit: the host lacks `libgtk-4-1` and `libavif13` (Mint 21.3 is not a Playwright-supported OS; it falls back to the Ubuntu 22.04 build). Installing them needs sudo, an owner action like the WebKitGTK packages. The gate now launches WebKit once and refuses with Playwright's install line instead of failing 24 tests. Every other CI job passed.
 - [ ] `cargo clean` in the worktree's Tauri target and remove any witness build output after the final gate.
