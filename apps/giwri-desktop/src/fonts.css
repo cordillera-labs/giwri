@@ -99,6 +99,6 @@
 
 :root {
   --font-display: "IBM Plex Sans Condensed", "Arial Narrow", sans-serif;
-  --font-mono: "IBM Plex Mono", var(--font-mono);
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
   --font-serif: "IBM Plex Serif", Georgia, serif;
 }

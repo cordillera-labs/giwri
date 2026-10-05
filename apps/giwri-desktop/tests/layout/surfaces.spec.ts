@@ -32,6 +32,7 @@ async function firstRun(page: Page, profile: Profile): Promise<void> {
     profile,
   );
   await settle(page);
+  await expectBundledFonts(page);
 }
 
 async function selection(page: Page, profile: Profile): Promise<void> {
@@ -41,6 +42,7 @@ async function selection(page: Page, profile: Profile): Promise<void> {
     page.locator(".ritual-catalog .motif-rule-host").first(),
   ).toBeVisible();
   await settle(page);
+  await expectBundledFonts(page);
 }
 
 async function viewer(page: Page, profile: Profile): Promise<void> {

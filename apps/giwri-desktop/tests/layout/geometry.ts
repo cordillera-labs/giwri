@@ -355,4 +355,19 @@ export async function expectBundledFonts(page: Page): Promise<void> {
   expect
     .soft(strays, "all rendered text uses a loaded bundled face")
     .toEqual([]);
+  // An invalid token (for example a self-reference) silently resets every
+  // font shorthand that uses it to inherited text, so check the tokens too.
+  const tokens = await page.evaluate(() => {
+    const root = getComputedStyle(document.documentElement);
+    return ["--font-display", "--font-mono", "--font-serif"].map(
+      (name) => `${name}: ${root.getPropertyValue(name).trim()}`,
+    );
+  });
+  expect
+    .soft(tokens, "font tokens resolve to the bundled faces")
+    .toEqual([
+      '--font-display: "IBM Plex Sans Condensed", "Arial Narrow", sans-serif',
+      '--font-mono: "IBM Plex Mono", ui-monospace, monospace',
+      '--font-serif: "IBM Plex Serif", Georgia, serif',
+    ]);
 }
