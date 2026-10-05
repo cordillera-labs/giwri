@@ -867,4 +867,83 @@ mod tests {
             .is_err()
         );
     }
+
+    #[test]
+    fn binding_codec_covers_all_closed_destinations_and_source_selectors() {
+        let visit = RecordId::generate(RecordKind::LoopVisit);
+        let bindings = [
+            EdgeBindingReference::new(
+                EdgeBindingDestination::Environment(
+                    EnvironmentVariableName::new("TIER".to_owned()).unwrap(),
+                ),
+                EdgeBindingSourceReference::InvocationArgument {
+                    invocation_values: RecordId::generate(RecordKind::InvocationValues),
+                    argument: name("tier"),
+                },
+            )
+            .unwrap(),
+            EdgeBindingReference::new(
+                EdgeBindingDestination::View {
+                    target: ViewPath::new("/in/plan").unwrap(),
+                    access: AccessMode::Read,
+                },
+                EdgeBindingSourceReference::VisitValue {
+                    visit,
+                    value: VisitValueReference::Carry(name("plan")),
+                },
+            )
+            .unwrap(),
+            EdgeBindingReference::new(
+                EdgeBindingDestination::Stdin,
+                EdgeBindingSourceReference::VisitValue {
+                    visit,
+                    value: VisitValueReference::Number,
+                },
+            )
+            .unwrap(),
+            EdgeBindingReference::new(
+                EdgeBindingDestination::Environment(
+                    EnvironmentVariableName::new("MAX".to_owned()).unwrap(),
+                ),
+                EdgeBindingSourceReference::VisitValue {
+                    visit,
+                    value: VisitValueReference::MaxVisits,
+                },
+            )
+            .unwrap(),
+            EdgeBindingReference::new(
+                EdgeBindingDestination::View {
+                    target: ViewPath::new("/in/resolved").unwrap(),
+                    access: AccessMode::Read,
+                },
+                EdgeBindingSourceReference::ActivationResolution {
+                    resolution: RecordId::generate(RecordKind::ActivationResolution),
+                    slot: name("plan"),
+                },
+            )
+            .unwrap(),
+            EdgeBindingReference::new(
+                EdgeBindingDestination::Stdin,
+                EdgeBindingSourceReference::Capture {
+                    capture: RecordId::generate(RecordKind::Capture),
+                },
+            )
+            .unwrap(),
+            EdgeBindingReference::new(
+                EdgeBindingDestination::Environment(
+                    EnvironmentVariableName::new("EVIDENCE".to_owned()).unwrap(),
+                ),
+                EdgeBindingSourceReference::Evidence {
+                    waking_result: RecordId::generate(RecordKind::WakingResult),
+                    slot: name("stderr"),
+                },
+            )
+            .unwrap(),
+        ];
+        for binding in bindings {
+            let value = binding_value(&binding);
+            let reader = BodyReader::test_item("binding", &value).unwrap();
+            assert_eq!(decode_binding(&reader).unwrap(), binding);
+        }
+    }
 }

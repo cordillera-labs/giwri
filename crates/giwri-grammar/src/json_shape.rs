@@ -401,4 +401,47 @@ mod tests {
             "shape.extra"
         );
     }
+
+    #[test]
+    fn primitive_shapes_validate_and_encode_their_boundary_cases() {
+        let boolean = shape("shape = { type = 'boolean' }").unwrap();
+        assert!(boolean.validate(&CanonicalJson::boolean(true)).is_ok());
+        assert_eq!(
+            boolean
+                .validate(&CanonicalJson::integer(1))
+                .unwrap_err()
+                .kind,
+            JsonShapeViolationKind::WrongType
+        );
+
+        let integer = shape("shape = { type = 'integer', min = 1, max = 2 }").unwrap();
+        assert!(integer.validate(&CanonicalJson::integer(1)).is_ok());
+        assert_eq!(
+            integer
+                .validate(&CanonicalJson::integer(3))
+                .unwrap_err()
+                .kind,
+            JsonShapeViolationKind::OutOfRange
+        );
+        let string = shape("shape = { type = 'string', max_bytes = 2 }").unwrap();
+        assert!(string.validate(&CanonicalJson::string("é")).is_ok());
+        assert_eq!(
+            string
+                .validate(&CanonicalJson::string("abc"))
+                .unwrap_err()
+                .kind,
+            JsonShapeViolationKind::TooLong
+        );
+        let enumeration = shape("shape = { type = 'enum', values = ['yes'] }").unwrap();
+        assert_eq!(
+            enumeration
+                .validate(&CanonicalJson::string("no"))
+                .unwrap_err()
+                .kind,
+            JsonShapeViolationKind::OutsideEnum
+        );
+        for shape in [boolean, integer, string, enumeration, JsonShape::Any] {
+            assert!(CanonicalJson::parse(&shape.to_canonical_json().to_canonical_bytes()).is_ok());
+        }
+    }
 }

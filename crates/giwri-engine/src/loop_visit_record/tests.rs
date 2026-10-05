@@ -236,3 +236,40 @@ fn project_capture_origin_must_match_the_pinned_graph_instance() {
         .is_err()
     );
 }
+
+#[test]
+fn carry_codec_covers_invocation_project_and_prior_resolution_origins() {
+    let instance = graph_instance();
+    let carries = [
+        LoopCarryValueReference::new(
+            Name::new("from_project").unwrap(),
+            instance.admission_tree(),
+            LoopCarryOrigin::first(LoopCarryValueOrigin::ProjectCapture {
+                graph_instance: instance.id(),
+                capture: instance.admission_capture(),
+            }),
+        ),
+        LoopCarryValueReference::new(
+            Name::new("from_argument").unwrap(),
+            ContentDigest::compute(DigestDomain::JsonValue, b"argument"),
+            LoopCarryOrigin::first(LoopCarryValueOrigin::InvocationArgument {
+                invocation_values: record_id(RecordKind::InvocationValues, "20"),
+                argument: Name::new("tier").unwrap(),
+            }),
+        ),
+        LoopCarryValueReference::new(
+            Name::new("from_previous").unwrap(),
+            ContentDigest::compute(DigestDomain::Tree, b"previous output"),
+            LoopCarryOrigin::next(LoopCarryValueOrigin::ActivationResolution {
+                resolution: record_id(RecordKind::ActivationResolution, "21"),
+                slot: Name::new("plan").unwrap(),
+                visit: record_id(RecordKind::LoopVisit, "22"),
+            }),
+        ),
+    ];
+    for carry in carries {
+        let value = carry_value(&carry);
+        let reader = BodyReader::test_item("carry", &value).unwrap();
+        assert_eq!(decode_carry(&reader).unwrap(), carry);
+    }
+}

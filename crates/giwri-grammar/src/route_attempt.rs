@@ -273,4 +273,43 @@ mod tests {
         assert!(!RouteAttempt::Exited(2).permits_disposition(Disposition::Resolved));
         assert!(!RouteAttempt::TimedOut.permits_disposition(Disposition::Skipped));
     }
+
+    #[test]
+    fn every_prelaunch_category_matches_only_its_recorded_cause() {
+        let cases = [
+            (
+                "kind = 'never_launched'\ncategory = 'sandbox_refused'",
+                PreLaunchReason::SandboxRefused,
+            ),
+            (
+                "kind = 'never_launched'\ncategory = 'sandbox_spawn_failed'",
+                PreLaunchReason::SandboxSpawnFailed,
+            ),
+            (
+                "kind = 'never_launched'\ncategory = 'capture_unenforceable'",
+                PreLaunchReason::CaptureUnenforceable,
+            ),
+            (
+                "kind = 'never_launched'\ncategory = 'secret_unresolved'",
+                PreLaunchReason::SecretUnavailable(SecretUnavailable::ALL[0]),
+            ),
+        ];
+        for (authored, reason) in cases {
+            let RouteAttempt::NeverLaunched(predicate) = parse(authored).unwrap() else {
+                panic!("the fixture declares a pre-launch attempt")
+            };
+            assert!(predicate.matches(reason));
+        }
+
+        let RouteAttempt::NeverLaunched(predicate) = parse(
+            "kind = 'never_launched'\ncategory = 'sandbox_setup_failed'\nstage = 'namespace-creation'",
+        )
+        .unwrap() else {
+            panic!("the fixture declares a setup failure")
+        };
+        assert!(predicate.matches(PreLaunchReason::SandboxSetupFailed {
+            stage: SetupStage::NamespaceCreation,
+            step: SetupStep::Unshare,
+        }));
+    }
 }

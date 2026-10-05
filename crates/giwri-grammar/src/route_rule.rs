@@ -246,6 +246,17 @@ mod tests {
             }
         ));
         assert!(value.targets.is_empty());
+        let attempt = parse(
+            "when = { disposition = 'execution_failed', attempt = { kind = 'exited', code = 2 } }\nto = ['recover']",
+        )
+        .unwrap();
+        assert!(matches!(
+            attempt.when,
+            RouteWhen::Classified {
+                test: ClassifiedTest::Attempt(RouteAttempt::Exited(2)),
+                ..
+            }
+        ));
         assert_eq!(
             parse("when = 'otherwise'\nto = []").unwrap().when,
             RouteWhen::Otherwise

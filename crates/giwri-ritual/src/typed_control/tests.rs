@@ -365,3 +365,65 @@ fn visit_budget_and_carry_seed_contract_fail_closed_when_unprovable() {
         GraphErrorKind::InvalidTypedControl { .. }
     ));
 }
+
+#[test]
+fn typed_inputs_and_route_predicates_refuse_unprovable_semantic_contracts() {
+    let cases = [
+        (
+            BOUNDED_ROUTE.replace("invocation.model_tier", "invocation.unknown"),
+            "undeclared invocation argument",
+        ),
+        (
+            BOUNDED_ROUTE.replace(
+                "{ from = \"invocation.model_tier\", env = \"MODEL_TIER\" }",
+                "{ from = \"visit.plan\", env = \"MODEL_TIER\" }",
+            ),
+            "environment delivery requires a statically constrained JSON scalar",
+        ),
+        (
+            BOUNDED_ROUTE.replace(
+                "slots.notes = { path = \"/out/notes\", kind = \"file\" }",
+                concat!(
+                    "slots.notes = { path = \"/out/notes\", kind = \"file\" }\n",
+                    "stdin = { from = \"invocation.model_tier\" }"
+                ),
+            ),
+            "stdin requires a value statically proven to be one immutable file",
+        ),
+        (
+            BOUNDED_ROUTE.replace(
+                "output = \"assessment.verdict\"",
+                "output = \"assessment.missing\"",
+            ),
+            "predicate field path is not a required field",
+        ),
+        (
+            BOUNDED_ROUTE.replace(
+                "output = \"assessment.verdict\", eq = \"revise\"",
+                "output = \"assessment.verdict\", eq = 1",
+            ),
+            "predicate comparison is incompatible",
+        ),
+        (
+            BOUNDED_ROUTE.replace(
+                "output = \"assessment.verdict\"",
+                "output = \"missing.verdict\"",
+            ),
+            "output predicate names undeclared own slot",
+        ),
+        (
+            BOUNDED_ROUTE.replace(
+                "from = \"invocation.max_rounds\"",
+                "from = \"invocation.unknown\"",
+            ),
+            "max_visits names undeclared invocation argument",
+        ),
+    ];
+    for (document, expected) in cases {
+        let error = parse(&document).expect_err(expected);
+        assert!(
+            error.to_string().contains(expected),
+            "expected '{expected}' in {error}"
+        );
+    }
+}

@@ -320,4 +320,16 @@ mod tests {
             Ok(())
         );
     }
+
+    #[test]
+    fn delivery_errors_keep_the_later_input_index_and_a_stable_explanation() {
+        let error = validate_typed_input_deliveries(
+            &[input(environment("TOKEN")), input(environment("TOKEN"))],
+            &RuntimeDefinition::default(),
+            &[],
+        )
+        .unwrap_err();
+        assert_eq!(error.input_index(), 1);
+        assert!(error.to_string().contains("duplicates input[0]"));
+    }
 }

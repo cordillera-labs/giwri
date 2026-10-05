@@ -3,8 +3,14 @@ use crate::input_conflict::TerminalDisposition;
 use crate::provenance::{ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource};
 use crate::record_encoding::member;
 use crate::{ActivationResolution, Basis};
-use giwri_domain::{ClockQuality, Disposition, ExecutionContinuationId, WakingId};
-use giwri_grammar::{OutputPath, RouteComparison, RouteRule, RouteWhen};
+use giwri_domain::{
+    ClockQuality, DetailCode, Disposition, ExecutionContinuationId, SecretUnavailable, SetupStage,
+    SetupStep, UnavailableReason, WakingId,
+};
+use giwri_grammar::{
+    ClassifiedTest, OutputPath, RouteAttempt, RouteComparison, RouteDetail, RouteDetailEvidence,
+    RouteRule, RouteWhen, ValuePath,
+};
 use giwri_ritual::normalized_route_rule_identity;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -93,6 +99,15 @@ fn fallback_rule() -> CanonicalRouteRuleIdentity {
     let rule = RouteRule {
         when: RouteWhen::Otherwise,
         targets: BTreeSet::from([Name::new("recover").unwrap()]),
+    };
+    CanonicalRouteRuleIdentity::from_rule_identity(&normalized_route_rule_identity(&rule).unwrap())
+        .unwrap()
+}
+
+fn normalized_rule(when: RouteWhen) -> CanonicalRouteRuleIdentity {
+    let rule = RouteRule {
+        when,
+        targets: BTreeSet::from([Name::new("report").unwrap()]),
     };
     CanonicalRouteRuleIdentity::from_rule_identity(&normalized_route_rule_identity(&rule).unwrap())
         .unwrap()
@@ -306,5 +321,164 @@ fn route_match_records_distinguish_empty_match_from_fallback_and_no_match() {
     assert_ne!(
         RouteDecisionMatch::Rules(vec![ordinary_rule("report")]),
         fallback
+    );
+}
+
+#[test]
+fn normalized_rule_codec_covers_every_closed_predicate_family() {
+    let output_path = || OutputPath {
+        slot: Name::new("assessment").unwrap(),
+        fields: vec![Name::new("score").unwrap()],
+    };
+    let comparisons = [
+        RouteComparison::Eq(CanonicalJson::boolean(true)),
+        RouteComparison::In(vec![
+            CanonicalJson::string("done"),
+            CanonicalJson::string("revise"),
+        ]),
+        RouteComparison::Lt(1),
+        RouteComparison::Le(2),
+        RouteComparison::Gt(3),
+        RouteComparison::Ge(4),
+    ];
+    for comparison in comparisons {
+        let identity = normalized_rule(RouteWhen::Output {
+            path: output_path(),
+            comparison,
+        });
+        assert_eq!(
+            CanonicalRouteRuleIdentity::from_value(
+                &CanonicalJson::parse(identity.as_bytes()).unwrap()
+            )
+            .unwrap(),
+            identity
+        );
+    }
+
+    for test in [
+        ClassifiedTest::Value {
+            source: ValuePath::parse("invocation.tier").unwrap(),
+            comparison: RouteComparison::Eq(CanonicalJson::string("high")),
+        },
+        ClassifiedTest::Detail(RouteDetail {
+            code: DetailCode::NonzeroExit,
+            evidence: Some(RouteDetailEvidence::ExitCode(2)),
+        }),
+        ClassifiedTest::Detail(RouteDetail {
+            code: DetailCode::SlotMissing,
+            evidence: Some(RouteDetailEvidence::Slot(Name::new("report").unwrap())),
+        }),
+    ] {
+        let disposition = match &test {
+            ClassifiedTest::Value { .. } => Disposition::Resolved,
+            ClassifiedTest::Detail(detail) => detail.code.disposition(),
+            ClassifiedTest::Attempt(_) => unreachable!("attempts are covered below"),
+        };
+        assert!(
+            CanonicalRouteRuleIdentity::from_value(
+                &CanonicalJson::parse(
+                    normalized_rule(RouteWhen::Classified { disposition, test }).as_bytes()
+                )
+                .unwrap()
+            )
+            .is_ok()
+        );
+    }
+
+    let attempts = [
+        RouteAttempt::Exited(2),
+        RouteAttempt::Signalled(9),
+        RouteAttempt::TimedOut,
+        RouteAttempt::NeverLaunched(PreLaunchMatch::SandboxUnavailable(Some(
+            UnavailableReason::ALL[0],
+        ))),
+        RouteAttempt::NeverLaunched(PreLaunchMatch::SandboxRefused),
+        RouteAttempt::NeverLaunched(PreLaunchMatch::SandboxSetupFailed {
+            stage: Some(SetupStage::ALL[0]),
+            step: Some(SetupStep::ALL[0]),
+        }),
+        RouteAttempt::NeverLaunched(PreLaunchMatch::SandboxSpawnFailed),
+        RouteAttempt::NeverLaunched(PreLaunchMatch::SecretUnavailable(Some(
+            SecretUnavailable::ALL[0],
+        ))),
+        RouteAttempt::NeverLaunched(PreLaunchMatch::CaptureUnenforceable),
+    ];
+    for attempt in attempts {
+        let identity = normalized_rule(RouteWhen::Classified {
+            disposition: Disposition::ExecutionFailed,
+            test: ClassifiedTest::Attempt(attempt),
+        });
+        assert!(
+            CanonicalRouteRuleIdentity::from_value(
+                &CanonicalJson::parse(identity.as_bytes()).unwrap()
+            )
+            .is_ok()
+        );
+    }
+}
+
+#[test]
+fn route_fact_codec_round_trips_all_typed_selector_variants() {
+    let continuation = continuation();
+    let source = activation(continuation.id(), "decide");
+    let fate = resolved_fate(&source);
+    let visit = record_id(RecordKind::LoopVisit);
+    let waking_result = record_id(RecordKind::WakingResult);
+    let mut facts = vec![
+        EvaluatedRouteFact::Disposition { fate: fate.id() },
+        EvaluatedRouteFact::TerminalDetail {
+            source: waking_result,
+            member: None,
+        },
+        EvaluatedRouteFact::TerminalDetail {
+            source: record_id(RecordKind::InputConflict),
+            member: Some(RouteDetailEvidenceMember::Slot),
+        },
+        EvaluatedRouteFact::Attempt { waking_result },
+        EvaluatedRouteFact::Value(RouteValueSelector::Invocation {
+            invocation_values: record_id(RecordKind::InvocationValues),
+            argument: Name::new("tier").unwrap(),
+            fields: vec![Name::new("level").unwrap()],
+        }),
+        EvaluatedRouteFact::Value(RouteValueSelector::Visit {
+            visit,
+            value: VisitValueSelector::Carry(Name::new("plan").unwrap()),
+            fields: vec![],
+        }),
+        EvaluatedRouteFact::Value(RouteValueSelector::Visit {
+            visit,
+            value: VisitValueSelector::Number,
+            fields: vec![],
+        }),
+        EvaluatedRouteFact::Value(RouteValueSelector::Visit {
+            visit,
+            value: VisitValueSelector::MaxVisits,
+            fields: vec![],
+        }),
+        EvaluatedRouteFact::Value(RouteValueSelector::Resolution {
+            resolution: record_id(RecordKind::ActivationResolution),
+            slot: Name::new("assessment").unwrap(),
+            fields: vec![Name::new("score").unwrap()],
+        }),
+    ];
+    facts.sort();
+    let record = RouteDecisionRecord {
+        id: record_id(RecordKind::RouteDecision),
+        continuation: continuation.id(),
+        source_activation: source.activation_id(),
+        route_site: source.summon().clone(),
+        terminal_fate: fate.id(),
+        visit: Some(visit),
+        cohort: Some(record_id(RecordKind::RouteDecision)),
+        waking_result: Some(waking_result),
+        evaluated_facts: facts,
+        matching: RouteDecisionMatch::NoMatch,
+        requested_targets: vec![],
+        admitted_targets: vec![],
+        observed_at: ObservationTimestamp::new(1_759_500_000_999, ClockQuality::Unknown),
+    };
+    assert_eq!(
+        RouteDecisionRecord::decode(&record.to_canonical_bytes()).unwrap(),
+        record
     );
 }

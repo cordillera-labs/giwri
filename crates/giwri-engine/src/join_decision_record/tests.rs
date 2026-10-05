@@ -316,3 +316,51 @@ fn join_decision_decoder_rejects_unknown_members_and_inconsistent_blocked_paths(
     let body = CanonicalJson::object_of_distinct_members(members);
     assert!(JoinDecisionRecord::decode(&body.to_canonical_bytes()).is_err());
 }
+
+#[test]
+fn branch_codec_covers_each_closed_evidence_and_path_closure() {
+    let blocked_by = record_id(RecordKind::EdgeObligation);
+    let branches = [
+        JoinRequiredBranch::satisfied(
+            record_id(RecordKind::EdgeObligation),
+            id_name("satisfied"),
+            record_id(RecordKind::EdgeObligation),
+            record_id(RecordKind::ActivationResolution),
+        ),
+        JoinRequiredBranch::closed(
+            record_id(RecordKind::EdgeObligation),
+            id_name("route_closed"),
+            None,
+            JoinPathClosure::RouteDecision {
+                decision: record_id(RecordKind::RouteDecision),
+            },
+        ),
+        JoinRequiredBranch::closed(
+            record_id(RecordKind::EdgeObligation),
+            id_name("terminal_closed"),
+            Some(record_id(RecordKind::EdgeObligation)),
+            JoinPathClosure::TerminalDisposition {
+                disposition: record_id(RecordKind::TerminalDisposition),
+            },
+        ),
+        JoinRequiredBranch::closed(
+            record_id(RecordKind::EdgeObligation),
+            id_name("resolved_closed"),
+            Some(record_id(RecordKind::EdgeObligation)),
+            JoinPathClosure::ResolvedTerminal {
+                resolution: record_id(RecordKind::ActivationResolution),
+            },
+        ),
+        JoinRequiredBranch::blocked(
+            record_id(RecordKind::EdgeObligation),
+            id_name("blocked"),
+            None,
+            blocked_by,
+        ),
+    ];
+    for branch in branches {
+        let value = branch_value(&branch);
+        let reader = BodyReader::test_item("required_branches", &value).unwrap();
+        assert_eq!(decode_branch(&reader).unwrap(), branch);
+    }
+}

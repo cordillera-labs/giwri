@@ -199,4 +199,22 @@ mod tests {
         assert!(!parse("eq = 101").unwrap().is_compatible_with(&count));
         assert!(!parse("eq = 1").unwrap().is_compatible_with(&JsonShape::Any));
     }
+
+    #[test]
+    fn every_scalar_literal_and_ordering_operator_has_a_closed_parse_path() {
+        assert!(matches!(parse("eq = 7").unwrap(), RouteComparison::Eq(_)));
+        assert!(matches!(
+            parse("eq = 'done'").unwrap(),
+            RouteComparison::Eq(_)
+        ));
+        assert!(matches!(parse("lt = 2").unwrap(), RouteComparison::Lt(2)));
+        assert!(matches!(parse("le = 2").unwrap(), RouteComparison::Le(2)));
+        assert!(matches!(parse("gt = 2").unwrap(), RouteComparison::Gt(2)));
+        assert!(matches!(parse("ge = 2").unwrap(), RouteComparison::Ge(2)));
+        assert!(
+            parse("in = [true, false]")
+                .unwrap()
+                .is_compatible_with(&JsonShape::Boolean)
+        );
+    }
 }
