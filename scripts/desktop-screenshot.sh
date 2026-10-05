@@ -237,7 +237,11 @@ def wait_for_frame(predicate, description, timeout=STATE_CEILING, fatal=True):
 
 def click(x, y, settle=0.35):
     window.warp_pointer(int(round(x)), int(round(y))); d.sync()
-    xtest.fake_input(d, X.ButtonPress, 1); xtest.fake_input(d, X.ButtonRelease, 1); d.sync(); time.sleep(settle)
+    xtest.fake_input(d, X.ButtonPress, 1); xtest.fake_input(d, X.ButtonRelease, 1)
+    # Park the pointer off any control straight away: a pointer left resting
+    # on a control with a title shows a native tooltip window, which the
+    # capture would include as an opaque box.
+    window.warp_pointer(2, 2); d.sync(); time.sleep(settle)
 
 def press_key(name, settle=0.12):
     keycode = d.keysym_to_keycode(XK.string_to_keysym(name))

@@ -75,9 +75,8 @@ impl HostTelemetrySampler {
         });
 
         let network_ready = elapsed >= MIN_SAMPLE_INTERVAL;
-        let network_rx_bytes_per_sec =
-            network_ready.then(|| rx_delta.saturating_mul(1_000) / elapsed_ms);
-        let network_tx_bytes_per_sec =
+        let received_per_sec = network_ready.then(|| rx_delta.saturating_mul(1_000) / elapsed_ms);
+        let transmitted_per_sec =
             network_ready.then(|| tx_delta.saturating_mul(1_000) / elapsed_ms);
 
         let total_memory = self.system.total_memory();
@@ -95,8 +94,8 @@ impl HostTelemetrySampler {
                 .then(|| self.system.global_cpu_usage().clamp(0.0, 100.0)),
             memory_total_bytes: memory_ready.then_some(total_memory),
             memory_available_bytes: memory_ready.then_some(available_memory.min(total_memory)),
-            network_rx_bytes_per_sec,
-            network_tx_bytes_per_sec,
+            network_rx_bytes_per_sec: received_per_sec,
+            network_tx_bytes_per_sec: transmitted_per_sec,
             gpu_utilization_pct,
             gpu_source,
             workers: None,
@@ -111,6 +110,9 @@ impl Default for HostTelemetrySampler {
     }
 }
 
+// Tauri's command macro hands managed State to a command by value; a
+// reference is not a valid command argument.
+#[allow(clippy::needless_pass_by_value)]
 #[tauri::command]
 pub(crate) fn host_telemetry_probe(
     state: tauri::State<'_, Mutex<HostTelemetrySampler>>,
