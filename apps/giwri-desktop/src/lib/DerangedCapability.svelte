@@ -85,7 +85,7 @@
     box-shadow:
       inset 3px 0 rgba(170, 124, 255, 0.07),
       0 -1px rgba(213, 184, 107, 0.05);
-    font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+    font-family: var(--font-display);
     letter-spacing: 0.045em;
     pointer-events: none;
   }
@@ -168,9 +168,7 @@
     padding-top: 9px;
     border-top: 1px solid rgba(101, 217, 223, 0.12);
     color: #69736f;
-    font:
-      0.5rem/1.5 ui-monospace,
-      monospace;
+    font: 0.5rem/1.5 var(--font-mono);
     letter-spacing: 0.025em;
   }
 

@@ -283,29 +283,76 @@ export async function expectContrast(
 }
 
 /**
- * Assert that elements matching `selector` draw no ornament through a CSS
- * pseudo-element. Ornaments on base components are real elements so this
- * witness can measure them; a ::before/::after cannot be hit-tested or measured.
+ * Assert that elements matching `selector` draw nothing through a CSS
+ * pseudo-element that this witness would need to measure. With `textOnly`,
+ * only pseudo-elements that render glyphs (watermarks, suffixes) are refused;
+ * otherwise every ornament must be a real element, because a ::before/::after
+ * cannot be hit-tested or measured.
  */
 export async function expectNoPseudoOrnament(
   page: Page,
   selector: string,
+  options: { textOnly?: boolean } = {},
 ): Promise<void> {
-  const found = await page.evaluate((selector) => {
-    const out: string[] = [];
-    document.querySelectorAll(selector).forEach((element, index) => {
-      for (const pseudo of ["::before", "::after"]) {
-        const content = getComputedStyle(element, pseudo).content;
-        if (content !== "none" && content !== "normal")
+  const found = await page.evaluate(
+    ({ selector, textOnly }) => {
+      const out: string[] = [];
+      document.querySelectorAll(selector).forEach((element, index) => {
+        for (const pseudo of ["::before", "::after"]) {
+          const content = getComputedStyle(element, pseudo).content;
+          if (content === "none" || content === "normal") continue;
+          if (textOnly && /^["']\s*["']$/.test(content)) continue;
           out.push(`${selector}[${index}]${pseudo} content ${content}`);
-      }
-    });
-    return out;
-  }, selector);
+        }
+      });
+      return out;
+    },
+    { selector, textOnly: options.textOnly ?? false },
+  );
   expect
     .soft(
       found,
-      `${selector} must carry ornaments as elements, not pseudo-elements`,
+      `${selector} must carry ${options.textOnly ? "text" : "ornaments"} as elements, not pseudo-elements`,
     )
+    .toEqual([]);
+}
+
+const BUNDLED_FACES = [
+  "IBM Plex Sans Condensed",
+  "IBM Plex Mono",
+  "IBM Plex Serif",
+];
+
+/**
+ * Assert every element that renders its own text resolves to a bundled face
+ * first, so layout never depends on the fonts a host happens to have.
+ */
+export async function expectBundledFonts(page: Page): Promise<void> {
+  const strays = await page.evaluate((faces) => {
+    const out = new Set<string>();
+    document.querySelectorAll("body *").forEach((element) => {
+      const ownText = [...element.childNodes].some(
+        (n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim(),
+      );
+      if (!ownText) return;
+      const style = getComputedStyle(element);
+      if (style.display === "none" || style.visibility === "hidden") return;
+      const first =
+        style.fontFamily
+          .split(",")[0]
+          ?.trim()
+          .replace(/^["']|["']$/g, "") ?? "";
+      const name = `${element.tagName.toLowerCase()}.${[...element.classList].join(".")}`;
+      if (!faces.includes(first)) out.add(`${name} uses ${first}`);
+      // Faces load lazily, so check the exact face this element renders with.
+      else if (!document.fonts.check(`${style.fontWeight} 12px "${first}"`))
+        out.add(
+          `${name} renders ${first} ${style.fontWeight} before it loaded`,
+        );
+    });
+    return [...out];
+  }, BUNDLED_FACES);
+  expect
+    .soft(strays, "all rendered text uses a loaded bundled face")
     .toEqual([]);
 }

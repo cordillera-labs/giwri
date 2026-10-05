@@ -96,9 +96,7 @@
     var(--giwri-color-inspection) 72%,
     var(--giwri-color-text-muted)
   );
-  font:
-    7px ui-monospace,
-    monospace;
+  font: 7px var(--font-mono);
   letter-spacing: 2.2px;
 }
 
@@ -108,7 +106,7 @@
     var(--giwri-color-authority) 88%,
     var(--giwri-color-text)
   );
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 15px;
   font-weight: 900;
   letter-spacing: 2.8px;
@@ -331,7 +329,7 @@
 }
 
 .profile-host[data-intensity="ritual"] .identity-anchor strong {
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 1.08rem;
   font-weight: 900;
   letter-spacing: 0.14em;
@@ -404,7 +402,7 @@
 .profile-host[data-intensity="ritual"] .ritual-machine-monument {
   fill: color-mix(in srgb, var(--giwri-color-authority) 8%, transparent);
   stroke: none;
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 78px;
   font-weight: 900;
   letter-spacing: 4px;
@@ -413,14 +411,14 @@
 }
 
 .profile-host[data-intensity="ritual"] .ritual-machine-kicker {
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 7px;
   font-weight: 700;
   letter-spacing: 3.4px;
 }
 
 .profile-host[data-intensity="ritual"] .ritual-machine-title {
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 25px;
   font-weight: 900;
   letter-spacing: 2.8px;
@@ -429,21 +427,13 @@
 
 .profile-host[data-intensity="ritual"] .ritual-machine-subtitle {
   fill: color-mix(in srgb, var(--giwri-color-text-muted) 70%, transparent);
-  font:
-    6px ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
+  font: 6px var(--font-mono);
   letter-spacing: 1.55px;
 }
 
 .profile-host[data-intensity="ritual"] .ritual-rail-inscription {
   fill: color-mix(in srgb, var(--giwri-color-inspection) 48%, transparent);
-  font:
-    5.8px ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
+  font: 5.8px var(--font-mono);
   letter-spacing: 1.7px;
 }
 
@@ -458,7 +448,7 @@
 .profile-host[data-intensity="ritual"] .rank-monument {
   fill: color-mix(in srgb, var(--giwri-color-inspection) 7%, transparent);
   stroke: none;
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 90px;
   font-weight: 900;
   letter-spacing: -5px;
@@ -471,11 +461,7 @@
     var(--giwri-color-inspection) 34%,
     var(--giwri-color-authority)
   );
-  font:
-    5.4px ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
+  font: 5.4px var(--font-mono);
   letter-spacing: 1.35px;
 }
 
@@ -495,7 +481,7 @@
 .profile-host[data-intensity="ritual"] .identity-anchor .eyebrow {
   position: relative;
   z-index: 2;
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 0.55rem;
   font-weight: 700;
   letter-spacing: 0.34em;
@@ -510,7 +496,7 @@
     var(--giwri-color-authority) 91%,
     var(--giwri-color-text)
   );
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: clamp(2rem, 3.3vw, 3.05rem);
   font-weight: 800;
   line-height: 0.82;
@@ -540,11 +526,7 @@
     var(--giwri-color-inspection) 66%,
     var(--giwri-color-text-muted)
   );
-  font:
-    0.38rem ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
+  font: 0.38rem var(--font-mono);
   letter-spacing: 0.14em;
   white-space: nowrap;
 }
@@ -561,7 +543,7 @@
   top: 18px;
   display: block;
   color: color-mix(in srgb, var(--giwri-color-historical) 9%, transparent);
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: clamp(2.8rem, 5.2vw, 4.7rem);
   font-weight: 900;
   line-height: 0.76;
@@ -595,7 +577,7 @@
 }
 
 .profile-host[data-intensity="ritual"] .mode-switch button {
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 0.48rem;
   font-weight: 700;
   letter-spacing: 0.16em;
@@ -604,7 +586,7 @@
 .profile-host[data-intensity="ritual"] .camera-instrument > .eyebrow {
   display: block;
   margin-bottom: 4px;
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 0.72rem;
   font-weight: 800;
   letter-spacing: 0.28em;
@@ -613,9 +595,7 @@
 .profile-host[data-intensity="ritual"] .camera-instrument > .eyebrow::after {
   content: "  // VIEW / TRACE / PAN";
   color: color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
-  font:
-    0.36rem ui-monospace,
-    monospace;
+  font: 0.36rem var(--font-mono);
   letter-spacing: 0.11em;
 }
 
@@ -625,24 +605,20 @@
     var(--giwri-color-authority) 84%,
     var(--giwri-color-text)
   );
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 0.78rem;
   font-weight: 800;
   letter-spacing: 0.22em;
 }
 
 .profile-host[data-intensity="ritual"] .attention-rail > span:last-child {
-  font:
-    0.39rem ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
+  font: 0.39rem var(--font-mono);
   letter-spacing: 0.11em;
   text-transform: uppercase;
 }
 
 .profile-host[data-intensity="ritual"] .graph .node-label {
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 10.2px;
   font-weight: 800;
   letter-spacing: 0.65px;
@@ -650,21 +626,21 @@
 
 .profile-host[data-intensity="ritual"] .graph .node-role,
 .profile-host[data-intensity="ritual"] .graph .node-ports {
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-weight: 700;
   letter-spacing: 1.3px;
 }
 
 .profile-host[data-intensity="ritual"] .schema-lens-seal strong,
 .profile-host[data-intensity="ritual"] .legend-seal {
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-weight: 800;
   letter-spacing: 0.18em;
 }
 
 .profile-host[data-intensity="ritual"] .local-inspector > strong,
 .profile-host[data-intensity="ritual"] .schema-lens > strong {
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-weight: 900;
   letter-spacing: 0.035em;
 }
@@ -692,7 +668,7 @@
 .profile-host[data-intensity="ritual"] .brand-anchor strong,
 .profile-host[data-intensity="ritual"] .definition-state strong,
 .profile-host[data-intensity="ritual"] .instrument-heading > strong {
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
 }
 
 .profile-host[data-intensity="ritual"] .selection-field h1,
@@ -792,7 +768,7 @@
   .ritual-machine-monument {
   fill: color-mix(in srgb, var(--giwri-color-authority) 8%, transparent);
   stroke: none;
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 78px;
   font-weight: 900;
   letter-spacing: 4px;
@@ -807,7 +783,7 @@
     var(--giwri-color-inspection) 72%,
     var(--giwri-color-text-muted)
   );
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 7px;
   font-weight: 700;
   letter-spacing: 3.4px;
@@ -820,7 +796,7 @@
     var(--giwri-color-authority) 88%,
     var(--giwri-color-text)
   );
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 25px;
   font-weight: 900;
   letter-spacing: 2.8px;
@@ -830,22 +806,14 @@
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
   .ritual-machine-subtitle {
   fill: color-mix(in srgb, var(--giwri-color-text-muted) 70%, transparent);
-  font:
-    6px ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
+  font: 6px var(--font-mono);
   letter-spacing: 1.4px;
 }
 
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
   .ritual-rail-inscription {
   fill: color-mix(in srgb, var(--giwri-color-inspection) 48%, transparent);
-  font:
-    5.8px ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
+  font: 5.8px var(--font-mono);
   letter-spacing: 1.55px;
 }
 
@@ -894,7 +862,7 @@
   .rank-monument {
   fill: color-mix(in srgb, var(--giwri-color-inspection) 7%, transparent);
   stroke: none;
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 90px;
   font-weight: 900;
   letter-spacing: -5px;
@@ -908,11 +876,7 @@
     var(--giwri-color-inspection) 34%,
     var(--giwri-color-authority)
   );
-  font:
-    6px ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
+  font: 6px var(--font-mono);
   letter-spacing: 1.05px;
 }
 
@@ -1036,7 +1000,7 @@
     color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent);
   padding: 5px 5px 4px;
   background: transparent;
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 0.5rem;
   font-weight: 800;
   letter-spacing: 0.16em;
@@ -1078,7 +1042,7 @@
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
   .camera-instrument
   > .eyebrow {
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 0.72rem;
   font-weight: 900;
   letter-spacing: 0.25em;
@@ -1133,7 +1097,7 @@
   .eyebrow {
   position: relative;
   z-index: 2;
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 0.55rem;
   font-weight: 700;
   letter-spacing: 0.34em;
@@ -1150,7 +1114,7 @@
     var(--giwri-color-authority) 91%,
     var(--giwri-color-text)
   );
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: clamp(2rem, 3.3vw, 3.05rem);
   font-weight: 900;
   line-height: 0.82;
@@ -1183,11 +1147,7 @@
     var(--giwri-color-inspection) 66%,
     var(--giwri-color-text-muted)
   );
-  font:
-    0.38rem ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
+  font: 0.38rem var(--font-mono);
   letter-spacing: 0.14em;
   white-space: nowrap;
 }
@@ -1206,7 +1166,7 @@
   top: 18px;
   display: block;
   color: color-mix(in srgb, var(--giwri-color-historical) 9%, transparent);
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: clamp(2.8rem, 5.2vw, 4.7rem);
   font-weight: 900;
   line-height: 0.76;
@@ -1575,7 +1535,7 @@
     var(--giwri-color-authority) 78%,
     var(--giwri-color-text)
   );
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 0.92rem;
   font-weight: 900;
   letter-spacing: 0.11em;
@@ -1588,9 +1548,7 @@
   display: block;
   margin-top: 3px;
   color: color-mix(in srgb, var(--giwri-color-text-muted) 72%, transparent);
-  font:
-    0.43rem ui-monospace,
-    monospace;
+  font: 0.43rem var(--font-mono);
   letter-spacing: 0.09em;
   text-transform: uppercase;
 }
@@ -1643,8 +1601,6 @@
   margin: 8px 0 0;
   max-width: 92%;
   color: color-mix(in srgb, var(--giwri-color-text-muted) 66%, transparent);
-  font:
-    0.43rem/1.45 ui-monospace,
-    monospace;
+  font: 0.43rem/1.45 var(--font-mono);
   letter-spacing: 0.06em;
 }

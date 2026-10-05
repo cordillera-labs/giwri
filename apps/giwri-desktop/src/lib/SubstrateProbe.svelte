@@ -120,7 +120,7 @@
       var(--giwri-color-text) 88%,
       var(--giwri-color-text-muted) 12%
     );
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--font-mono);
   }
 
   .resolution-header,
@@ -221,7 +221,7 @@
     display: block;
     margin-bottom: 0.28rem;
     color: var(--giwri-color-text);
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-size: 0.82rem;
     font-weight: 400;
     letter-spacing: 0.035em;

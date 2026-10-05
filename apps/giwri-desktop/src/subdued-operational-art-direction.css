@@ -24,7 +24,7 @@
 .profile-host[data-intensity="subdued"] .identity-anchor strong,
 .profile-host[data-intensity="subdued"] .local-inspector > strong,
 .profile-host[data-intensity="subdued"] .definition-state strong {
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
 }
 
 .profile-host[data-intensity="subdued"] .selection-field h1 {
@@ -33,7 +33,7 @@
 
 .profile-host[data-intensity="subdued"] .lede {
   color: #98a4a0;
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
 }
 
 /* The circular scaffold is presentation-only geometry. In grounded mode the
@@ -135,9 +135,7 @@
   .technical-rank
   text {
   fill: rgba(143, 199, 202, 0.42);
-  font:
-    7px ui-monospace,
-    monospace;
+  font: 7px var(--font-mono);
   letter-spacing: 1.4px;
 }
 

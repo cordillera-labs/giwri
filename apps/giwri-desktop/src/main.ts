@@ -3,6 +3,7 @@ import Shell from "./Shell.svelte";
 import DerangedCapability from "./lib/DerangedCapability.svelte";
 import DerangedField from "./lib/DerangedField.svelte";
 import { installPresentationTokenRuntime } from "./lib/presentation-tokens";
+import "./fonts.css";
 import "./presentation-tokens.css";
 import "./viewer-registration.css";
 import "./viewer-graph-emphasis.css";

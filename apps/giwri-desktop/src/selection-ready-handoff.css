@@ -84,11 +84,7 @@
     var(--giwri-color-inspection) 76%,
     var(--giwri-color-text-muted) 24%
   );
-  font:
-    0.46rem/1.3 ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
+  font: 0.46rem/1.3 var(--font-mono);
   letter-spacing: 0.14em;
   pointer-events: none;
 }

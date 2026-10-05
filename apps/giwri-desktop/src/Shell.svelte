@@ -475,7 +475,7 @@
         transparent 23%
       ),
       #050709;
-    font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+    font-family: var(--font-display);
     letter-spacing: 0.045em;
   }
   .intensity-shell[data-intensity="subdued"] {
@@ -599,16 +599,14 @@
     gap: 2px;
   }
   .brand strong {
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-weight: 400;
     font-size: 1.65rem;
     letter-spacing: 0.23em;
   }
   .brand span {
     color: var(--muted);
-    font:
-      0.57rem ui-monospace,
-      monospace;
+    font: 0.57rem var(--font-mono);
     letter-spacing: 0.07em;
   }
 
@@ -669,7 +667,7 @@
   }
   .selector h1 {
     margin: 9px 0 7px;
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-weight: 400;
     font-size: clamp(2rem, 3.5vw, 3.75rem);
     letter-spacing: 0.01em;
@@ -679,7 +677,7 @@
     max-width: 720px;
     margin: 0;
     color: #b8a7d7;
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-size: 0.92rem;
     line-height: 1.55;
   }
@@ -705,7 +703,7 @@
     box-shadow: 0 0 20px rgba(180, 240, 74, 0.08);
   }
   .continue span {
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-size: 1rem;
     color: var(--ink);
     justify-self: end;
@@ -725,9 +723,7 @@
   .fixture-note {
     margin-top: 8px;
     color: #5e6865;
-    font:
-      0.49rem ui-monospace,
-      monospace;
+    font: 0.49rem var(--font-mono);
     letter-spacing: 0.13em;
   }
 
@@ -755,9 +751,7 @@
   }
   .advisory p {
     color: #99a29f;
-    font:
-      0.59rem/1.55 ui-monospace,
-      monospace;
+    font: 0.59rem/1.55 var(--font-mono);
     letter-spacing: 0.025em;
   }
   .rule {
@@ -779,9 +773,7 @@
     display: block;
     margin-top: 9px;
     color: #636d69;
-    font:
-      0.52rem/1.45 ui-monospace,
-      monospace;
+    font: 0.52rem/1.45 var(--font-mono);
   }
   .profile-readout {
     position: absolute;
@@ -793,7 +785,7 @@
     gap: 5px;
   }
   .profile-readout strong {
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-weight: 400;
     font-size: 1.1rem;
   }

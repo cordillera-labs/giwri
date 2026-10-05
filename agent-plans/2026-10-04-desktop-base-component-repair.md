@@ -63,7 +63,7 @@ Captured at the CI window size (1100×750) in all three profiles, through first 
 - **Test harness:** Playwright (`@playwright/test`) as an exact-pinned dev dependency of `giwri-desktop`.
 - **Branch:** this work lands on `ui/prototype-convergence` as part of PR #123.
 - **Timing:** no test or capture step may depend on a specific delay to be correct. Waits are on observable state (DOM state in the layout witness; visible frame state in the native capture); a timeout is only a ceiling that turns a hang into a failure.
-- **Fonts:** open. The owner proposed mononoki for the mono face; the condensed sans is undecided.
+- **Fonts:** IBM Plex Sans Condensed and IBM Plex Mono (owner, 2026-10-05, after comparing them in the rendered Viewer against mononoki, JetBrains Mono, Share Tech Mono, Roboto Condensed, Barlow Condensed and Saira Semi Condensed). IBM Plex Serif replaces Georgia, which Linux hosts do not have.
 - **`phobos`:** not restricted; the capture waits are hardened instead.
 
 ## Implementation checklist
@@ -82,8 +82,8 @@ Red result (2026-10-05, `6ba70db9`): 15 of 15 tests fail in WebKit, every audit 
 
 ### 2. Fonts
 
-- [ ] Bundle the chosen condensed sans and mono with `@font-face`; keep the existing stacks as fallbacks.
-- [ ] Re-run the witness; record any assertions that change.
+- [x] Bundle the chosen condensed sans and mono with `@font-face`; keep the existing stacks as fallbacks. Plex Sans Condensed, Mono and Serif woff2 from pinned IBM/plex release tags with the OFL licence (`src/assets/fonts/`), declared in `src/fonts.css` with `font-display: block`; every host stack in the app (47 sans, 69 mono, 15 serif) now reads `--font-display`, `--font-mono` or `--font-serif`.
+- [x] Re-run the witness; record any assertions that change. Added an invariant that every rendered text element resolves to a loaded bundled face (passes in all profiles). With Plex, the rank inscriptions now meet the 9px floor; node meta (8.7–8.9px) and every collision remain red. The pseudo-element rule is scoped: glyph-bearing pseudo-elements are refused everywhere, and every pseudo ornament on the identity plate.
 
 ### 3. Component ownership
 

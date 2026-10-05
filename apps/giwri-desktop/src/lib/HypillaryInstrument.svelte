@@ -251,7 +251,7 @@
       inset 4px 0
         color-mix(in srgb, var(--giwri-color-inspection) 14%, transparent),
       -18px 22px 42px rgb(0 0 0 / 0.28);
-    font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+    font-family: var(--font-display);
   }
 
   .hypillary-instrument::before {
@@ -338,11 +338,7 @@
   header small,
   footer {
     color: var(--giwri-color-text-muted);
-    font:
-      0.39rem ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      monospace;
+    font: 0.39rem var(--font-mono);
     letter-spacing: 0.075em;
   }
 
@@ -357,11 +353,7 @@
       var(--giwri-color-inspection) 74%,
       var(--giwri-color-text-muted)
     );
-    font:
-      0.4rem/1.45 ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      monospace;
+    font: 0.4rem/1.45 var(--font-mono);
     letter-spacing: 0.12em;
   }
 
@@ -432,11 +424,7 @@
       var(--giwri-color-historical) 62%,
       var(--giwri-color-text-muted)
     );
-    font:
-      0.32rem ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      monospace;
+    font: 0.32rem var(--font-mono);
     font-weight: 500;
     letter-spacing: 0.08em;
     transform: rotate(34deg);
@@ -504,11 +492,7 @@
     gap: 12px;
     pointer-events: none;
     color: color-mix(in srgb, var(--giwri-color-inspection) 62%, transparent);
-    font:
-      0.37rem ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      monospace;
+    font: 0.37rem var(--font-mono);
     letter-spacing: 0.1em;
   }
 
@@ -527,7 +511,7 @@
       transparent
     );
     pointer-events: none;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--font-mono);
   }
 
   .channel-callout > span:first-child {
@@ -693,11 +677,7 @@
       var(--giwri-color-inspection) 48%,
       var(--giwri-color-text-muted)
     );
-    font:
-      0.32rem ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      monospace;
+    font: 0.32rem var(--font-mono);
     letter-spacing: 0.09em;
     pointer-events: none;
   }
@@ -725,11 +705,7 @@
     border-bottom: 1px solid
       color-mix(in srgb, var(--giwri-color-authority) 18%, transparent);
     color: var(--giwri-color-authority);
-    font:
-      0.36rem ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      monospace;
+    font: 0.36rem var(--font-mono);
     font-weight: 800;
     letter-spacing: 0.13em;
   }
@@ -745,11 +721,7 @@
     display: block;
     margin-bottom: 2px;
     color: var(--giwri-color-inspection);
-    font:
-      0.31rem ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      monospace;
+    font: 0.31rem var(--font-mono);
     letter-spacing: 0.09em;
   }
 
@@ -757,11 +729,7 @@
     display: block;
     overflow-wrap: anywhere;
     color: var(--giwri-color-text-muted);
-    font:
-      0.43rem/1.35 ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      monospace;
+    font: 0.43rem/1.35 var(--font-mono);
     font-weight: 600;
     letter-spacing: 0.02em;
   }
@@ -776,11 +744,7 @@
     border-top: 1px solid
       color-mix(in srgb, var(--giwri-color-severe) 22%, transparent);
     background: color-mix(in srgb, var(--giwri-color-severe) 5%, transparent);
-    font:
-      0.48rem ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      monospace;
+    font: 0.48rem var(--font-mono);
   }
 
   .telemetry-refusal strong {

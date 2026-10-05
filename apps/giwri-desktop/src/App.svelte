@@ -1605,7 +1605,7 @@
         transparent 25%
       ),
       var(--field);
-    font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+    font-family: var(--font-display);
     letter-spacing: 0.045em;
   }
   .ambient-grid {
@@ -1683,11 +1683,7 @@
   }
   .machine {
     color: var(--muted);
-    font:
-      0.59rem ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      monospace;
+    font: 0.59rem var(--font-mono);
     letter-spacing: 0.06em;
   }
   .instrument-heading {
@@ -1743,7 +1739,7 @@
     gap: 2px;
   }
   .brand-anchor strong {
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-weight: 400;
     font-size: 1.65rem;
     letter-spacing: 0.23em;
@@ -1843,7 +1839,7 @@
   }
   .selection-field h1 {
     margin: 8px 0 5px;
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-weight: 400;
     font-size: clamp(2rem, 3.4vw, 3.7rem);
     letter-spacing: 0.015em;
@@ -1853,16 +1849,14 @@
     max-width: 640px;
     margin: 0;
     color: #b8a7d7;
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-size: 0.92rem;
     line-height: 1.55;
   }
   .fixture-disclaimer {
     margin-top: 9px;
     color: #626c69;
-    font:
-      0.54rem ui-monospace,
-      monospace;
+    font: 0.54rem var(--font-mono);
     letter-spacing: 0.14em;
   }
   .choice-row {
@@ -1938,7 +1932,7 @@
     letter-spacing: 0.16em;
   }
   .choice-copy strong {
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-weight: 400;
     font-size: 1.25rem;
     letter-spacing: 0.02em;
@@ -1952,7 +1946,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--font-mono);
     letter-spacing: 0.025em;
   }
   .choice b {
@@ -2010,9 +2004,7 @@
   .ritual-availability p {
     margin: 8px 0 0;
     color: #8d9692;
-    font:
-      0.59rem/1.5 ui-monospace,
-      monospace;
+    font: 0.59rem/1.5 var(--font-mono);
     letter-spacing: 0.025em;
   }
   .readout-row {
@@ -2061,9 +2053,7 @@
     box-shadow: inset 2px 0 var(--green);
   }
   .ritual-catalog button span {
-    font:
-      0.66rem Georgia,
-      serif;
+    font: 0.66rem var(--font-serif);
     color: #ddd7c8;
   }
   .ritual-catalog button small {
@@ -2072,9 +2062,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: #727c78;
-    font:
-      0.49rem ui-monospace,
-      monospace;
+    font: 0.49rem var(--font-mono);
   }
   .ritual-catalog button b {
     grid-column: 2;
@@ -2101,9 +2089,7 @@
   }
   .empty-catalog span {
     color: #7e8783;
-    font:
-      0.54rem/1.4 ui-monospace,
-      monospace;
+    font: 0.54rem/1.4 var(--font-mono);
   }
   .host-link {
     padding: 8px 10px;
@@ -2125,9 +2111,7 @@
   .selection-footnote p {
     margin: 6px 0 0;
     color: #7d8783;
-    font:
-      0.56rem/1.35 ui-monospace,
-      monospace;
+    font: 0.56rem/1.35 var(--font-mono);
   }
   .selection-footnote strong {
     color: #b3bbb7;
@@ -2237,9 +2221,7 @@
   }
   .schema-geometry text {
     fill: rgba(213, 184, 107, 0.6);
-    font:
-      11px ui-monospace,
-      monospace;
+    font: 11px var(--font-mono);
     letter-spacing: 2px;
   }
   .edges path {
@@ -2278,17 +2260,13 @@
   .node-label {
     fill: #d7d4c8;
     text-anchor: middle;
-    font:
-      12px ui-monospace,
-      monospace;
+    font: 12px var(--font-mono);
     letter-spacing: 1px;
   }
   .node-role {
     fill: #737d79;
     text-anchor: middle;
-    font:
-      7px ui-monospace,
-      monospace;
+    font: 7px var(--font-mono);
     letter-spacing: 1.2px;
   }
   .entry-mark {
@@ -2314,17 +2292,13 @@
   .local-inspector > strong {
     display: block;
     margin: 9px 0 4px;
-    font:
-      1rem Georgia,
-      serif;
+    font: 1rem var(--font-serif);
     font-weight: 400;
   }
   .local-inspector p {
     margin: 0;
     color: #89928e;
-    font:
-      0.57rem/1.5 ui-monospace,
-      monospace;
+    font: 0.57rem/1.5 var(--font-mono);
   }
   .static-readout {
     margin-top: 8px;
@@ -2350,18 +2324,14 @@
     gap: 8px;
   }
   .definition-state strong {
-    font:
-      1rem Georgia,
-      serif;
+    font: 1rem var(--font-serif);
     font-weight: 400;
     color: #d8d3c6;
   }
   .definition-state p {
     margin: 0;
     color: #84908b;
-    font:
-      0.63rem/1.55 ui-monospace,
-      monospace;
+    font: 0.63rem/1.55 var(--font-mono);
   }
   .definition-state.refusal {
     border-color: rgba(255, 95, 104, 0.5);
@@ -2394,9 +2364,7 @@
   .camera-instrument strong {
     color: var(--green);
     text-align: center;
-    font:
-      0.62rem ui-monospace,
-      monospace;
+    font: 0.62rem var(--font-mono);
     font-weight: 500;
   }
   .camera-instrument .fit-camera {
@@ -2409,9 +2377,7 @@
     display: block;
     margin-top: 6px;
     color: #66706c;
-    font:
-      0.46rem ui-monospace,
-      monospace;
+    font: 0.46rem var(--font-mono);
     letter-spacing: 0.08em;
   }
   .legend-seal {
@@ -2448,9 +2414,7 @@
   }
   .legend p {
     color: #68716e;
-    font:
-      0.53rem/1.45 ui-monospace,
-      monospace;
+    font: 0.53rem/1.45 var(--font-mono);
   }
   .sample {
     display: block;
@@ -2517,9 +2481,7 @@
   .schema-lens-seal small {
     align-self: start;
     color: #68716e;
-    font:
-      0.43rem ui-monospace,
-      monospace;
+    font: 0.43rem var(--font-mono);
     letter-spacing: 0.08em;
   }
   .schema-lens-seal.active {

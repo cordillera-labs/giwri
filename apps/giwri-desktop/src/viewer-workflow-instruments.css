@@ -58,9 +58,7 @@
     var(--giwri-color-historical) 72%,
     var(--giwri-color-authority)
   );
-  font:
-    8px ui-monospace,
-    monospace;
+  font: 8px var(--font-mono);
   letter-spacing: 1.5px;
 }
 
@@ -145,9 +143,7 @@
   grid-template-columns: 72px 1fr;
   gap: 3px 8px;
   margin: 4px 0 6px;
-  font:
-    0.51rem/1.35 ui-monospace,
-    monospace;
+  font: 0.51rem/1.35 var(--font-mono);
 }
 
 .profile-host .inspector-detail dt {
@@ -214,17 +210,13 @@
 
 .profile-host .schema-lens > span {
   color: var(--giwri-color-text-muted);
-  font:
-    0.52rem/1.45 ui-monospace,
-    monospace;
+  font: 0.52rem/1.45 var(--font-mono);
 }
 
 .profile-host .schema-lens > p {
   margin: 1px 0 0;
   color: color-mix(in srgb, var(--giwri-color-text-muted) 84%, transparent);
-  font:
-    0.48rem/1.45 ui-monospace,
-    monospace;
+  font: 0.48rem/1.45 var(--font-mono);
 }
 
 .profile-host .rank-register {

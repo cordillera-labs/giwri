@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { installFixtureHost } from "./host-fixture";
 import {
   expectContrast,
+  expectBundledFonts,
   expectDisjoint,
   expectNoPseudoOrnament,
   expectPathsClearOf,
@@ -50,6 +51,7 @@ async function viewer(page: Page, profile: Profile): Promise<void> {
   await enter.click();
   await expect(page.getByRole("button", { name: /^Inspect / })).toHaveCount(4);
   await settle(page);
+  await expectBundledFonts(page);
 }
 
 for (const profile of profiles) {
@@ -67,7 +69,11 @@ for (const profile of profiles) {
       await expectDisjoint(page, ".surface-watermark", "#intensity-title", {
         inkB: true,
       });
-      await expectNoPseudoOrnament(page, ".selector, .brand, .brand *");
+      await expectNoPseudoOrnament(
+        page,
+        ".selector, .selector *, .brand, .brand *",
+        { textOnly: true },
+      );
       if (profile === "deranged") {
         await expectDisjoint(
           page,
@@ -99,7 +105,8 @@ for (const profile of profiles) {
       await expectContrast(page, ".enter-workstation span", 3);
       await expectNoPseudoOrnament(
         page,
-        ".selection-field, .brand-anchor, .brand-anchor *",
+        ".selection-field, .selection-field *, .brand-anchor, .brand-anchor *",
+        { textOnly: true },
       );
     });
 

@@ -337,7 +337,7 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
 .profile-host[data-intensity="deranged"] .schema-lens > strong,
 .profile-host[data-intensity="deranged"] .definition-state strong,
 .profile-host[data-intensity="deranged"] .instrument-heading > strong {
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
 }
 
 .profile-host[data-intensity="deranged"] .identity-anchor strong,
@@ -364,7 +364,7 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   top: 16px;
   display: block;
   color: color-mix(in srgb, var(--giwri-color-historical) 11%, transparent);
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: clamp(3rem, 5.5vw, 5rem);
   font-weight: 900;
   line-height: 0.74;

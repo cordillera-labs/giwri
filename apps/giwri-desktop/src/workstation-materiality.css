@@ -106,9 +106,7 @@
 
 .profile-host .graph .rank-axis text {
   fill: var(--giwri-color-authority);
-  font:
-    7px ui-monospace,
-    monospace;
+  font: 7px var(--font-mono);
   letter-spacing: 1.4px;
   text-anchor: middle;
 }
@@ -200,7 +198,7 @@
 
 .profile-host .graph .node-label {
   fill: var(--giwri-color-text);
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-serif);
   font-size: 10px;
   letter-spacing: 0.35px;
 }
@@ -215,9 +213,7 @@
 
 .profile-host .graph .node-ports {
   fill: color-mix(in srgb, var(--giwri-color-text-muted) 78%, transparent);
-  font:
-    5.2px ui-monospace,
-    monospace;
+  font: 5.2px var(--font-mono);
   letter-spacing: 1.2px;
   text-anchor: middle;
   opacity: calc(0.32 + var(--giwri-ornament-opacity) * 0.68);
@@ -379,7 +375,7 @@
     var(--giwri-color-historical) 68%,
     var(--giwri-color-text)
   );
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: 0.6rem;
   font-weight: 900;
   letter-spacing: 0.13em;
@@ -387,9 +383,7 @@
 
 .profile-host .hypillary-copy small,
 .profile-host .hypillary-seal > b {
-  font:
-    0.42rem ui-monospace,
-    monospace;
+  font: 0.42rem var(--font-mono);
   letter-spacing: 0.1em;
 }
 
