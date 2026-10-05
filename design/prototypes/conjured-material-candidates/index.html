@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>GIWRI — Conjured Material Candidates</title>
+<title>GIWRI — Suspension Variations</title>
 <style>
   :root{
     color-scheme:dark;
@@ -153,9 +153,9 @@
 <div class="app">
   <main class="stage" id="stage">
     <header class="masthead">
-      <span class="eyebrow">GIWRI / conjured material study / presentation only</span>
-      <h1>What does magic look like?</h1>
-      <p>Three candidate substances for conjured matter, on identical geometry, drift, and particle rules. Print ideas — misregistration, overprint, colour mixing — are lifted to suggest embedded physicality, not clean hologram. The apparatus lines never move.</p>
+      <span class="eyebrow">GIWRI / conjured material study / suspension variations / presentation only</span>
+      <h1>Pigment held by nothing.</h1>
+      <p>Suspension won the material pass. These are three variations of it on identical geometry, drift and particle rules: dense ink, vapour, and pigment bloom. Print ideas are lifted to suggest physical magic, not hologram. The apparatus lines never move.</p>
     </header>
 
     <section class="compare" id="compareView" aria-label="Material candidates"></section>
@@ -165,7 +165,7 @@
   <aside class="controls">
     <span class="eyebrow">Presentation experiment</span>
     <div class="control-title">Conjured matter</div>
-    <p class="control-copy">Each candidate answers the same question with a different substance. Judge by whether the surface reads as a material being held in shape, not as a lit screen.</p>
+    <p class="control-copy">Three tunings of Suspension. Judge presence against distraction: the matter should read as a substance held in shape, quiet at rest and lively only under strain.</p>
     <div class="backend" id="backendReadout">GPU / INITIALIZING</div>
 
     <div class="group">
@@ -174,7 +174,7 @@
         <button id="viewCompare" type="button" class="active">Compare</button>
         <button id="viewFocus" type="button">Focus</button>
       </div>
-      <span class="seg-label">Candidate <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></span>
+      <span class="seg-label">Variation <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></span>
       <div class="seg three" id="candButtons"></div>
       <span class="seg-label">Profile</span>
       <div class="seg two">
@@ -199,9 +199,12 @@
       <button id="bind" type="button">Bind</button>
       <button id="conjure" type="button">Re-conjure</button>
       <button id="reset" type="button">Reset</button>
+      <button id="spark" type="button">Spark: off</button>
     </div>
+    <div class="actions"><button id="clearText" type="button" style="grid-column:1/3">Text clearing: on</button></div>
 
     <div class="note" id="candNote"></div>
+    <div class="note"><b>SPARK</b> — optional, off by default: a faint travelling brightening along strained edges at peak strain only. The one idea borrowed from Cinder.<br/><b>TEXT CLEARING</b> — the matter thins around readable text with an irregular margin instead of a backing panel.</div>
     <div class="note"><b>POINTER</b> — attention holds the binding: matter near the cursor thickens and pulls back toward registration, and loose particles are stirred. This responds to the operator, never to workflow state.</div>
   </aside>
 </div>
@@ -215,28 +218,31 @@
  * ------------------------------------------------------------------------ */
 const CANDIDATES=[
   {
-    key:"suspension",letter:"A",name:"Suspension",
-    claim:"Pigment held in a liquid that is not there.",
-    overprint:"Clouds of pigment diffuse into each other and make new colours where they meet.",
-    drift:"Layers pull through the medium and leave trailing tendrils behind.",
-    shed:"Pigment flecks drift on slow currents.",
-    note:"<b>SUSPENSION</b> — density varies inside the shape like ink in water; pigment gathers at the boundary like a drying bloom. Strongest overprint colour mixing of the three."
+    key:"dense",letter:"1",name:"Dense ink",
+    claim:"Heavy pigment, close to a held surface.",
+    overprint:"Strong body colour; mixes where slabs overlap.",
+    drift:"Layers drag; short trails, few tendrils.",
+    shed:"Sparse, slow flecks.",
+    note:"<b>DENSE INK</b> — the most present variant: higher minimum density, firmer edge hold, little clear void. Tests whether conjured matter can carry a surface without becoming a panel.",
+    v:{va:[0.20,0.95,0.24,0.70],vb:[0.50,0.55,0.35,0.18],vc:[0.0,1.0,0.60,0.93],vd:[0.6,0.0,0,0.52]}
   },
   {
-    key:"lamina",letter:"B",name:"Lamina",
-    claim:"Thin sheets of conjured mineral, stacked.",
-    overprint:"Stacked translucent sheets deepen and saturate where they overlap.",
-    drift:"Laminae slide over one another; fracture lines catch the light.",
-    shed:"Sparse glints break off along the cleavage.",
-    note:"<b>LAMINA</b> — mica / stained-glass cells of varying thickness with bright cleavage veins. The most solid and the least animated; tests whether stillness can still read as magic."
+    key:"vapour",letter:"2",name:"Vapour",
+    claim:"Thin pigment, mostly void, barely holding.",
+    overprint:"Faint veils tint each other where they cross.",
+    drift:"Long tendrils and rising wisps; the shape frays.",
+    shed:"Many light flecks with long lives.",
+    note:"<b>VAPOUR</b> — the most ghostly variant: low density, lots of void, long tendrils and rising wisps. The faceted outline is carried mostly by the edge hold.",
+    v:{va:[0.0,0.62,0.42,0.86],vb:[0.32,0.40,1.0,0.30],vc:[0.0,0.75,0.74,0.82],vd:[1.25,1.0,0,0.45]}
   },
   {
-    key:"cinder",letter:"C",name:"Cinder",
-    claim:"Smouldering light, held in shape.",
-    overprint:"Where layers overlap they burn hotter and paler.",
-    drift:"Strained edges flare and smoke; the binding visibly costs energy.",
-    shed:"Embers rise and fade.",
-    note:"<b>CINDER</b> — a dark body with slow hot veins and a flickering rim; smoke and embers rise from strained edges. Most energetic; risks reading as literal fire."
+    key:"bloom",letter:"3",name:"Pigment bloom",
+    claim:"Colour gathers in clouds and rings and mixes where it meets.",
+    overprint:"Pushed: gold and cyan bloom green; cyan and violet bloom indigo.",
+    drift:"Separation opens and closes coloured seams.",
+    shed:"Medium flecks.",
+    note:"<b>PIGMENT BLOOM</b> — colour concentrates in moving clouds and edge rings, with overprint mixing pushed so meetings between layers read as new colour.",
+    v:{va:[0.03,0.90,0.38,0.72],vb:[0.72,0.42,0.50,0.20],vc:[2.6,1.25,0.74,0.90],vd:[1.0,0.3,0,0.50]}
   }
 ];
 
@@ -317,7 +323,7 @@ CANDIDATES.forEach(function(c,i){
   row.className="cand-row";
   row.dataset.cand=String(i);
   row.innerHTML=
-    '<div class="cand-copy"><span class="letter">Candidate '+c.letter+'</span><h2>'+c.name+'</h2>'+
+    '<div class="cand-copy"><span class="letter">Variation '+c.letter+'</span><h2>'+c.name+'</h2>'+
     '<p class="claim">'+c.claim+'</p><dl>'+
     '<dt>Overprint</dt><dd>'+c.overprint+'</dd>'+
     '<dt>Drift</dt><dd>'+c.drift+'</dd>'+
@@ -348,7 +354,7 @@ const strain=$("strain"),flow=$("flow"),density=$("density"),particles=$("partic
 const FIXED_STEP=new URLSearchParams(location.search).has("fixed");
 const reduceMotion=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const state={view:"compare",cand:0,mode:"deranged",der:1,paused:false,clock:0,snapUntil:0,
-  revealStart:-1,bindRequest:-1,pointer:null};
+  revealStart:-1,bindRequest:-1,pointer:null,spark:false,clearText:true};
 
 function syncControls(){
   $("strainOut").textContent=strain.value+" px";
@@ -364,7 +370,7 @@ function setCandidate(i){
   [...candButtons.children].forEach(function(b,j){b.classList.toggle("active",j===i);});
   [...compareView.children].forEach(function(r,j){r.classList.toggle("selected",j===i);});
   $("candNote").innerHTML=CANDIDATES[i].note;
-  $("focusLabel").innerHTML="<b>Candidate "+CANDIDATES[i].letter+" · "+CANDIDATES[i].name+"</b>"+CANDIDATES[i].claim;
+  $("focusLabel").innerHTML="<b>Variation "+CANDIDATES[i].letter+" · "+CANDIDATES[i].name+"</b>"+CANDIDATES[i].claim;
 }
 function setView(v){
   state.view=v;
@@ -385,6 +391,8 @@ $("derangedMode").onclick=function(){setMode("deranged");};
 $("pause").onclick=function(){state.paused=!state.paused;this.textContent=state.paused?"Resume":"Pause";};
 $("bind").onclick=function(){state.snapUntil=state.clock+1.6;state.bindRequest=state.clock;};
 $("conjure").onclick=function(){state.revealStart=state.clock;renderers.forEach(function(r){r.revealBurst();});};
+$("spark").onclick=function(){state.spark=!state.spark;this.textContent="Spark: "+(state.spark?"on":"off");};
+$("clearText").onclick=function(){state.clearText=!state.clearText;this.textContent="Text clearing: "+(state.clearText?"on":"off");};
 $("reset").onclick=function(){
   strain.value="9";flow.value="55";density.value="82";particles.value="60";
   syncControls();setMode("deranged");state.revealStart=-1;
@@ -470,9 +478,15 @@ uniform vec2 u_res;            // framebuffer px
 uniform vec4 u_inner;          // object rect in canvas uv, top-left origin
 uniform vec2 u_off0,u_off1,u_off2;   // framebuffer px
 uniform vec2 u_vel0,u_vel1,u_vel2;   // framebuffer px / s
-uniform float u_time,u_flowT,u_der,u_density,u_bind,u_reveal,u_dpr;
-uniform int u_cand;
+uniform float u_time,u_flowT,u_der,u_density,u_bind,u_reveal,u_dpr,u_env;
 uniform vec3 u_pointer;        // framebuffer px, z = presence
+// Variant parameters (see VARIANTS in the script).
+uniform vec4 u_va;   // bodyMin, bodyMax, cloudLo, cloudHi
+uniform vec4 u_vb;   // bloom, hold, tendril, grain
+uniform vec4 u_vc;   // mixBoost, cloudScale, bodyK, alphaK
+uniform vec4 u_vd;   // wobble, reach, spark, clearK
+uniform vec4 u_clear[6];       // readable text rects, framebuffer px (x0,y0,x1,y1)
+uniform int u_clearN;
 
 float hash21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 vec2 grad2(vec2 p){ float a=6.2831853*hash21(p); return vec2(cos(a),sin(a)); }
@@ -487,17 +501,6 @@ float fbm(vec2 p){
   for(int i=0;i<4;i++){ s+=a*noise(p); p=r*p*2.03+vec2(11.7,-7.3); a*=0.5; }
   return s;
 }
-vec3 voronoi(vec2 x, float t){
-  vec2 n=floor(x), f=fract(x); float F1=8.0, F2=8.0, id=0.0;
-  for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
-    vec2 g=vec2(i,j);
-    vec2 h=vec2(hash21(n+g),hash21(n+g+19.7));
-    vec2 r=g+0.5+0.36*sin(t+6.2831*h)-f;
-    float d=dot(r,r);
-    if(d<F1){ F2=F1; F1=d; id=hash21(n+g+3.1); } else if(d<F2){ F2=d; }
-  }
-  return vec3(sqrt(F2)-sqrt(F1), id, sqrt(F1));
-}
 
 vec2 toMask(vec2 px){ vec2 uv=px/u_res; return (uv-u_inner.xy)/(u_inner.zw-u_inner.xy); }
 vec3 tap(sampler2D t, vec2 m){
@@ -505,11 +508,25 @@ vec3 tap(sampler2D t, vec2 m){
   return texture(t,m).rgb;
 }
 
-struct L { float fill; float edge; float far; float trail; float rise; vec2 m; };
+struct L { float fill; float edge; float hold; float far; float trail; float rise; vec2 m; };
 
 float attention(vec2 px){
   vec2 d=px-u_pointer.xy; float r=150.0*u_dpr;
   return u_pointer.z*exp(-dot(d,d)/(r*r));
+}
+
+// The matter parts for the words: density thins around readable text with an
+// irregular, slowly moving margin instead of a backing panel.
+float clearing(vec2 px){
+  float c=0.0;
+  for(int i=0;i<6;i++){
+    if(i>=u_clearN) break;
+    vec4 r=u_clear[i];
+    vec2 d=max(max(r.xy-px,px-r.zw),0.0);
+    float margin=(10.0+16.0*fbm(px/u_dpr*0.03+float(i)*3.1+u_flowT*0.10))*u_dpr;
+    c=max(c,1.0-smoothstep(-4.0*u_dpr,margin,length(d)));
+  }
+  return c;
 }
 
 L layer(sampler2D t, vec2 px, vec2 off, vec2 vel, float k){
@@ -517,7 +534,7 @@ L layer(sampler2D t, vec2 px, vec2 off, vec2 vel, float k){
   // toward registration. This is a local bend, not a moved control.
   vec2 o=off*(1.0-0.8*attention(px));
   // Organic boundary: the silhouette breathes a little; binding stills it.
-  float wob=mix(0.7,2.4,u_der)*(1.0-0.85*u_bind)*u_dpr;
+  float wob=u_vd.x*mix(0.6,2.0,u_der)*(1.0-0.85*u_bind)*u_dpr;
   vec2 q=px/u_dpr*0.014+vec2(k*7.1,k*3.7);
   vec2 w=vec2(noise(q+u_flowT*0.21), noise(q.yx+4.0-u_flowT*0.17))-0.5;
   vec2 p=px-o+w*2.0*wob;
@@ -527,57 +544,40 @@ L layer(sampler2D t, vec2 px, vec2 off, vec2 vel, float k){
   r.fill=smoothstep(0.5-aa,0.5+aa,s.r);
   r.far=s.b;
   r.edge=r.fill*(1.0-smoothstep(0.52,0.97,s.g));
+  // A narrow inner band that keeps the faceted silhouette legible.
+  r.hold=r.fill*(1.0-smoothstep(0.55,0.76,s.g));
   // Matter lags its transform: sample where the layer was a moment ago.
   vec2 lag=vel*0.07;
   float tr=tap(t,toMask(p+lag)).r*0.55;
   tr=max(tr,tap(t,toMask(p+lag*2.0)).r*0.32);
   tr=max(tr,tap(t,toMask(p+lag*3.3)).r*0.15);
   r.trail=tr*(1.0-r.fill);
-  // Smoke / vapour source: the far field below this point.
+  // Vapour source: the far field below this point, swaying.
   float sway=(noise(px/u_dpr*0.01+vec2(u_flowT*0.3,k))-0.5)*28.0;
-  r.rise=tap(t,toMask(p+vec2(sway,30.0)*u_dpr)).b;
+  r.rise=tap(t,toMask(p+vec2(sway,26.0)*u_dpr)).b;
   r.m=toMask(p);
   return r;
 }
 
-// ---- Candidate A: suspension (ink in water) ----
+// Suspension: pigment held in a liquid that is not there.
 float suspension(L l, float k, out float e){
-  vec2 p=l.m*vec2(7.0,3.0)+k*13.1; float t=u_flowT;
+  vec2 p=(l.m*vec2(7.0,3.0))*u_vc.y+k*13.1; float t=u_flowT;
   vec2 w=vec2(fbm(p*0.7+vec2(t*0.11,-t*0.07)), fbm(p*0.7+vec2(-t*0.08,t*0.10)+5.2));
   float cloud=fbm(p+w*2.4+vec2(t*0.05,0.0));
-  float body=l.fill*mix(0.04,0.86,smoothstep(0.34,0.80,cloud));
+  float body=l.fill*mix(u_va.x,u_va.y,smoothstep(u_va.z,u_va.w,cloud));
   // Pigment gathers unevenly at the boundary, like a drying bloom, not a stroke.
-  float bloom=l.edge*0.42*smoothstep(0.30,0.75,fbm(p*2.3+vec2(t*0.04,k)));
-  float grain=0.88+0.24*noise(l.m*vec2(240.0,104.0)+k*5.0);
+  float ring=smoothstep(0.30,0.75,fbm(p*2.3+vec2(t*0.04,k)));
+  float bloom=l.edge*u_vb.x*ring;
+  float grain=1.0-u_vb.w*0.5+u_vb.w*noise(l.m*vec2(240.0,104.0)+k*5.0);
   body*=grain;
-  float tendril=(1.0-l.fill)*smoothstep(0.06,0.5,l.far)*smoothstep(0.50,0.80,fbm(p*1.6+w*3.0-vec2(0.0,t*0.12)));
-  tendril*=mix(0.2,1.0,u_der)*(1.0-u_bind);
-  e=l.fill*0.035*cloud;
-  return clamp(body+bloom+tendril*0.6+l.trail*0.65,0.0,1.0);
-}
-// ---- Candidate B: lamina (mica / stained glass) ----
-float lamina(L l, float k, out float e){
-  float ca=0.35+k*0.9; mat2 rot=mat2(cos(ca),-sin(ca),sin(ca),cos(ca));
-  vec2 p=rot*(l.m*vec2(600.0,260.0)/34.0)*vec2(0.42,1.0)+k*3.3; float t=u_flowT;
-  vec3 v=voronoi(p+vec2(fbm(p*0.8)*0.6,0.0),t*0.10);
-  float h=fract(v.y*7.13+k*0.37);
-  float thick=0.06+0.72*h*h;
-  thick*=0.86+0.14*sin(t*0.6+v.y*40.0);
-  thick*=0.9+0.2*noise(l.m*vec2(180.0,78.0)+k);
-  float vein=(1.0-smoothstep(0.0,0.035,v.x))*smoothstep(0.35,0.7,noise(p*1.7+k*4.0));
-  float sheen=smoothstep(0.72,1.0,sin(dot(l.m,vec2(3.2,-7.0))+t*0.45+v.y*2.2));
-  e=l.fill*(vein*0.30+sheen*0.30*thick)+l.edge*0.10+l.trail*0.18;
-  return clamp(l.fill*(thick+vein*0.12)+l.edge*0.22+l.trail*0.22,0.0,1.0);
-}
-// ---- Candidate C: cinder (ember / smoke) ----
-float cinder(L l, float k, out float e){
-  vec2 p=l.m*vec2(8.0,3.4)+k*9.7; float t=u_flowT;
-  float n=fbm(p+vec2(0.0,t*0.32)+fbm(p*0.6-vec2(0.0,t*0.18))*1.8);
-  float veins=pow(1.0-abs(2.0*n-1.0),11.0)*smoothstep(0.35,0.65,noise(p*0.9+vec2(0.0,t*0.2)));
-  float flick=0.55+0.45*noise(vec2(t*2.6+k*11.0,l.m.x*14.0+l.m.y*3.0));
-  float smoke=(1.0-l.fill)*l.rise*smoothstep(0.42,0.82,fbm(p*1.3-vec2(0.0,t*0.55)))*mix(0.25,0.85,u_der);
-  e=l.fill*veins*0.95*flick+l.edge*flick*0.38*smoothstep(0.3,0.7,noise(l.m*vec2(40.0,17.0)+vec2(t*0.8,k)))+l.trail*0.35;
-  return clamp(l.fill*(0.16+0.30*n)+smoke*0.5+l.trail*0.3,0.0,1.0);
+  float gate=smoothstep(0.50,0.80,fbm(p*1.6+w*3.0-vec2(0.0,t*0.12)));
+  float source=max(smoothstep(0.06,0.5,l.far),u_vd.y*0.8*smoothstep(0.05,0.45,l.rise));
+  float tendril=(1.0-l.fill)*source*gate*u_vb.z*mix(0.2,1.0,u_der)*(1.0-u_bind);
+  // Optional strain spark: the one borrowed Cinder idea, at peak strain only.
+  float spark=u_vd.z*smoothstep(0.72,1.0,u_env)*l.edge*smoothstep(0.62,0.86,noise(l.m*vec2(34.0,15.0)+vec2(t*1.4,k*5.0)));
+  e=l.fill*0.035*cloud+spark*0.9;
+  float holdGate=smoothstep(0.30,0.62,noise(l.m*vec2(26.0,11.0)+vec2(t*0.05,k*7.0)));
+  return clamp(body+bloom+l.hold*u_vb.y*(0.35+0.65*ring)*holdGate+tendril*0.6+l.trail*0.65,0.0,1.0);
 }
 
 void main(){
@@ -585,21 +585,8 @@ void main(){
   L a=layer(u_m0,px,u_off0,u_vel0,0.0);
   L b=layer(u_m1,px,u_off1,u_vel1,1.0);
   L c=layer(u_m2,px,u_off2,u_vel2,2.0);
-  float d0,d1,d2,e0,e1,e2;
-  vec3 GC,CV,GV,GCV; float alphaK, emitK, bodyK;
-  if(u_cand==0){
-    d0=suspension(a,0.0,e0); d1=suspension(b,1.0,e1); d2=suspension(c,2.0,e2);
-    GC=vec3(0.58,0.88,0.34); CV=vec3(0.36,0.42,0.98); GV=vec3(0.88,0.47,0.52); GCV=vec3(0.48,0.56,0.62);
-    alphaK=0.90; emitK=0.6; bodyK=0.66;
-  }else if(u_cand==1){
-    d0=lamina(a,0.0,e0); d1=lamina(b,1.0,e1); d2=lamina(c,2.0,e2);
-    GC=vec3(0.36,0.66,0.30); CV=vec3(0.24,0.28,0.82); GV=vec3(0.66,0.30,0.42); GCV=vec3(0.18,0.20,0.32);
-    alphaK=0.72; emitK=0.9; bodyK=0.62;
-  }else{
-    d0=cinder(a,0.0,e0); d1=cinder(b,1.0,e1); d2=cinder(c,2.0,e2);
-    GC=vec3(0.80,1.0,0.52); CV=vec3(0.58,0.66,1.0); GV=vec3(1.0,0.66,0.55); GCV=vec3(1.0,0.95,0.82);
-    alphaK=0.88; emitK=1.0; bodyK=0.42;
-  }
+  float e0,e1,e2;
+  float d0=suspension(a,0.0,e0), d1=suspension(b,1.0,e1), d2=suspension(c,2.0,e2);
 
   // Re-conjuration: matter condenses through a continuous density front.
   if(u_reveal<0.999){
@@ -610,30 +597,36 @@ void main(){
     float m=smoothstep(th-aa,th+aa,mf);
     float front=smoothstep(th-0.12,th,mf)*(1.0-m);
     d0*=m; d1*=m; d2*=m;
-    e0=e0*m+front*0.9; e1=e1*m+front*0.9; e2=e2*m+front*0.9;
+    e0=e0*m+front*0.6; e1=e1*m+front*0.6; e2=e2*m+front*0.6;
   }
 
   float att=attention(px);
-  float dens=u_density*(1.0+0.35*att);
+  float dens=u_density*(1.0+0.35*att)*(1.0-u_vd.w*clearing(px));
   d0=clamp(d0*dens,0.0,1.0); d1=clamp(d1*dens,0.0,1.0); d2=clamp(d2*dens,0.0,1.0);
 
   vec3 G=vec3(0.84,0.71,0.35), C=vec3(0.31,0.81,0.85), V=vec3(0.62,0.39,1.0);
+  float boost=u_vc.x;
+  vec3 GC=mix(vec3(0.58,0.88,0.34),vec3(0.70,1.0,0.36),clamp(boost*0.5,0.0,1.0));
+  vec3 CV=mix(vec3(0.36,0.42,0.98),vec3(0.42,0.50,1.0),clamp(boost*0.5,0.0,1.0));
+  vec3 GV=mix(vec3(0.88,0.47,0.52),vec3(1.0,0.52,0.56),clamp(boost*0.5,0.0,1.0));
+  vec3 GCV=vec3(0.48,0.56,0.62);
   // Coverage-probability mixing: overlapping media make their own colours.
   float w0=d0*(1.0-d1)*(1.0-d2), w1=d1*(1.0-d0)*(1.0-d2), w2=d2*(1.0-d0)*(1.0-d1);
-  float w01=d0*d1*(1.0-d2), w12=d1*d2*(1.0-d0), w02=d0*d2*(1.0-d1), w012=d0*d1*d2;
+  float pairK=1.0+boost;
+  float w01=d0*d1*(1.0-d2)*pairK, w12=d1*d2*(1.0-d0)*pairK, w02=d0*d2*(1.0-d1)*pairK, w012=d0*d1*d2;
   float wsum=w0+w1+w2+w01+w12+w02+w012;
   vec3 col=(G*w0+C*w1+V*w2+GC*w01+CV*w12+GV*w02+GCV*w012)/max(wsum,1e-4);
   float alpha=1.0-(1.0-d0)*(1.0-d1)*(1.0-d2);
 
-  // Binding takes hold: a brief tightening glow along every boundary.
-  float bindGlow=u_bind*(a.edge+b.edge+c.edge)*0.35;
-  vec3 emit=(G*e0+C*e1+V*e2)*emitK*mix(0.55,1.0,u_der);
-  if(u_cand==2){ emit+=vec3(1.0,0.90,0.74)*(w01+w12+w02+w012*1.4)*(e0+e1+e2)*0.35; }
+  // Binding takes hold: a brief tightening along every boundary.
+  float bindGlow=u_bind*(a.edge+b.edge+c.edge)*0.30;
+  vec3 emit=(G*e0+C*e1+V*e2)*0.6*mix(0.55,1.0,u_der);
   emit+=mix(G,C,0.5)*bindGlow;
 
-  vec3 rgb=col*alpha*bodyK+emit;
-  o=vec4(rgb,clamp(alpha*alphaK,0.0,1.0));
+  vec3 rgb=col*alpha*u_vc.z+emit;
+  o=vec4(rgb,clamp(alpha*u_vc.w,0.0,1.0));
 }`;
+
 
 const PART_VS=`#version 300 es
 in vec2 a_p; in float a_size; in vec4 a_col;
@@ -695,9 +688,9 @@ function layerOffset(i,t,amp,env){
  * ------------------------------------------------------------------------ */
 const PCOLS=[[0.86,0.74,0.40],[0.36,0.85,0.88],[0.66,0.44,1.0]];
 const PART={
-  suspension:{rate:30,strainRate:80,life:[2.6,5.2],size:[3.5,8.0],speed:[3,10],flow:20,drag:1.1,buoy:2.0,hard:0},
-  lamina:{rate:14,strainRate:40,life:[1.0,2.6],size:[2.0,3.6],speed:[2,7],flow:5,drag:0.6,buoy:6.0,hard:1},
-  cinder:{rate:34,strainRate:90,life:[1.4,3.4],size:[2.2,4.4],speed:[6,15],flow:26,drag:0.8,buoy:-22,hard:1}
+  dense:{rate:14,strainRate:40,life:[2.4,4.4],size:[3.0,6.0],speed:[2,7],flow:16,drag:1.4,buoy:2.5,hard:0,alpha:0.6},
+  vapour:{rate:40,strainRate:95,life:[3.4,6.4],size:[3.5,8.5],speed:[3,11],flow:24,drag:0.9,buoy:-3.0,hard:0,alpha:0.5},
+  bloom:{rate:26,strainRate:70,life:[2.6,5.0],size:[3.5,7.5],speed:[3,10],flow:20,drag:1.1,buoy:1.5,hard:0,alpha:0.7}
 };
 function rnd(a){return a[0]+Math.random()*(a[1]-a[0]);}
 function flowField(x,y,t){
@@ -744,7 +737,7 @@ class Conjured{
     gl.useProgram(this.field);
     this.u={};
     ["u_m0","u_m1","u_m2","u_res","u_inner","u_off0","u_off1","u_off2","u_vel0","u_vel1","u_vel2",
-     "u_time","u_flowT","u_der","u_density","u_bind","u_reveal","u_dpr","u_cand","u_pointer"]
+     "u_time","u_flowT","u_der","u_density","u_bind","u_reveal","u_dpr","u_env","u_pointer","u_va","u_vb","u_vc","u_vd","u_clear","u_clearN"]
       .forEach((n)=>{this.u[n]=gl.getUniformLocation(this.field,n);});
     gl.uniform1i(this.u.u_m0,0);gl.uniform1i(this.u.u_m1,1);gl.uniform1i(this.u.u_m2,2);
 
@@ -776,6 +769,17 @@ class Conjured{
     this.inner=[(or.left-cr.left),(or.top-cr.top),or.width,or.height]; // css px within canvas
     const w=Math.max(2,Math.round(cr.width*dpr)),h=Math.max(2,Math.round(cr.height*dpr));
     if(this.canvas.width!==w||this.canvas.height!==h){this.canvas.width=w;this.canvas.height=h;}
+    this.clear=new Float32Array(24);this.clearN=0;
+    this.el.querySelectorAll(".copy .eyebrow,.copy strong,.copy small,.copy p").forEach((t)=>{
+      if(this.clearN>=6)return;
+      const r=t.getBoundingClientRect();
+      if(r.width<1)return;
+      // Hug the inked text, not the full block width.
+      const o=this.clearN*4;
+      this.clear[o]=(r.left-cr.left)*dpr;this.clear[o+1]=(r.top-cr.top)*dpr;
+      this.clear[o+2]=(r.left-cr.left+Math.min(r.width,t.scrollWidth||r.width))*dpr;this.clear[o+3]=(r.bottom-cr.top)*dpr;
+      this.clearN++;
+    });
   }
   edgeToCss(li,pt){
     const off=this.offsets[li];
@@ -858,13 +862,7 @@ class Conjured{
       q.x+=q.vx*dt;q.y+=q.vy*dt;
       const u=Math.min(1,q.age/q.life);
       let a,size=q.size,col=PCOLS[q.li];
-      if(key==="suspension"){a=Math.sin(Math.PI*u)*0.7;}
-      else if(key==="lamina"){a=Math.sin(Math.PI*u)*(0.25+0.75*Math.pow(0.5+0.5*Math.sin(q.seed*50+q.age*13),4));}
-      else{
-        a=Math.pow(1-u,1.4)*0.95;size=q.size*(1-0.5*u);
-        const heat=Math.max(0,1-u*2.2);
-        col=[col[0]+(1-col[0])*heat*0.7,col[1]+(0.95-col[1])*heat*0.7,col[2]+(0.8-col[2])*heat*0.7];
-      }
+      a=Math.sin(Math.PI*u)*cfg.alpha;
       if(q.converge)a=0.7*Math.min(1,q.age*3);
       if(n<MAXP){
         const o=n*7;out[o]=q.x;out[o+1]=q.y;out[o+2]=size;out[o+3]=col[0];out[o+4]=col[1];out[o+5]=col[2];out[o+6]=a;n++;
@@ -889,7 +887,11 @@ class Conjured{
     gl.uniform1f(u.u_time,t);gl.uniform1f(u.u_flowT,flowT);gl.uniform1f(u.u_der,der);
     gl.uniform1f(u.u_density,Number(density.value)/100);gl.uniform1f(u.u_bind,this.bind||0);
     const rv=state.revealStart<0?1:Math.min(1,(t-state.revealStart)/2.4);
-    gl.uniform1f(u.u_reveal,rv*rv*(3-2*rv));gl.uniform1f(u.u_dpr,dpr);gl.uniform1i(u.u_cand,this.cand());
+    gl.uniform1f(u.u_reveal,rv*rv*(3-2*rv));gl.uniform1f(u.u_dpr,dpr);gl.uniform1f(u.u_env,this.envNow||0);
+    const v=CANDIDATES[this.cand()].v;
+    gl.uniform4fv(u.u_va,v.va);gl.uniform4fv(u.u_vb,v.vb);gl.uniform4fv(u.u_vc,v.vc);
+    gl.uniform4f(u.u_vd,v.vd[0],v.vd[1],state.spark?1:0,state.clearText?v.vd[3]:0);
+    gl.uniform4fv(u.u_clear,this.clear);gl.uniform1i(u.u_clearN,this.clearN);
     const ptr=state.pointer;
     if(ptr)gl.uniform3f(u.u_pointer,(ptr[0]-this.cr.left)*dpr,(ptr[1]-this.cr.top)*dpr,1);
     else gl.uniform3f(u.u_pointer,-1e4,-1e4,0);
