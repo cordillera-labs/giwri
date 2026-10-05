@@ -13,7 +13,7 @@ Two version strings govern one review round, and every round record carries both
 
 `plan-review/1` is carried by exactly one record shape, `plan-review-round/1`. The record carries the convergence assessment (`assessment`) and the reviewer tier (`reviewer.tier`), and its `plan.review_content_hash` covers the plan above its `## Review history` heading, which is exactly what the executor reads.
 
-A later record revision (for example the candidates recorded in the README) may still serve `plan-review/1` if the steps below are unchanged; a change to the steps, the lifecycle, or the verdict rule is a new `process` value even if the record shape survives. A verifier refuses any pair it was not written for rather than reading a newer contract as if nothing had changed; it never guesses.
+A later record revision (for example the candidates recorded in the README) may still serve `plan-review/1` if the steps below are unchanged. A change to the steps, the lifecycle, or the verdict rule that keeps every existing record valid keeps the `process` value. A change that would invalidate an existing record is a new `process` value, even if the record shape survives. A verifier refuses any pair it was not written for rather than reading a newer contract as if nothing had changed; it never guesses.
 
 ## Inputs
 
