@@ -30,16 +30,6 @@
     color-mix(in srgb, var(--giwri-color-selected) 48%, transparent);
 }
 
-.profile-host .identity-anchor::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 74%;
-  border-bottom: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 20%, transparent);
-}
-
 .profile-host .identity-anchor strong {
   font-family: var(--font-serif);
   font-size: 1.02rem;
@@ -78,15 +68,6 @@
   );
 }
 
-.profile-host .identity-anchor::after {
-  width: 62%;
-  border-bottom-color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 14%,
-    transparent
-  );
-}
-
 .profile-host .identity-anchor strong {
   font-size: 0.91rem;
   letter-spacing: 0.1em;
@@ -112,19 +93,7 @@
   );
 }
 
-.profile-host .identity-anchor::before {
-  content: "";
-  position: absolute;
-  left: 35px;
-  top: 10px;
-  bottom: 10px;
-  border-left: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 34%, transparent);
-  pointer-events: none;
-}
-
-.profile-host .identity-anchor > div::before {
-  content: "";
+.profile-host .identity-anchor > .identity-locus {
   position: absolute;
   left: 35px;
   top: calc(50% - 4px);
@@ -163,9 +132,7 @@
     color-mix(in srgb, var(--giwri-color-inspection) 9%, transparent);
 }
 
-.profile-host .identity-anchor .back-seal::before,
-.profile-host .identity-anchor .back-seal::after {
-  content: "";
+.profile-host .identity-anchor .back-seal > .seal-tick {
   position: absolute;
   right: -9px;
   width: 9px;
@@ -174,11 +141,11 @@
   pointer-events: none;
 }
 
-.profile-host .identity-anchor .back-seal::before {
+.profile-host .identity-anchor .back-seal > .seal-tick.upper {
   top: 8px;
 }
 
-.profile-host .identity-anchor .back-seal::after {
+.profile-host .identity-anchor .back-seal > .seal-tick.lower {
   bottom: 8px;
 }
 
@@ -192,7 +159,7 @@
   color: var(--giwri-color-inspection);
 }
 
-.profile-host[data-intensity="subdued"] .identity-anchor > div::before {
+.profile-host[data-intensity="subdued"] .identity-anchor > .identity-locus {
   box-shadow: none;
   opacity: 0.72;
 }
@@ -263,11 +230,6 @@
   background-color: rgb(7 10 11 / var(--giwri-plate-opacity));
 }
 
-.profile-host .identity-anchor::after {
-  box-shadow: 0 5px 0 -4px
-    rgb(213 184 107 / calc(var(--giwri-structural-rail-alpha) * 0.5));
-}
-
 /* --- originally in prototype-convergence.css --- */
 
 .profile-host .identity-anchor {
@@ -330,16 +292,6 @@
     var(--giwri-color-selected) 42%,
     transparent
   );
-}
-
-.profile-host[data-intensity="ritual"] .identity-anchor::after {
-  content: "";
-  position: absolute;
-  left: 100%;
-  top: 17px;
-  width: min(16vw, 190px);
-  border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 28%, transparent);
 }
 
 .profile-host[data-intensity="ritual"] .identity-anchor strong {
@@ -434,15 +386,16 @@
   white-space: nowrap;
 }
 
-.profile-host[data-intensity="ritual"] .ritual-identity-serial::after {
-  content: "  // RITUAL / STATIC / AUTHORED";
+.profile-host[data-intensity="ritual"] .identity-serial-suffix {
+  margin-left: 0.6em;
   color: color-mix(in srgb, var(--giwri-color-authority) 48%, transparent);
 }
 
 .profile-host[data-intensity="ritual"] .ritual-overprint {
   position: absolute;
   z-index: 1;
-  left: 112px;
+  right: 16px;
+  left: auto;
   top: 18px;
   display: block;
   color: color-mix(in srgb, var(--giwri-color-historical) 9%, transparent);
@@ -492,6 +445,14 @@
   display: grid;
   align-content: start;
   min-width: 0;
+  /* Clear of the corner motif: right of its left rail, below its top rails. */
+  padding-left: 10px;
+  padding-top: 12px;
+}
+
+/* Deranged's corner motif draws a second, inner top rail. */
+.profile-host[data-intensity="deranged"] .identity-anchor .identity-copy {
+  padding-top: 20px;
 }
 
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
@@ -555,8 +516,8 @@
 }
 
 .profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
-  .ritual-identity-serial::after {
-  content: "  // RITUAL / STATIC / AUTHORED";
+  .identity-serial-suffix {
+  margin-left: 0.6em;
   color: color-mix(in srgb, var(--giwri-color-authority) 48%, transparent);
 }
 
@@ -564,7 +525,8 @@
   .ritual-overprint {
   position: absolute;
   z-index: 1;
-  left: 112px;
+  right: 16px;
+  left: auto;
   top: 18px;
   display: block;
   color: color-mix(in srgb, var(--giwri-color-historical) 9%, transparent);
@@ -601,7 +563,8 @@
 .profile-host[data-intensity="deranged"] .ritual-overprint {
   position: absolute;
   z-index: 1;
-  left: 108px;
+  right: 16px;
+  left: auto;
   top: 16px;
   display: block;
   color: color-mix(in srgb, var(--giwri-color-historical) 11%, transparent);
@@ -635,7 +598,7 @@
   animation: giwri-deranged-overprint-phase 4.4s ease-in-out infinite;
 }
 
-.profile-host[data-intensity="deranged"] .ritual-identity-serial::after {
+.profile-host[data-intensity="deranged"] .identity-serial-suffix {
   color: rgba(170, 124, 255, 0.4);
 }
 
@@ -648,12 +611,4 @@
 
 .profile-host .identity-anchor.motif-host {
   border: 0;
-}
-
-.profile-host .identity-anchor.motif-host::after {
-  display: none;
-}
-
-.profile-host .identity-anchor.motif-host::before {
-  display: none;
 }

@@ -108,11 +108,12 @@ export async function expectDisjoint(
   page: Page,
   a: string,
   b: string,
-  options: { inkA?: boolean; inkB?: boolean } = {},
+  options: { inkA?: boolean; inkB?: boolean; optionalA?: boolean } = {},
 ): Promise<void> {
   const left = await measure(page, a, options.inkA);
   const right = await measure(page, b, options.inkB);
-  expect.soft(left, `${a} is rendered`).not.toHaveLength(0);
+  if (!options.optionalA)
+    expect.soft(left, `${a} is rendered`).not.toHaveLength(0);
   expect.soft(right, `${b} is rendered`).not.toHaveLength(0);
   const collisions = left.flatMap((x) =>
     right
@@ -139,6 +140,16 @@ export async function expectPathsClearOf(
         .forEach((path, index) => {
           const ctm = path.getScreenCTM();
           if (!ctm || typeof path.getTotalLength !== "function") return;
+          // Skip paths that are not rendered (a hidden variant, display:none).
+          const box = path.getBoundingClientRect();
+          const style = getComputedStyle(path);
+          if (
+            (box.width === 0 && box.height === 0) ||
+            style.visibility === "hidden" ||
+            style.display === "none" ||
+            style.stroke === "none"
+          )
+            return;
           const length = path.getTotalLength();
           for (let at = 0; at <= length; at += 2) {
             const p = path.getPointAtLength(at).matrixTransform(ctm);

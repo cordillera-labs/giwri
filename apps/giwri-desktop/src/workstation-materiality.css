@@ -213,7 +213,7 @@
 
 .profile-host .graph .node-ports {
   fill: color-mix(in srgb, var(--giwri-color-text-muted) 78%, transparent);
-  font: 5.2px var(--font-mono);
+  font: var(--graph-label-size) var(--font-mono);
   letter-spacing: 1.2px;
   text-anchor: middle;
   opacity: calc(0.32 + var(--giwri-ornament-opacity) * 0.68);

@@ -93,7 +93,7 @@
   .technical-rank
   text {
   fill: rgba(143, 199, 202, 0.42);
-  font: 7px var(--font-mono);
+  font: var(--graph-label-size) var(--font-mono);
   letter-spacing: 1.4px;
 }
 

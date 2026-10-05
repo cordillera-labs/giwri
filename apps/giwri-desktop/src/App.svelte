@@ -353,7 +353,7 @@
       return `M${node.x - 52} ${node.y - 25}H${node.x + 52}M${node.x - 52} ${node.y + 25}H${node.x + 52}`;
     }
     if (presentationIntensity === "deranged") {
-      return `M${node.x - 52} ${node.y - 26}H${node.x + 26}l13 13M${node.x - 44} ${node.y + 27}H${node.x + 38}l9 -9`;
+      return `M${node.x - 52} ${node.y - 26}H${node.x + 26}l10 10M${node.x - 44} ${node.y + 27}H${node.x + 38}l9 -9`;
     }
     return `M${node.x - 53} ${node.y - 27}H${node.x + 32}l11 11M${node.x - 53} ${node.y + 26}H${node.x + 46}`;
   }
@@ -916,8 +916,13 @@
       <button
         class="back-seal"
         type="button"
-        onclick={() => (surface = "select")}>‹</button
+        onclick={() => (surface = "select")}
+        ><i class="seal-tick upper" aria-hidden="true"></i>‹<i
+          class="seal-tick lower"
+          aria-hidden="true"
+        ></i></button
       >
+      <i class="identity-locus" aria-hidden="true"></i>
       <div class="identity-copy">
         <span class="eyebrow">
           {groundedVocabulary ? "PROJECT / WORKFLOW" : "PROJECT / RITUAL"}
@@ -935,9 +940,12 @@
           <span class="ritual-identity-serial">
             STATIC · {graphNodes.length} SUMMONS · {rankColumns.length} RANKS · TRACE
             {resolvedEdgeStyle.toUpperCase()}
+            {#if !groundedVocabulary}<span class="identity-serial-suffix"
+                >// RITUAL / STATIC / AUTHORED</span
+              >{/if}
           </span>
         {/if}
-        <span class="ritual-overprint" aria-hidden="true">
+        <span class="ritual-overprint surface-watermark" aria-hidden="true">
           {groundedVocabulary ? "WORKFLOW" : "RITUAL"}
         </span>
       </div>
@@ -1025,7 +1033,10 @@
             {#each rankColumns as column (column.rank)}
               <g class="technical-rank">
                 <path d={`M${column.x} 88V${graphLayout.height - 88}`} />
-                <text x={column.x + 8} y="106">R{column.rank}</text>
+                <!-- Below the frame: the top edge sits under the instrument rail. -->
+                <text x={column.x + 8} y={graphLayout.height - 106 + 16}
+                  >R{column.rank}</text
+                >
               </g>
             {/each}
           </g>
@@ -1051,16 +1062,22 @@
             />
           </g>
           <g class="ritual-machine" aria-hidden="true">
-            <text class="ritual-machine-monument" x="62" y="142">
+            <!-- The ghost word sits right of the heading, never behind it. -->
+            <text
+              class="ritual-machine-monument surface-watermark"
+              x={graphLayout.width - 72}
+              y="142"
+              text-anchor="end"
+            >
               {mode === "schema" ? "SCHEMA" : "STRUCTURE"}
             </text>
-            <text class="ritual-machine-kicker" x="76" y="82">
+            <text class="ritual-machine-kicker" x="76" y="72">
               {ritualDefinition.alias.toUpperCase()} · AUTHORED RITUAL
             </text>
-            <text class="ritual-machine-title" x="76" y="106">
+            <text class="ritual-machine-title" x="76" y="96">
               {mode === "schema" ? "SCHEMA MAP" : "STATIC PLAN"}
             </text>
-            <text class="ritual-machine-subtitle" x="77" y="120">
+            <text class="ritual-machine-subtitle" x="77" y="110">
               {graphNodes.length} SUMMONS · {rankColumns.length} RANKS · TRACE
               {resolvedEdgeStyle.toUpperCase()}
             </text>
@@ -1137,10 +1154,9 @@
                   y="150"
                   transform={`rotate(90 ${column.x + 9} 150)`}
                 >
-                  RANK {column.rank} ·
-                  {graphNodes.filter((node) => node.rank === column.rank)
-                    .length}
-                  SUMMONS
+                  <!-- The summon count lives in the Static Plan lens; at the
+                       readable size the longer inscription reached the plates. -->
+                  RANK {column.rank}
                 </text>
                 <path d={`M${column.x} 132V${graphLayout.height - 116}`} />
                 <path
@@ -1313,13 +1329,13 @@
                 <circle cx={node.x + nodePortX} cy={node.y} r="4" />
                 <path d={`M${node.x + nodePortX + 4} ${node.y}h8`} />
               </g>
-              <text class="node-label" x={node.x} y={node.y - 2}
+              <text class="node-label" x={node.x} y={node.y - 4}
                 >{node.name}</text
               >
-              <text class="node-role" x={node.x} y={node.y + 16}
+              <text class="node-role" x={node.x} y={node.y + 10}
                 >{nodeRole(node)} · RANK {node.rank}</text
               >
-              <text class="node-ports" x={node.x} y={node.y + 30}
+              <text class="node-ports" x={node.x} y={node.y + 21}
                 >IN {incomingCount(node.name)} · OUT {outgoingCount(
                   node.name,
                 )}</text
@@ -2302,7 +2318,7 @@
   .node-role {
     fill: #737d79;
     text-anchor: middle;
-    font: 7px var(--font-mono);
+    font: var(--graph-label-size) var(--font-mono);
     letter-spacing: 1.2px;
   }
   .entry-mark {

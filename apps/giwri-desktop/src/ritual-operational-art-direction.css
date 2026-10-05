@@ -375,7 +375,7 @@
     var(--giwri-color-inspection) 34%,
     var(--giwri-color-authority)
   );
-  font: 5.4px var(--font-mono);
+  font: var(--graph-label-size) var(--font-mono);
   letter-spacing: 1.35px;
 }
 
@@ -588,7 +588,7 @@
     var(--giwri-color-inspection) 34%,
     var(--giwri-color-authority)
   );
-  font: 6px var(--font-mono);
+  font: var(--graph-label-size) var(--font-mono);
   letter-spacing: 1.05px;
 }
 

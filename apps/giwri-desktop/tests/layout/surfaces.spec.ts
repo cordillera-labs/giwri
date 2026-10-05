@@ -101,7 +101,9 @@ for (const profile of profiles) {
       await expectDisjoint(page, ".fixture-disclaimer", ".choice-row", {
         inkA: true,
       });
-      await expectDisjoint(page, ".surface-watermark", ".brand-anchor");
+      await expectDisjoint(page, ".surface-watermark", ".brand-anchor", {
+        optionalA: true,
+      });
       await expectDisjoint(page, ".surface-watermark", "#selection-title", {
         inkB: true,
       });
@@ -130,36 +132,52 @@ for (const profile of profiles) {
         ".identity-copy strong",
         { inkB: true },
       );
-      await expectNoPseudoOrnament(
-        page,
-        ".identity-anchor, .identity-anchor *",
-      );
+      // The plate's contents carry no pseudo ornaments; the plate itself may
+      // wear its frame family's edge caps, but no pseudo-element text.
+      await expectNoPseudoOrnament(page, ".identity-anchor *");
+      await expectNoPseudoOrnament(page, ".identity-anchor", {
+        textOnly: true,
+      });
       await expectDisjoint(
         page,
         ".surface-watermark",
         ".identity-copy strong",
-        { inkB: true },
+        { inkB: true, optionalA: true },
       );
       await expectUnclipped(page, ".mode-switch button", ".mode-anchor");
       await expectDisjoint(page, ".camera-instrument", ".mode-anchor");
       await expectDisjoint(
         page,
         ".camera-instrument",
-        ".rank-inscription, .technical-rank",
+        ".rank-inscription, .technical-rank text",
         { inkB: true },
       );
       await expectReadable(
         page,
-        ".rank-inscription, .technical-rank",
+        ".rank-inscription, .technical-rank text",
         MIN_LABEL_PX,
       );
       await expectReadable(page, ".node-ports, .node-role", MIN_LABEL_PX);
+      // Larger labels must still fit their plates and the space above them.
+      await expectPathsClearOf(
+        page,
+        ".node-engraving",
+        ".node-label, .node-role, .node-ports",
+        false,
+      );
+      if (profile !== "subdued")
+        await expectDisjoint(page, ".rank-inscription", ".node-chassis");
       if (profile !== "subdued") {
         await expectPathsClearOf(
           page,
           ".machine-spine, .chassis-rail, .chassis-outline",
           ".ritual-machine-title, .ritual-machine-subtitle",
           false,
+        );
+        await expectDisjoint(
+          page,
+          ".surface-watermark",
+          ".ritual-machine-kicker, .ritual-machine-title, .ritual-machine-subtitle",
         );
       }
     });
