@@ -22,9 +22,45 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The same docs-only classification ci.yml's `classify` job makes, from the
+  # same script, so the two workflows cannot disagree on what "docs-only"
+  # means (scripts/lib/docs-paths.sh is the one definition). A prose-only
+  # change cannot alter what the desktop application renders.
+  classify:
+    name: classify
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: [self-hosted, linux]
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+      - name: Classify this revision as docs-only or full-gate
+        id: classify
+        # Mirrors ci.yml's classify step: record the script's own answer even
+        # when it exits non-zero (the trust-model refusal for `.github/**`
+        # changes still prints `docs_only=false`), defaulting to `false`.
+        continue-on-error: true
+        run: |
+          set +e
+          out="$(bash ./scripts/ci-classify.sh "${{ github.event_name }}" "${{ github.ref }}" "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")"
+          rc=$?
+          set -e
+          printf '%s\n' "$out"
+          line="$(printf '%s\n' "$out" | grep -m1 '^docs_only=' || true)"
+          if [ -z "$line" ]; then
+            line="docs_only=false"
+          fi
+          echo "$line" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
   screenshot:
     name: native-tauri-screenshot
-    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    needs: classify
+    # Fails safe: a classify job that fails outright yields no `true`, so the
+    # screenshots still run. Only an affirmative docs-only answer skips them.
+    if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository && needs.classify.outputs.docs_only != 'true' }}
     runs-on: [self-hosted, linux]
     env:
       # Secrets cannot be referenced directly from a step-level `if`; expose
