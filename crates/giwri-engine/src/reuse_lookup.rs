@@ -11,14 +11,15 @@
 //!
 //! # Why a scan, at this scale
 //!
-//! `RecordRegistry::enumerate` yields identities and body digests, so each
-//! planned `exact` Activation costs one CAS read and one canonical decode per
-//! `Waking` in the histories the store holds, and — only once some attempt has
-//! survived the eligibility filters — one more per admitted
-//! `ActivationResolution`, taken in a single pass into the by-Activation
-//! projection every candidate then reads. The cost is the sum of the two
-//! families and never their product: a store holding no candidate reads no
-//! resolution at all, and a second candidate re-reads nothing.
+//! `RecordRegistry::enumerate` yields identities and body digests. Each planned
+//! `exact` Activation takes one complete registry snapshot, then one CAS read
+//! and canonical decode per `Waking` in that snapshot and — only once some
+//! attempt has survived the eligibility filters — one more per admitted
+//! `ActivationResolution`. Resolution facts are projected by their exact
+//! `(Activation, Waking)` pair, so sibling attempts cannot lend one another
+//! values. The cost is the sum of the two families and never their product: a
+//! store holding no candidate reads no resolution body, and a second candidate
+//! re-reads nothing.
 //! `FUTURE_SCALING_CONCERNS.md` asks for minimal rebuildable indexes first and
 //! names the trigger conditions under which a persisted index becomes worth its
 //! migration; none of them has appeared, and this is the number those triggers
@@ -75,7 +76,7 @@ use crate::exec_records::{ActivationResolutionFacts, Waking, recorded_slot_value
 use crate::record_encoding::RecordDecodeError;
 use crate::reuse_decision::{MissReason, ReuseAnswer};
 use crate::reuse_key::ReuseKey;
-use giwri_domain::{ActivationId, ContentDigest, RecordId, RecordKind};
+use giwri_domain::{ActivationId, ContentDigest, RecordId, RecordKind, WakingId};
 use giwri_grammar::{Name, ReusePolicy};
 use giwri_sandbox::SandboxKind;
 use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry, StoreError};
@@ -92,14 +93,14 @@ type SlotValues = Vec<(Name, ContentDigest)>;
 /// `BTreeMap` already holds.
 type Eligible = BTreeMap<String, (RecordId, SlotValues)>;
 
-/// Every admitted resolution, by the Activation it resolves.
+/// Every admitted attempt-based resolution, by the exact Activation/Waking
+/// pair it resolves.
 ///
-/// Built once per lookup, from one pass over the `ActivationResolution` family,
-/// so that a second candidate costs a map read rather than a second scan. No
-/// order is asked of it: the selection order lives in [`Eligible`], and the
-/// registry order this is built in only decides which of two resolutions of one
-/// Activation is kept.
-type Resolutions = HashMap<ActivationId, (RecordId, SlotValues)>;
+/// Built once per lookup, from the same immutable registry snapshot as the
+/// candidate Wakings. No order is asked of it: the selection order lives in
+/// [`Eligible`], and snapshot order only decides which duplicate resolutions
+/// of one exact attempt is kept.
+type Resolutions = HashMap<(ActivationId, WakingId), (RecordId, SlotValues)>;
 
 /// Whether a recorded fault intervention applies to one attempt.
 ///
@@ -213,13 +214,19 @@ where
 {
     let mut unconfined = false;
     let mut absent = false;
-    // The Activation of every attempt the key, the declaration, and the
-    // confinement test admit — collected first so that the resolution family is
-    // read once, after it is known that some candidate will read it, rather
-    // than once per candidate.
-    let mut candidates: Vec<ActivationId> = Vec::new();
+    // One point-in-time admission view governs both candidate discovery and
+    // resolution association. In particular, a concurrent admission cannot
+    // enter one family scan but not the other.
+    let snapshot = registry.enumerate(None)?;
+    // The exact Activation/Waking pair of every attempt the key, declaration,
+    // and confinement test admit — collected before resolution bodies are
+    // read, so a store with no candidate does not load that family.
+    let mut candidates: Vec<(ActivationId, WakingId)> = Vec::new();
 
-    for registered in registry.enumerate(Some(RecordKind::Waking))? {
+    for registered in snapshot
+        .iter()
+        .filter(|registered| registered.kind() == RecordKind::Waking)
+    {
         let bytes = content.load(&registered.digest())?;
         let waking = Waking::decode(&bytes).map_err(|cause| LookupFailure::Unreadable {
             record: registered.id(),
@@ -240,7 +247,7 @@ where
             }
             (SandboxKind::LinuxNamespaces, FaultPresence::None) => {}
         }
-        candidates.push(waking.activation());
+        candidates.push((waking.activation(), waking.waking()));
     }
 
     // Keyed by the source's canonical `kind:uuid` spelling, which is both the
@@ -249,9 +256,9 @@ where
     // introduced to get it.
     let mut eligible: Eligible = BTreeMap::new();
     if !candidates.is_empty() {
-        let resolutions = admitted_resolutions(content, registry)?;
-        for activation in candidates {
-            let Some((source, values)) = resolutions.get(&activation) else {
+        let resolutions = admitted_resolutions(content, &snapshot)?;
+        for (activation, waking) in candidates {
+            let Some((source, values)) = resolutions.get(&(activation, waking)) else {
                 continue;
             };
             if first_absent_value(content, values)?.is_some() {
@@ -316,25 +323,29 @@ fn distinct_witnesses(eligible: &Eligible) -> u32 {
     u32::try_from(vectors.len()).unwrap_or(u32::MAX)
 }
 
-/// Every admitted resolution, by the Activation it resolves, from one pass.
+/// Every admitted attempt-based resolution, by the exact attempt it resolves,
+/// from the lookup's immutable registry snapshot.
 ///
 /// Each body is read through the ordinary trusted path — the projection to find
 /// which record it is, then the whole-record decode of that one body — so the
 /// values a substitution copies are read by the same decoder that wrote them.
 ///
-/// Where two resolutions state one Activation, the one the registry enumerates
-/// first is kept, which is the resolution the per-candidate walk this replaced
-/// would have stopped at.
-fn admitted_resolutions<P, R>(
+/// A resolution based on a substitution is not an exact-reuse source: the
+/// projection needs the values produced by the candidate Waking itself. Where
+/// duplicate resolutions state one exact Activation/Waking pair, snapshot
+/// order deterministically keeps the first.
+fn admitted_resolutions<P>(
     content: &ContentStore<P>,
-    registry: &R,
+    snapshot: &[giwri_store::RegisteredRecord],
 ) -> Result<Resolutions, LookupFailure>
 where
     P: PhysicalObjectStore,
-    R: RecordRegistry,
 {
     let mut resolutions = Resolutions::new();
-    for registered in registry.enumerate(Some(RecordKind::ActivationResolution))? {
+    for registered in snapshot
+        .iter()
+        .filter(|registered| registered.kind() == RecordKind::ActivationResolution)
+    {
         let bytes = content.load(&registered.digest())?;
         let facts = ActivationResolutionFacts::decode(&bytes).map_err(|cause| {
             LookupFailure::Unreadable {
@@ -346,8 +357,11 @@ where
             record: registered.id(),
             cause,
         })?;
+        let Some(waking) = facts.basis().waking() else {
+            continue;
+        };
         resolutions
-            .entry(facts.activation())
+            .entry((facts.activation(), waking))
             .or_insert((facts.id(), values));
     }
     Ok(resolutions)
@@ -479,15 +493,40 @@ mod tests {
             values: Option<&[(&str, &[u8])]>,
         ) -> Option<RecordId> {
             let waking = waking(plan, key, policy, sandbox);
+            self.attempt_waking(&waking, values)
+        }
+
+        /// Records a prepared attempt and, when `values` is `Some`, the
+        /// resolution based on precisely its Waking identity.
+        fn attempt_waking(
+            &self,
+            waking: &Waking,
+            values: Option<&[(&str, &[u8])]>,
+        ) -> Option<RecordId> {
             record_waking(
                 &self.content,
                 &self.registry,
                 &WakingAdmissions::new(),
-                &waking,
+                waking,
                 None,
             )
             .expect("the Waking is authorized");
             let values = values?;
+            Some(self.resolve_waking(
+                waking,
+                RecordId::generate(giwri_domain::RecordKind::ActivationResolution),
+                values,
+            ))
+        }
+
+        /// Admits values for one already-authorized Waking under a caller-
+        /// selected Resolution identity, for deterministic ordering cases.
+        fn resolve_waking(
+            &self,
+            waking: &Waking,
+            id: RecordId,
+            values: &[(&str, &[u8])],
+        ) -> RecordId {
             let slots = values
                 .iter()
                 .map(|(slot, bytes)| {
@@ -500,8 +539,8 @@ mod tests {
                 })
                 .collect();
             let resolution = ActivationResolution::new(
-                RecordId::generate(giwri_domain::RecordKind::ActivationResolution),
-                plan.activation(),
+                id,
+                waking.activation(),
                 Basis::Waking(waking.waking()),
                 slots,
             );
@@ -517,7 +556,7 @@ mod tests {
                 .admit(resolution.id(), body)
                 .expect("the resolution admits");
             transaction.finalize().expect("the group finalizes");
-            Some(resolution.id())
+            resolution.id()
         }
 
         fn find(&self, key: ReuseKey) -> (ReuseAnswer, Option<Substitution>) {
@@ -824,6 +863,169 @@ mod tests {
         );
     }
 
+    /// One Activation resumed in sibling continuations can have multiple
+    /// attempt-based resolutions. Each eligible Waking contributes only its
+    /// own values to the project-global exact-reuse projection.
+    #[test]
+    fn sibling_attempt_resolutions_for_one_activation_are_paired_by_waking() {
+        let fixture = Fixture::new();
+        let contract = key(b"a contract");
+        let plan = exact_plan();
+        let first_waking = waking(
+            &plan,
+            Some(contract),
+            ReusePolicy::Exact,
+            SandboxKind::LinuxNamespaces,
+        );
+        let second_waking = waking(
+            &plan,
+            Some(contract),
+            ReusePolicy::Exact,
+            SandboxKind::LinuxNamespaces,
+        );
+        fixture.attempt_waking(&first_waking, None);
+        fixture.attempt_waking(&second_waking, None);
+        let mut resolution_ids = [
+            RecordId::generate(giwri_domain::RecordKind::ActivationResolution),
+            RecordId::generate(giwri_domain::RecordKind::ActivationResolution),
+        ];
+        resolution_ids.sort_by_key(ToString::to_string);
+        let first = fixture.resolve_waking(
+            &first_waking,
+            resolution_ids[1],
+            &[("report", b"first sibling")],
+        );
+        let second = fixture.resolve_waking(
+            &second_waking,
+            resolution_ids[0],
+            &[("report", b"second sibling")],
+        );
+
+        let (answer, found) = fixture.find(contract);
+        let found = found.expect("both exact source attempts are eligible");
+        assert_eq!(first, resolution_ids[1]);
+        assert_eq!(second, resolution_ids[0]);
+        let expected_source = second;
+
+        assert_eq!(found.source(), expected_source);
+        assert_eq!(found.witnesses(), 2, "the sibling attempts disagree");
+        assert_eq!(
+            found.values(),
+            &[(
+                name("report"),
+                ContentDigest::compute(DigestDomain::FileContent, b"second sibling")
+            )]
+        );
+        assert_eq!(
+            answer,
+            ReuseAnswer::Hit {
+                source: expected_source,
+                witnesses: 2
+            }
+        );
+    }
+
+    /// A substitution records copied values, not values produced by the
+    /// candidate Waking itself. It must therefore never become an exact-reuse
+    /// source, even when its Waking carries the matching key and policy.
+    #[test]
+    fn a_substitution_resolution_is_not_an_exact_reuse_source() {
+        let fixture = Fixture::new();
+        let contract = key(b"a contract");
+        let plan = exact_plan();
+        let source = fixture
+            .attempt(
+                &plan,
+                Some(contract),
+                ReusePolicy::Exact,
+                SandboxKind::LinuxNamespaces,
+                Some(&[("report", b"physical source")]),
+            )
+            .expect("the physical source resolves from a Waking");
+
+        let copied = waking(
+            &plan,
+            Some(contract),
+            ReusePolicy::Exact,
+            SandboxKind::LinuxNamespaces,
+        );
+        fixture.attempt_waking(&copied, None);
+        let copied_resolution = ActivationResolution::of_substitution(
+            RecordId::generate(giwri_domain::RecordKind::ActivationResolution),
+            copied.activation(),
+            source,
+            vec![SlotCandidate::new(
+                name("report"),
+                SlotKind::File,
+                ContentDigest::compute(DigestDomain::FileContent, b"copied value"),
+            )],
+        );
+        let body = fixture
+            .content
+            .preserve(
+                ActivationResolution::DOMAIN,
+                &copied_resolution.to_canonical_bytes(),
+            )
+            .expect("the copied resolution preserves");
+        let mut transaction = fixture.registry.begin().expect("a transaction");
+        transaction
+            .admit(copied_resolution.id(), body)
+            .expect("the copied resolution admits");
+        transaction.finalize().expect("the group finalizes");
+
+        let (answer, found) = fixture.find(contract);
+        let found = found.expect("the physical source remains eligible");
+        assert_eq!(found.source(), source);
+        assert_eq!(found.witnesses(), 1);
+        assert_eq!(
+            found.values(),
+            &[(
+                name("report"),
+                ContentDigest::compute(DigestDomain::FileContent, b"physical source")
+            )]
+        );
+        assert_eq!(
+            answer,
+            ReuseAnswer::Hit {
+                source,
+                witnesses: 1
+            }
+        );
+    }
+
+    /// An unresolved/retryable source attempt cannot borrow the successful
+    /// resolution of another Waking for the same Activation. The sibling has
+    /// no reuse key, so it is deliberately not a candidate for this lookup.
+    #[test]
+    fn an_unresolved_waking_cannot_borrow_a_siblings_resolution() {
+        let fixture = Fixture::new();
+        let contract = key(b"a contract");
+        let plan = exact_plan();
+        let unresolved = waking(
+            &plan,
+            Some(contract),
+            ReusePolicy::Exact,
+            SandboxKind::LinuxNamespaces,
+        );
+        fixture.attempt_waking(&unresolved, None);
+
+        let sibling = waking(
+            &plan,
+            None,
+            ReusePolicy::Exact,
+            SandboxKind::LinuxNamespaces,
+        );
+        fixture.attempt_waking(&sibling, Some(&[("report", b"sibling value")]));
+
+        assert_eq!(
+            fixture.find(contract).0,
+            ReuseAnswer::Miss {
+                reason: MissReason::NoSource
+            },
+            "the candidate Waking has no resolution based on its own identity"
+        );
+    }
+
     /// A store that cannot be read has established nothing, and answering
     /// `no_source` for it would put a fabricated search into history.
     #[test]
@@ -912,11 +1114,11 @@ mod tests {
         assert!(std::error::Error::source(&storage).is_some());
     }
 
-    /// A registry that remembers which families were enumerated through it.
+    /// A registry that remembers each snapshot request made through it.
     ///
-    /// The header's cost claim is a claim about how many times each record
-    /// family is read, and a claim like that is only kept by something that can
-    /// fail. Everything it does not count it delegates.
+    /// The projection must enumerate exactly one complete snapshot rather
+    /// than taking inconsistent family-scoped views. Everything else it does
+    /// delegates.
     struct CountingRegistry<'registry> {
         inner: &'registry MemoryRecordRegistry,
         asked: std::cell::RefCell<Vec<Option<RecordKind>>>,
@@ -930,13 +1132,9 @@ mod tests {
             }
         }
 
-        /// How many times the `kind` family was enumerated.
-        fn scans(&self, kind: RecordKind) -> usize {
-            self.asked
-                .borrow()
-                .iter()
-                .filter(|asked| **asked == Some(kind))
-                .count()
+        /// The exact point-in-time snapshot requests made.
+        fn requests(&self) -> Vec<Option<RecordKind>> {
+            self.asked.borrow().clone()
         }
     }
 
@@ -970,11 +1168,10 @@ mod tests {
         }
     }
 
-    /// The cost the header states: the resolution family is read once for the
-    /// whole lookup however many candidates read it, and not at all when none
-    /// does.
+    /// Candidate discovery, cut of eligible resolutions, and source pairing
+    /// all use one immutable complete registry snapshot.
     #[test]
-    fn the_resolution_family_is_read_once_for_the_whole_lookup() {
+    fn one_complete_registry_snapshot_drives_the_whole_lookup() {
         let fixture = Fixture::new();
         let contract = key(b"a contract");
         for _ in 0..3 {
@@ -992,16 +1189,7 @@ mod tests {
             find_substitution(&fixture.content, &counting, contract).expect("the histories read");
         assert!(matches!(answer, ReuseAnswer::Hit { .. }));
         assert_eq!(found.expect("an eligible source").witnesses(), 1);
-        assert_eq!(
-            counting.scans(RecordKind::Waking),
-            1,
-            "one pass over the attempts"
-        );
-        assert_eq!(
-            counting.scans(RecordKind::ActivationResolution),
-            1,
-            "one pass over the resolutions, however many candidates read it"
-        );
+        assert_eq!(counting.requests(), [None], "one complete immutable view");
 
         // A search that reaches no candidate pays nothing for the resolutions
         // it would never have read.
@@ -1014,7 +1202,7 @@ mod tests {
                 reason: MissReason::NoSource
             }
         );
-        assert_eq!(counting.scans(RecordKind::ActivationResolution), 0);
+        assert_eq!(counting.requests(), [None], "even a miss has one snapshot");
 
         // The double is the registry underneath it in everything it does not
         // count.

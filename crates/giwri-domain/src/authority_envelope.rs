@@ -225,7 +225,34 @@ pub fn authority_envelope(
         ),
     ]);
 
-    let invocation = match authority.invocation() {
+    let invocation = invocation_value(authority.invocation());
+
+    let mut members = vec![
+        ("invocation".to_owned(), invocation),
+        ("principal".to_owned(), principal),
+        (
+            "project".to_owned(),
+            CanonicalJson::string(authority.project().to_string()),
+        ),
+        ("timestamp".to_owned(), timestamp),
+    ];
+    if let Some(executor) = authority.executor() {
+        members.push((
+            "executor".to_owned(),
+            CanonicalJson::string(executor.to_string()),
+        ));
+    }
+    if let Some(message) = authority.message() {
+        members.push((
+            "message".to_owned(),
+            CanonicalJson::string(message.to_string()),
+        ));
+    }
+    Ok(CanonicalJson::object_of_distinct_members(members))
+}
+
+fn invocation_value(cause: &InvocationCause) -> CanonicalJson {
+    match cause {
         InvocationCause::Direct { interface } => CanonicalJson::object_of_distinct_members(vec![
             ("cause".to_owned(), CanonicalJson::string("direct")),
             (
@@ -233,6 +260,18 @@ pub fn authority_envelope(
                 CanonicalJson::string(interface_keyword(*interface)),
             ),
         ]),
+        InvocationCause::InstanceAdmission { interface } => {
+            CanonicalJson::object_of_distinct_members(vec![
+                (
+                    "cause".to_owned(),
+                    CanonicalJson::string("instance_admission"),
+                ),
+                (
+                    "interface".to_owned(),
+                    CanonicalJson::string(interface_keyword(*interface)),
+                ),
+            ])
+        }
         InvocationCause::Workflow {
             graph_instance,
             activation,
@@ -266,30 +305,7 @@ pub fn authority_envelope(
                 CanonicalJson::string(continuation.to_string()),
             ),
         ]),
-    };
-
-    let mut members = vec![
-        ("invocation".to_owned(), invocation),
-        ("principal".to_owned(), principal),
-        (
-            "project".to_owned(),
-            CanonicalJson::string(authority.project().to_string()),
-        ),
-        ("timestamp".to_owned(), timestamp),
-    ];
-    if let Some(executor) = authority.executor() {
-        members.push((
-            "executor".to_owned(),
-            CanonicalJson::string(executor.to_string()),
-        ));
     }
-    if let Some(message) = authority.message() {
-        members.push((
-            "message".to_owned(),
-            CanonicalJson::string(message.to_string()),
-        ));
-    }
-    Ok(CanonicalJson::object_of_distinct_members(members))
 }
 
 /// One record body's members, as the envelope reader needs to ask for them.
@@ -443,6 +459,12 @@ pub fn read_authority_envelope<R: EnvelopeReader>(
         "direct" => {
             let interface_text = invocation.required_text("interface")?;
             InvocationCause::Direct {
+                interface: spelled(&invocation, "interface", &INTERFACES, &interface_text)?,
+            }
+        }
+        "instance_admission" => {
+            let interface_text = invocation.required_text("interface")?;
+            InvocationCause::InstanceAdmission {
                 interface: spelled(&invocation, "interface", &INTERFACES, &interface_text)?,
             }
         }
@@ -721,7 +743,7 @@ mod tests {
         assert!(refused.to_string().contains("no exact JCS number"));
         assert!(format!("{refused:?}").contains("UnencodableTimestamp"));
         let as_error: &dyn std::error::Error = &refused;
-        assert!(!as_error.to_string().is_empty());
+        assert_ne!(as_error.to_string(), "");
     }
 
     /// The envelope is a function of the context alone: the same context

@@ -512,7 +512,7 @@ mod tests {
         let (graph, _plan) = graph_and_plan(WORKED_EXAMPLE);
         let answer = explain_edge(&graph, "unit-tests", "audit-log").unwrap();
         assert!(answer.order_only);
-        assert!(answer.bindings.is_empty());
+        assert_eq!(answer.bindings, [] as [crate::why_command::WhyBinding; 0]);
         assert!(
             answer
                 .reasons
@@ -667,8 +667,14 @@ mod tests {
     fn an_entry_with_no_predecessors_has_an_empty_skipped_if_answer() {
         let (graph, _plan) = graph_and_plan(WORKED_EXAMPLE);
         let answer = explain_skipped_if(&graph, "fetch-sources").unwrap();
-        assert!(answer.predecessors.is_empty());
-        assert!(answer.expansion_activations.is_empty());
+        assert_eq!(
+            answer.predecessors,
+            [] as [crate::why_command::PredecessorRouting; 0]
+        );
+        assert_eq!(
+            answer.expansion_activations,
+            [] as [crate::why_command::ExpansionActivation; 0]
+        );
 
         let value = serde_json::to_value(&answer).unwrap();
         assert!(

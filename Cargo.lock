@@ -812,6 +812,7 @@ dependencies = [
  "giwri-ritual",
  "giwri-sandbox",
  "giwri-store",
+ "redb",
  "serde",
  "serde_json",
  "tempfile",
@@ -834,6 +835,7 @@ version = "0.1.0"
 dependencies = [
  "giwri-domain",
  "giwri-grammar",
+ "giwri-history",
  "giwri-ritual",
  "giwri-sandbox",
  "giwri-store",

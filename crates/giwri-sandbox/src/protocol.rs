@@ -1124,7 +1124,7 @@ mod tests {
         let (stage, decoded) = decode_request(&text).unwrap();
         assert_eq!(stage, SetupStage::NamespaceCreation);
         assert_eq!(decoded, spec);
-        assert!(decoded.argv().is_empty());
+        assert_eq!(decoded.argv(), &[] as &[String]);
         assert_eq!(decoded.network(), NetworkAuthority::Denied);
     }
 

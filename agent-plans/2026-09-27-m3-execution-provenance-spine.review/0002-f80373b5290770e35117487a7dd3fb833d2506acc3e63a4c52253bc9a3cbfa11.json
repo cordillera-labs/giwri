@@ -1,0 +1,277 @@
+{
+  "schema": "plan-review-round/1",
+  "process": "plan-review/1",
+  "round": 2,
+  "previous_round_hash": "sha256:33488d25702502e4094617937af2dde19f7520a692515a6b3d457e60eac0c6c7",
+  "reviewed_snapshot": {
+    "project_capture": null,
+    "git_revision": "a60327ad7e68df334800732a398d6c1d146140e9"
+  },
+  "plan": {
+    "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+    "content_hash": "sha256:3f1b0b5272412736b2e960f25de36904bb67dcf31734bd5e31f8e138b2f46d4a",
+    "review_content_hash": "sha256:1727d6acb4e5fcc3c968e49fffd52ec1e1fd9f8d462d7f0114c55d319fa81940"
+  },
+  "reviewer": {
+    "kind": "agent",
+    "reported_agent": "Codex",
+    "reported_model": "exact model not exposed in this session",
+    "waking": null
+  },
+  "verdict": "findings",
+  "transitions": [
+    {
+      "finding": "r1-f1",
+      "state": "resolved",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 30,
+          "quote": "a typed locator for the loaded document and its available source-origin evidence"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 58,
+          "quote": "typed source locator/origin join from retained store/registry state"
+        }
+      ]
+    },
+    {
+      "finding": "r1-f2",
+      "state": "resolved",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 71,
+          "quote": "atomically admit one GraphInstance and its root ExecutionContinuation in a single RecordRegistry transaction"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 54,
+          "quote": "inject interruption/recovery around root admission and prove the registry exposes neither GraphInstance nor root continuation, or both"
+        }
+      ]
+    },
+    {
+      "finding": "r1-f3",
+      "state": "resolved",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 28,
+          "quote": "authority context must identify the GraphInstance-admission cause rather than misstate the operation as a standalone direct Capture"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 55,
+          "quote": "the Capture records instance-admission cause while standalone Capture remains direct"
+        }
+      ]
+    },
+    {
+      "finding": "r1-f4",
+      "state": "resolved",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 47,
+          "quote": "the full set of incoming declared edges used by the scheduler's AND-join"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 57,
+          "quote": "a mixed fan-in with one activated and one non-activated source"
+        }
+      ]
+    },
+    {
+      "finding": "r1-f5",
+      "state": "resolved",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 34,
+          "quote": "Freeze the closed field set before writing tests."
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 59,
+          "quote": "Add positive identity tests for every behavior-affecting field in the run-root ownership table"
+        }
+      ]
+    },
+    {
+      "finding": "r1-f6",
+      "state": "resolved",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 41,
+          "quote": "Start timestamp, coarse executor profile, and GIWRI/runtime version | GraphInstance"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 79,
+          "quote": "root timing/executor/version facts"
+        }
+      ]
+    },
+    {
+      "finding": "r1-f7",
+      "state": "resolved",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 99,
+          "quote": "## Review history"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 103,
+          "quote": "The exact reviewed plan snapshot was local commit `c845341df00571f4d03a10743955734c6e5134c0`"
+        }
+      ]
+    },
+    {
+      "finding": "r1-f8",
+      "state": "resolved",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 6,
+          "quote": "`docs/principal-and-invocation-provenance.md`, `docs/observation-timing-semantics.md`, `docs/persistence-schema-freeze-requirements.md`, `docs/record-registry-semantics.md`, `docs/crash-and-power-loss-durability-contract.md`, `docs/control-execution-semantics.md`, `docs/boundary-summon-semantics.md`, `docs/authored-surface-schema.md`, `docs/waking-resource-ceiling-semantics.md`, and `docs/roadmap.md`."
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "r2-f1",
+      "severity": "should-fix",
+      "summary": "Root Activation origins omit the unselected-entry case even though the scheduler durably visits and skips unselected roots.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 47,
+          "quote": "selected entry, or the full set of incoming declared edges used by the scheduler's AND-join"
+        },
+        {
+          "kind": "source",
+          "path": "crates/giwri-engine/src/scheduler.rs",
+          "line": 290,
+          "quote": "let eligible = if incoming.is_empty() {"
+        },
+        {
+          "kind": "source",
+          "path": "crates/giwri-engine/src/scheduler.rs",
+          "line": 291,
+          "quote": "selected.contains(summon)"
+        },
+        {
+          "kind": "source",
+          "path": "crates/giwri-engine/src/scheduler.rs",
+          "line": 304,
+          "quote": ".skip(summon, activation)"
+        },
+        {
+          "kind": "source",
+          "path": "crates/giwri-engine/src/scheduler.rs",
+          "line": 298,
+          "quote": "let activation = ActivationId::generate();"
+        }
+      ],
+      "recommendation": "fix",
+      "proposal": "Define the zero-incoming-edge origin as the invocation's entry-selection decision, including whether this root was selected and whether selection was explicit or the automatic sole-entry case. A root Activation skipped because it was not selected must say so. Add a multi-entry test asserting an unselected root has a durable Activation whose `why` origin reports `not selected`, rather than treating every root origin as a selected entry."
+    },
+    {
+      "id": "r2-f2",
+      "severity": "blocking",
+      "summary": "The source DefinitionText CAS preserve has no required ordering after admission Capture, so a later refused Capture could leave CAS writes despite the explicit refusal guarantee.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 64,
+          "quote": "Preserve the loaded source bytes through `document_loading::Loaded`; store them under the existing `DefinitionText` identity"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 56,
+          "quote": "refused admission writes no CAS objects or execution records"
+        },
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 71,
+          "quote": "After admission Capture succeeds, preserve both root-record bodies"
+        },
+        {
+          "kind": "doc",
+          "path": "docs/boundary-summon-semantics.md",
+          "section": "2. GraphInstance admission Capture and `project.capture`",
+          "quote": "If the admission Capture cannot be completed and recorded, graph execution does not begin."
+        },
+        {
+          "kind": "doc",
+          "path": "docs/boundary-summon-semantics.md",
+          "section": "2. GraphInstance admission Capture and `project.capture`",
+          "quote": "If one is found, dropping the spool leaves no source bytes in CAS and no Capture record is written."
+        }
+      ],
+      "recommendation": "fix",
+      "proposal": "Make `document_loading::load` retain bytes in memory only. After the admission Capture has fully succeeded, preserve the `DefinitionText` value, effective-configuration value, and both root-record bodies, then transactionally admit the root pair. Add a refusal test that confirms the source DefinitionText identity has no CAS object and no execution records after Capture refusal; preserve the existing spool/write ordering."
+    },
+    {
+      "id": "r2-f3",
+      "severity": "should-fix",
+      "summary": "The source locator requires every project-relative Ritual to exist in `project.capture`, but Capture grants can exclude or omit a direct CLI source.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "agent-plans/2026-09-27-m3-execution-provenance-spine.md",
+          "line": 30,
+          "quote": "For project-relative source, the locator must address the path in the admission Capture tree"
+        },
+        {
+          "kind": "source",
+          "path": "crates/giwri-cli/src/document_loading.rs",
+          "line": 31,
+          "quote": "let text = fs::read_to_string(path).map_err(|source| {"
+        },
+        {
+          "kind": "doc",
+          "path": "docs/boundary-summon-semantics.md",
+          "section": "3. Project Capture authority is the grant; Capture Summons refine it",
+          "quote": "The grant is the explicit `include` set."
+        }
+      ],
+      "recommendation": "fix",
+      "proposal": "Separate the project-relative source locator from its relationship to the admission tree. Represent whether that path was present in the granted Capture (`captured` with a typed tree path, or `not captured` with an honest reason) while always retaining the exact loaded DefinitionText separately. Alternatively, explicitly make the source grant a precondition and test the refusal; do not claim that a project-relative path is necessarily in the captured tree. The first option preserves the current direct-path interface without expanding Capture authority."
+    }
+  ],
+  "questions": [
+    {
+      "id": "q1",
+      "question": "Should the run root optionally reference a RitualRevision when a project binding authoritatively selects one, while always pinning the exact loaded source and elaborated identities independently?",
+      "context": "The definition-bundling model depicts GraphInstance as pinning a RitualRevision, while lineage rules permit execution with unbound lineage if the definition itself is preserved and forbid treating digest equality as origin. This draft keeps lineage unclaimed; its schema should make clear whether an explicit selected-revision reference is retained when available, without requiring an auto-import or a Bloodline advance.",
+      "recommendation": "Allow a typed selected-revision reference only when derived from the project's explicit history binding/selection and validated against the loaded semantics; keep source bytes and semantic identities as the execution pins, and report no revision link when that authority is absent or diverged. Never infer revision ancestry or source origin from matching digests."
+    }
+  ]
+}

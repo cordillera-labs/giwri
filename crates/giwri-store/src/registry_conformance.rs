@@ -268,7 +268,7 @@ fn run_cases(
     new_registry: NewRegistry<'_>,
     bodies: &dyn PreservedContent,
 ) -> RegistryConformanceReport {
-    let cases: [(&'static str, &'static [RegistryProperty], Case); 10] = [
+    let cases: [(&'static str, &'static [RegistryProperty], Case); 11] = [
         (
             "an_unadmitted_identity_names_nothing",
             &[],
@@ -303,6 +303,11 @@ fn run_cases(
             "enumeration_reports_every_admission_once",
             &[RegistryProperty::ReadAfterFinalization],
             enumeration_reports_every_admission_once,
+        ),
+        (
+            "enumeration_is_a_point_in_time_admitted_snapshot",
+            &[RegistryProperty::ReadAfterFinalization],
+            enumeration_is_a_point_in_time_admitted_snapshot,
         ),
         (
             "kind_scoped_enumeration_reports_one_family",
@@ -605,6 +610,60 @@ fn enumeration_reports_every_admission_once(
     Ok(failures)
 }
 
+fn enumeration_is_a_point_in_time_admitted_snapshot(
+    new_registry: NewRegistry<'_>,
+    bodies: &dyn PreservedContent,
+) -> StoreResult<Vec<String>> {
+    let registry = new_registry();
+    let admitted = RecordId::generate(RecordKind::Activation);
+    let staged = RecordId::generate(RecordKind::Waking);
+    let admitted_body = body(
+        bodies,
+        "enumeration_is_a_point_in_time_admitted_snapshot",
+        "admitted",
+    )?;
+    let staged_body = body(
+        bodies,
+        "enumeration_is_a_point_in_time_admitted_snapshot",
+        "staged",
+    )?;
+    let mut failures = Vec::new();
+
+    record_alone(registry.as_ref(), admitted, admitted_body)?;
+    let before = registry.enumerate(None)?;
+    let count = |records: &[RegisteredRecord], id| {
+        records.iter().filter(|record| record.id() == id).count()
+    };
+    require(
+        &mut failures,
+        count(&before, admitted) == 1,
+        "an admission finalized before enumeration must appear exactly once in its snapshot",
+    );
+
+    let mut transaction = registry.begin_erased()?;
+    transaction.admit(staged, staged_body)?;
+    let during = registry.enumerate(None)?;
+    require(
+        &mut failures,
+        count(&during, admitted) == 1 && count(&during, staged) == 0,
+        "enumeration must include admitted records and exclude a still-staged admission",
+    );
+
+    transaction.finalize_erased()?;
+    let after = registry.enumerate(None)?;
+    require(
+        &mut failures,
+        count(&after, admitted) == 1 && count(&after, staged) == 1,
+        "a later enumeration must include the newly admitted record exactly once",
+    );
+    require(
+        &mut failures,
+        count(&before, staged) == 0 && count(&during, staged) == 0,
+        "finalizing later must not change an already returned enumeration snapshot",
+    );
+    Ok(failures)
+}
+
 fn kind_scoped_enumeration_reports_one_family(
     new_registry: NewRegistry<'_>,
     bodies: &dyn PreservedContent,
@@ -766,9 +825,38 @@ mod tests {
     use crate::content::ContentStore;
     use crate::memory_objects::MemoryObjectStore;
     use crate::memory_registry::MemoryRecordRegistry;
+    use giwri_domain::ContentDigest;
 
     fn bodies() -> ContentStore<AssumedDurable<MemoryObjectStore>> {
         ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
+    }
+
+    /// A preserved-content adapter that refuses exactly one fixture body.
+    ///
+    /// The conformance runner must report a case whose setup cannot preserve
+    /// its inputs as failed, rather than allowing the setup error to escape or
+    /// silently treating the case as passed. All unrelated fixture bodies go
+    /// through the ordinary content store so the suite reaches the selected
+    /// case.
+    struct RefusingOneBody<'content> {
+        content: &'content dyn PreservedContent,
+        refused: Vec<u8>,
+    }
+
+    impl PreservedContent for RefusingOneBody<'_> {
+        fn preserve_body(&self, domain: DigestDomain, bytes: &[u8]) -> StoreResult<Preserved> {
+            if bytes == self.refused {
+                return Err(StoreError::new(
+                    "selected conformance body",
+                    StoreErrorKind::UnwritableObjectStore("injected refusal".to_owned()),
+                ));
+            }
+            self.content.preserve_body(domain, bytes)
+        }
+
+        fn holds_body(&self, digest: &ContentDigest) -> StoreResult<bool> {
+            self.content.holds_body(digest)
+        }
     }
 
     /// One operation a deliberately broken registry refuses.
@@ -891,8 +979,8 @@ mod tests {
 
         assert!(report.is_clean());
         assert_eq!(report.failed().count(), 0);
-        assert_eq!(report.cases().count(), 10);
-        assert_eq!(report.passed().count(), 9);
+        assert_eq!(report.cases().count(), 11);
+        assert_eq!(report.passed().count(), 10);
 
         let skipped: Vec<&RegistryConformanceCase> = report.skipped().collect();
         assert_eq!(skipped.len(), 1);
@@ -905,6 +993,39 @@ mod tests {
             skipped[0].requires(),
             &[RegistryProperty::DurableAfterFinalization]
         );
+    }
+
+    #[test]
+    fn a_preserve_refusal_fails_the_point_in_time_case_during_setup() {
+        const CASE: &str = "enumeration_is_a_point_in_time_admitted_snapshot";
+
+        for tag in ["admitted", "staged"] {
+            let content = bodies();
+            let refusing = RefusingOneBody {
+                content: &content,
+                refused: format!("giwri record-registry conformance/{CASE}/{tag}").into_bytes(),
+            };
+            let unrelated = refusing
+                .preserve_body(DigestDomain::FileContent, b"unrelated conformance body")
+                .expect("the fault adapter preserves unrelated content");
+            assert!(
+                refusing.holds_body(&unrelated.digest()).unwrap(),
+                "the selected refusal does not hide unrelated preserved content"
+            );
+            let report = run_record_registry_conformance(&MemoryRecordRegistry::new, &refusing);
+            let case = report
+                .cases()
+                .find(|case| case.name() == CASE)
+                .expect("the selected conformance case is reported");
+
+            assert!(
+                matches!(case.outcome(), RegistryCaseOutcome::Failed(failures)
+                    if failures.len() == 1
+                        && failures[0].contains("selected conformance body")
+                        && failures[0].contains("injected refusal")),
+                "refusing the {tag} fixture body must become a failed case, not escape: {report}"
+            );
+        }
     }
 
     #[test]
@@ -959,6 +1080,7 @@ mod tests {
                 "an_abandoned_transaction_is_invisible",
                 "an_atomic_group_is_whole_or_absent",
                 "enumeration_reports_every_admission_once",
+                "enumeration_is_a_point_in_time_admitted_snapshot",
                 "kind_scoped_enumeration_reports_one_family",
                 "finalized_admissions_survive_reopen",
                 "racing_transactions_all_become_authoritative",
@@ -1017,7 +1139,7 @@ mod tests {
         );
         assert_eq!(
             report.skipped().count(),
-            8,
+            9,
             "a registry that claims one property runs one case beyond the free one"
         );
     }
@@ -1037,7 +1159,7 @@ mod tests {
         );
         assert_eq!(
             report.skipped().count(),
-            8,
+            9,
             "every case whose property it declined is skipped, not silently passed"
         );
         assert_eq!(

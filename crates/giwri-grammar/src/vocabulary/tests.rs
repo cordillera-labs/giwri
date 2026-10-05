@@ -68,7 +68,7 @@ fn every_declared_key_is_a_toml_bare_key() {
 #[test]
 fn the_project_manifest_is_a_plain_relative_file_name() {
     let manifest = documents::PROJECT_MANIFEST;
-    assert!(!manifest.is_empty());
+    assert_ne!(manifest, "");
     assert!(!manifest.contains('/'));
     assert!(!manifest.contains('\\'));
     assert!(!manifest.starts_with('.'));

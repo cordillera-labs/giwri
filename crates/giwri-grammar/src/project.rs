@@ -630,8 +630,14 @@ exclude = [
 
         let empty = ProjectConfig::parse(&manifest("[capture]\ninclude = []\n"))
             .expect("an explicitly empty Capture is a boundary, not an omission");
-        assert!(empty.capture.include.is_empty());
-        assert!(empty.capture.exclude.is_empty());
+        assert_eq!(
+            empty.capture.include,
+            [] as [crate::scope::CapturePattern; 0]
+        );
+        assert_eq!(
+            empty.capture.exclude,
+            [] as [crate::scope::CapturePattern; 0]
+        );
     }
 
     /// The refusal is the last thing `Capture::parse` does, so a manifest with
@@ -778,7 +784,10 @@ exclude = [
             "[capture]\ninclude = []\nexclude = [\"target/\"]\n",
         ))
         .expect("an exclude beside an empty grant parses");
-        assert!(config.capture.include.is_empty());
+        assert_eq!(
+            config.capture.include,
+            [] as [crate::scope::CapturePattern; 0]
+        );
 
         let refusal = crate::validate_refinement(
             &config.capture,
@@ -1312,10 +1321,9 @@ exclude = [
 
     #[test]
     fn an_effective_narrowing_is_never_warned_about() {
-        assert!(
-            capture(&["src/", "Cargo.toml"], &["src/generated/"])
-                .useless_narrowing()
-                .is_empty()
+        assert_eq!(
+            capture(&["src/", "Cargo.toml"], &["src/generated/"]).useless_narrowing(),
+            [] as [crate::CaptureWarning; 0]
         );
         assert!(
             capture(&["src/"], &[]).useless_narrowing().is_empty(),

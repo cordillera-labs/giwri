@@ -49,6 +49,9 @@ impl ContentKind {
             | DigestDomain::HistoryBloodline
             | DigestDomain::HistoryBloodlineAdvance
             | DigestDomain::HistoryGrimoireDerivation
+            | DigestDomain::GraphInstance
+            | DigestDomain::ExecutionContinuation
+            | DigestDomain::Activation
             | DigestDomain::ResolvedInputSet
             | DigestDomain::InputConflict
             | DigestDomain::RuntimeResolution
@@ -283,7 +286,8 @@ pub trait ContentIndex: Send + Sync + fmt::Debug {
     ///
     /// Repair machinery only: resolution calls this after the stored
     /// descriptor's content failed to load or verify, never to settle a live
-    /// identity conflict between values that both verify.
+    /// identity conflict between values that both verify. Discard is
+    /// idempotent: a missing key is already discarded.
     ///
     /// # Errors
     ///
@@ -492,7 +496,10 @@ mod tests {
         // except its writes answers without effect, so the swallowed
         // refusals above can only have come from install and discard.
         assert_eq!(RefusingWrites.lookup("00").unwrap(), None);
-        assert!(RefusingWrites.enumerate().unwrap().is_empty());
+        assert_eq!(
+            RefusingWrites.enumerate().unwrap(),
+            [] as [ContentDescriptor; 0]
+        );
         RefusingWrites.clear().unwrap();
     }
 

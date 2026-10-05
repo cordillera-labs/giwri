@@ -109,6 +109,31 @@ versioned content-derived ID
 
 Neither substitutes for the other. A fresh Activation may have a new UUIDv7 while resolving to content with an already-existing `ContentDigest`; two independent Captures may have different UUIDv7 observation identities while referencing the same immutable tree.
 
+## M3 run-root provenance
+
+The first M3 execution-provenance slice gives each successful fresh `awaken` a durable `GraphInstance`, one root `ExecutionContinuation`, and a durable `Activation` for every scheduler visit. The root pins the exact loaded `DefinitionText`, the normalized Ritual/fault-overlay/run-metadata identities, the elaborated graph, effective entry selection and versioned non-secret execution-resource defaults, the start/executor/version facts, and the admission Capture observation/tree. Its Capture authority says `InstanceAdmission`; the typed link from GraphInstance to Capture is evidentiary and does not assert that Capture caused the execution.
+
+The causal path is explicit rather than reconstructed from timestamps, UUID order, or scheduler arrival order:
+
+```text
+GraphInstance -> root ExecutionContinuation -> Activation
+                                      Activation -> existing Waking/result facts
+```
+
+An entry Activation records whether it was selected and whether selection was explicit or the automatic sole-entry rule. Other Activations preserve the complete declared incoming-edge set and the Activation/disposition facts used by the scheduler's AND-join. This includes visits skipped before any Waking. `why graph-instance` answers from those admitted records and retained CAS bytes, not from the current Ritual file.
+
+Source origin remains distinct from definition identity. A project-relative locator carries its typed path and the exact relation between the loaded bytes and the admission Capture tree, when represented there. An external source carries an `ExternalLocalPath` value: a lossless typed spelling of the caller-supplied machine-local path. That path is not in `EffectiveConfiguration`, does not make the revision association into origin/authorship, and is not a cross-machine locator. If an external path contains non-UTF-8 OS bytes, `why` renders the canonical `%HH` path spelling used by the record codec; literal percent signs are escaped as `%25`.
+
+When the project binds a Grimoire for the source path, GIWRI compares the full normalized authored-domain tuple against that verified history. A unique match is linked automatically; a unique configured Bloodline Scion may disambiguate equivalent matches. Otherwise the operator chooses a matching revision or an unlinked run, or cancels. A missing binding or no semantic match asks whether to proceed unlinked; invalid bound history fails closed. This reference is only a semantic definition association. It does not assert byte origin, authorship, or ancestry, and execution never creates revisions or advances Bloodlines. In headless use, automatic matches still link without prompting; unresolved cases require `--history-revision` or `--unlinked` as appropriate.
+
+## M3 static-traversal resume
+
+`giwri resume <execution_continuation:UUID>` continues one explicitly selected leaf of the same pinned GraphInstance. A child continuation freezes the selected parent's exact direct segment from one complete registry snapshot; ancestry is composed through immutable parent cuts, never inferred from a global “latest” frontier. Settled Activations and their outputs are replayed without repeating their effects. An unresolved Activation keeps its identity and origin; retry resumes the recorded input set and retry coordinate. Newly reached Activations belong to the child. A terminal branch returns no-work without admitting another child.
+
+Resume reads the DefinitionText and versioned effective non-secret configuration from CAS and checks the GraphInstance linkage. It does not replace them from the current Ritual file. Secret values remain unrecorded and must be selected again when still required. Capture Summons use the admission Capture's recorded relative grant, re-anchored at the currently verified project root; they never inherit a widened grant from a changed live `giwri.toml`. An unresolved Publish is refused before a child is admitted because its prior crossing may already have changed the project; explicit reconciliation is not yet part of this slice.
+
+`giwri why graph-instance` now validates the full continuation tree and shows each leaf's composed Activation state separately, along with parent links, frozen cuts, and per-segment Activation/Waking ownership. Sibling outcomes are not merged into one apparent scheduler history. The resumable V1 slice is static: mapped expansion/Gather, branch reconciliation, cross-replica merge validation beyond record-identity behavior, recomputable analytics/telemetry, reclamation safety work, and the remaining Publish modes remain separately scoped.
+
 The persistence model need not assign durable identity to ephemeral internal work that never becomes an authoritative historical fact. The precise record/crash boundary that determines when an attempted operation must already have authoritative durable identity is specified by the record/result lifecycle semantics rather than by inventing a third identity class.
 
 ## Run fingerprint

@@ -3,6 +3,23 @@ name: Desktop screenshot
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+    # Screenshots are a review aid for desktop changes; ci.yml's `desktop` job
+    # remains the correctness gate for every code change. So capture runs only
+    # when the desktop application or the machinery that photographs it
+    # changes. A workspace crate the app depends on (giwri-protocol, giwri-cli,
+    # giwri-grammar) can still alter what renders without triggering this;
+    # that is accepted, not overlooked.
+    paths:
+      - 'apps/giwri-desktop/**'
+      - 'examples/boundary-summons/**'
+      - 'scripts/desktop-screenshot.sh'
+      - 'scripts/desktop-check.sh'
+      - 'scripts/retire-superseded-artifacts.sh'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/desktop-screenshot.yml'
 
 # Native GitHub media uploads deliberately reject GitHub App tokens, including
 # the Actions GITHUB_TOKEN. Inline screenshots therefore use an optional

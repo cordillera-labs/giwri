@@ -218,20 +218,19 @@ The historical observation is not that C1 is a new workflow run. It is that phys
 
 An ExecutionContinuation must identify the authoritative frontier from which it proceeds.
 
-Conceptually a continuation needs enough durable identity/provenance to express:
+The persisted V1 shape is:
 
 ```text
 ExecutionContinuation
     ContinuationId
     GraphInstanceId
     ParentContinuationId?      # absent for root
-    ParentFrontierDigest?       # exact recorded frontier inherited
-    origin/actor/executor evidence where appropriate
+    frontier?: [RecordId]       # exact direct segment owned by the parent
 ```
 
-The exact frontier encoding remains a schema decision, but it must be derived from authoritative recorded facts rather than from one scheduler's volatile in-memory queue.
+The root omits both `ParentContinuationId` and `frontier`; a child requires both. `frontier` is a canonical, strictly sorted, duplicate-free list of admitted record identities from the closed set of resumable execution families. It is one immediate-parent segment from a complete point-in-time registry snapshot, not a digest, scheduler queue, wall-clock cutoff, or flattened ancestry copy. The selected lineage follows parent links and composes each immutable segment. This keeps descendant records local while freezing precisely what each child observed.
 
-The frontier includes whatever recorded state is necessary to reconstruct unresolved work under the pinned GraphInstance semantics, such as recorded activation resolutions, attempt/Waking outcomes, expansion memberships, artifact publications, and other authoritative execution records.
+For the static V1 resume slice, the segment includes Activation origins and the authoritative input, runtime, reuse, Waking, result, resolution, terminal, Capture/Publish boundary, failure, and retained-stdio facts needed to recover routing and lifecycle state. A required fact with missing, contradictory, or non-unique ownership fails closed. Mapped Expansion/Gather facts are not yet resumable.
 
 Resume then reconstructs the wake list from those facts.
 
@@ -247,7 +246,7 @@ C0 -> C1 -> C2
 
 Each continuation proceeds from the exact recorded frontier of its parent. Shared ancestral observations are referenced as the same historical observations rather than duplicated into every continuation.
 
-The continuation machinery may remain mostly invisible in ordinary CLI output. It must nevertheless be durable enough for provenance, `--why`, replication, and divergence detection.
+`giwri resume <execution_continuation:UUID>` selects one exact leaf; it never chooses among siblings by timestamp or identifier ordering. A continuation already known to have a child is not resumed again; the operator selects a leaf child. If the composed branch has no remaining authorized work, resume reports no-work without admitting an empty child. Otherwise it admits one child before any resumed Waking or boundary effect. `giwri why graph-instance` validates the full continuation tree and reports each leaf projection separately, including direct segment membership and Waking/Activation ownership; it never renders siblings as one linear execution.
 
 ---
 
@@ -273,6 +272,8 @@ The invariant is:
 When project histories later merge, common ancestral observations converge by stable identity while each continuation's new observations remain causally associated with the continuation that produced them.
 
 GIWRI must surface the divergence rather than treating the combined observations as though one scheduler had produced a single linear continuation.
+
+Branch inspection uses one immutable registry snapshot for the continuation tree and each leaf's recovery projection. Facts admitted under one sibling do not become lifecycle or routing facts in another sibling merely because both are present in the project's merged registry.
 
 This closes the basic identity mechanism previously left open in [`decentralized-project-state.md`](decentralized-project-state.md). Policy for selecting, abandoning, reconciling, or otherwise acting on divergent continuations may remain deferred.
 
@@ -367,7 +368,7 @@ The persistence model should therefore avoid making continuation branching inher
 
 However, V1 does not require a user-facing `fork-continuation` feature, rare-event trajectory splitting, branch-selection policy, or experimental interpretation of sibling continuations.
 
-The V1 requirement is only that root continuation, ordinary resume, and sibling divergence can be represented without identity collision or silent collapse.
+The V1 requirement is that root continuation, ordinary resume, and sibling divergence can be represented without identity collision or silent collapse. Static-traversal resume and branch inspection are implemented; user-facing trajectory forking and branch reconciliation remain deferred.
 
 ---
 
@@ -589,4 +590,4 @@ This document refines, but does not replace:
 - [`decentralized-project-state.md`](decentralized-project-state.md) for replication and evidence convergence;
 - [`persistence-schema-freeze-requirements.md`](persistence-schema-freeze-requirements.md) for durable record-shape blockers.
 
-Where older text merely states that divergent continuation handling is open, this document supplies the settled causal model: **ExecutionContinuation identity plus an exact parent frontier, with sibling continuations preserved on divergence.** Exact database fields and divergence-resolution policy remain open.
+Where older text merely states that divergent continuation handling is open, this document supplies the settled causal model: **ExecutionContinuation identity plus an exact parent frontier, with sibling continuations preserved on divergence.** The V1 record shape and leaf-resume behavior are implemented. Divergence-resolution policy remains open.

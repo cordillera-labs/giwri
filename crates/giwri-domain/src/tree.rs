@@ -588,7 +588,7 @@ mod tests {
     #[test]
     fn the_empty_tree_is_a_valid_record_with_a_pinned_identity() {
         let empty = TreeRecord::new([]).unwrap();
-        assert!(empty.entries().is_empty());
+        assert_eq!(empty.entries(), []);
         assert_eq!(encoded(&empty), r#"{"entries":[],"schema":1}"#);
         assert_eq!(
             empty.digest().to_string(),

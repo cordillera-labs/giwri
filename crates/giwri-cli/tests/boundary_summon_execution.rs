@@ -90,6 +90,7 @@ fn awaken(root: &Path) -> serde_json::Value {
             "awaken",
             root.join("ritual.toml").to_str().expect("a UTF-8 path"),
             "--unsandboxed",
+            "--unlinked",
         ])
         .output()
         .expect("the command runs");

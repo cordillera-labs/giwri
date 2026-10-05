@@ -31,6 +31,47 @@ pub struct DurableContentIndex {
 }
 
 impl DurableContentIndex {
+    /// Opens the existing shared metadata database without creating its
+    /// directory or file.
+    ///
+    /// This is for read-only maintenance planning: an absent database means
+    /// there is no durable record registry to open, and the caller can model
+    /// that state as an empty admission snapshot while still inspecting an
+    /// existing local object layout.
+    ///
+    /// # Errors
+    ///
+    /// Returns a registry-storage failure when the existing path is not a
+    /// regular file or cannot be opened.
+    pub fn open_existing(project_root: &Path) -> StoreResult<Option<Self>> {
+        let directory = project_root
+            .join(EnginePrivateRoot::giwri_state().location().as_str())
+            .join(REGISTRY_DIRECTORY);
+        let path = directory.join(REGISTRY_FILE);
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_file() => {
+                let database = crate::durable_registry::opened_registry(
+                    Database::open(path),
+                    CONTENT_INDEX_LOCATION,
+                )?;
+                Ok(Some(Self {
+                    database: Arc::new(database),
+                }))
+            }
+            Ok(_) => Err(StoreError::new(
+                CONTENT_INDEX_LOCATION,
+                StoreErrorKind::UnwritableRecordRegistry(
+                    "the existing metadata path is not a regular file".to_owned(),
+                ),
+            )),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(StoreError::new(
+                CONTENT_INDEX_LOCATION,
+                StoreErrorKind::UnwritableRecordRegistry(error.to_string()),
+            )),
+        }
+    }
+
     /// Opens the content-index role in the project's existing metadata file.
     ///
     /// # Errors
@@ -230,6 +271,91 @@ mod tests {
     }
 
     #[test]
+    fn opening_an_absent_index_is_noncreating() {
+        let project = TempDir::new().unwrap();
+        let path = project
+            .path()
+            .join(EnginePrivateRoot::giwri_state().location().as_str())
+            .join(REGISTRY_DIRECTORY)
+            .join(REGISTRY_FILE);
+
+        assert!(
+            DurableContentIndex::open_existing(project.path())
+                .unwrap()
+                .is_none()
+        );
+        assert!(!path.exists());
+        assert!(!project.path().join(".giwri").exists());
+    }
+
+    #[test]
+    fn opening_an_index_beneath_a_non_directory_reports_the_path_error() {
+        let project = TempDir::new().unwrap();
+        let not_a_directory = project.path().join("not-a-directory");
+        std::fs::write(&not_a_directory, b"file").unwrap();
+
+        let error = DurableContentIndex::open_existing(&not_a_directory)
+            .expect_err("the intermediate path component cannot be traversed");
+
+        assert!(
+            matches!(error.kind(), StoreErrorKind::UnwritableRecordRegistry(_)),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn opening_an_existing_index_reuses_the_shared_database() {
+        let project = TempDir::new().unwrap();
+        let digest = ContentDigest::compute(DigestDomain::FileContent, b"retained");
+        let descriptor = ContentDescriptor::whole(digest);
+        {
+            let index = DurableContentIndex::create(project.path()).unwrap();
+            index.install(&descriptor).unwrap();
+        }
+
+        let reopened = DurableContentIndex::open_existing(project.path())
+            .unwrap()
+            .expect("the existing metadata file opens");
+        assert_eq!(
+            reopened.lookup(&descriptor.key()).unwrap(),
+            Some(descriptor)
+        );
+    }
+
+    #[test]
+    fn discarding_a_missing_index_entry_is_a_no_op() {
+        let project = TempDir::new().unwrap();
+        let index = DurableContentIndex::create(project.path()).unwrap();
+
+        index
+            .discard("an-absent-key")
+            .expect("a missing rebuildable table has nothing to discard");
+
+        assert_eq!(index.enumerate().unwrap(), [] as [ContentDescriptor; 0]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opening_an_index_symlink_refuses_without_following_it() {
+        use std::os::unix::fs::symlink;
+
+        let project = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        let outside_file = outside.path().join("metadata");
+        std::fs::write(&outside_file, b"outside").unwrap();
+        let directory = project
+            .path()
+            .join(EnginePrivateRoot::giwri_state().location().as_str())
+            .join(REGISTRY_DIRECTORY);
+        std::fs::create_dir_all(&directory).unwrap();
+        symlink(&outside_file, directory.join(REGISTRY_FILE)).unwrap();
+
+        let error = DurableContentIndex::open_existing(project.path()).unwrap_err();
+        assert!(error.to_string().contains("not a regular file"), "{error}");
+        assert_eq!(std::fs::read(outside_file).unwrap(), b"outside");
+    }
+
+    #[test]
     fn a_durable_hash_collision_is_refused_not_adopted() {
         let project = TempDir::new().unwrap();
         let index = DurableContentIndex::create(project.path()).unwrap();
@@ -278,6 +404,8 @@ mod tests {
             matches!(refused.kind(), StoreErrorKind::UnreadableRecordRegistry(_)),
             "{refused}"
         );
+        let discarded = index.discard("aa").unwrap_err();
+        assert_eq!(discarded.code(), "unwritable_record_registry");
     }
 
     #[test]

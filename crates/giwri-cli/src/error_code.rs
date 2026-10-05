@@ -197,6 +197,7 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::PathOutsideProject => "path_outside_project",
         CliErrorKind::MalformedTrackedPath(_) => "malformed_tracked_path",
         CliErrorKind::MalformedRevisionId(_) => "malformed_revision_id",
+        CliErrorKind::MalformedHistoryId { .. } => "malformed_history_id",
         CliErrorKind::InvalidRitualName(_) => "invalid_ritual_name",
         CliErrorKind::InvalidProvenanceNote(_) => "invalid_provenance_note",
         CliErrorKind::ProjectAlreadyInitialized => "project_already_initialized",
@@ -218,6 +219,14 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::UnsupportedCollectionInput { .. } => "unsupported_collection_input",
         ExecErrorKind::UnavailableSourceValue { .. } => "unavailable_source_value",
         ExecErrorKind::GraphInstanceAdmission(_) => "graph_instance_admission",
+        ExecErrorKind::ExecutionProvenance(_) => "execution_provenance_failed",
+        ExecErrorKind::RitualRevisionAssociation(_) => "ritual_revision_association_failed",
+        ExecErrorKind::RitualRevisionAssociationChoiceRequired(_) => {
+            "ritual_revision_association_choice_required"
+        }
+        ExecErrorKind::RitualRevisionAssociationCancelled => {
+            "ritual_revision_association_cancelled"
+        }
         ExecErrorKind::InputResolution(_) => "input_resolution_failed",
         ExecErrorKind::InputConflicted(_) => "input_conflicted",
         ExecErrorKind::BoundaryTerminal(_) => "boundary_terminal_unrecorded",
@@ -247,9 +256,11 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::MalformedContentRef { .. } => "malformed_content_ref",
         ExecErrorKind::MalformedObservationId { .. } => "malformed_observation_id",
         ExecErrorKind::MalformedRuntimeResolutionId { .. } => "malformed_runtime_resolution_id",
+        ExecErrorKind::MalformedGraphInstanceId { .. } => "malformed_graph_instance_id",
         ExecErrorKind::UnknownWaking(_) => "unknown_waking",
         ExecErrorKind::UnknownActivation(_) => "unknown_activation",
         ExecErrorKind::UnknownRuntimeResolution(_) => "unknown_runtime_resolution",
+        ExecErrorKind::UnknownGraphInstance(_) => "unknown_graph_instance",
         ExecErrorKind::MalformedSecretSelection(_) => "malformed_secret_selection",
         ExecErrorKind::RecordKindMismatch { .. } => "record_kind_mismatch",
         ExecErrorKind::ActivationNotConflicted { .. } => "activation_not_conflicted",
@@ -260,6 +271,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::RegistryBusy(_) => "reclaim_registry_busy",
         ExecErrorKind::ReclaimHistoryUnreadable(_) => "reclaim_history_unreadable",
         ExecErrorKind::ReclaimUnsynchronized(_) => "reclaim_unsynchronized",
+        ExecErrorKind::ReclaimObjectsRefused(_) => "reclaim_objects_refused",
     }
 }
 
@@ -1083,6 +1095,22 @@ mod tests {
                 "graph_instance_admission",
             ),
             (
+                ExecErrorKind::ExecutionProvenance(String::new()),
+                "execution_provenance_failed",
+            ),
+            (
+                ExecErrorKind::RitualRevisionAssociation(String::new()),
+                "ritual_revision_association_failed",
+            ),
+            (
+                ExecErrorKind::RitualRevisionAssociationChoiceRequired(String::new()),
+                "ritual_revision_association_choice_required",
+            ),
+            (
+                ExecErrorKind::RitualRevisionAssociationCancelled,
+                "ritual_revision_association_cancelled",
+            ),
+            (
                 ExecErrorKind::InputResolution(String::new()),
                 "input_resolution_failed",
             ),
@@ -1263,6 +1291,17 @@ mod tests {
             (
                 ExecErrorKind::UnknownRuntimeResolution(String::new()),
                 "unknown_runtime_resolution",
+            ),
+            (
+                ExecErrorKind::MalformedGraphInstanceId {
+                    value: String::new(),
+                    detail: String::new(),
+                },
+                "malformed_graph_instance_id",
+            ),
+            (
+                ExecErrorKind::UnknownGraphInstance(String::new()),
+                "unknown_graph_instance",
             ),
             (
                 ExecErrorKind::MalformedSecretSelection(String::new()),

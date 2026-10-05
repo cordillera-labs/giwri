@@ -41,19 +41,24 @@
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::publish_transition::PublishTransition;
-use giwri_domain::{ActivationId, ContentRef, RecordId, RecordKind, WakingId};
-use giwri_domain::{AuthorityContext, InvocationCause};
+use giwri_domain::{ActivationId, ContentDigest, ContentRef, RecordId, RecordKind, WakingId};
+use giwri_domain::{
+    AuthorityContext, InvocationCause, ObservationTimestamp, clock_quality_keyword,
+};
 use giwri_domain::{assurance_keyword, principal_kind_keyword, selection_source_keyword};
 use giwri_engine::{
-    ActivationResolutionFacts, BoundaryFailure, CaptureRecord, ExecutionFrontier,
+    ActivationOrigin, ActivationRecord, ActivationResolutionFacts, BoundaryFailure, CaptureRecord,
+    ExecutionContinuationRecord, ExecutionFrontier, GraphInstanceRecord, GraphInstanceSource,
     InputConflictFact, ProjectAnchor, ProviderFacts, PublishAttempt, RealizationIdentity,
     RecordedSlot, ResolutionOutcome, ResolvedInput, ResolvedInputSet, ReuseDecision,
     RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition, Waking,
-    WakingResultEvidence, reconstruct, recorded_family, relation_keyword,
+    WakingResultEvidence, relation_keyword,
 };
+use giwri_history::{HistoryClosure, HistoryIdentity, RitualRevisionId};
+use giwri_ritual::ProducerKind;
 use giwri_store::{
-    ContentStore, DurableRecordRegistry, LocalObjectStore, PhysicalObjectStore, Promised,
-    RecordRegistry,
+    ContentStore, DurableRecordRegistry, LocalObjectStore, Promised, RecordRegistry,
+    RegisteredRecord,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -77,6 +82,8 @@ pub enum RecordedQuestion {
     Boundary,
     /// What one Runtime-provider operation recorded.
     RuntimeResolution,
+    /// The source, configuration, Capture, and Activations pinned by one run root.
+    GraphInstance,
 }
 
 impl RecordedQuestion {
@@ -90,6 +97,7 @@ impl RecordedQuestion {
             Self::InputConflict => "why.input-conflict",
             Self::Boundary => "why.boundary",
             Self::RuntimeResolution => "why.runtime-resolution",
+            Self::GraphInstance => "why.graph-instance",
         }
     }
 }
@@ -250,6 +258,14 @@ pub struct WhyRuntime {
     pub runtime_resolution_result: String,
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_authorized_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_clock_quality: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_clock_quality: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_name: Option<String>,
@@ -312,6 +328,10 @@ pub struct WhyCleanup {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhyResult {
     pub record: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
     pub disposition: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail_code: Option<String>,
@@ -366,6 +386,11 @@ pub struct WhyAmbiguity {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhyFragment {
     pub record: String,
+    /// Advisory wall-clock observation; absent on legacy fragment records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
     pub stdout: WhyStream,
     pub stderr: WhyStream,
 }
@@ -382,6 +407,12 @@ pub struct WhyWaking {
     pub summon: String,
     pub continuation: String,
     pub executor: String,
+    /// Advisory wall-clock time at which this Waking authorized provider and
+    /// payload work; it does not order this attempt against another executor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorized_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization_clock_quality: Option<String>,
     /// Numeric uid the payload was authorized to run as.
     pub effective_uid: u32,
     /// Numeric gid the payload was authorized to run as.
@@ -390,6 +421,11 @@ pub struct WhyWaking {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_waking: Option<String>,
     pub resolved_input_set: String,
+    /// Advisory chronology of this input set, absent on legacy records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_input_set_observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_input_set_clock_quality: Option<String>,
     /// The inputs that set states, absent when no admitted record names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<Vec<WhyInput>>,
@@ -412,6 +448,14 @@ pub struct WhyAttempt {
     pub ordinal: u32,
     pub waking: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorized_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization_clock_quality: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_clock_quality: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_waking: Option<String>,
     /// The disposition its `WakingResult` recorded, absent when it recorded
     /// none — which is potential execution, never failure.
@@ -432,6 +476,11 @@ pub struct WhyResolution {
     /// read a field that says so, not parse an identity.
     pub basis_kind: String,
     pub basis: String,
+    /// Advisory wall-clock observation; absent on legacy resolution records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
 }
 
 /// What exact-reuse planning decided for one Activation.
@@ -461,12 +510,29 @@ pub struct WhyReuse {
     pub reason: Option<String>,
     /// The engine's own account of the decision.
     pub statement: String,
+    /// Advisory wall-clock observation; absent on legacy decision records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
 }
 
 /// The answer to `why activation <activation-id>`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhyActivation {
     pub activation: String,
+    /// Advisory wall-clock observation; causal order remains explicit in the
+    /// continuation and provenance relations below.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
+    /// Advisory wall-clock observation of the terminal disposition, when one
+    /// is present in recorded history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_clock_quality: Option<String>,
     /// The frontier row's stable keyword, as [`FrontierState::keyword`]
     /// states it.
     pub state: String,
@@ -485,6 +551,147 @@ pub struct WhyActivation {
     /// `input_conflicted` Activation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict: Option<WhyConflictSummary>,
+    /// The durable run and scheduler origin, when this Activation belongs to
+    /// a provenance-bearing `GraphInstance`. Older histories omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<WhyActivationProvenance>,
+}
+
+/// The immutable run and scheduler origin recorded for one Activation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyActivationProvenance {
+    pub graph_instance: String,
+    pub continuation: String,
+    pub summon: String,
+    /// `entry` or `incoming_edges`.
+    pub origin: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub incoming_edges: Vec<WhyActivationEdge>,
+}
+
+/// One declared predecessor in the scheduler's recorded AND-join.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyActivationEdge {
+    pub producer: String,
+    pub producer_kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_activation: Option<String>,
+    pub activated: bool,
+}
+
+/// One exact source or effective-configuration value pinned by a run root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyPinnedContent {
+    pub identity: String,
+    /// Exact decoded UTF-8 content, not re-read or reconstructed from a file.
+    pub content: String,
+}
+
+/// The source locator and the independent relation to the admission Capture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyGraphInstanceSource {
+    /// `project_relative` or `external_local_path`.
+    pub kind: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captured_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captured_value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matches_loaded_text: Option<bool>,
+}
+
+/// The answer to `why graph-instance <graph-instance-id>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyGraphInstance {
+    pub graph_instance: String,
+    pub continuation: String,
+    pub started_at_utc_ms: i64,
+    pub clock_quality: String,
+    pub executor_profile: String,
+    pub giwri_version: String,
+    pub project: String,
+    pub admission_capture: String,
+    pub admission_tree: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission_capture_observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission_capture_clock_quality: Option<String>,
+    pub definition_text: WhyPinnedContent,
+    pub normalized_ritual: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normalized_fault_overlay: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normalized_run_metadata: Option<String>,
+    pub elaborated_graph: String,
+    pub effective_configuration: WhyPinnedContent,
+    pub source: WhyGraphInstanceSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ritual_revision: Option<String>,
+    /// The complete verified continuation tree for this `GraphInstance`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub continuations: Vec<WhyGraphInstanceContinuation>,
+    /// One independently projected result for each selected leaf. Sibling
+    /// Activations are never combined into one synthetic branch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<WhyGraphInstanceBranch>,
+    /// Compatibility projection for root-only histories. When the run has
+    /// descendants, use `branches` because the Activation state is branch-local.
+    pub activations: Vec<WhyGraphInstanceActivation>,
+}
+
+/// One node in a `GraphInstance`'s recorded continuation tree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyGraphInstanceContinuation {
+    pub continuation: String,
+    /// Advisory wall-clock observation; causal order is expressed by `parent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// The exact direct-segment cut this continuation froze from its parent.
+    /// The root has no cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frontier: Option<Vec<String>>,
+}
+
+/// The composed state of one explicitly selected leaf continuation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyGraphInstanceBranch {
+    pub leaf: String,
+    pub lineage: Vec<String>,
+    pub segments: Vec<WhyContinuationSegment>,
+    pub activations: Vec<WhyGraphInstanceActivation>,
+}
+
+/// The direct execution facts attributed to one continuation in a branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyContinuationSegment {
+    pub continuation: String,
+    pub records: Vec<String>,
+    pub activations: Vec<String>,
+    pub wakings: Vec<String>,
+}
+
+/// One recorded visit in a branch-specific `GraphInstance` projection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyGraphInstanceActivation {
+    pub continuation: String,
+    pub activation: String,
+    pub summon: String,
+    pub state: String,
+    /// Advisory wall-clock observation, independent of branch/causal order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
+    pub provenance: WhyActivationProvenance,
 }
 
 /// The provenance envelope one boundary crossing recorded, as this surface
@@ -501,6 +708,11 @@ pub struct WhyAuthority {
     pub selection_source: String,
     /// The strength of the evidence behind it.
     pub assurance: String,
+    /// Advisory timestamp of this independently created boundary fact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
     /// The execution environment that performed the crossing, absent for an
     /// operation no engine executed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -525,6 +737,12 @@ pub struct WhyBoundary {
     pub state: String,
     /// The recorded outcome's own keyword, as the crossing's family spells it.
     pub outcome: String,
+    /// Advisory wall-clock observation of the Activation's terminal
+    /// disposition, when recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_clock_quality: Option<String>,
     /// Where the crossing touched the mutable filesystem.
     pub location: String,
     /// The immutable value the crossing produced or applied.
@@ -571,6 +789,11 @@ const AMBIGUITY_GUIDANCE: &str = "the destination may differ from both its prior
 pub struct WhyConflictSummary {
     pub record: String,
     pub nodes: Vec<String>,
+    /// Advisory wall-clock observation; absent on legacy conflict records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
 }
 
 /// One contradicting pair of the deterministic overlap witness.
@@ -595,6 +818,11 @@ pub struct WhyOverlap {
 pub struct WhyInputConflict {
     pub activation: String,
     pub record: String,
+    /// Advisory wall-clock observation; absent on legacy conflict records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_quality: Option<String>,
     pub overlaps: Vec<WhyOverlap>,
 }
 
@@ -611,7 +839,15 @@ pub struct WhyRuntimeResolution {
     pub runtime_definition: String,
     pub provider: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorized_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization_clock_quality: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_observed_at_utc_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_clock_quality: Option<String>,
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub realization_class: Option<String>,
@@ -634,6 +870,7 @@ pub struct WhyRuntimeResolution {
 /// describes one durable state rather than several.
 #[derive(Debug)]
 pub struct Recorded {
+    content: Arc<ContentStore<LocalObjectStore>>,
     wakings: Vec<Waking>,
     evidence: Vec<WakingResultEvidence>,
     resolutions: Vec<ActivationResolutionFacts>,
@@ -664,7 +901,12 @@ pub struct Recorded {
     /// miss. A Summon declaring `never` has none, and its absence beside the
     /// resolved keyword is the explanation rather than a gap.
     reuse_decisions: Vec<ReuseDecision>,
+    graph_instances: Vec<GraphInstanceRecord>,
+    continuations: Vec<ExecutionContinuationRecord>,
+    activations: Vec<ActivationRecord>,
+    snapshot: Vec<RegisteredRecord>,
     frontier: ExecutionFrontier,
+    definition_history: HistoryClosure,
 }
 
 /// One project's opened substrate, and the question located against it.
@@ -672,14 +914,15 @@ pub struct Recorded {
 /// It exists so each family below is one short, ordinary read rather than a
 /// five-argument call: the store, the registry, and where a rejection is
 /// located are the same three things for every one of them.
-struct Reads<'engine, P: PhysicalObjectStore, R: RecordRegistry> {
-    content: &'engine ContentStore<P>,
-    registry: &'engine R,
+struct Reads<'engine> {
+    content: &'engine ContentStore<LocalObjectStore>,
+    snapshot: &'engine [RegisteredRecord],
     location: &'engine str,
 }
 
-impl<P: PhysicalObjectStore, R: RecordRegistry> Reads<'_, P, R> {
-    /// One recorded family, through the ordinary trusted read.
+impl Reads<'_> {
+    /// One recorded family, through the ordinary trusted read of the one
+    /// snapshot this explanation is using.
     ///
     /// The rejection is mapped in a `match` rather than through a closure
     /// because this is generic: one closure per instantiated family would be
@@ -691,10 +934,31 @@ impl<P: PhysicalObjectStore, R: RecordRegistry> Reads<'_, P, R> {
         kind: RecordKind,
         decode: fn(&[u8]) -> Result<T, giwri_engine::RecordDecodeError>,
     ) -> Result<Vec<T>, GiwriError> {
-        match recorded_family(self.content, self.registry, kind, decode) {
-            Ok(records) => Ok(records),
-            Err(error) => Err(unreadable(self.location, &error)),
+        let mut records = Vec::new();
+        for admission in self
+            .snapshot
+            .iter()
+            .copied()
+            .filter(|admission| admission.kind() == kind)
+        {
+            let bytes = self.content.load(&admission.digest()).map_err(|error| {
+                unreadable(
+                    self.location,
+                    &giwri_engine::RecoveryFailure::Storage(error),
+                )
+            })?;
+            let record = decode(&bytes).map_err(|cause| {
+                unreadable(
+                    self.location,
+                    &giwri_engine::RecoveryFailure::Undecodable {
+                        record: admission.id(),
+                        cause,
+                    },
+                )
+            })?;
+            records.push(record);
         }
+        Ok(records)
     }
 }
 
@@ -727,6 +991,18 @@ fn unreadable(location: &str, error: &giwri_engine::RecoveryFailure) -> GiwriErr
     ))
 }
 
+fn map_record_storage<T>(
+    result: giwri_store::StoreResult<T>,
+    location: &str,
+) -> Result<T, GiwriError> {
+    result.map_err(|error| {
+        GiwriError::from(ExecError::new(
+            location.to_owned(),
+            ExecErrorKind::Storage(error.to_string()),
+        ))
+    })
+}
+
 impl Recorded {
     /// Reads every family this surface can answer from, through the ordinary
     /// trusted reads, and classifies the frontier through the one
@@ -737,20 +1013,17 @@ impl Recorded {
         // because a refusal naming a file descriptor explains nothing.
         let located = anchored.path().display().to_string();
         let held = anchored.descriptor_path();
-        let storage = |error: &dyn std::fmt::Display| {
-            GiwriError::from(ExecError::new(
-                located.clone(),
-                ExecErrorKind::Storage(error.to_string()),
-            ))
-        };
-        let objects = LocalObjectStore::create(&held).map_err(|error| storage(&error))?;
+        let objects = map_record_storage(LocalObjectStore::create(&held), &located)?;
         let content = Arc::new(ContentStore::new(objects));
-        let registry = DurableRecordRegistry::create(&held, content.clone())
-            .map_err(|error| storage(&error))?;
+        let registry = map_record_storage(
+            DurableRecordRegistry::create(&held, content.clone()),
+            &located,
+        )?;
+        let snapshot = map_record_storage(registry.enumerate(None), &located)?;
 
         let reads = Reads {
             content: content.as_ref(),
-            registry: &registry,
+            snapshot: &snapshot,
             location,
         };
         let wakings = reads.family(RecordKind::Waking, Waking::decode)?;
@@ -765,7 +1038,11 @@ impl Recorded {
             RecordKind::RuntimeResolutionResult,
             RuntimeResolutionResult::decode,
         )?;
-        let frontier = match reconstruct(reads.content, &registry, &Promised::nothing()) {
+        let frontier = match giwri_engine::reconstruct_from_snapshot(
+            reads.content,
+            reads.snapshot,
+            &Promised::nothing(),
+        ) {
             Ok(frontier) => frontier,
             Err(error) => return Err(unreadable(location, &error)),
         };
@@ -781,7 +1058,17 @@ impl Recorded {
             reads.family(RecordKind::BoundaryFailure, BoundaryFailure::decode)?;
         let fragments = reads.family(RecordKind::StdioFragment, StdioFragment::decode)?;
         let reuse_decisions = reads.family(RecordKind::ReuseDecision, ReuseDecision::decode)?;
+        let graph_instances =
+            reads.family(RecordKind::GraphInstance, GraphInstanceRecord::decode)?;
+        let continuations = reads.family(
+            RecordKind::ExecutionContinuation,
+            ExecutionContinuationRecord::decode,
+        )?;
+        let activations = reads.family(RecordKind::Activation, ActivationRecord::decode)?;
+        let definition_history = giwri_history::load_history(reads.content, &registry)
+            .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
         Ok(Self {
+            content,
             wakings,
             evidence,
             resolutions,
@@ -795,7 +1082,12 @@ impl Recorded {
             boundary_failures,
             fragments,
             reuse_decisions,
+            graph_instances,
+            continuations,
+            activations,
+            snapshot,
             frontier,
+            definition_history,
         })
     }
 
@@ -810,6 +1102,10 @@ impl Recorded {
             .activations()
             .iter()
             .any(|frontier| frontier.activation() == activation)
+            || self
+                .activations
+                .iter()
+                .any(|record| record.activation_id() == activation)
     }
 
     /// Every attempt at one Activation, in recorded attempt-ordinal order.
@@ -989,12 +1285,19 @@ pub fn explain_runtime_resolution(
     value: &str,
 ) -> Result<WhyRuntimeResolution, GiwriError> {
     let (resolution, result) = resolve_runtime_resolution(recorded, value)?;
+    let authorized_at = resolution.authorized_at();
+    let (result_observed_at_utc_ms, result_clock_quality) =
+        observation_timestamp_parts(result.map(giwri_engine::RuntimeResolutionResult::observed_at));
     let mut answer = WhyRuntimeResolution {
         resolution: resolution.id().to_string(),
         runtime: resolution.runtime().as_str().to_owned(),
         runtime_definition: resolution.runtime_definition().to_string(),
         provider: resolution.provider().as_str().to_owned(),
+        authorized_at_utc_ms: Some(authorized_at.utc_ms()),
+        authorization_clock_quality: Some(clock_quality_keyword(authorized_at.clock()).to_owned()),
         result: result.map(|result| result.id().to_string()),
+        result_observed_at_utc_ms,
+        result_clock_quality,
         status: "ambiguous".to_owned(),
         realization_class: None,
         identity: None,
@@ -1074,8 +1377,22 @@ fn render_facts(indent: &str, heading: &str, facts: &BTreeMap<String, String>) -
 #[must_use]
 pub fn render_runtime_resolution(answer: &WhyRuntimeResolution) -> String {
     let mut lines = vec![answer.statement.clone()];
+    append_observation_time(
+        &mut lines,
+        "  ",
+        "RuntimeResolution authorization",
+        answer.authorized_at_utc_ms,
+        answer.authorization_clock_quality.as_deref(),
+    );
     if let Some(result) = &answer.result {
         lines.push(format!("  result {result}"));
+        append_observation_time(
+            &mut lines,
+            "  ",
+            "RuntimeResolutionResult",
+            answer.result_observed_at_utc_ms,
+            answer.result_clock_quality.as_deref(),
+        );
     }
     lines.push(format!("  provider: {}", answer.provider));
     if let Some(identity) = &answer.identity {
@@ -1168,6 +1485,8 @@ fn secret_of(secret: &giwri_engine::RecordedSecretProvenance) -> WhySecret {
 fn result_of(evidence: &WakingResultEvidence) -> WhyResult {
     WhyResult {
         record: evidence.id().to_string(),
+        observed_at_utc_ms: Some(evidence.observed_at().utc_ms()),
+        clock_quality: Some(clock_quality_keyword(evidence.observed_at().clock()).to_owned()),
         disposition: evidence.disposition().key().to_owned(),
         detail_code: evidence.detail().map(|code| code.keyword().to_owned()),
         never_launched: never_launched(evidence.detail()),
@@ -1182,6 +1501,15 @@ fn result_of(evidence: &WakingResultEvidence) -> WhyResult {
         },
         secrets: evidence.secrets().secrets().iter().map(secret_of).collect(),
     }
+}
+
+fn observation_timestamp_parts(
+    observed_at: Option<ObservationTimestamp>,
+) -> (Option<i64>, Option<String>) {
+    (
+        observed_at.map(ObservationTimestamp::utc_ms),
+        observed_at.map(|time| clock_quality_keyword(time.clock()).to_owned()),
+    )
 }
 
 /// The ambiguity of an attempt that never reported, decided by the effective
@@ -1208,8 +1536,11 @@ fn ambiguity_of(recorded: &Recorded, waking: &Waking) -> WhyAmbiguity {
 
 /// What one recorded fragment says.
 fn fragment_of(fragment: &StdioFragment) -> WhyFragment {
+    let (observed_at_utc_ms, clock_quality) = observation_timestamp_parts(fragment.observed_at());
     WhyFragment {
         record: fragment.id().to_string(),
+        observed_at_utc_ms,
+        clock_quality,
         stdout: stream_of(fragment.stdio().stdout()),
         stderr: stream_of(fragment.stdio().stderr()),
     }
@@ -1241,6 +1572,10 @@ fn runtime_of(recorded: &Recorded, waking: &Waking) -> WhyRuntime {
         return WhyRuntime {
             runtime_resolution_result: result_id.to_string(),
             status: "unknown".to_owned(),
+            resolution_authorized_at_utc_ms: None,
+            resolution_clock_quality: None,
+            result_observed_at_utc_ms: None,
+            result_clock_quality: None,
             resolution: None,
             runtime_name: None,
             runtime_definition: None,
@@ -1253,9 +1588,17 @@ fn runtime_of(recorded: &Recorded, waking: &Waking) -> WhyRuntime {
         };
     };
     let resolution = recorded.runtime_resolution(result.resolution());
+    let (resolution_authorized_at_utc_ms, resolution_clock_quality) =
+        observation_timestamp_parts(resolution.map(RuntimeResolution::authorized_at));
+    let (result_observed_at_utc_ms, result_clock_quality) =
+        observation_timestamp_parts(Some(result.observed_at()));
     let mut answer = WhyRuntime {
         runtime_resolution_result: result_id.to_string(),
         status: result.outcome().keyword().to_owned(),
+        resolution_authorized_at_utc_ms,
+        resolution_clock_quality,
+        result_observed_at_utc_ms,
+        result_clock_quality,
         resolution: Some(result.resolution().to_string()),
         runtime_name: resolution.map(|r| r.runtime().as_str().to_owned()),
         runtime_definition: resolution.map(|r| r.runtime_definition().to_string()),
@@ -1420,6 +1763,14 @@ pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, Giw
         .expect("resolve_waking answered only for an attempt a recorded Waking names");
     let evidence = recorded.evidence_of(id);
     let resolved = waking.resolved_input_set();
+    let input_set_observed_at = recorded
+        .input_sets
+        .iter()
+        .find(|set| set.id() == resolved)
+        .and_then(giwri_engine::ResolvedInputSet::observed_at);
+    let (resolved_input_set_observed_at_utc_ms, resolved_input_set_clock_quality) =
+        observation_timestamp_parts(input_set_observed_at);
+    let authorized_at = waking.authorized_at();
     Ok(WhyWaking {
         waking: id.to_string(),
         record: waking.id().to_string(),
@@ -1427,6 +1778,8 @@ pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, Giw
         summon: waking.summon().as_str().to_owned(),
         continuation: waking.continuation().to_string(),
         executor: waking.executor().to_string(),
+        authorized_at_utc_ms: Some(authorized_at.utc_ms()),
+        authorization_clock_quality: Some(clock_quality_keyword(authorized_at.clock()).to_owned()),
         effective_uid: waking.effective_uid(),
         effective_gid: waking.effective_gid(),
         attempt_ordinal: waking.coordinates().ordinal(),
@@ -1435,6 +1788,8 @@ pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, Giw
             .previous()
             .map(|previous| previous.to_string()),
         resolved_input_set: resolved.to_string(),
+        resolved_input_set_observed_at_utc_ms,
+        resolved_input_set_clock_quality,
         inputs: recorded
             .input_sets
             .iter()
@@ -1458,14 +1813,20 @@ fn conflict_summary(recorded: &Recorded, activation: ActivationId) -> Option<Why
         .conflicts
         .iter()
         .find(|conflict| conflict.activation() == activation)
-        .map(|conflict| WhyConflictSummary {
-            record: conflict.id().to_string(),
-            nodes: conflict
-                .witness()
-                .overlaps()
-                .iter()
-                .map(|overlap| overlap.overlap().node().as_node().to_owned())
-                .collect(),
+        .map(|conflict| {
+            let (observed_at_utc_ms, clock_quality) =
+                observation_timestamp_parts(conflict.observed_at());
+            WhyConflictSummary {
+                record: conflict.id().to_string(),
+                nodes: conflict
+                    .witness()
+                    .overlaps()
+                    .iter()
+                    .map(|overlap| overlap.overlap().node().as_node().to_owned())
+                    .collect(),
+                observed_at_utc_ms,
+                clock_quality,
+            }
         })
 }
 
@@ -1479,8 +1840,27 @@ fn conflict_summary(recorded: &Recorded, activation: ActivationId) -> Option<Why
 pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivation, GiwriError> {
     let id = resolve_activation(recorded, RecordedQuestion::Activation.location(), value)?;
     let state = recorded.frontier.of(id);
+    let activation_record = recorded
+        .activations
+        .iter()
+        .find(|activation| activation.activation_id() == id);
+    let observed_at = activation_record.and_then(ActivationRecord::observed_at);
+    let terminal_observed_at = recorded
+        .terminals
+        .iter()
+        .find(|terminal| terminal.activation() == id)
+        .and_then(giwri_engine::TerminalDisposition::observed_at);
+    let (terminal_observed_at_utc_ms, terminal_clock_quality) =
+        observation_timestamp_parts(terminal_observed_at);
+    let provenance = activation_record
+        .map(|activation| activation_provenance(recorded, activation))
+        .transpose()?;
     Ok(WhyActivation {
         activation: id.to_string(),
+        observed_at_utc_ms: observed_at.map(ObservationTimestamp::utc_ms),
+        clock_quality: observed_at.map(|time| clock_quality_keyword(time.clock()).to_owned()),
+        terminal_observed_at_utc_ms,
+        terminal_clock_quality,
         state: state.keyword().to_owned(),
         statement: state.to_string(),
         terminal: state.is_terminal(),
@@ -1491,6 +1871,16 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
             .map(|waking| WhyAttempt {
                 ordinal: waking.coordinates().ordinal(),
                 waking: waking.waking().to_string(),
+                authorized_at_utc_ms: Some(waking.authorized_at().utc_ms()),
+                authorization_clock_quality: Some(
+                    clock_quality_keyword(waking.authorized_at().clock()).to_owned(),
+                ),
+                result_observed_at_utc_ms: recorded
+                    .evidence_of(waking.waking())
+                    .map(|evidence| evidence.observed_at().utc_ms()),
+                result_clock_quality: recorded.evidence_of(waking.waking()).map(|evidence| {
+                    clock_quality_keyword(evidence.observed_at().clock()).to_owned()
+                }),
                 previous_waking: waking
                     .coordinates()
                     .previous()
@@ -1504,10 +1894,16 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
             .resolutions
             .iter()
             .find(|resolution| resolution.activation() == id)
-            .map(|resolution| WhyResolution {
-                record: resolution.id().to_string(),
-                basis_kind: resolution.basis().keyword().to_owned(),
-                basis: resolution.basis().to_string(),
+            .map(|resolution| {
+                let (observed_at_utc_ms, clock_quality) =
+                    observation_timestamp_parts(resolution.observed_at());
+                WhyResolution {
+                    record: resolution.id().to_string(),
+                    basis_kind: resolution.basis().keyword().to_owned(),
+                    basis: resolution.basis().to_string(),
+                    observed_at_utc_ms,
+                    clock_quality,
+                }
             }),
         reuse: recorded
             .reuse_decisions
@@ -1515,12 +1911,431 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
             .find(|decision| decision.activation() == id)
             .map(why_reuse),
         conflict: conflict_summary(recorded, id),
+        provenance,
     })
+}
+
+fn activation_provenance(
+    recorded: &Recorded,
+    activation: &ActivationRecord,
+) -> Result<WhyActivationProvenance, GiwriError> {
+    let continuation = recorded
+        .continuations
+        .iter()
+        .find(|continuation| continuation.id() == activation.continuation())
+        .ok_or_else(|| corrupt_provenance("why.activation", "Activation names no continuation"))?;
+    let instance_id = continuation.graph_instance();
+    let graph_instance = recorded
+        .graph_instances
+        .iter()
+        .find(|instance| instance.id() == instance_id)
+        .ok_or_else(|| {
+            corrupt_provenance("why.activation", "continuation names no GraphInstance")
+        })?;
+    let convert_edge = |edge: &giwri_engine::ActivationEdgeOrigin| WhyActivationEdge {
+        producer: edge.producer().as_str().to_owned(),
+        producer_kind: match edge.producer_kind() {
+            ProducerKind::Summon => "summon",
+            ProducerKind::Gather => "gather",
+        }
+        .to_owned(),
+        source_activation: edge.source_activation().map(|source| source.to_string()),
+        activated: edge.activated(),
+    };
+    let (origin, selected, selection, incoming_edges) = match activation.origin() {
+        ActivationOrigin::Entry {
+            selected,
+            selection,
+        } => (
+            "entry",
+            Some(*selected),
+            Some(
+                match selection {
+                    giwri_engine::EntrySelectionSource::Explicit => "explicit",
+                    giwri_engine::EntrySelectionSource::AutomaticSoleEntry => {
+                        "automatic_sole_entry"
+                    }
+                }
+                .to_owned(),
+            ),
+            Vec::new(),
+        ),
+        ActivationOrigin::IncomingEdges(edges) => (
+            "incoming_edges",
+            None,
+            None,
+            edges.iter().map(convert_edge).collect(),
+        ),
+    };
+    if let ActivationOrigin::IncomingEdges(edges) = activation.origin() {
+        for edge in edges {
+            if let Some(source) = edge.source_activation()
+                && !recorded.activations.iter().any(|candidate| {
+                    candidate.activation_id() == source
+                        && recorded.continuations.iter().any(|candidate_continuation| {
+                            candidate_continuation.id() == candidate.continuation()
+                                && candidate_continuation.graph_instance() == instance_id
+                        })
+                })
+            {
+                return Err(corrupt_provenance(
+                    "why.activation",
+                    "incoming edge names no predecessor Activation in this continuation",
+                ));
+            }
+        }
+    }
+    Ok(WhyActivationProvenance {
+        graph_instance: graph_instance.id().to_string(),
+        continuation: continuation.id().to_string(),
+        summon: activation.summon().as_str().to_owned(),
+        origin: origin.to_owned(),
+        selected,
+        selection,
+        incoming_edges,
+    })
+}
+
+/// Resolve the immutable root and all the Activations it owns using retained
+/// history and CAS only. The current Ritual path is never consulted.
+pub fn explain_graph_instance(
+    recorded: &Recorded,
+    value: &str,
+) -> Result<WhyGraphInstance, GiwriError> {
+    let location = RecordedQuestion::GraphInstance.location();
+    let (id, instance) = resolve_graph_instance(recorded, value, location)?;
+    validate_revision_association(recorded, instance, location)?;
+    let (continuation, capture) = graph_instance_links(recorded, id, instance, location)?;
+    let (definition_text, configuration_text) = pinned_instance_text(recorded, instance, location)?;
+    let branch_recoveries = giwri_engine::reconstruct_branches_from_snapshot(
+        recorded.content.as_ref(),
+        &recorded.snapshot,
+        id,
+        &Promised::nothing(),
+    )
+    .map_err(|error| unreadable(location, &error))?;
+    let branches = branch_recoveries
+        .iter()
+        .map(|branch| graph_instance_branch(recorded, branch))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut depth_by_continuation = BTreeMap::new();
+    for branch in &branches {
+        for (depth, continuation) in branch.lineage.iter().enumerate() {
+            depth_by_continuation
+                .entry(continuation.clone())
+                .or_insert(depth);
+        }
+    }
+    let mut continuations: Vec<_> = recorded
+        .continuations
+        .iter()
+        .filter(|record| record.graph_instance() == id)
+        .map(|record| WhyGraphInstanceContinuation {
+            continuation: record.id().to_string(),
+            observed_at_utc_ms: record.observed_at().map(ObservationTimestamp::utc_ms),
+            clock_quality: record
+                .observed_at()
+                .map(|time| clock_quality_keyword(time.clock()).to_owned()),
+            parent: record.parent().map(|parent| parent.to_string()),
+            frontier: record
+                .frontier()
+                .map(|records| records.iter().map(ToString::to_string).collect()),
+        })
+        .collect();
+    continuations.sort_by(|left, right| {
+        depth_by_continuation
+            .get(&left.continuation)
+            .cmp(&depth_by_continuation.get(&right.continuation))
+            .then_with(|| left.continuation.cmp(&right.continuation))
+    });
+    // Preserve the existing compact field for an unbranched, root-only run.
+    // Once a child exists, an Activation's lifecycle is a property of a
+    // selected branch, so the branch-scoped projections are the only truthful
+    // place to render it.
+    let activations = if branches.len() == 1 && branches[0].lineage.len() == 1 {
+        branches[0].activations.clone()
+    } else {
+        Vec::new()
+    };
+    let started_at = instance.started_at();
+    let admission_capture_observed_at = capture.authority().timestamp();
+    Ok(WhyGraphInstance {
+        graph_instance: id.to_string(),
+        continuation: continuation.id().to_string(),
+        started_at_utc_ms: started_at.utc_ms(),
+        clock_quality: clock_quality_keyword(started_at.clock()).to_owned(),
+        executor_profile: instance.executor_profile().to_owned(),
+        giwri_version: instance.giwri_version().to_owned(),
+        project: capture.authority().project().to_string(),
+        admission_capture: capture.id().to_string(),
+        admission_tree: capture.tree().to_string(),
+        admission_capture_observed_at_utc_ms: Some(admission_capture_observed_at.utc_ms()),
+        admission_capture_clock_quality: Some(
+            clock_quality_keyword(admission_capture_observed_at.clock()).to_owned(),
+        ),
+        definition_text: WhyPinnedContent {
+            identity: instance.definition_text().to_string(),
+            content: definition_text,
+        },
+        normalized_ritual: instance.normalized_ritual().to_string(),
+        normalized_fault_overlay: digest_spelling(instance.normalized_fault_overlay()),
+        normalized_run_metadata: digest_spelling(instance.normalized_run_metadata()),
+        elaborated_graph: instance.elaborated_graph().to_string(),
+        effective_configuration: WhyPinnedContent {
+            identity: instance.effective_configuration().to_string(),
+            content: configuration_text,
+        },
+        source: why_graph_instance_source(instance.source()),
+        ritual_revision: instance
+            .ritual_revision()
+            .map(|revision| revision.to_string()),
+        continuations,
+        branches,
+        activations,
+    })
+}
+
+#[expect(
+    clippy::manual_map,
+    reason = "the explicit Some/None match keeps both persisted optional digest shapes in coverage"
+)]
+fn digest_spelling(digest: Option<ContentDigest>) -> Option<String> {
+    match digest {
+        Some(digest) => Some(digest.to_string()),
+        None => None,
+    }
+}
+
+fn resolve_graph_instance<'a>(
+    recorded: &'a Recorded,
+    value: &str,
+    location: &str,
+) -> Result<(RecordId, &'a GraphInstanceRecord), GiwriError> {
+    let id = value.parse::<RecordId>().map_err(|error| {
+        GiwriError::from(ExecError::new(
+            location,
+            ExecErrorKind::MalformedGraphInstanceId {
+                value: value.to_owned(),
+                detail: error.to_string(),
+            },
+        ))
+    })?;
+    if id.kind() != RecordKind::GraphInstance {
+        return Err(mismatched(
+            location,
+            value,
+            "GraphInstance",
+            id.kind().keyword(),
+        ));
+    }
+    let instance = recorded
+        .graph_instances
+        .iter()
+        .find(|instance| instance.id() == id)
+        .ok_or_else(|| {
+            GiwriError::from(ExecError::new(
+                location,
+                ExecErrorKind::UnknownGraphInstance(value.to_owned()),
+            ))
+        })?;
+    Ok((id, instance))
+}
+
+fn validate_revision_association(
+    recorded: &Recorded,
+    instance: &GraphInstanceRecord,
+    location: &str,
+) -> Result<(), GiwriError> {
+    if let Some(revision_id) = instance.ritual_revision() {
+        let typed_revision = RitualRevisionId::adopt(location, revision_id)
+            .expect("GraphInstanceRecord validates its RitualRevision family on construction");
+        let revision = recorded
+            .definition_history
+            .revision(typed_revision)
+            .ok_or_else(|| {
+                corrupt_provenance(location, "GraphInstance names no admitted RitualRevision")
+            })?;
+        let normalized = revision.normalized();
+        if normalized.ritual() != instance.normalized_ritual()
+            || normalized.fault_overlay() != instance.normalized_fault_overlay()
+            || normalized.run_metadata() != instance.normalized_run_metadata()
+        {
+            return Err(corrupt_provenance(
+                location,
+                "GraphInstance's semantic RitualRevision association does not match its pinned authored domains",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn graph_instance_links<'a>(
+    recorded: &'a Recorded,
+    id: RecordId,
+    instance: &GraphInstanceRecord,
+    location: &str,
+) -> Result<(&'a ExecutionContinuationRecord, &'a CaptureRecord), GiwriError> {
+    let roots: Vec<_> = recorded
+        .continuations
+        .iter()
+        .filter(|continuation| {
+            continuation.graph_instance() == id
+                && continuation.parent().is_none()
+                && continuation.frontier().is_none()
+        })
+        .collect();
+    let [continuation] = roots.as_slice() else {
+        return Err(corrupt_provenance(
+            location,
+            "GraphInstance does not have exactly one admitted root continuation",
+        ));
+    };
+    let capture = recorded
+        .captures
+        .iter()
+        .find(|capture| capture.id() == instance.admission_capture())
+        .ok_or_else(|| corrupt_provenance(location, "GraphInstance names no admission Capture"))?;
+    if capture.tree() != instance.admission_tree()
+        || !matches!(
+            capture.authority().invocation(),
+            InvocationCause::InstanceAdmission { .. }
+        )
+    {
+        return Err(corrupt_provenance(
+            location,
+            "GraphInstance admission Capture does not agree with its pinned tree and cause",
+        ));
+    }
+    Ok((*continuation, capture))
+}
+
+fn pinned_instance_text(
+    recorded: &Recorded,
+    instance: &GraphInstanceRecord,
+    location: &str,
+) -> Result<(String, String), GiwriError> {
+    let definition = recorded
+        .content
+        .load(&instance.definition_text())
+        .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
+    let configuration = recorded
+        .content
+        .load(&instance.effective_configuration())
+        .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
+    let definition_text = String::from_utf8(definition)
+        .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
+    let configuration_text = String::from_utf8(configuration)
+        .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
+    Ok((definition_text, configuration_text))
+}
+
+fn graph_instance_branch(
+    recorded: &Recorded,
+    branch: &giwri_engine::BranchRecovery,
+) -> Result<WhyGraphInstanceBranch, GiwriError> {
+    let mut activations = Vec::new();
+    for activation in branch.activation_records() {
+        let provenance = activation_provenance(recorded, activation)?;
+        activations.push(WhyGraphInstanceActivation {
+            continuation: activation.continuation().to_string(),
+            activation: activation.activation_id().to_string(),
+            summon: activation.summon().as_str().to_owned(),
+            state: branch
+                .frontier()
+                .of(activation.activation_id())
+                .keyword()
+                .to_owned(),
+            observed_at_utc_ms: activation.observed_at().map(ObservationTimestamp::utc_ms),
+            clock_quality: activation
+                .observed_at()
+                .map(|time| clock_quality_keyword(time.clock()).to_owned()),
+            provenance,
+        });
+    }
+    activations.sort_by(|left, right| left.activation.cmp(&right.activation));
+
+    let segments = branch
+        .segments()
+        .iter()
+        .map(|segment| {
+            let records = segment.record_ids();
+            let owner = continuation_record_id(segment.continuation());
+            let direct_activations = branch
+                .activation_records()
+                .iter()
+                .filter(|activation| {
+                    activation.continuation() == owner && records.contains(&activation.id())
+                })
+                .map(|activation| activation.id().to_string())
+                .collect();
+            // Recovery admits a Waking to this direct segment only after
+            // validating its continuation owner against the segment.
+            let wakings = records
+                .iter()
+                .filter(|id| id.kind() == RecordKind::Waking)
+                .map(ToString::to_string)
+                .collect();
+            WhyContinuationSegment {
+                continuation: continuation_record_id(segment.continuation()).to_string(),
+                records: records.iter().map(ToString::to_string).collect(),
+                activations: direct_activations,
+                wakings,
+            }
+        })
+        .collect();
+    let lineage = branch
+        .segments()
+        .iter()
+        .map(|segment| continuation_record_id(segment.continuation()).to_string())
+        .collect();
+    Ok(WhyGraphInstanceBranch {
+        leaf: continuation_record_id(branch.continuation()).to_string(),
+        lineage,
+        segments,
+        activations,
+    })
+}
+
+fn continuation_record_id(continuation: giwri_domain::ExecutionContinuationId) -> RecordId {
+    RecordId::new(RecordKind::ExecutionContinuation, continuation.as_uuid())
+        .expect("an ExecutionContinuationId is a valid typed record identity")
+}
+
+fn why_graph_instance_source(source: &GraphInstanceSource) -> WhyGraphInstanceSource {
+    match source {
+        GraphInstanceSource::ProjectRelative {
+            path,
+            captured_kind,
+            captured_value,
+            matches_loaded_text,
+        } => WhyGraphInstanceSource {
+            kind: "project_relative".to_owned(),
+            path: path.as_str().to_owned(),
+            captured_kind: captured_kind.map(|kind| kind.as_str().to_owned()),
+            captured_value: captured_value.map(|value| value.to_string()),
+            matches_loaded_text: *matches_loaded_text,
+        },
+        GraphInstanceSource::ExternalLocalPath(path) => WhyGraphInstanceSource {
+            kind: "external_local_path".to_owned(),
+            path: giwri_engine::source_path_spelling(path),
+            captured_kind: None,
+            captured_value: None,
+            matches_loaded_text: None,
+        },
+    }
+}
+
+fn corrupt_provenance(location: &str, detail: &str) -> GiwriError {
+    GiwriError::from(ExecError::new(
+        location,
+        ExecErrorKind::UnreadableRecordedHistory(detail.to_owned()),
+    ))
 }
 
 /// One recorded exact-reuse decision, rendered.
 fn why_reuse(decision: &ReuseDecision) -> WhyReuse {
     let answer = decision.answer();
+    let (observed_at_utc_ms, clock_quality) = observation_timestamp_parts(decision.observed_at());
     WhyReuse {
         record: decision.id().to_string(),
         outcome: answer.outcome().keyword().to_owned(),
@@ -1532,6 +2347,8 @@ fn why_reuse(decision: &ReuseDecision) -> WhyReuse {
         },
         reason: answer.reason().map(|reason| reason.keyword().to_owned()),
         statement: answer.to_string(),
+        observed_at_utc_ms,
+        clock_quality,
     }
 }
 
@@ -1543,7 +2360,9 @@ fn boundary_cause(authority: &AuthorityContext) -> Option<(String, ActivationId)
             continuation,
             activation,
         } => Some((continuation.to_string(), *activation)),
-        InvocationCause::Direct { .. } | InvocationCause::Workflow { .. } => None,
+        InvocationCause::Direct { .. }
+        | InvocationCause::InstanceAdmission { .. }
+        | InvocationCause::Workflow { .. } => None,
     }
 }
 
@@ -1555,6 +2374,8 @@ fn why_authority(continuation: String, authority: &AuthorityContext) -> WhyAutho
         principal: principal_kind_keyword(used.principal().kind()).to_owned(),
         selection_source: selection_source_keyword(used.selection_source()).to_owned(),
         assurance: assurance_keyword(used.assurance()).to_owned(),
+        observed_at_utc_ms: Some(authority.timestamp().utc_ms()),
+        clock_quality: Some(clock_quality_keyword(authority.timestamp().clock()).to_owned()),
         executor: authority.executor().map(|executor| executor.to_string()),
     }
 }
@@ -1574,6 +2395,13 @@ fn why_authority(continuation: String, authority: &AuthorityContext) -> WhyAutho
 pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary, GiwriError> {
     let id = resolve_activation(recorded, RecordedQuestion::Boundary.location(), value)?;
     let state = recorded.frontier.of(id);
+    let terminal_observed_at = recorded
+        .terminals
+        .iter()
+        .find(|terminal| terminal.activation() == id)
+        .and_then(giwri_engine::TerminalDisposition::observed_at);
+    let (terminal_observed_at_utc_ms, terminal_clock_quality) =
+        observation_timestamp_parts(terminal_observed_at);
 
     if let Some((continuation, observation)) = recorded.captures.iter().find_map(|record| {
         boundary_cause(record.authority())
@@ -1586,6 +2414,8 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
             record: observation.id().to_string(),
             state: state.keyword().to_owned(),
             outcome: "observed".to_owned(),
+            terminal_observed_at_utc_ms,
+            terminal_clock_quality,
             location: observation.source().root().display().to_string(),
             value: observation.tree().to_string(),
             transition: PublishTransition::default(),
@@ -1613,6 +2443,8 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
             record: attempt.id().to_string(),
             state: state.keyword().to_owned(),
             outcome: attempt.outcome().keyword().to_owned(),
+            terminal_observed_at_utc_ms,
+            terminal_clock_quality,
             location: attempt.destination().root().display().to_string(),
             value: attempt.source().to_string(),
             transition: PublishTransition::of(attempt),
@@ -1695,6 +2527,10 @@ fn terminal_only_boundary_failure(
         record: terminal.id().to_string(),
         state: state.to_owned(),
         outcome: disposition.to_owned(),
+        terminal_observed_at_utc_ms: terminal.observed_at().map(ObservationTimestamp::utc_ms),
+        terminal_clock_quality: terminal
+            .observed_at()
+            .map(|time| clock_quality_keyword(time.clock()).to_owned()),
         location: "not recorded".to_owned(),
         value: "not recorded".to_owned(),
         transition: PublishTransition::default(),
@@ -1705,6 +2541,8 @@ fn terminal_only_boundary_failure(
             principal: "not recorded".to_owned(),
             selection_source: "not recorded".to_owned(),
             assurance: "not recorded".to_owned(),
+            observed_at_utc_ms: None,
+            clock_quality: None,
             executor: None,
         },
         statement: format!(
@@ -1732,6 +2570,10 @@ fn recorded_boundary_failure(
         record: detail.id().to_string(),
         state: state.to_owned(),
         outcome: terminal.disposition().key().to_owned(),
+        terminal_observed_at_utc_ms: terminal.observed_at().map(ObservationTimestamp::utc_ms),
+        terminal_clock_quality: terminal
+            .observed_at()
+            .map(|time| clock_quality_keyword(time.clock()).to_owned()),
         location: detail.location().to_owned(),
         // A crossing that did not resolve produced no immutable value, and a
         // value member that named one would be the answer inventing a fact.
@@ -1760,15 +2602,22 @@ fn recorded_boundary_failure(
 #[must_use]
 pub fn render_boundary(answer: &WhyBoundary) -> String {
     if answer.kind == "boundary" {
-        return [
+        let mut lines = vec![
             format!("activation {}: {}", answer.activation, answer.statement),
             format!(
                 "  boundary {} recorded as {}, frontier state '{}'",
                 answer.outcome, answer.record, answer.state
             ),
             "  no Waking: the engine performed this crossing itself".to_owned(),
-        ]
-        .join("\n");
+        ];
+        append_observation_time(
+            &mut lines,
+            "  ",
+            "terminal disposition",
+            answer.terminal_observed_at_utc_ms,
+            answer.terminal_clock_quality.as_deref(),
+        );
+        return lines.join("\n");
     }
     let mut lines = vec![
         format!("activation {}: {}", answer.activation, answer.statement),
@@ -1779,6 +2628,20 @@ pub fn render_boundary(answer: &WhyBoundary) -> String {
         format!("  at {}", answer.location),
         "  no Waking: the engine performed this crossing itself".to_owned(),
     ];
+    append_observation_time(
+        &mut lines,
+        "  ",
+        "terminal disposition",
+        answer.terminal_observed_at_utc_ms,
+        answer.terminal_clock_quality.as_deref(),
+    );
+    append_observation_time(
+        &mut lines,
+        "  ",
+        "boundary record authority",
+        answer.authority.observed_at_utc_ms,
+        answer.authority.clock_quality.as_deref(),
+    );
     // Every fact the record carries about the transition, in the vocabulary the
     // publication itself used. A destructive crossing is exactly the one an
     // operator asks about, and an answer naming only what was created would
@@ -1860,6 +2723,10 @@ pub fn explain_input_conflict(
     Ok(WhyInputConflict {
         activation: id.to_string(),
         record: conflict.id().to_string(),
+        observed_at_utc_ms: conflict.observed_at().map(ObservationTimestamp::utc_ms),
+        clock_quality: conflict
+            .observed_at()
+            .map(|time| clock_quality_keyword(time.clock()).to_owned()),
         overlaps: conflict
             .witness()
             .overlaps()
@@ -1914,6 +2781,21 @@ fn render_stream(indent: &str, label: &str, stream: &WhyStream) -> Vec<String> {
     lines
 }
 
+/// Adds a timestamp line only when both chronology and clock quality exist.
+fn append_observation_time(
+    lines: &mut Vec<String>,
+    indent: &str,
+    subject: &str,
+    observed_at_utc_ms: Option<i64>,
+    clock_quality: Option<&str>,
+) {
+    if let (Some(utc_ms), Some(quality)) = (observed_at_utc_ms, clock_quality) {
+        lines.push(format!(
+            "{indent}{subject} observed at {utc_ms} ms UTC ({quality}; advisory, not causal order)"
+        ));
+    }
+}
+
 /// Renders the human-readable answer to `why waking`.
 #[must_use]
 #[allow(clippy::too_many_lines)]
@@ -1936,6 +2818,13 @@ pub fn render_waking(answer: &WhyWaking) -> String {
         "  authorized as {} by executor {} in continuation {}",
         answer.record, answer.executor, answer.continuation
     ));
+    append_observation_time(
+        &mut lines,
+        "  ",
+        "Waking authorization",
+        answer.authorized_at_utc_ms,
+        answer.authorization_clock_quality.as_deref(),
+    );
     lines.push(format!(
         "  payload identity: uid {} gid {} ({})",
         answer.effective_uid, answer.effective_gid, answer.envelope.sandbox
@@ -1959,6 +2848,13 @@ pub fn render_waking(answer: &WhyWaking) -> String {
             answer.resolved_input_set
         )),
     }
+    append_observation_time(
+        &mut lines,
+        "  ",
+        "resolved input set",
+        answer.resolved_input_set_observed_at_utc_ms,
+        answer.resolved_input_set_clock_quality.as_deref(),
+    );
     let ceilings = &answer.envelope.ceilings;
     lines.push(format!(
         "  envelope: sandbox {}, network {}, ceiling {}ms, ambiguous_retry {}",
@@ -1992,6 +2888,20 @@ pub fn render_waking(answer: &WhyWaking) -> String {
         "  runtime: result {} is {}",
         answer.runtime.runtime_resolution_result, answer.runtime.status
     ));
+    append_observation_time(
+        &mut lines,
+        "    ",
+        "RuntimeResolution authorization",
+        answer.runtime.resolution_authorized_at_utc_ms,
+        answer.runtime.resolution_clock_quality.as_deref(),
+    );
+    append_observation_time(
+        &mut lines,
+        "    ",
+        "RuntimeResolutionResult",
+        answer.runtime.result_observed_at_utc_ms,
+        answer.runtime.result_clock_quality.as_deref(),
+    );
     if let Some(name) = &answer.runtime.runtime_name {
         lines.push(format!(
             "    Runtime '{name}' (definition {})",
@@ -2044,6 +2954,13 @@ pub fn render_waking(answer: &WhyWaking) -> String {
                 result.record, result.disposition, result.elapsed_ms
             ),
         });
+        append_observation_time(
+            &mut lines,
+            "    ",
+            "WakingResult",
+            result.observed_at_utc_ms,
+            result.clock_quality.as_deref(),
+        );
         if result.never_launched {
             lines.push(
                 "    the payload never launched: this Waking was authorized and its outcome is \
@@ -2076,6 +2993,13 @@ pub fn render_waking(answer: &WhyWaking) -> String {
                 "    fragment {}: what its streams had said, which decides nothing above",
                 fragment.record
             ));
+            append_observation_time(
+                &mut lines,
+                "      ",
+                "stdio fragment",
+                fragment.observed_at_utc_ms,
+                fragment.clock_quality.as_deref(),
+            );
             lines.extend(render_stream("      ", "stdout", &fragment.stdout));
             lines.extend(render_stream("      ", "stderr", &fragment.stderr));
         }
@@ -2107,23 +3031,21 @@ pub fn render_activation(answer: &WhyActivation) -> String {
             "no further attempt is authorized"
         }
     ));
-    if answer.attempts.is_empty() {
-        lines.push("  no Waking was ever authorized for it".to_owned());
-    } else {
-        lines.push("  attempts:".to_owned());
-        for attempt in &answer.attempts {
-            lines.push(match &attempt.disposition {
-                Some(disposition) => format!(
-                    "    {}: waking {} ended '{disposition}'",
-                    attempt.ordinal, attempt.waking
-                ),
-                None => format!(
-                    "    {}: waking {} recorded no result and may have executed",
-                    attempt.ordinal, attempt.waking
-                ),
-            });
-        }
+    if let (Some(utc_ms), Some(quality)) =
+        (answer.observed_at_utc_ms, answer.clock_quality.as_deref())
+    {
+        lines.push(format!(
+            "  Activation observed at {utc_ms} ms UTC ({quality}; advisory, not causal order)"
+        ));
     }
+    append_observation_time(
+        &mut lines,
+        "  ",
+        "terminal disposition",
+        answer.terminal_observed_at_utc_ms,
+        answer.terminal_clock_quality.as_deref(),
+    );
+    render_activation_attempts(&mut lines, &answer.attempts);
     if let Some(resolution) = &answer.resolution {
         lines.push(match resolution.basis_kind.as_str() {
             "substitution" => format!(
@@ -2135,12 +3057,26 @@ pub fn render_activation(answer: &WhyActivation) -> String {
                 resolution.basis, resolution.record
             ),
         });
+        append_observation_time(
+            &mut lines,
+            "  ",
+            "Activation resolution",
+            resolution.observed_at_utc_ms,
+            resolution.clock_quality.as_deref(),
+        );
     }
     if let Some(reuse) = &answer.reuse {
         lines.push(format!(
             "  exact reuse: {}, recorded as {}",
             reuse.statement, reuse.record
         ));
+        append_observation_time(
+            &mut lines,
+            "  ",
+            "reuse decision",
+            reuse.observed_at_utc_ms,
+            reuse.clock_quality.as_deref(),
+        );
     }
     if let Some(conflict) = &answer.conflict {
         lines.push(format!(
@@ -2149,8 +3085,255 @@ pub fn render_activation(answer: &WhyActivation) -> String {
             conflict.nodes.len(),
             conflict.nodes.join(", ")
         ));
+        append_observation_time(
+            &mut lines,
+            "  ",
+            "input conflict",
+            conflict.observed_at_utc_ms,
+            conflict.clock_quality.as_deref(),
+        );
+    }
+    if let Some(provenance) = &answer.provenance {
+        render_activation_provenance(provenance, &mut lines);
     }
     lines.join("\n")
+}
+
+fn render_activation_attempts(lines: &mut Vec<String>, attempts: &[WhyAttempt]) {
+    if attempts.is_empty() {
+        lines.push("  no Waking was ever authorized for it".to_owned());
+        return;
+    }
+    lines.push("  attempts:".to_owned());
+    for attempt in attempts {
+        lines.push(match &attempt.disposition {
+            Some(disposition) => format!(
+                "    {}: waking {} ended '{disposition}'",
+                attempt.ordinal, attempt.waking
+            ),
+            None => format!(
+                "    {}: waking {} recorded no result and may have executed",
+                attempt.ordinal, attempt.waking
+            ),
+        });
+        append_observation_time(
+            lines,
+            "      ",
+            "Waking authorization",
+            attempt.authorized_at_utc_ms,
+            attempt.authorization_clock_quality.as_deref(),
+        );
+        append_observation_time(
+            lines,
+            "      ",
+            "WakingResult",
+            attempt.result_observed_at_utc_ms,
+            attempt.result_clock_quality.as_deref(),
+        );
+    }
+}
+
+fn render_activation_provenance(provenance: &WhyActivationProvenance, lines: &mut Vec<String>) {
+    lines.push(format!(
+        "  belongs to GraphInstance {} through continuation {}",
+        provenance.graph_instance, provenance.continuation
+    ));
+    if provenance.origin == "entry" {
+        lines.push(format!(
+            "  entry '{}' was {} ({})",
+            provenance.summon,
+            if provenance.selected == Some(true) {
+                "selected"
+            } else {
+                "not selected"
+            },
+            provenance
+                .selection
+                .as_deref()
+                .unwrap_or("unknown selection rule")
+        ));
+    } else {
+        lines.push("  incoming AND-join edges:".to_owned());
+        for edge in &provenance.incoming_edges {
+            let source = edge.source_activation.as_deref().map_or_else(
+                || "no predecessor Activation".to_owned(),
+                |id| format!("Activation {id}"),
+            );
+            lines.push(format!(
+                "    {} ({}) via {source}: {}",
+                edge.producer,
+                edge.producer_kind,
+                if edge.activated {
+                    "satisfied the join"
+                } else {
+                    "did not satisfy the join"
+                }
+            ));
+        }
+    }
+}
+
+/// Renders a `GraphInstance` and its immutable Activation origins.
+#[must_use]
+pub fn render_graph_instance(answer: &WhyGraphInstance) -> String {
+    let mut lines = vec![format!(
+        "graph instance {} started at {} ms UTC ({}; advisory, not causal order)",
+        answer.graph_instance, answer.started_at_utc_ms, answer.clock_quality
+    )];
+    lines.push(format!("  root continuation: {}", answer.continuation));
+    render_admission_capture(answer, &mut lines);
+    lines.push(format!(
+        "  source snapshot {} from {} path '{}'",
+        answer.definition_text.identity, answer.source.kind, answer.source.path
+    ));
+    if let Some(matches) = answer.source.matches_loaded_text {
+        lines.push(format!(
+            "  admission Capture source bytes {} the loaded snapshot",
+            if matches { "match" } else { "do not match" }
+        ));
+    }
+    lines.push(format!(
+        "  Ritual {}, graph {}, effective configuration {}",
+        answer.normalized_ritual, answer.elaborated_graph, answer.effective_configuration.identity
+    ));
+    lines.push(format!(
+        "  executor profile {}, GIWRI {}",
+        answer.executor_profile, answer.giwri_version
+    ));
+    if let Some(revision) = &answer.ritual_revision {
+        lines.push(format!("  semantic history association: {revision}"));
+    }
+    if !answer.continuations.is_empty() {
+        lines.push("  continuation tree:".to_owned());
+        for continuation in &answer.continuations {
+            match &continuation.parent {
+                Some(parent) => lines.push(format!(
+                    "    {} is a child of {}",
+                    continuation.continuation, parent
+                )),
+                None => lines.push(format!("    {} is the root", continuation.continuation)),
+            }
+            if let (Some(utc_ms), Some(quality)) = (
+                continuation.observed_at_utc_ms,
+                continuation.clock_quality.as_deref(),
+            ) {
+                lines.push(format!(
+                    "      observed at {utc_ms} ms UTC ({quality}; advisory, not causal order)"
+                ));
+            }
+            if let Some(frontier) = &continuation.frontier {
+                lines.push(format!(
+                    "      parent cut: {} direct record(s) [{}]",
+                    frontier.len(),
+                    frontier.join(", ")
+                ));
+            }
+        }
+    }
+    if !answer.branches.is_empty() {
+        for branch in &answer.branches {
+            lines.push(format!(
+                "  branch leaf {} through [{}]:",
+                branch.leaf,
+                branch.lineage.join(" -> ")
+            ));
+            for segment in &branch.segments {
+                lines.push(format!(
+                    "    continuation {}: {} direct record(s), {} Activation(s), {} Waking(s)",
+                    segment.continuation,
+                    segment.records.len(),
+                    segment.activations.len(),
+                    segment.wakings.len()
+                ));
+                if !segment.activations.is_empty() {
+                    lines.push(format!(
+                        "      Activations: {}",
+                        segment.activations.join(", ")
+                    ));
+                }
+                if !segment.wakings.is_empty() {
+                    lines.push(format!("      Wakings: {}", segment.wakings.join(", ")));
+                }
+            }
+            if branch.activations.is_empty() {
+                lines.push("    no Activation visits were recorded on this branch".to_owned());
+            } else {
+                for activation in &branch.activations {
+                    render_graph_instance_activation(&mut lines, activation, "    ");
+                }
+            }
+        }
+    } else if answer.activations.is_empty() {
+        lines.push("  no Activation visits were recorded".to_owned());
+    } else {
+        lines.push("  Activations:".to_owned());
+        for activation in &answer.activations {
+            render_graph_instance_activation(&mut lines, activation, "    ");
+        }
+    }
+    lines.join("\n")
+}
+
+fn render_admission_capture(answer: &WhyGraphInstance, lines: &mut Vec<String>) {
+    lines.push(format!(
+        "  project {} through admission Capture {} (tree {})",
+        answer.project, answer.admission_capture, answer.admission_tree
+    ));
+    append_observation_time(
+        lines,
+        "  ",
+        "admission Capture",
+        answer.admission_capture_observed_at_utc_ms,
+        answer.admission_capture_clock_quality.as_deref(),
+    );
+}
+
+fn render_graph_instance_activation(
+    lines: &mut Vec<String>,
+    activation: &WhyGraphInstanceActivation,
+    indent: &str,
+) {
+    lines.push(format!(
+        "{indent}{} '{}' is '{}' (created by {})",
+        activation.activation, activation.summon, activation.state, activation.continuation
+    ));
+    if let (Some(utc_ms), Some(quality)) = (
+        activation.observed_at_utc_ms,
+        activation.clock_quality.as_deref(),
+    ) {
+        lines.push(format!(
+            "{indent}  observed at {utc_ms} ms UTC ({quality}; advisory, not causal order)"
+        ));
+    }
+    match activation.provenance.origin.as_str() {
+        "entry" => lines.push(format!(
+            "{indent}  entry root: {} ({})",
+            if activation.provenance.selected == Some(true) {
+                "selected"
+            } else {
+                "not selected"
+            },
+            activation
+                .provenance
+                .selection
+                .as_deref()
+                .unwrap_or("unknown selection rule")
+        )),
+        _ => {
+            for edge in &activation.provenance.incoming_edges {
+                lines.push(format!(
+                    "{indent}  <- {} ({}) {}",
+                    edge.producer,
+                    edge.producer_kind,
+                    if edge.activated {
+                        "satisfied the AND-join"
+                    } else {
+                        "did not satisfy the AND-join"
+                    }
+                ));
+            }
+        }
+    }
 }
 
 /// Renders the human-readable answer to `why input-conflict`.
@@ -2160,6 +3343,13 @@ pub fn render_input_conflict(answer: &WhyInputConflict) -> String {
         "activation {} was terminalized 'input_conflicted' by {}",
         answer.activation, answer.record
     )];
+    append_observation_time(
+        &mut lines,
+        "  ",
+        "input conflict",
+        answer.observed_at_utc_ms,
+        answer.clock_quality.as_deref(),
+    );
     lines.push(format!(
         "  {} contradicting pair(s):",
         answer.overlaps.len()
@@ -2253,6 +3443,11 @@ pub(crate) fn run_anchored(
             explain_runtime_resolution(&recorded, id)?,
             render_runtime_resolution,
         ),
+        RecordedQuestion::GraphInstance => answered(
+            json,
+            explain_graph_instance(&recorded, id)?,
+            render_graph_instance,
+        ),
     })
 }
 
@@ -2279,6 +3474,27 @@ fn answered<T: serde::Serialize>(
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn recorded_storage_failures_keep_the_project_location() {
+        let error = map_record_storage::<()>(
+            Err(giwri_store::StoreError::new(
+                "registry",
+                giwri_store::StoreErrorKind::UnreadableRecordRegistry(
+                    "injected read refusal".to_owned(),
+                ),
+            )),
+            "/fixture/project",
+        )
+        .expect_err("a storage refusal is mapped to the project boundary");
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unwritable_engine_substrate"
+        );
+        assert!(error.to_string().contains("/fixture/project"));
+        assert!(error.to_string().contains("injected read refusal"));
+    }
 
     /// The fixture project root, opened and held, for the tests that call the
     /// anchored reads directly.
@@ -2435,6 +3651,185 @@ mod tests {
     /// Reopens the project and reads back everything it recorded.
     fn reopen(root: &Path) -> Recorded {
         Recorded::read("test", &held(root)).expect("a project this test itself wrote is readable")
+    }
+
+    fn assert_timestamp(observed_at_utc_ms: Option<i64>, clock_quality: Option<&str>) {
+        assert!(observed_at_utc_ms.is_some());
+        assert_eq!(clock_quality, Some("unknown"));
+    }
+
+    fn assert_timestamp_json(value: &serde_json::Value, utc_ms_key: &str, quality_key: &str) {
+        assert!(value[utc_ms_key].is_number());
+        assert_eq!(value[quality_key], "unknown");
+    }
+
+    fn assert_timestamp_absent_json(
+        value: &serde_json::Value,
+        utc_ms_key: &str,
+        quality_key: &str,
+    ) {
+        assert!(value.get(utc_ms_key).is_none());
+        assert!(value.get(quality_key).is_none());
+    }
+
+    fn assert_timestamp_rendering(rendered: &str, subjects: &[&str]) {
+        for subject in subjects {
+            assert!(
+                rendered.contains(&format!("{subject} observed at ")),
+                "{subject} timestamp missing:\n{rendered}"
+            );
+        }
+        assert!(
+            rendered.contains("advisory, not causal order"),
+            "{rendered}"
+        );
+    }
+
+    fn assert_waking_observation_times(machine: &serde_json::Value, rendered: &str) {
+        assert!(machine["authorized_at_utc_ms"].is_number());
+        assert_eq!(machine["authorization_clock_quality"], "unknown");
+        assert!(machine["result"]["observed_at_utc_ms"].is_number());
+        assert_eq!(machine["result"]["clock_quality"], "unknown");
+        assert!(machine["runtime"]["resolution_authorized_at_utc_ms"].is_number());
+        assert_eq!(machine["runtime"]["resolution_clock_quality"], "unknown");
+        assert!(machine["runtime"]["result_observed_at_utc_ms"].is_number());
+        assert_eq!(machine["runtime"]["result_clock_quality"], "unknown");
+        assert_timestamp_rendering(
+            rendered,
+            &[
+                "Waking authorization",
+                "WakingResult",
+                "RuntimeResolution authorization",
+                "RuntimeResolutionResult",
+            ],
+        );
+
+        let mut legacy_machine = machine.clone();
+        legacy_machine
+            .as_object_mut()
+            .unwrap()
+            .remove("authorized_at_utc_ms");
+        legacy_machine
+            .as_object_mut()
+            .unwrap()
+            .remove("authorization_clock_quality");
+        for field in [
+            "resolution_authorized_at_utc_ms",
+            "resolution_clock_quality",
+            "result_observed_at_utc_ms",
+            "result_clock_quality",
+        ] {
+            legacy_machine["runtime"]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+        }
+        for field in ["observed_at_utc_ms", "clock_quality"] {
+            legacy_machine["result"]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+        }
+        let legacy: WhyWaking = serde_json::from_value(legacy_machine)
+            .expect("older why output decodes without invented timestamps");
+        assert_eq!(legacy.authorized_at_utc_ms, None);
+        assert_eq!(legacy.result.unwrap().observed_at_utc_ms, None);
+    }
+
+    fn assert_runtime_resolution_observation_times(answer: &WhyRuntimeResolution, rendered: &str) {
+        let machine = serde_json::to_value(answer).unwrap();
+        assert_timestamp_json(
+            &machine,
+            "authorized_at_utc_ms",
+            "authorization_clock_quality",
+        );
+        assert!(rendered.contains("RuntimeResolution authorization observed at "));
+        if answer.result.is_some() {
+            assert!(machine["result_observed_at_utc_ms"].is_number());
+            assert_eq!(machine["result_clock_quality"], "unknown");
+            assert!(rendered.contains("RuntimeResolutionResult observed at "));
+        } else {
+            assert_timestamp_absent_json(
+                &machine,
+                "result_observed_at_utc_ms",
+                "result_clock_quality",
+            );
+            assert!(!rendered.contains("RuntimeResolutionResult observed at "));
+        }
+        assert!(
+            rendered.contains("advisory, not causal order"),
+            "{rendered}"
+        );
+    }
+
+    fn assert_admission_capture_time(machine: &serde_json::Value, rendered: &str) {
+        assert_timestamp_json(
+            &machine["payload"],
+            "admission_capture_observed_at_utc_ms",
+            "admission_capture_clock_quality",
+        );
+        assert_timestamp_rendering(rendered, &["admission Capture"]);
+    }
+
+    fn activation_for(recorded: &Recorded, summon: &str) -> ActivationId {
+        recorded
+            .activations
+            .iter()
+            .find(|activation| activation.summon().as_str() == summon)
+            .expect("the fixture records each named Activation")
+            .activation_id()
+    }
+
+    fn activation_with_origin(
+        activation: &ActivationRecord,
+        origin: &giwri_domain::CanonicalJson,
+    ) -> ActivationRecord {
+        let original =
+            giwri_domain::CanonicalJson::parse(&activation.to_canonical_bytes()).unwrap();
+        let members = original
+            .members()
+            .unwrap()
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.clone(),
+                    if name == "origin" {
+                        origin.clone()
+                    } else {
+                        value.clone()
+                    },
+                )
+            })
+            .collect();
+        let changed =
+            giwri_domain::CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+        ActivationRecord::decode(&changed).unwrap()
+    }
+
+    fn rebuild_graph_instance(
+        old: &GraphInstanceRecord,
+        definition_text: giwri_domain::ContentDigest,
+        effective_configuration: giwri_domain::ContentDigest,
+        admission_tree: giwri_domain::ContentDigest,
+        ritual_revision: Option<RecordId>,
+    ) -> GraphInstanceRecord {
+        GraphInstanceRecord::new(
+            old.id(),
+            definition_text,
+            old.normalized_ritual(),
+            old.normalized_fault_overlay(),
+            old.normalized_run_metadata(),
+            old.elaborated_graph(),
+            effective_configuration,
+            old.admission_capture(),
+            admission_tree,
+            old.source().clone(),
+            old.started_at(),
+            old.executor_profile(),
+            old.giwri_version(),
+            ritual_revision,
+        )
+        .unwrap()
     }
 
     /// The Activation the reconstructed frontier puts on the row `keyword`
@@ -2679,6 +4074,11 @@ mod tests {
         assert_eq!(answer.envelope.sandbox, "unsandboxed");
         assert_eq!(answer.envelope.network, "denied");
         assert_eq!(answer.envelope.ambiguous_retry, "safe");
+        assert!(answer.resolved_input_set_observed_at_utc_ms.is_some());
+        assert_eq!(
+            answer.resolved_input_set_clock_quality.as_deref(),
+            Some("unknown")
+        );
         assert!(
             answer
                 .envelope
@@ -2707,6 +4107,22 @@ mod tests {
         assert!(
             provenance.starts_with("activation_resolution:"),
             "a 'resolution' input is authoritative through an ActivationResolution: {provenance}"
+        );
+
+        let input_set_json = serde_json::to_value(&answer).unwrap();
+        assert!(input_set_json["resolved_input_set_observed_at_utc_ms"].is_number());
+        assert_eq!(
+            input_set_json["resolved_input_set_clock_quality"],
+            "unknown"
+        );
+        let input_set_rendered = render_waking(&answer);
+        assert!(
+            input_set_rendered.contains("resolved input set observed at "),
+            "the fact's time is rendered beside the input set: {input_set_rendered}"
+        );
+        assert!(
+            input_set_rendered.contains("advisory, not causal order"),
+            "time does not imply causal order: {input_set_rendered}"
         );
 
         let result = answer.result.as_ref().expect("a reported attempt");
@@ -2746,6 +4162,8 @@ mod tests {
         assert!(rendered.contains("cleanup: removed"), "{rendered}");
 
         let json = serde_json::to_string(&answer).unwrap();
+        let machine: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_waking_observation_times(&machine, &rendered);
         assert_eq!(serde_json::from_str::<WhyWaking>(&json).unwrap(), answer);
     }
 
@@ -3070,6 +4488,7 @@ mod tests {
             rendered.contains("failed") && rendered.contains("provider setup produced no Waking"),
             "{rendered}"
         );
+        assert_runtime_resolution_observation_times(&failed, &rendered);
 
         // The same fact, asked by the result's own identity.
         let by_result = explain_runtime_resolution(&recorded, &failed_result.id().to_string())
@@ -3087,6 +4506,7 @@ mod tests {
                 && rendered.contains("no workflow payload may have run"),
             "{rendered}"
         );
+        assert_runtime_resolution_observation_times(&ambiguous, &rendered);
         assert_ne!(
             rendered,
             render_runtime_resolution(&failed),
@@ -3186,8 +4606,8 @@ mod tests {
         // still declares `userspace`/`environment`, and this call is the only
         // proof they were wired up correctly rather than left as an
         // unreachable stub of the trait.
-        assert!(realization.userspace().is_empty());
-        assert!(realization.environment().is_empty());
+        assert_eq!(realization.userspace(), []);
+        assert_eq!(realization.environment(), []);
         let facts = giwri_engine::RealizationFacts::of(&realization);
         let result = RuntimeResolutionResult::resolved(
             RecordId::generate(RecordKind::RuntimeResolutionResult),
@@ -3449,8 +4869,8 @@ mod tests {
         // wired up correctly rather than left as an unreachable stub of the
         // trait -- the same reasoning `StrongFixtureRealization`'s own test
         // states.
-        assert!(realization.userspace().is_empty());
-        assert!(realization.environment().is_empty());
+        assert_eq!(realization.userspace(), []);
+        assert_eq!(realization.environment(), []);
         giwri_engine::RealizationFacts::of(&realization)
     }
 
@@ -4312,6 +5732,7 @@ mod tests {
         assert_eq!(resultless_answer.result, None);
         assert_eq!(resultless_answer.failure_code, None);
         let rendered = render_runtime_resolution(&resultless_answer);
+        assert_runtime_resolution_observation_times(&resultless_answer, &rendered);
         assert!(
             rendered.contains(
                 "an ambiguous provider operation that proves no workflow payload may have run"
@@ -4657,8 +6078,19 @@ mod tests {
         assert!(rendered.contains("  attempts:"), "{rendered}");
         assert!(rendered.contains("ended 'resolved'"), "{rendered}");
         assert!(rendered.contains("resolved by waking "), "{rendered}");
+        assert_timestamp_rendering(&rendered, &["Waking authorization", "WakingResult"]);
 
         let json = serde_json::to_string(&answer).unwrap();
+        let machine: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(machine["attempts"][0]["authorized_at_utc_ms"].is_number());
+        assert_eq!(
+            machine["attempts"][0]["authorization_clock_quality"],
+            "unknown"
+        );
+        assert!(machine["attempts"][0]["result_observed_at_utc_ms"].is_number());
+        assert_eq!(machine["attempts"][0]["result_clock_quality"], "unknown");
+        assert!(machine["resolution"]["observed_at_utc_ms"].is_number());
+        assert_eq!(machine["resolution"]["clock_quality"], "unknown");
         assert_eq!(
             serde_json::from_str::<WhyActivation>(&json).unwrap(),
             answer
@@ -4726,6 +6158,7 @@ mod tests {
         let settled = answer.resolution.as_ref().expect("a settled Activation");
         assert_eq!(settled.basis_kind, "substitution");
         assert_eq!(settled.basis, source.to_string());
+        assert_timestamp(settled.observed_at_utc_ms, settled.clock_quality.as_deref());
 
         let reuse = answer.reuse.as_ref().expect("a recorded decision");
         assert_eq!(reuse.outcome, "hit");
@@ -4734,6 +6167,7 @@ mod tests {
         assert_eq!(reuse.reason, None);
         assert_eq!(reuse.key, Some(key.to_string()));
         assert!(reuse.statement.contains("2 distinct witnesses"));
+        assert_timestamp(reuse.observed_at_utc_ms, reuse.clock_quality.as_deref());
 
         let rendered = render_activation(&answer);
         assert!(
@@ -4748,12 +6182,25 @@ mod tests {
             rendered.contains("exact reuse: substituted from"),
             "{rendered}"
         );
+        assert_timestamp_rendering(&rendered, &["Activation resolution", "reuse decision"]);
         assert!(
             rendered.contains("no Waking was ever authorized for it"),
             "{rendered}"
         );
 
         let json = serde_json::to_string(&answer).unwrap();
+        let machine: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_timestamp_absent_json(
+            &machine,
+            "terminal_observed_at_utc_ms",
+            "terminal_clock_quality",
+        );
+        assert_timestamp_json(
+            &machine["resolution"],
+            "observed_at_utc_ms",
+            "clock_quality",
+        );
+        assert_timestamp_json(&machine["reuse"], "observed_at_utc_ms", "clock_quality");
         assert_eq!(
             serde_json::from_str::<WhyActivation>(&json).unwrap(),
             answer
@@ -4804,6 +6251,57 @@ mod tests {
         );
     }
 
+    #[test]
+    fn legacy_observation_times_stay_absent_from_activation_why() {
+        let answer = WhyActivation {
+            activation: "activation".to_owned(),
+            observed_at_utc_ms: None,
+            clock_quality: None,
+            terminal_observed_at_utc_ms: None,
+            terminal_clock_quality: None,
+            state: "resolved".to_owned(),
+            statement: "resolved".to_owned(),
+            terminal: true,
+            authorizes_attempt: false,
+            attempts: Vec::new(),
+            resolution: Some(WhyResolution {
+                record: "resolution".to_owned(),
+                basis_kind: "waking".to_owned(),
+                basis: "waking".to_owned(),
+                observed_at_utc_ms: None,
+                clock_quality: None,
+            }),
+            reuse: Some(WhyReuse {
+                record: "reuse".to_owned(),
+                outcome: "miss".to_owned(),
+                key: None,
+                source: None,
+                witnesses: None,
+                reason: Some("source_unconfined".to_owned()),
+                statement: "not reused".to_owned(),
+                observed_at_utc_ms: None,
+                clock_quality: None,
+            }),
+            conflict: Some(WhyConflictSummary {
+                record: "conflict".to_owned(),
+                nodes: Vec::new(),
+                observed_at_utc_ms: None,
+                clock_quality: None,
+            }),
+            provenance: None,
+        };
+
+        let machine = serde_json::to_value(&answer).unwrap();
+        assert!(machine.get("observed_at_utc_ms").is_none());
+        assert!(machine.get("terminal_observed_at_utc_ms").is_none());
+        for fact in ["resolution", "reuse", "conflict"] {
+            assert!(machine[fact].get("observed_at_utc_ms").is_none());
+            assert!(machine[fact].get("clock_quality").is_none());
+        }
+        let human = render_activation(&answer);
+        assert!(!human.contains("observed at"), "{human}");
+    }
+
     /// Several attempts at one Activation are reported in recorded ordinal
     /// order, each naming the attempt it follows.
     #[test]
@@ -4845,6 +6343,13 @@ mod tests {
             Some(previous.to_string())
         );
         assert_eq!(answer.attempts[1].disposition, None);
+        let machine = serde_json::to_value(&answer).unwrap();
+        assert!(machine["attempts"][1]["authorized_at_utc_ms"].is_number());
+        assert!(
+            machine["attempts"][1]
+                .get("result_observed_at_utc_ms")
+                .is_none()
+        );
 
         let later = explain_waking(&recorded, &second.to_string()).unwrap();
         assert_eq!(later.attempt_ordinal, 1);
@@ -4877,6 +6382,11 @@ mod tests {
         assert!(row.resolution.is_none());
         let summary = row.conflict.as_ref().expect("a witnessed contradiction");
         assert_eq!(summary.nodes, vec!["/shared.txt", "/t/missing.txt"]);
+        assert_timestamp(summary.observed_at_utc_ms, summary.clock_quality.as_deref());
+        assert_timestamp(
+            row.terminal_observed_at_utc_ms,
+            row.terminal_clock_quality.as_deref(),
+        );
         let rendered_row = render_activation(&row);
         assert!(
             rendered_row.contains("no Waking was ever authorized for it"),
@@ -4887,8 +6397,20 @@ mod tests {
                 .contains("witnesses 2 contradicting pair(s) at: /shared.txt, /t/missing.txt"),
             "{rendered_row}"
         );
+        assert_timestamp_rendering(&rendered_row, &["input conflict", "terminal disposition"]);
 
         let row_json = serde_json::to_string(&row).unwrap();
+        let row_machine: serde_json::Value = serde_json::from_str(&row_json).unwrap();
+        assert_timestamp_json(
+            &row_machine,
+            "terminal_observed_at_utc_ms",
+            "terminal_clock_quality",
+        );
+        assert_timestamp_json(
+            &row_machine["conflict"],
+            "observed_at_utc_ms",
+            "clock_quality",
+        );
         assert_eq!(
             serde_json::from_str::<WhyActivation>(&row_json).unwrap(),
             row
@@ -4897,6 +6419,7 @@ mod tests {
         let answer = explain_input_conflict(&recorded, &activation.to_string()).unwrap();
         assert_eq!(answer.record, summary.record);
         assert_eq!(answer.overlaps.len(), 2);
+        assert_timestamp(answer.observed_at_utc_ms, answer.clock_quality.as_deref());
 
         let same_node = &answer.overlaps[0];
         assert_eq!(same_node.relation, "equal");
@@ -4928,9 +6451,12 @@ mod tests {
         assert!(rendered.contains("2 contradicting pair(s):"), "{rendered}");
         assert!(rendered.contains("[equal]"), "{rendered}");
         assert!(rendered.contains("[contains]"), "{rendered}");
+        assert_timestamp_rendering(&rendered, &["input conflict"]);
         assert!(rendered.contains("holds nothing but"), "{rendered}");
 
         let json = serde_json::to_string(&answer).unwrap();
+        let machine: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_timestamp_json(&machine, "observed_at_utc_ms", "clock_quality");
         assert_eq!(
             serde_json::from_str::<WhyInputConflict>(&json).unwrap(),
             answer
@@ -5261,6 +6787,70 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_undecodable_execution_continuation_is_a_located_error() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let preserved = content
+            .preserve(ExecutionContinuationRecord::DOMAIN, b"not a canonical body")
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction
+            .admit(
+                RecordId::generate(RecordKind::ExecutionContinuation),
+                preserved,
+            )
+            .unwrap();
+        transaction.finalize().unwrap();
+        drop(registry);
+        drop(content);
+
+        let error = Recorded::read("why.graph-instance", &held(root.path())).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unreadable_recorded_history"
+        );
+    }
+
+    #[test]
+    fn an_undecodable_definition_history_record_is_a_located_error() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let preserved = content
+            .preserve(
+                giwri_history::RitualRevision::DOMAIN,
+                b"not a canonical RitualRevision body",
+            )
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction
+            .admit(RecordId::generate(RecordKind::RitualRevision), preserved)
+            .unwrap();
+        transaction.finalize().unwrap();
+        drop(registry);
+        drop(content);
+
+        let error = Recorded::read("why.graph-instance", &held(root.path())).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unreadable_recorded_history"
+        );
+    }
+
     /// The frontier is reconstructed by the ordinary verifier, which walks
     /// *every* admission — including families this surface never decodes. A
     /// project whose execution records all read back is still a project no
@@ -5387,6 +6977,969 @@ mod tests {
     }
 
     #[test]
+    fn graph_instance_question_answers_with_pinned_origins_in_both_modes() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let graph_instance = reopen(root.path()).graph_instances[0].id().to_string();
+
+        let graph_human = run(
+            false,
+            root.path(),
+            RecordedQuestion::GraphInstance,
+            &graph_instance,
+        )
+        .unwrap();
+        assert!(graph_human.contains(&format!("graph instance {graph_instance}")));
+        assert!(graph_human.contains("entry root: selected (automatic_sole_entry)"));
+        assert!(graph_human.contains("<- build (summon) satisfied the AND-join"));
+
+        let graph_machine = run(
+            true,
+            root.path(),
+            RecordedQuestion::GraphInstance,
+            &graph_instance,
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&graph_machine).unwrap();
+        assert_admission_capture_time(&value, &graph_human);
+        assert_eq!(value["payload"]["graph_instance"], graph_instance);
+        assert_eq!(
+            value["payload"]["project"],
+            "01920000-0000-7000-8000-000000000001"
+        );
+        assert_eq!(value["payload"]["source"]["kind"], "project_relative");
+        assert_eq!(value["payload"]["source"]["matches_loaded_text"], true);
+        assert_eq!(value["payload"]["definition_text"]["content"], LINEAR);
+        assert_eq!(
+            value["payload"]["continuations"].as_array().unwrap().len(),
+            1
+        );
+        let continuation = &value["payload"]["continuations"][0];
+        assert!(continuation["observed_at_utc_ms"].is_number());
+        assert_eq!(continuation["clock_quality"], "unknown");
+        assert_eq!(value["payload"]["branches"].as_array().unwrap().len(), 1);
+        let configuration: serde_json::Value = serde_json::from_str(
+            value["payload"]["effective_configuration"]["content"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(configuration["selection_source"], "automatic_sole_entry");
+        let activations = value["payload"]["activations"].as_array().unwrap();
+        let root_activation = activations
+            .iter()
+            .find(|row| row["summon"] == "build")
+            .unwrap();
+        assert!(root_activation["observed_at_utc_ms"].is_number());
+        assert_eq!(root_activation["clock_quality"], "unknown");
+        assert_eq!(root_activation["provenance"]["origin"], "entry");
+        assert_eq!(root_activation["provenance"]["selected"], true);
+        let activation_id = root_activation["activation"].as_str().unwrap();
+        let activation_machine = run(
+            true,
+            root.path(),
+            RecordedQuestion::Activation,
+            activation_id,
+        )
+        .unwrap();
+        let activation_value: serde_json::Value =
+            serde_json::from_str(&activation_machine).unwrap();
+        assert_eq!(
+            activation_value["payload"]["observed_at_utc_ms"],
+            root_activation["observed_at_utc_ms"]
+        );
+        assert_eq!(activation_value["payload"]["clock_quality"], "unknown");
+        let activation_human = run(
+            false,
+            root.path(),
+            RecordedQuestion::Activation,
+            activation_id,
+        )
+        .unwrap();
+        assert!(activation_human.contains("advisory, not causal order"));
+        let consumer = activations
+            .iter()
+            .find(|row| row["summon"] == "report")
+            .unwrap();
+        assert_eq!(consumer["provenance"]["origin"], "incoming_edges");
+        assert_eq!(
+            consumer["provenance"]["incoming_edges"][0]["producer"],
+            "build"
+        );
+        assert_eq!(
+            consumer["provenance"]["incoming_edges"][0]["activated"],
+            true
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the graph-instance branch fixture verifies sibling provenance is never flattened into one continuation"
+    )]
+    fn graph_instance_query_keeps_sibling_continuations_as_separate_branches() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let root_records = giwri_engine::recorded_family(
+            content.as_ref(),
+            &registry,
+            RecordKind::ExecutionContinuation,
+            ExecutionContinuationRecord::decode,
+        )
+        .unwrap();
+        assert_eq!(
+            root_records.len(),
+            1,
+            "the fresh run has one root continuation"
+        );
+        let parent = root_records
+            .first()
+            .expect("the fresh run admitted its root continuation");
+        let parent_id = parent.id();
+        let graph_instance = parent.graph_instance();
+        let recovery = giwri_engine::reconstruct_branch(
+            content.as_ref(),
+            &registry,
+            ExecutionContinuationId::from_uuid(parent_id.as_uuid()).unwrap(),
+            &Promised::nothing(),
+        )
+        .unwrap();
+        let inherited_cut = recovery.segments()[0].record_ids().to_vec();
+        drop(recovery);
+
+        for _ in 0..2 {
+            let child = ExecutionContinuationRecord::child(
+                RecordId::generate(RecordKind::ExecutionContinuation),
+                graph_instance,
+                parent_id,
+                inherited_cut.clone(),
+            )
+            .unwrap();
+            let body = child.to_canonical_bytes();
+            let preserved = content
+                .preserve(ExecutionContinuationRecord::DOMAIN, &body)
+                .unwrap();
+            let mut transaction = registry.begin().unwrap();
+            transaction.admit(child.id(), preserved).unwrap();
+            transaction.finalize().unwrap();
+        }
+        drop(registry);
+        drop(content);
+
+        let graph_instance = graph_instance.to_string();
+        let rendered = run(
+            true,
+            root.path(),
+            RecordedQuestion::GraphInstance,
+            &graph_instance,
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+        let continuations = value["payload"]["continuations"].as_array().unwrap();
+        assert_eq!(continuations.len(), 3);
+        assert_eq!(
+            continuations
+                .iter()
+                .filter(|continuation| continuation["parent"] == parent_id.to_string())
+                .count(),
+            2
+        );
+        let branches = value["payload"]["branches"].as_array().unwrap();
+        assert_eq!(branches.len(), 2);
+        assert!(branches.iter().all(|branch| {
+            branch["lineage"].as_array().unwrap().len() == 2
+                && branch["segments"].as_array().unwrap()[1]["records"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+        }));
+        for branch in branches {
+            let root = &branch["segments"].as_array().unwrap()[0];
+            let records = root["records"].as_array().unwrap();
+            let activations = root["activations"].as_array().unwrap();
+            let wakings = root["wakings"].as_array().unwrap();
+            assert!(
+                !activations.is_empty(),
+                "root-owned Activations are visible: {root}"
+            );
+            assert!(!wakings.is_empty(), "root-owned Wakings are visible");
+            for owned in activations.iter().chain(wakings) {
+                assert_eq!(
+                    records.iter().filter(|record| *record == owned).count(),
+                    1,
+                    "each segment lists its direct Activation/Waking exactly once"
+                );
+            }
+            let child = &branch["segments"].as_array().unwrap()[1];
+            assert_eq!(
+                child["activations"].as_array().unwrap().as_slice(),
+                &[] as &[serde_json::Value]
+            );
+            assert_eq!(
+                child["wakings"].as_array().unwrap().as_slice(),
+                &[] as &[serde_json::Value]
+            );
+        }
+        assert!(
+            value["payload"]["activations"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "forked branch state is reported only under explicit leaves"
+        );
+    }
+
+    #[test]
+    fn graph_instance_query_refuses_a_persisted_child_with_a_missing_frontier_member() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+
+        let content = Arc::new(ContentStore::new(
+            LocalObjectStore::create(root.path()).unwrap(),
+        ));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let roots = giwri_engine::recorded_family(
+            content.as_ref(),
+            &registry,
+            RecordKind::ExecutionContinuation,
+            ExecutionContinuationRecord::decode,
+        )
+        .unwrap();
+        assert_eq!(
+            roots.len(),
+            1,
+            "the completed run has one root continuation"
+        );
+        let parent = &roots[0];
+        let absent = RecordId::generate(RecordKind::Waking);
+        let child = ExecutionContinuationRecord::child(
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            parent.graph_instance(),
+            parent.id(),
+            vec![absent],
+        )
+        .unwrap();
+        let preserved = content
+            .preserve(
+                ExecutionContinuationRecord::DOMAIN,
+                &child.to_canonical_bytes(),
+            )
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(child.id(), preserved).unwrap();
+        transaction.finalize().unwrap();
+        let before = registry.enumerate(None).unwrap();
+        drop(registry);
+        drop(content);
+
+        let error = run(
+            true,
+            root.path(),
+            RecordedQuestion::GraphInstance,
+            &parent.graph_instance().to_string(),
+        )
+        .expect_err("the missing cut member must prevent a branch explanation");
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unreadable_recorded_history"
+        );
+        assert!(error.to_string().contains(&absent.to_string()), "{error}");
+
+        let content = Arc::new(ContentStore::new(
+            LocalObjectStore::create(root.path()).unwrap(),
+        ));
+        let registry = DurableRecordRegistry::create(root.path(), content).unwrap();
+        assert_eq!(registry.enumerate(None).unwrap(), before);
+    }
+
+    /// The historical query reads exact retained source bytes and the typed
+    /// locator from CAS/registry state, even after the working file disappears.
+    #[test]
+    fn graph_instance_query_uses_the_pinned_source_after_the_ritual_is_removed() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let anchor = held(root.path());
+        let recorded = Recorded::read("test", &anchor).unwrap();
+        let graph_instance = recorded.graph_instances[0].id().to_string();
+        fs::remove_file(&ritual).unwrap();
+
+        let explained = explain_graph_instance(&recorded, &graph_instance).unwrap();
+        assert_eq!(explained.definition_text.content, LINEAR);
+        assert_eq!(explained.source.kind, "project_relative");
+        assert_eq!(explained.source.path, "r.toml");
+        assert!(render_graph_instance(&explained).contains("admission Capture source bytes match"));
+
+        let answer = run(
+            true,
+            root.path(),
+            RecordedQuestion::GraphInstance,
+            &graph_instance,
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(value["payload"]["definition_text"]["content"], LINEAR);
+        assert_eq!(value["payload"]["source"]["path"], "r.toml");
+        assert_eq!(value["payload"]["source"]["matches_loaded_text"], true);
+        assert!(value["payload"]["project"].is_string());
+    }
+
+    #[test]
+    fn graph_instance_query_retains_and_reports_an_external_local_path() {
+        let (root, _) = project(LINEAR);
+        let external = tempfile::tempdir().unwrap();
+        let ritual = external.path().join("external.r.toml");
+        fs::write(&ritual, LINEAR).unwrap();
+        assert!(awaken(root.path(), &ritual, &[]));
+
+        let anchor = held(root.path());
+        let recorded = Recorded::read("test", &anchor).unwrap();
+        let instance = recorded.graph_instances[0].id().to_string();
+        let explained = explain_graph_instance(&recorded, &instance).unwrap();
+        assert_eq!(explained.definition_text.content, LINEAR);
+        assert_eq!(explained.source.kind, "external_local_path");
+        assert_eq!(explained.source.path, ritual.display().to_string());
+        let rendered = render_graph_instance(&explained);
+        assert!(rendered.contains("from external_local_path"));
+        assert!(rendered.contains(&ritual.display().to_string()));
+        assert!(!rendered.contains("admission Capture source bytes"));
+    }
+
+    #[test]
+    fn graph_instance_query_refuses_a_missing_typed_definition_association() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let mut recorded = reopen(root.path());
+        let existing = recorded.graph_instances[0].clone();
+        let absent_revision = RecordId::generate(RecordKind::RitualRevision);
+        recorded.graph_instances[0] = GraphInstanceRecord::new(
+            existing.id(),
+            existing.definition_text(),
+            existing.normalized_ritual(),
+            existing.normalized_fault_overlay(),
+            existing.normalized_run_metadata(),
+            existing.elaborated_graph(),
+            existing.effective_configuration(),
+            existing.admission_capture(),
+            existing.admission_tree(),
+            existing.source().clone(),
+            existing.started_at(),
+            existing.executor_profile(),
+            existing.giwri_version(),
+            Some(absent_revision),
+        )
+        .unwrap();
+
+        let error = explain_graph_instance(&recorded, &existing.id().to_string()).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unreadable_recorded_history"
+        );
+        assert!(error.to_string().contains("no admitted RitualRevision"));
+    }
+
+    #[test]
+    fn graph_instance_query_refuses_incoherent_roots_captures_and_pinned_bytes() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let graph_instance = reopen(root.path()).graph_instances[0].id().to_string();
+
+        let mut recorded = reopen(root.path());
+        recorded.continuations.clear();
+        let error = explain_graph_instance(&recorded, &graph_instance).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("exactly one admitted root continuation")
+        );
+
+        let mut recorded = reopen(root.path());
+        let root_continuation = recorded.continuations[0].clone();
+        recorded.continuations.push(root_continuation);
+        let error = explain_graph_instance(&recorded, &graph_instance).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("exactly one admitted root continuation")
+        );
+
+        let mut recorded = reopen(root.path());
+        recorded.captures.clear();
+        let error = explain_graph_instance(&recorded, &graph_instance).unwrap_err();
+        assert!(error.to_string().contains("no admission Capture"));
+
+        let mut recorded = reopen(root.path());
+        let old = recorded.graph_instances[0].clone();
+        recorded.graph_instances[0] = rebuild_graph_instance(
+            &old,
+            old.definition_text(),
+            old.effective_configuration(),
+            giwri_domain::ContentDigest::compute(giwri_domain::DigestDomain::Tree, b"other tree"),
+            old.ritual_revision(),
+        );
+        let error = explain_graph_instance(&recorded, &graph_instance).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("does not agree with its pinned tree and cause")
+        );
+
+        let mut recorded = reopen(root.path());
+        let old = recorded.graph_instances[0].clone();
+        let absent_definition = giwri_domain::ContentDigest::compute(
+            giwri_domain::DigestDomain::DefinitionText,
+            b"not in CAS",
+        );
+        recorded.graph_instances[0] = rebuild_graph_instance(
+            &old,
+            absent_definition,
+            old.effective_configuration(),
+            old.admission_tree(),
+            old.ritual_revision(),
+        );
+        assert!(explain_graph_instance(&recorded, &graph_instance).is_err());
+
+        let mut recorded = reopen(root.path());
+        let old = recorded.graph_instances[0].clone();
+        let content = ContentStore::new(
+            LocalObjectStore::create(root.path()).expect("the project store can be reopened"),
+        );
+        let invalid_definition = content
+            .preserve(giwri_domain::DigestDomain::DefinitionText, &[0xff])
+            .unwrap()
+            .digest();
+        recorded.content = Arc::new(content);
+        recorded.graph_instances[0] = rebuild_graph_instance(
+            &old,
+            invalid_definition,
+            old.effective_configuration(),
+            old.admission_tree(),
+            old.ritual_revision(),
+        );
+        let error = explain_graph_instance(&recorded, &graph_instance).unwrap_err();
+        assert!(error.to_string().contains("invalid utf-8"), "{error}");
+
+        let mut recorded = reopen(root.path());
+        let old = recorded.graph_instances[0].clone();
+        let content = ContentStore::new(
+            LocalObjectStore::create(root.path()).expect("the project store can be reopened"),
+        );
+        let invalid_configuration = content
+            .preserve(giwri_domain::DigestDomain::EffectiveConfiguration, &[0xff])
+            .unwrap()
+            .digest();
+        recorded.content = Arc::new(content);
+        recorded.graph_instances[0] = rebuild_graph_instance(
+            &old,
+            old.definition_text(),
+            invalid_configuration,
+            old.admission_tree(),
+            old.ritual_revision(),
+        );
+        let error = explain_graph_instance(&recorded, &graph_instance).unwrap_err();
+        assert!(error.to_string().contains("invalid utf-8"), "{error}");
+    }
+
+    #[test]
+    fn optional_digest_spelling_preserves_present_and_absent_values() {
+        let present = ContentDigest::compute(
+            giwri_domain::DigestDomain::NormalizedFaultOverlay,
+            b"fault overlay",
+        );
+        assert_eq!(digest_spelling(Some(present)), Some(present.to_string()));
+        assert_eq!(digest_spelling(None), None);
+    }
+
+    #[test]
+    fn graph_instance_query_refuses_missing_configuration_bytes() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let mut recorded = reopen(root.path());
+        let old = recorded.graph_instances[0].clone();
+        let absent_configuration = ContentDigest::compute(
+            giwri_domain::DigestDomain::EffectiveConfiguration,
+            b"not preserved",
+        );
+        recorded.graph_instances[0] = rebuild_graph_instance(
+            &old,
+            old.definition_text(),
+            absent_configuration,
+            old.admission_tree(),
+            old.ritual_revision(),
+        );
+        let cas_root = TempDir::new().unwrap();
+        let retained_definition =
+            ContentStore::new(LocalObjectStore::create(cas_root.path()).unwrap());
+        retained_definition
+            .preserve(
+                giwri_domain::DigestDomain::DefinitionText,
+                LINEAR.as_bytes(),
+            )
+            .unwrap();
+        recorded.content = Arc::new(retained_definition);
+
+        let error = explain_graph_instance(&recorded, &old.id().to_string()).unwrap_err();
+        assert!(error.to_string().contains("no preserved value is stored"));
+    }
+
+    #[test]
+    fn graph_instance_query_requires_an_instance_admission_capture_cause() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        crate::capture_command::run(false, root.path(), &mut Vec::new()).unwrap();
+
+        let mut recorded = reopen(root.path());
+        let standalone = recorded
+            .captures
+            .iter()
+            .find(|capture| {
+                matches!(
+                    capture.authority().invocation(),
+                    InvocationCause::Direct { .. }
+                )
+            })
+            .unwrap()
+            .clone();
+        let old = recorded.graph_instances[0].clone();
+        recorded.graph_instances[0] = GraphInstanceRecord::new(
+            old.id(),
+            old.definition_text(),
+            old.normalized_ritual(),
+            old.normalized_fault_overlay(),
+            old.normalized_run_metadata(),
+            old.elaborated_graph(),
+            old.effective_configuration(),
+            standalone.id(),
+            standalone.tree(),
+            old.source().clone(),
+            old.started_at(),
+            old.executor_profile(),
+            old.giwri_version(),
+            old.ritual_revision(),
+        )
+        .unwrap();
+
+        let error = explain_graph_instance(&recorded, &old.id().to_string()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("does not agree with its pinned tree and cause")
+        );
+    }
+
+    #[test]
+    fn graph_instance_query_refuses_a_semantically_mismatched_history_association() {
+        let (root, ritual) = project(LINEAR);
+        let manifest = giwri_grammar::ProjectConfig::parse(
+            &fs::read_to_string(root.path().join("giwri.toml")).unwrap(),
+        )
+        .unwrap();
+        let mut lore = giwri_lore::LoreStore::initialize(root.path()).unwrap();
+        let registration = lore
+            .track(
+                &crate::provenance::invocation_authority(manifest.project.id),
+                &giwri_grammar::Name::new("ci").unwrap(),
+                "r.toml",
+                LINEAR,
+            )
+            .unwrap();
+        let grimoire = registration.grimoire.as_record_id();
+        let bloodline = registration
+            .continuation
+            .as_ref()
+            .unwrap()
+            .bloodline
+            .as_record_id();
+        drop(lore);
+        fs::write(
+            root.path().join("giwri.toml"),
+            format!(
+                "giwri_schema = \"0.5.0\"\n[project]\nid = \"{}\"\nname = \"p\"\n[capture]\ninclude = [\"r.toml\"]\n[ritual.ci]\npath = \"r.toml\"\ngrimoire = \"{grimoire}\"\ndefault_bloodline = \"{bloodline}\"\n",
+                manifest.project.id
+            ),
+        )
+        .unwrap();
+        let anchor = held(root.path());
+        let mut unexpected_question = |_: &crate::history_association::AssociationQuestion| {
+            Err("a unique semantic match must not prompt".to_owned())
+        };
+        assert!(
+            unexpected_question(&crate::history_association::AssociationQuestion::NoBinding)
+                .is_err()
+        );
+        assert!(
+            crate::awaken_command::run_anchored_with_association(
+                &anchor,
+                &ritual,
+                &[],
+                true,
+                &[],
+                crate::history_association::AssociationRequest::Automatic,
+                &mut unexpected_question,
+                None,
+                &mut Vec::new(),
+            )
+            .unwrap()
+            .1
+        );
+        let mut recorded = Recorded::read("test", &anchor).unwrap();
+        let old = recorded.graph_instances[0].clone();
+        recorded.graph_instances[0] = GraphInstanceRecord::new(
+            old.id(),
+            old.definition_text(),
+            ContentDigest::compute(
+                giwri_domain::DigestDomain::NormalizedDefinition,
+                b"mismatch",
+            ),
+            old.normalized_fault_overlay(),
+            old.normalized_run_metadata(),
+            old.elaborated_graph(),
+            old.effective_configuration(),
+            old.admission_capture(),
+            old.admission_tree(),
+            old.source().clone(),
+            old.started_at(),
+            old.executor_profile(),
+            old.giwri_version(),
+            old.ritual_revision(),
+        )
+        .unwrap();
+
+        let error = explain_graph_instance(&recorded, &old.id().to_string()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("semantic RitualRevision association does not match")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn external_local_path_output_uses_the_lossless_recorded_path_spelling() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let non_utf8 =
+            std::path::PathBuf::from(std::ffi::OsString::from_vec(b"/tmp/r\xff.toml".to_vec()));
+        assert_eq!(
+            giwri_engine::source_path_spelling(&non_utf8),
+            "/tmp/r%FF.toml"
+        );
+        assert_eq!(
+            giwri_engine::source_path_spelling(std::path::Path::new("/tmp/literal%FF.toml")),
+            "/tmp/literal%25FF.toml",
+            "a literal percent escape remains distinct from an encoded raw path byte"
+        );
+    }
+
+    #[test]
+    fn activation_provenance_explains_unselected_roots_and_skipped_and_joins() {
+        let (root, ritual) = project(CONTRADICTS);
+        assert!(awaken(root.path(), &ritual, &["a"]));
+        let recorded = reopen(root.path());
+        let unselected = recorded
+            .activations
+            .iter()
+            .find(|activation| activation.summon().as_str() == "b")
+            .expect("all declared entry roots are durably visited")
+            .activation_id();
+
+        let answer = explain_activation(&recorded, &unselected.to_string()).unwrap();
+        assert_eq!(answer.state, "no_attempt_authorized");
+        let provenance = answer.provenance.as_ref().expect("durable origin");
+        assert_eq!(provenance.origin, "entry");
+        assert_eq!(provenance.selected, Some(false));
+        assert_eq!(provenance.selection.as_deref(), Some("explicit"));
+        let rendered = render_activation(&answer);
+        assert!(rendered.contains("entry 'b' was not selected (explicit)"));
+
+        let join = recorded
+            .activations
+            .iter()
+            .find(|activation| activation.summon().as_str() == "consume")
+            .expect("the downstream AND-join is visited")
+            .activation_id();
+        let joined = explain_activation(&recorded, &join.to_string()).unwrap();
+        assert_eq!(joined.state, "no_attempt_authorized");
+        let edges = &joined.provenance.as_ref().unwrap().incoming_edges;
+        assert_eq!(edges.len(), 4);
+        assert!(
+            edges
+                .iter()
+                .any(|edge| edge.producer == "b" && !edge.activated)
+        );
+        let rendered = render_activation(&joined);
+        assert!(rendered.contains("incoming AND-join edges"));
+        assert!(rendered.contains("b (summon) via Activation"));
+        assert!(rendered.contains("did not satisfy the join"));
+    }
+
+    #[test]
+    fn activation_provenance_refuses_missing_links() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+
+        let mut missing_continuation = reopen(root.path());
+        let root_id = activation_for(&missing_continuation, "build");
+        missing_continuation.continuations.clear();
+        let error = explain_activation(&missing_continuation, &root_id.to_string()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Activation names no continuation")
+        );
+
+        let mut missing_instance = reopen(root.path());
+        let root_id = activation_for(&missing_instance, "build");
+        missing_instance.graph_instances.clear();
+        let error = explain_activation(&missing_instance, &root_id.to_string()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("continuation names no GraphInstance")
+        );
+
+        let mut missing_predecessor = reopen(root.path());
+        let predecessor = activation_for(&missing_predecessor, "build");
+        let consumer = activation_for(&missing_predecessor, "report");
+        missing_predecessor
+            .activations
+            .retain(|activation| activation.activation_id() != predecessor);
+        let error = explain_activation(&missing_predecessor, &consumer.to_string()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("incoming edge names no predecessor Activation")
+        );
+    }
+
+    #[test]
+    fn activation_provenance_retains_gather_edges_without_summon_ancestry() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let mut gather_origin = reopen(root.path());
+        let consumer = activation_for(&gather_origin, "report");
+        let row = gather_origin
+            .activations
+            .iter_mut()
+            .find(|activation| activation.activation_id() == consumer)
+            .unwrap();
+        *row = activation_with_origin(
+            row,
+            &giwri_domain::CanonicalJson::object_of_distinct_members(vec![
+                (
+                    "edges".to_owned(),
+                    giwri_domain::CanonicalJson::array([
+                        giwri_domain::CanonicalJson::object_of_distinct_members(vec![
+                            (
+                                "activated".to_owned(),
+                                giwri_domain::CanonicalJson::boolean(false),
+                            ),
+                            (
+                                "producer".to_owned(),
+                                giwri_domain::CanonicalJson::string("results"),
+                            ),
+                            (
+                                "producer_kind".to_owned(),
+                                giwri_domain::CanonicalJson::string("gather"),
+                            ),
+                        ]),
+                    ]),
+                ),
+                (
+                    "kind".to_owned(),
+                    giwri_domain::CanonicalJson::string("incoming_edges"),
+                ),
+            ]),
+        );
+        let answer = explain_activation(&gather_origin, &consumer.to_string()).unwrap();
+        let edge = &answer.provenance.as_ref().unwrap().incoming_edges[0];
+        assert_eq!(edge.producer_kind, "gather");
+        assert_eq!(edge.source_activation, None);
+        assert!(!edge.activated);
+        let rendered = render_activation(&answer);
+        assert!(rendered.contains("results (gather) via no predecessor Activation"));
+        assert!(rendered.contains("did not satisfy the join"));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "this renderer contract pins both empty and skipped execution states, including their machine-readable and human-readable forms, in one end-to-end fixture"
+    )]
+    fn graph_instance_renderer_explains_empty_and_skipped_execution_states() {
+        fn answer(activations: Vec<WhyGraphInstanceActivation>) -> WhyGraphInstance {
+            WhyGraphInstance {
+                graph_instance: "graph".to_owned(),
+                continuation: "continuation".to_owned(),
+                started_at_utc_ms: 1_724_700_000_000,
+                clock_quality: "synchronized".to_owned(),
+                executor_profile: "linux-namespaces".to_owned(),
+                giwri_version: "0.1.0".to_owned(),
+                project: "project".to_owned(),
+                admission_capture: "capture".to_owned(),
+                admission_tree: "tree".to_owned(),
+                admission_capture_observed_at_utc_ms: Some(1_724_700_000_002),
+                admission_capture_clock_quality: Some("unknown".to_owned()),
+                definition_text: WhyPinnedContent {
+                    identity: "definition".to_owned(),
+                    content: "source".to_owned(),
+                },
+                normalized_ritual: "ritual".to_owned(),
+                normalized_fault_overlay: None,
+                normalized_run_metadata: None,
+                elaborated_graph: "graph".to_owned(),
+                effective_configuration: WhyPinnedContent {
+                    identity: "configuration".to_owned(),
+                    content: "{}".to_owned(),
+                },
+                source: WhyGraphInstanceSource {
+                    kind: "external_local_path".to_owned(),
+                    path: "/outside/ritual.toml".to_owned(),
+                    captured_kind: None,
+                    captured_value: None,
+                    matches_loaded_text: None,
+                },
+                ritual_revision: None,
+                continuations: Vec::new(),
+                branches: Vec::new(),
+                activations,
+            }
+        }
+
+        let empty = render_graph_instance(&answer(Vec::new()));
+        assert!(empty.contains("no Activation visits were recorded"));
+        assert!(empty.contains("external_local_path path '/outside/ritual.toml'"));
+
+        let skipped_entry = WhyGraphInstanceActivation {
+            continuation: "continuation".to_owned(),
+            activation: "entry-activation".to_owned(),
+            summon: "unused".to_owned(),
+            state: "no_attempt_authorized".to_owned(),
+            observed_at_utc_ms: Some(1_724_700_000_001),
+            clock_quality: Some("unknown".to_owned()),
+            provenance: WhyActivationProvenance {
+                graph_instance: "graph".to_owned(),
+                continuation: "continuation".to_owned(),
+                summon: "unused".to_owned(),
+                origin: "entry".to_owned(),
+                selected: Some(false),
+                selection: None,
+                incoming_edges: Vec::new(),
+            },
+        };
+        let skipped_join = WhyGraphInstanceActivation {
+            continuation: "continuation".to_owned(),
+            activation: "join-activation".to_owned(),
+            summon: "report".to_owned(),
+            state: "no_attempt_authorized".to_owned(),
+            observed_at_utc_ms: None,
+            clock_quality: None,
+            provenance: WhyActivationProvenance {
+                graph_instance: "graph".to_owned(),
+                continuation: "continuation".to_owned(),
+                summon: "report".to_owned(),
+                origin: "incoming_edges".to_owned(),
+                selected: None,
+                selection: None,
+                incoming_edges: vec![WhyActivationEdge {
+                    producer: "unused".to_owned(),
+                    producer_kind: "summon".to_owned(),
+                    source_activation: None,
+                    activated: false,
+                }],
+            },
+        };
+        let rendered = render_graph_instance(&answer(vec![skipped_entry, skipped_join]));
+        assert!(rendered.contains("entry root: not selected (unknown selection rule)"));
+        assert!(rendered.contains("did not satisfy the AND-join"));
+        assert!(
+            rendered
+                .contains("observed at 1724700000001 ms UTC (unknown; advisory, not causal order)")
+        );
+
+        let mut siblings = answer(Vec::new());
+        siblings.continuations = vec![
+            WhyGraphInstanceContinuation {
+                continuation: "root".to_owned(),
+                observed_at_utc_ms: Some(1_724_700_000_002),
+                clock_quality: Some("unknown".to_owned()),
+                parent: None,
+                frontier: None,
+            },
+            WhyGraphInstanceContinuation {
+                continuation: "left".to_owned(),
+                observed_at_utc_ms: None,
+                clock_quality: None,
+                parent: Some("root".to_owned()),
+                frontier: Some(vec!["activation:root".to_owned()]),
+            },
+            WhyGraphInstanceContinuation {
+                continuation: "right".to_owned(),
+                observed_at_utc_ms: None,
+                clock_quality: None,
+                parent: Some("root".to_owned()),
+                frontier: Some(vec!["activation:root".to_owned()]),
+            },
+        ];
+        let rendered = render_graph_instance(&siblings);
+        assert!(
+            rendered
+                .contains("observed at 1724700000002 ms UTC (unknown; advisory, not causal order)")
+        );
+        siblings.branches = vec![
+            WhyGraphInstanceBranch {
+                leaf: "left".to_owned(),
+                lineage: vec!["root".to_owned(), "left".to_owned()],
+                segments: vec![
+                    WhyContinuationSegment {
+                        continuation: "root".to_owned(),
+                        records: vec!["activation:root".to_owned()],
+                        activations: vec!["activation:root".to_owned()],
+                        wakings: Vec::new(),
+                    },
+                    WhyContinuationSegment {
+                        continuation: "left".to_owned(),
+                        records: vec!["waking:left".to_owned()],
+                        activations: Vec::new(),
+                        wakings: vec!["waking:left".to_owned()],
+                    },
+                ],
+                activations: Vec::new(),
+            },
+            WhyGraphInstanceBranch {
+                leaf: "right".to_owned(),
+                lineage: vec!["root".to_owned(), "right".to_owned()],
+                segments: vec![
+                    WhyContinuationSegment {
+                        continuation: "root".to_owned(),
+                        records: vec!["activation:root".to_owned()],
+                        activations: vec!["activation:root".to_owned()],
+                        wakings: Vec::new(),
+                    },
+                    WhyContinuationSegment {
+                        continuation: "right".to_owned(),
+                        records: vec!["waking:right".to_owned()],
+                        activations: Vec::new(),
+                        wakings: vec!["waking:right".to_owned()],
+                    },
+                ],
+                activations: Vec::new(),
+            },
+        ];
+        let rendered = render_graph_instance(&siblings);
+        assert!(rendered.contains("left is a child of root"));
+        assert!(rendered.contains("right is a child of root"));
+        assert!(rendered.contains("branch leaf left through [root -> left]"));
+        assert!(rendered.contains("branch leaf right through [root -> right]"));
+        assert!(rendered.contains("Wakings: waking:left"));
+        assert!(rendered.contains("Wakings: waking:right"));
+        assert!(!rendered.contains("root -> left -> right"));
+    }
+
+    #[test]
     fn every_recorded_question_locates_its_own_rejections() {
         for (question, location) in [
             (RecordedQuestion::Waking, "why.waking"),
@@ -5396,9 +7949,10 @@ mod tests {
                 RecordedQuestion::RuntimeResolution,
                 "why.runtime-resolution",
             ),
+            (RecordedQuestion::GraphInstance, "why.graph-instance"),
         ] {
             assert_eq!(question.location(), location);
-            assert!(!format!("{question:?}").is_empty());
+            assert_ne!(format!("{question:?}"), "");
         }
 
         // Four questions, four locations: a rejection never reports the
@@ -5408,9 +7962,36 @@ mod tests {
             RecordedQuestion::Activation.location(),
             RecordedQuestion::InputConflict.location(),
             RecordedQuestion::RuntimeResolution.location(),
+            RecordedQuestion::GraphInstance.location(),
         ];
         let distinct: std::collections::BTreeSet<&str> = locations.into_iter().collect();
         assert_eq!(distinct.len(), locations.len());
+    }
+
+    #[test]
+    fn graph_instance_question_locates_malformed_unknown_and_wrong_family_ids() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let recorded = reopen(root.path());
+
+        let malformed = explain_graph_instance(&recorded, "not-a-record").unwrap_err();
+        assert_eq!(malformed.location(), "why.graph-instance");
+        assert_eq!(
+            crate::error_code::code(&malformed),
+            "malformed_graph_instance_id"
+        );
+
+        let unknown = RecordId::generate(RecordKind::GraphInstance).to_string();
+        let unknown = explain_graph_instance(&recorded, &unknown).unwrap_err();
+        assert_eq!(crate::error_code::code(&unknown), "unknown_graph_instance");
+
+        let capture = recorded.captures[0].id().to_string();
+        let wrong_family = explain_graph_instance(&recorded, &capture).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&wrong_family),
+            "record_kind_mismatch"
+        );
+        assert!(wrong_family.to_string().contains("capture family"));
     }
 
     /// `why boundary` explains one engine-side crossing from the crossing's own
@@ -5432,10 +8013,16 @@ mod tests {
         assert_eq!(capture.outcome, "observed");
         assert!(!capture.ambiguous);
         assert_eq!(capture.guidance, None);
-        assert!(capture.transition.created.is_empty());
+        assert_eq!(capture.transition.created, [] as [std::string::String; 0]);
         assert!(capture.authority.executor.is_some());
         assert_eq!(capture.authority.principal, "unknown");
+        assert_timestamp_json(
+            &serde_json::to_value(&capture).unwrap()["authority"],
+            "observed_at_utc_ms",
+            "clock_quality",
+        );
         let rendered = render_boundary(&capture);
+        assert_timestamp_rendering(&rendered, &["boundary record authority"]);
         assert!(
             rendered.contains("no Waking: the engine performed this crossing itself"),
             "{rendered}"
@@ -5451,7 +8038,7 @@ mod tests {
         let publish = explain_boundary(&recorded, &published.to_string()).unwrap();
         assert_eq!(publish.kind, "publish");
         assert_eq!(publish.outcome, "created");
-        assert!(!publish.transition.created.is_empty());
+        assert_ne!(publish.transition.created, [] as [std::string::String; 0]);
         assert!(!publish.ambiguous);
         assert_eq!(publish.guidance, None);
         assert_eq!(
@@ -5459,6 +8046,12 @@ mod tests {
             "a Publish produces no value slot, so its resolved row carries none"
         );
         let rendered = render_boundary(&publish);
+        assert_timestamp_json(
+            &serde_json::to_value(&publish).unwrap()["authority"],
+            "observed_at_utc_ms",
+            "clock_quality",
+        );
+        assert_timestamp_rendering(&rendered, &["boundary record authority"]);
         assert!(rendered.contains("created"), "{rendered}");
         assert!(rendered.contains("performed by executor"), "{rendered}");
 
@@ -5498,7 +8091,9 @@ mod tests {
         assert_eq!(answer.state, "terminal_without_value");
         assert_eq!(answer.location, "incoming/");
         assert_eq!(answer.value, "none");
-        assert!(answer.transition.created.is_empty());
+        assert!(answer.terminal_observed_at_utc_ms.is_some());
+        assert_eq!(answer.terminal_clock_quality.as_deref(), Some("unknown"));
+        assert_eq!(answer.transition.created, [] as [std::string::String; 0]);
         assert!(!answer.ambiguous);
         assert_eq!(answer.guidance, None);
         assert_eq!(answer.authority.principal, "unknown");
@@ -5507,6 +8102,11 @@ mod tests {
             "an engine-executed crossing names the executor that performed it"
         );
         assert_ne!(answer.authority.continuation, "not recorded");
+        assert_timestamp_json(
+            &serde_json::to_value(&answer).unwrap()["authority"],
+            "observed_at_utc_ms",
+            "clock_quality",
+        );
         let statement = &answer.statement;
         assert!(
             statement.starts_with("the boundary capture of incoming/ did not complete:"),
@@ -5514,6 +8114,18 @@ mod tests {
         );
         let rendered = render_boundary(&answer);
         assert!(rendered.contains("at incoming/"), "{rendered}");
+        assert!(
+            rendered.contains("terminal disposition observed at "),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("advisory, not causal order"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("boundary record authority observed at "),
+            "{rendered}"
+        );
         assert!(rendered.contains("performed by executor"), "{rendered}");
         assert!(
             !rendered.contains("durable failure detail is not recorded"),
@@ -5529,8 +8141,11 @@ mod tests {
             .expect("the dispatcher recorded the detail");
         assert_eq!(detail.id().to_string(), answer.record);
         assert_eq!(detail.crossing(), giwri_engine::BoundaryCrossing::Capture);
-        assert!(detail.established().is_empty());
-        assert!(!detail.refusal().is_empty());
+        assert_eq!(detail.established(), &[] as &[std::path::PathBuf]);
+        assert_ne!(detail.refusal(), "");
+        let machine = serde_json::to_value(&answer).unwrap();
+        assert!(machine["terminal_observed_at_utc_ms"].is_number());
+        assert_eq!(machine["terminal_clock_quality"], "unknown");
     }
 
     /// A Publish refused at an occupied destination did not resolve, so it
@@ -5691,8 +8306,11 @@ mod tests {
         drop(content);
 
         let recorded = reopen(root.path());
-        assert!(recorded.attempts_at(activation).is_empty());
-        assert!(recorded.attempts.is_empty());
+        assert_eq!(
+            recorded.attempts_at(activation),
+            [] as [&giwri_engine::Waking; 0]
+        );
+        assert_eq!(recorded.attempts, [] as [giwri_engine::PublishAttempt; 0]);
         let answer = explain_boundary(&recorded, &activation.to_string())
             .expect("the terminal-only boundary failure answers truthfully");
         assert_eq!(answer.kind, "boundary");
@@ -5779,6 +8397,8 @@ mod tests {
             record: "publish:an-id".to_owned(),
             state: "boundary_resolved".to_owned(),
             outcome: "applied".to_owned(),
+            terminal_observed_at_utc_ms: None,
+            terminal_clock_quality: None,
             location: "/p/out".to_owned(),
             value: "tree:blake3:cc".to_owned(),
             transition: transition.clone(),
@@ -5789,6 +8409,8 @@ mod tests {
                 principal: "unknown".to_owned(),
                 selection_source: "unknown".to_owned(),
                 assurance: "asserted".to_owned(),
+                observed_at_utc_ms: None,
+                clock_quality: None,
                 executor: None,
             },
             statement: "the Activation published tree:blake3:cc to /p/out".to_owned(),
@@ -5847,6 +8469,8 @@ mod tests {
             record: "capture:an-id".to_owned(),
             state: "boundary_resolved".to_owned(),
             outcome: "observed".to_owned(),
+            terminal_observed_at_utc_ms: None,
+            terminal_clock_quality: None,
             location: "/p/incoming".to_owned(),
             value: "tree-1".to_owned(),
             transition: PublishTransition::default(),
@@ -5857,6 +8481,8 @@ mod tests {
                 principal: "unknown".to_owned(),
                 selection_source: "unknown".to_owned(),
                 assurance: "asserted".to_owned(),
+                observed_at_utc_ms: None,
+                clock_quality: None,
                 executor: None,
             },
             statement: "the Activation observed /p/incoming".to_owned(),
@@ -6388,6 +9014,8 @@ mod tests {
 
         let rendered = ambiguity.fragment.as_ref().expect("the fragment is found");
         assert_eq!(rendered.record, record.to_string());
+        assert!(rendered.observed_at_utc_ms.is_some());
+        assert_eq!(rendered.clock_quality.as_deref(), Some("unknown"));
         assert_eq!(
             rendered.stderr.head.as_deref(),
             Some(said.to_string().as_str())
@@ -6401,7 +9029,14 @@ mod tests {
         assert!(answer.result.is_none(), "the ambiguity is untouched");
         assert!(ambiguity.replays, "and so is the replay decision");
 
+        let human = render_waking(&answer);
+        assert!(human.contains("stdio fragment observed at "), "{human}");
+        assert!(human.contains("advisory, not causal order"), "{human}");
+
         let json = serde_json::to_string(&answer).unwrap();
+        let machine: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(machine["ambiguity"]["fragment"]["observed_at_utc_ms"].is_number());
+        assert_eq!(machine["ambiguity"]["fragment"]["clock_quality"], "unknown");
         assert_eq!(serde_json::from_str::<WhyWaking>(&json).unwrap(), answer);
     }
 }

@@ -535,7 +535,7 @@ mod tests {
                 "a refusal quotes the entry it is about: {text}"
             );
             assert!(std::error::Error::source(&refusal).is_none());
-            assert!(!format!("{refusal:?}").is_empty());
+            assert_ne!(format!("{refusal:?}"), "");
         }
     }
 

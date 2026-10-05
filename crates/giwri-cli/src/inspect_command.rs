@@ -421,7 +421,10 @@ mod tests {
             .find(|edge| edge.consumer == "audit-log")
             .unwrap();
         assert!(order_only.order_only);
-        assert!(order_only.bindings.is_empty());
+        assert_eq!(
+            order_only.bindings,
+            [] as [crate::inspect_command::BindingPayload; 0]
+        );
 
         // A stream slot names the stream it claims and the ceiling it claims
         // it under, and no path: there is no view node a stream is read at.

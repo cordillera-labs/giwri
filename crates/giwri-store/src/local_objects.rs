@@ -118,6 +118,36 @@ impl LocalObjectStore {
         Self::observed_by(project_root, DurabilityObservation::unobserved())
     }
 
+    /// Opens an existing object layout without creating or synchronizing it.
+    ///
+    /// Returns `Ok(None)` when no object root exists, so a caller can report an
+    /// empty inventory without making engine state appear. A present but
+    /// malformed object root is an error, not an empty store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreErrorKind::UnreadableObjectStore`] when the path cannot
+    /// be inspected, or [`StoreErrorKind::UnexpectedStoreEntry`] when the
+    /// object root is not a directory.
+    pub fn open_existing(project_root: &Path) -> StoreResult<Option<Self>> {
+        let root = project_root.join(EnginePrivateRoot::giwri_state().location().as_str());
+        if !existing_directory(&root, OBJECTS_DIRECTORY, false)? {
+            return Ok(None);
+        }
+        let store = root.join("store");
+        if !existing_directory(&store, "store", true)? {
+            return Ok(None);
+        }
+        let objects = root.join(OBJECTS_DIRECTORY);
+        if !existing_directory(&objects, OBJECTS_DIRECTORY, true)? {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            root,
+            observation: DurabilityObservation::unobserved(),
+        }))
+    }
+
     /// Opens the object layout beneath `project_root` with `observation`
     /// watching every durability boundary of every insertion.
     ///
@@ -407,6 +437,35 @@ fn unexpected(location: &str, name: &str) -> StoreError {
     )
 }
 
+/// Tests one existing store ancestor without following symlinks or creating it.
+fn existing_directory(path: &Path, location: &str, unexpected_entry: bool) -> StoreResult<bool> {
+    inspect_directory_metadata(fs::symlink_metadata(path), location, unexpected_entry)
+}
+
+/// Interprets a path lookup, split out so non-missing filesystem failures can
+/// be tested without relying on machine permissions.
+fn inspect_directory_metadata(
+    metadata: io::Result<fs::Metadata>,
+    location: &str,
+    unexpected_entry: bool,
+) -> StoreResult<bool> {
+    match metadata {
+        Ok(metadata) if metadata.file_type().is_dir() => Ok(true),
+        Ok(_) if unexpected_entry => Err(unexpected(location, location)),
+        Ok(_) => Err(StoreError::new(
+            location,
+            StoreErrorKind::UnreadableObjectStore(
+                "engine-private root is not a real directory".to_owned(),
+            ),
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(StoreError::new(
+            location,
+            StoreErrorKind::UnreadableObjectStore(error.to_string()),
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,6 +489,153 @@ mod tests {
 
     fn engine_path(root: &TempDir, relative: &str) -> PathBuf {
         root.path().join(".giwri").join(relative)
+    }
+
+    #[test]
+    fn opening_an_absent_local_store_does_not_create_engine_state() {
+        let root = TempDir::new().expect("a temporary directory");
+
+        assert!(
+            LocalObjectStore::open_existing(root.path())
+                .expect("an absent store is an ordinary answer")
+                .is_none()
+        );
+        assert!(!root.path().join(".giwri").exists());
+    }
+
+    #[test]
+    fn opening_a_project_without_a_local_store_directory_reports_absent() {
+        let root = TempDir::new().expect("a temporary directory");
+        fs::create_dir(root.path().join(".giwri")).expect("creates only the engine root");
+
+        assert!(
+            LocalObjectStore::open_existing(root.path())
+                .expect("a project without a CAS is ordinary")
+                .is_none()
+        );
+        assert!(!root.path().join(".giwri/store").exists());
+    }
+
+    #[test]
+    fn opening_a_store_without_an_objects_directory_reports_absent() {
+        let root = TempDir::new().expect("a temporary directory");
+        fs::create_dir_all(root.path().join(".giwri/store"))
+            .expect("creates the store root without an object namespace");
+
+        assert!(
+            LocalObjectStore::open_existing(root.path())
+                .expect("a store with no object namespace is empty")
+                .is_none()
+        );
+        assert!(!root.path().join(".giwri/store/objects").exists());
+    }
+
+    #[test]
+    fn opening_a_malformed_store_ancestor_refuses_instead_of_reporting_empty() {
+        let root = TempDir::new().expect("a temporary directory");
+        fs::create_dir(root.path().join(".giwri")).expect("creates the engine root");
+        fs::write(root.path().join(".giwri/store"), b"not a directory")
+            .expect("occupies the store location");
+
+        let error = LocalObjectStore::open_existing(root.path())
+            .expect_err("a non-directory store ancestor is malformed");
+
+        assert_kind(
+            &error,
+            &StoreErrorKind::UnexpectedStoreEntry("store".to_owned()),
+        );
+    }
+
+    #[test]
+    fn opening_an_existing_local_store_does_not_change_its_objects() {
+        let (root, store) = store();
+        let id = identity("file/aa/payload");
+        store.put_if_absent(&id, b"payload").expect("stores");
+        drop(store);
+
+        let reopened = LocalObjectStore::open_existing(root.path())
+            .expect("opens without creating or syncing")
+            .expect("the object layout exists");
+
+        assert_eq!(reopened.stored_identities().expect("enumerates"), vec![id]);
+        assert_eq!(
+            fs::read(engine_path(&root, "store/objects/file/aa/payload")).expect("reads"),
+            b"payload"
+        );
+    }
+
+    #[test]
+    fn opening_a_malformed_local_store_refuses_instead_of_reporting_empty() {
+        let root = TempDir::new().expect("a temporary directory");
+        fs::create_dir_all(engine_path(&root, "store")).expect("creates the parent layout");
+        fs::write(engine_path(&root, "store/objects"), b"not a directory")
+            .expect("occupies the objects location");
+
+        let error = LocalObjectStore::open_existing(root.path())
+            .expect_err("a non-directory object root is malformed");
+
+        assert_kind(
+            &error,
+            &StoreErrorKind::UnexpectedStoreEntry("store/objects".to_owned()),
+        );
+    }
+
+    #[test]
+    fn an_unsearchable_engine_path_is_an_open_error_not_an_empty_store() {
+        let root = TempDir::new().expect("a temporary directory");
+        fs::write(root.path().join(".giwri"), b"not a directory")
+            .expect("occupies the engine-private path");
+
+        let error = LocalObjectStore::open_existing(root.path())
+            .expect_err("the engine-private path does not lead to a store");
+
+        assert!(matches!(
+            error.kind(),
+            StoreErrorKind::UnreadableObjectStore(_)
+        ));
+    }
+
+    #[test]
+    fn opening_a_store_reports_non_missing_filesystem_errors() {
+        let error = inspect_directory_metadata(
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "fixture refused",
+            )),
+            "store",
+            true,
+        )
+        .expect_err("an unreadable directory is not absent");
+
+        assert!(matches!(
+            error.kind(),
+            StoreErrorKind::UnreadableObjectStore(message) if message == "fixture refused"
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opening_a_local_store_never_follows_a_symlinked_engine_ancestor() {
+        let project = TempDir::new().expect("a temporary project");
+        let external = TempDir::new().expect("a different temporary directory");
+        let objects = LocalObjectStore::create(external.path()).expect("creates an external CAS");
+        objects
+            .put_if_absent(&identity("file/aa/payload"), b"secret")
+            .expect("stores the external payload");
+        drop(objects);
+        std::os::unix::fs::symlink(
+            external.path().join(".giwri"),
+            project.path().join(".giwri"),
+        )
+        .expect("links the engine root to another project");
+
+        let error = LocalObjectStore::open_existing(project.path())
+            .expect_err("the local inventory must remain inside its project root");
+
+        assert!(matches!(
+            error.kind(),
+            StoreErrorKind::UnreadableObjectStore(_)
+        ));
     }
 
     #[test]

@@ -231,4 +231,16 @@ The current CLI surface:
 giwri ritual {track,status,record,snapshot,import,verify}
 ```
 
-has not yet been validated by sustained real use and is explicitly not frozen. The accepted vocabulary may imply later Grimoire/Bloodline/Scion-oriented commands, but exact command names and nesting should be chosen only after the underlying authority model exists and the surface can be tested empirically. Terminology acceptance is therefore **not** a requirement to churn the M1 CLI immediately.
+has not yet been validated by sustained real use and remains transitional. The accepted vocabulary does not by itself require churning those mutation commands; their eventual Grimoire/Bloodline-oriented names remain subject to their own empirical surface decision.
+
+### Recorded workflow-history queries
+
+Durable workflow-history explanations join the existing `giwri why` question family directly, using the queried authority-bearing entity as the question noun:
+
+```text
+giwri why grimoire <grimoire-id>
+giwri why ritual-revision <ritual-revision-id>
+giwri why bloodline <bloodline-id>
+```
+
+There is no additional `history` prefix: `why` already spans distinct evidence domains, and a typed noun makes the authority being explained explicit. `ritual-revision` is intentional rather than `ritual`; Ritual names the authored workflow and is already used by static document questions and the transitional mutation family. A Bloodline query explains its recorded advancement frontier, including unselected or rival-claimant states; Scion remains a derived result, not a queryable stored authority. These names settle only the durable workflow-history query nouns and their typed IDs. They do not freeze mutation-command names, Chronicle/Quill queries, or other future history domains.

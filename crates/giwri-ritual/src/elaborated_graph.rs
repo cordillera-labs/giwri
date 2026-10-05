@@ -682,12 +682,12 @@ mod tests {
             resolved.runtime_selection()[&only],
             Name::new("local").unwrap()
         );
-        assert!(
+        assert_eq!(
             resolved
                 .runtime(&only)
                 .expect("a declared Summon has a resolved Runtime")
-                .capabilities
-                .is_empty()
+                .capabilities,
+            [] as [giwri_grammar::Capability; 0]
         );
         assert!(
             resolved.runtime(&Name::new("absent").unwrap()).is_none(),

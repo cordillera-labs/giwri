@@ -913,7 +913,10 @@ mod tests {
     #[test]
     fn a_summon_declaring_no_slots_observes_nothing_rather_than_failing() {
         let scratch = tempfile::tempdir().unwrap();
-        assert!(observe(&store(), scratch.path(), &[]).is_empty());
+        assert_eq!(
+            observe(&store(), scratch.path(), &[]),
+            [] as [crate::slot_observation::SlotObservation; 0]
+        );
     }
 
     #[test]
@@ -937,7 +940,7 @@ mod tests {
             ),
         ] {
             assert_eq!(failure.keyword(), keyword);
-            assert!(!failure.to_string().is_empty());
+            assert_ne!(failure.to_string(), "");
             let (key, value) =
                 SlotObservation::unsatisfied_by(name("report"), failure).to_canonical_member();
             assert_eq!(key, "report");
@@ -1062,10 +1065,9 @@ mod tests {
                 kind: SlotKind::File,
             },
         );
-        assert!(
-            observe_slots(&store, &view, &slots)
-                .expect("nothing was there to fail")
-                .is_empty()
+        assert_eq!(
+            observe_slots(&store, &view, &slots).expect("nothing was there to fail"),
+            [] as [crate::slot_observation::SlotObservation; 0]
         );
     }
 }

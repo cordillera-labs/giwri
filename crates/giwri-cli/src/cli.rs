@@ -36,9 +36,11 @@ pub struct Cli {
     /// For `validate`/`inspect` and the static `why` questions: the tracked
     /// `giwri.toml` project configuration file, parsed and validated when
     /// given (V1 static analysis of a Ritual document does not otherwise
-    /// depend on it). For `status`, `ritual`, `awaken`, `capture`, `publish`, `reclaim`, and
-    /// the recorded-history `why` questions: the initialized project root the
-    /// engine substrate is rooted under. Given, it must itself be initialized
+    /// depend on it). For `status`, `ritual`, `awaken`, `capture`, `publish`,
+    /// `reclaim`, `store stats`, and the recorded-history `why` questions: the
+    /// initialized project root the
+    /// engine substrate is rooted under for `resume`, `status`, `awaken`, and
+    /// the other project-state commands. Given, it must itself be initialized
     /// (`giwri init`); omitted, the nearest initialized ancestor of the
     /// working directory is used — this flag names a different kind of thing
     /// for those. For `init`: the directory to establish, the working
@@ -76,15 +78,13 @@ pub enum Command {
         #[command(flatten)]
         file: FileArgs,
     },
-    /// Explain why a fact holds: a static fact about a Ritual root document,
-    /// or a recorded execution fact of the project's durable history.
+    /// Explain why a fact holds: a static Ritual fact, an immutable workflow-
+    /// history fact, or a recorded execution fact from the project.
     ///
-    /// `subcommand_precedence_over_arg` is what lets both halves share one
-    /// question family. The static questions name a Ritual document ahead of
-    /// the question; the execution questions name none at all, because they
-    /// read recorded history rather than a definition. Without it the
-    /// optional document positional would swallow `waking`/`activation`/
-    /// `input-conflict` as a filename.
+    /// `subcommand_precedence_over_arg` is what lets these three query domains
+    /// share one question family. Static questions name a Ritual document;
+    /// history questions name a typed identity and no document. Without it the
+    /// optional document positional would swallow a history noun as a filename.
     #[command(subcommand_precedence_over_arg = true)]
     Why {
         #[command(flatten)]
@@ -129,6 +129,36 @@ pub enum Command {
         /// `unconfigured` and its Waking never launches.
         #[arg(long = "secret", value_name = "REF=VAR")]
         secret: Vec<String>,
+        /// Explicitly link to this matching existing `RitualRevision` when
+        /// automatic project-history association cannot decide.
+        #[arg(
+            long = "history-revision",
+            value_name = "RITUAL_REVISION",
+            conflicts_with = "unlinked"
+        )]
+        history_revision: Option<String>,
+        /// Explicitly continue without a history link when automatic
+        /// association cannot decide.
+        #[arg(long, conflicts_with = "history_revision")]
+        unlinked: bool,
+    },
+    /// Continue the selected leaf of a recorded execution branch.
+    ///
+    /// The `GraphInstance`'s pinned definition, entry selection, and sandbox
+    /// profile are restored from durable records; only secret references are
+    /// selected again because secret values are never persisted.
+    Resume {
+        /// The typed `ExecutionContinuation` record id to continue.
+        continuation: String,
+        /// Stream one `EventEnvelope` NDJSON line per newly recorded
+        /// execution fact, ending with the terminal result envelope.
+        #[arg(long)]
+        events: bool,
+        /// Resolve one declared payload-secret requirement from the named
+        /// variable of the invocation environment: `<reference>=<VARIABLE>`.
+        /// Repeatable, one per declared requirement.
+        #[arg(long = "secret", value_name = "REF=VAR")]
+        secret: Vec<String>,
     },
     /// Release engine-held provider realization content the recorded history
     /// says nothing is standing on any more. Durable records are never
@@ -136,6 +166,11 @@ pub enum Command {
     Reclaim {
         #[command(subcommand)]
         target: ReclaimTarget,
+    },
+    /// Inspect the current local content store without changing it.
+    Store {
+        #[command(subcommand)]
+        action: StoreCommand,
     },
     /// Preserve the mutable project root's current state as one immutable,
     /// durably recorded observation.
@@ -207,6 +242,28 @@ pub enum ReclaimTarget {
         #[command(subcommand)]
         form: RuntimeCacheForm,
     },
+    /// Local content-addressed objects no admitted history record can reach.
+    #[command(name = "objects")]
+    Objects {
+        #[command(subcommand)]
+        form: LocalObjectsForm,
+    },
+}
+
+/// Whether a local-object reclamation invocation reports or removes.
+#[derive(Debug, Clone, Copy, PartialEq, Subcommand)]
+pub enum LocalObjectsForm {
+    /// Report unreachable local objects without changing the store.
+    Plan,
+    /// Recompute reachability and remove unreachable local objects.
+    Apply,
+}
+
+/// A read-only report over the local content-addressed store.
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum StoreCommand {
+    /// Report currently retained object count and payload bytes.
+    Stats,
 }
 
 /// Whether a runtime-cache invocation reports or acts.
@@ -333,11 +390,10 @@ pub enum RitualCommand {
 
 /// One question the `why` family answers.
 ///
-/// The first three are settled by static analysis of one Ritual document, and
-/// name it. The last three are settled by the project's recorded execution
-/// history alone, and name no document: re-elaborating a definition to explain
-/// a fact that was already recorded would be answering from something other
-/// than what happened.
+/// The first three are settled by static analysis of one Ritual document and
+/// name it. Execution and workflow-history questions name no document: a
+/// recorded fact is explained from its admitted history rather than by
+/// re-elaborating today's definition.
 #[derive(Debug, PartialEq, Subcommand)]
 pub enum WhyQuestion {
     /// Why a derived edge exists between two named producers.
@@ -361,10 +417,21 @@ pub enum WhyQuestion {
     /// neither.
     #[command(name = "runtime-resolution")]
     RuntimeResolution { id: String },
+    /// The immutable source, selection, Capture, configuration, and Activation
+    /// history pinned by one execution root.
+    #[command(name = "graph-instance")]
+    GraphInstance { id: String },
+    /// What one Grimoire and the workflow history it contains record.
+    Grimoire { id: String },
+    /// What one immutable Ritual definition observation records.
+    #[command(name = "ritual-revision")]
+    RitualRevision { id: String },
+    /// What one named maintained continuation's selection history records.
+    Bloodline { id: String },
 }
 
-/// One question about a validated Ritual document, narrowed away from the
-/// recorded-history questions.
+/// One question about a validated Ritual document, narrowed away from
+/// immutable workflow and execution history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StaticQuestion<'a> {
     /// Why a derived edge exists between two named producers.
@@ -378,22 +445,34 @@ pub enum StaticQuestion<'a> {
     SkippedIf(&'a str),
 }
 
-/// Which half of the `why` family a parsed question belongs to.
+/// Which query domain a parsed `why` question belongs to.
 ///
-/// The two halves read different things — one a Ritual document, the other the
-/// project's recorded history — and they read the same `--project` flag as
-/// different kinds of path. Splitting them once, here, is what keeps either
+/// Static analysis reads one Ritual document; both history domains read
+/// `--project` as a project root. Splitting them once here keeps each command
 /// half from carrying an arm for a question it cannot answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WhyTarget<'a> {
     /// Answered from recorded execution facts, about the named identity.
     Recorded(RecordedQuestion, &'a str),
+    /// Answered from the project's immutable Ritual workflow history.
+    Workflow(WorkflowQuestion, &'a str),
     /// Answered from one Ritual document's static analysis.
     Static(StaticQuestion<'a>),
 }
 
+/// A query over immutable Grimoire, `RitualRevision`, and Bloodline facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkflowQuestion {
+    /// The named Grimoire and its related workflow facts.
+    Grimoire,
+    /// One immutable definition observation and its provenance/placement.
+    RitualRevision,
+    /// One maintained continuation and its exact selection frontier.
+    Bloodline,
+}
+
 impl WhyQuestion {
-    /// Which half of the family this question belongs to, and what it names.
+    /// Which query domain this question belongs to, and what it names.
     #[must_use]
     pub fn target(&self) -> WhyTarget<'_> {
         match self {
@@ -409,6 +488,12 @@ impl WhyQuestion {
             Self::RuntimeResolution { id } => {
                 WhyTarget::Recorded(RecordedQuestion::RuntimeResolution, id)
             }
+            Self::GraphInstance { id } => WhyTarget::Recorded(RecordedQuestion::GraphInstance, id),
+            Self::Grimoire { id } => WhyTarget::Workflow(WorkflowQuestion::Grimoire, id),
+            Self::RitualRevision { id } => {
+                WhyTarget::Workflow(WorkflowQuestion::RitualRevision, id)
+            }
+            Self::Bloodline { id } => WhyTarget::Workflow(WorkflowQuestion::Bloodline, id),
         }
     }
 }
@@ -440,6 +525,10 @@ mod tests {
                     WhyQuestion::InputConflict { .. } => "input-conflict",
                     WhyQuestion::Boundary { .. } => "boundary",
                     WhyQuestion::RuntimeResolution { .. } => "runtime-resolution",
+                    WhyQuestion::GraphInstance { .. } => "graph-instance",
+                    WhyQuestion::Grimoire { .. } => "grimoire",
+                    WhyQuestion::RitualRevision { .. } => "ritual-revision",
+                    WhyQuestion::Bloodline { .. } => "bloodline",
                 }
             ),
             Command::Ritual { action } => format!(
@@ -454,6 +543,7 @@ mod tests {
                 }
             ),
             Command::Awaken { .. } => "awaken".to_owned(),
+            Command::Resume { .. } => "resume".to_owned(),
             Command::Capture => "capture".to_owned(),
             Command::Publish { .. } => "publish".to_owned(),
             Command::Reclaim {
@@ -465,6 +555,18 @@ mod tests {
                     RuntimeCacheForm::Apply { .. } => "apply",
                 }
             ),
+            Command::Reclaim {
+                target: ReclaimTarget::Objects { form },
+            } => format!(
+                "reclaim.objects.{}",
+                match form {
+                    LocalObjectsForm::Plan => "plan",
+                    LocalObjectsForm::Apply => "apply",
+                }
+            ),
+            Command::Store {
+                action: StoreCommand::Stats,
+            } => "store.stats".to_owned(),
         }
     }
 
@@ -515,9 +617,21 @@ mod tests {
             "no other command asks this question"
         );
 
+        let objects_plan = Cli::try_parse_from(["giwri", "reclaim", "objects", "plan"]).unwrap();
+        assert_eq!(shape(&objects_plan.command), "reclaim.objects.plan");
+        let objects_apply = Cli::try_parse_from(["giwri", "reclaim", "objects", "apply"]).unwrap();
+        assert_eq!(shape(&objects_apply.command), "reclaim.objects.apply");
+
         // A bare `giwri reclaim` names no target and is a usage error, so the
         // wider reclamation M3 brings can claim that spelling later.
         assert!(Cli::try_parse_from(["giwri", "reclaim"]).is_err());
+    }
+
+    #[test]
+    fn store_stats_is_an_explicit_store_subcommand() {
+        let parsed = Cli::try_parse_from(["giwri", "store", "stats"]).unwrap();
+
+        assert_eq!(shape(&parsed.command), "store.stats");
     }
 
     #[test]
@@ -591,6 +705,7 @@ mod tests {
             WhyTarget::Recorded(recorded, id) => {
                 format!("recorded {} {id}", recorded.location())
             }
+            WhyTarget::Workflow(question, id) => format!("workflow {question:?} {id}"),
         }
     }
 
@@ -632,6 +747,22 @@ mod tests {
                 WhyQuestion::RuntimeResolution { id: named("i") },
                 "recorded why.runtime-resolution i",
             ),
+            (
+                WhyQuestion::GraphInstance { id: named("i") },
+                "recorded why.graph-instance i",
+            ),
+            (
+                WhyQuestion::Grimoire { id: named("i") },
+                "workflow Grimoire i",
+            ),
+            (
+                WhyQuestion::RitualRevision { id: named("i") },
+                "workflow RitualRevision i",
+            ),
+            (
+                WhyQuestion::Bloodline { id: named("i") },
+                "workflow Bloodline i",
+            ),
         ];
         for (question, expected) in cases {
             assert_eq!(narrowed(&question), expected);
@@ -665,9 +796,28 @@ mod tests {
             ("input-conflict", "why.input-conflict"),
             ("boundary", "why.boundary"),
             ("runtime-resolution", "why.runtime-resolution"),
+            ("graph-instance", "why.graph-instance"),
         ] {
             let cli = Cli::try_parse_from(["giwri", "why", argument, "an-id"]).unwrap();
             assert_eq!(shape(&cli.command), shape_name);
+        }
+
+        // Durable workflow-history questions use typed entity nouns and also
+        // leave the optional Ritual document positional unfilled.
+        for (entity, id) in [
+            ("grimoire", "grimoire:01920000-0000-7000-8000-000000000001"),
+            (
+                "ritual-revision",
+                "ritual_revision:01920000-0000-7000-8000-000000000002",
+            ),
+            (
+                "bloodline",
+                "bloodline:01920000-0000-7000-8000-000000000003",
+            ),
+        ] {
+            let cli = Cli::try_parse_from(["giwri", "--json", "why", entity, id])
+                .expect("workflow history questions parse without a Ritual path");
+            assert_eq!(shape(&cli.command), format!("why.{entity}"));
         }
 
         // And the document positional still parses ahead of a static question.
@@ -778,7 +928,51 @@ mod tests {
                 events: false,
                 unsandboxed: true,
                 secret: Vec::new(),
+                history_revision: None,
+                unlinked: false,
             }
+        );
+    }
+
+    #[test]
+    fn awaken_parses_explicit_history_association_choices_and_rejects_both() {
+        let revision = "ritual_revision:blake3:0123456789abcdef";
+        let linked =
+            Cli::try_parse_from(["giwri", "awaken", "r.toml", "--history-revision", revision])
+                .unwrap();
+        assert_eq!(
+            linked.command,
+            Command::Awaken {
+                path: PathBuf::from("r.toml"),
+                entry: Vec::new(),
+                events: false,
+                unsandboxed: false,
+                secret: Vec::new(),
+                history_revision: Some(revision.to_owned()),
+                unlinked: false,
+            }
+        );
+
+        let unlinked = Cli::try_parse_from(["giwri", "awaken", "r.toml", "--unlinked"]).unwrap();
+        assert!(matches!(
+            unlinked.command,
+            Command::Awaken {
+                history_revision: None,
+                unlinked: true,
+                ..
+            }
+        ));
+
+        assert!(
+            Cli::try_parse_from([
+                "giwri",
+                "awaken",
+                "r.toml",
+                "--history-revision",
+                revision,
+                "--unlinked",
+            ])
+            .is_err()
         );
     }
 
@@ -807,6 +1001,8 @@ mod tests {
                     "agent-api=OPENAI_API_KEY".to_owned(),
                     "github=GITHUB_TOKEN".to_owned(),
                 ],
+                history_revision: None,
+                unlinked: false,
             }
         );
     }
@@ -827,8 +1023,33 @@ mod tests {
                 events: true,
                 unsandboxed: false,
                 secret: Vec::new(),
+                history_revision: None,
+                unlinked: false,
             }
         );
+    }
+
+    #[test]
+    fn resume_parses_a_continuation_and_repeated_secret_selections() {
+        let cli = Cli::try_parse_from([
+            "giwri",
+            "resume",
+            "execution_continuation:01920000-0000-7000-8000-000000000001",
+            "--events",
+            "--secret",
+            "agent-api=OPENAI_API_KEY",
+        ])
+        .unwrap();
+        assert_eq!(
+            cli.command,
+            Command::Resume {
+                continuation: "execution_continuation:01920000-0000-7000-8000-000000000001"
+                    .to_owned(),
+                events: true,
+                secret: vec!["agent-api=OPENAI_API_KEY".to_owned()],
+            }
+        );
+        assert_eq!(shape(&cli.command), "resume");
     }
 
     #[test]

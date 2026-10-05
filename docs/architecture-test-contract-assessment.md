@@ -436,23 +436,30 @@ reference, and a rename that orphans an entry here is a documentation defect.
   `assembly_defers_referents_rather_than_requiring_dependency_order`,
   `advancement_is_ancestry_monotonic_relative_to_its_observed_frontier`,
   `composed_tether_ancestry_stays_acyclic`,
-  `direct_authoring_refuses_what_convergence_must_still_represent`;
+  `direct_authoring_refuses_what_convergence_must_still_represent`,
+  `three_replica_history_union_converges_without_inventing_causality`;
   `crates/giwri-history/src/history_query.rs` —
   `effective_parents_compose_every_tether_by_set_union`,
   `rival_advances_are_reported_as_claimants_rather_than_collapsed`;
   `crates/giwri-lore/src/lore_store.rs` —
-  `records_reconverge_by_identity_and_refuse_a_divergent_body`.
+  `records_reconverge_by_identity_and_refuse_a_divergent_body`,
+  `three_copied_lore_replicas_admit_concurrent_descendants_and_reopen`.
 - **Class:** replica/history divergence fixture + pure conformance.
 - **Layer:** direct for each named property.
 - **Environment:** portable.
 - **Challenge:** the same-identity/different-body refusals are the integrity
   negative the semantics require.
-- **Gap:** the properties are proven one at a time. No fixture constructs three
-  independently advancing replicas and requires the same authoritative closure
-  under *every* merge order and grouping, nor perturbs timestamps and identifier
-  ordering to show causality does not move. That is backlog item 24.
-- **Status:** executable-partial.
-- **Cadence:** every PR for the existing properties.
+- **Convergence fixture:** all six three-replica permutations under both binary
+  groupings converge to one closure; repeated/reordered admission is idempotent;
+  explicit causal descendants and rival claims survive; the same closure has a
+  deterministic projection; timestamp and identity-order perturbations do not
+  alter causal relationships; and same-identity/different-body input fails as
+  `DivergentRecordBody`. The LoreStore fixture repeats copied and concurrent
+  admission across isolated stores and verifies the joined destination after
+  reopen.
+- **Gap:** none for the compatible-history convergence algebra described here.
+- **Status:** executable-conforming.
+- **Cadence:** every PR.
 
 ### 5.15 STDIO crosses graph boundaries only through immutable values
 
@@ -694,7 +701,9 @@ These stand beside the seventeen rather than renumbering them.
     idempotent duplicate import, preserved concurrency, deterministic
     projections for the same closure, and no causal change from timestamp,
     identifier, or order perturbation. A same-identity/different-body specimen
-    must fail as integrity error rather than become a rival fact. **Open** — see 5.14.
+    must fail as integrity error rather than become a rival fact. **Satisfied**
+    by `history_validation.rs::three_replica_history_union_converges_without_inventing_causality`
+    and `lore_store.rs::three_copied_lore_replicas_admit_concurrent_descendants_and_reopen` — see 5.14.
 25. **POSIX conformance of the Waking's private root:** run pjdfstest as a
     payload inside a real Waking against the scratch surface and a read-write
     output bind, and fsstress/fsx against the bounded scratch tmpfs up to and

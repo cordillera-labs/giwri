@@ -977,11 +977,11 @@ pub(crate) mod tests {
             .expect("bootstrap never refuses");
         assert!(matches!(realization, SelectedRealization::Bootstrap(_)));
         assert_eq!(realization.identity().strength(), RealizationStrength::Weak);
-        assert!(realization.userspace().is_empty());
-        assert!(realization.environment().is_empty());
+        assert_eq!(realization.userspace(), []);
+        assert_eq!(realization.environment(), []);
         assert!(realization.platform().is_empty());
         assert!(!realization.provenance().is_empty());
-        assert!(!realization.class().as_str().is_empty());
+        assert_ne!(realization.class().as_str(), "");
         assert!(
             !provider.available(&realization),
             "bootstrap is never reused"

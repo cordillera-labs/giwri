@@ -723,7 +723,7 @@ mod tests {
         }
         assert_eq!(EnforcementStatus::from_keyword("partly"), None);
         for dimension in ResourceDimension::ALL {
-            assert!(!dimension.keyword().is_empty());
+            assert_ne!(dimension.keyword(), "");
         }
         assert!(format!("{:?}", ResourceDimension::WallClock).contains("WallClock"));
         assert!(format!("{:?}", CeilingMechanism::ScratchMount).contains("ScratchMount"));

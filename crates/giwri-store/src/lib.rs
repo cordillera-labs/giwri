@@ -93,17 +93,19 @@ mod local_objects;
 mod memory_objects;
 mod memory_registry;
 mod object_store;
+mod preserve_observation;
 mod record_registry;
 mod recovery;
 mod registry_conformance;
 mod store_error;
+mod store_stats;
 mod tree_store;
 
 pub use assumed_durable::AssumedDurable;
 pub use conformance::{
     CaseOutcome, ConformanceCase, ConformanceReport, run_object_store_conformance,
 };
-pub use content::{ContentStore, Preserved, physical_identity};
+pub use content::{ContentStore, Preserved, digest_from_physical_identity, physical_identity};
 pub use content_index::{
     CONTENT_DESCRIPTOR_VERSION, ContentDescriptor, ContentIndex, ContentKind,
     ContentRepresentation, MemoryContentIndex, render_hex as render_content_id,
@@ -129,6 +131,7 @@ pub use memory_registry::{MemoryRecordRegistry, MemoryTransaction};
 pub use object_store::{
     ObjectStat, ObjectStoreCapabilities, ObjectStoreProperty, PhysicalObjectStore, PutOutcome,
 };
+pub use preserve_observation::{PreserveObservation, PreserveObserver, RecordingPreserveObserver};
 pub use record_registry::{
     Finalized, PreservedContent, RecordRegistry, RecordTransaction, RegisteredRecord,
     RegistryCapabilities, RegistryProperty,
@@ -141,3 +144,4 @@ pub use registry_conformance::{
     run_record_registry_conformance,
 };
 pub use store_error::{StoreError, StoreErrorKind, StoreResult};
+pub use store_stats::ContentInventoryStats;

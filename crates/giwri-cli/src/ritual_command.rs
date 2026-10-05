@@ -1138,7 +1138,7 @@ mod tests {
         let project = Project::new();
         let file = project.file();
         let (rendered, stderr) = project.ritual(&["track", &file, "--name", "ci"]);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert!(rendered.starts_with("tracked: ci at ritual_revision:"));
         assert!(
             rendered.contains("add this to giwri.toml:"),
@@ -1457,7 +1457,7 @@ mod tests {
 
         let (rendered, stderr, status) =
             run_args_with_status(&["giwri", "--project", project.root(), "ritual", "verify"]);
-        assert!(stderr.is_empty());
+        assert_eq!(stderr, "");
         assert!(rendered.contains("-- sound"), "{rendered}");
         assert_eq!(
             format!("{status:?}"),
@@ -1468,7 +1468,10 @@ mod tests {
         assert_eq!(payload["sound"], true);
         assert_eq!(payload["records"], 4);
         assert_eq!(payload["revisions"], 1);
-        assert!(payload["problems"].as_array().unwrap().is_empty());
+        assert_eq!(
+            payload["problems"].as_array().unwrap().as_slice(),
+            &[] as &[serde_json::Value]
+        );
 
         // Damage one preserved definition and the verdict flips.
         corrupt_one_object(project.directory.path(), BASE.as_bytes());
@@ -1481,7 +1484,10 @@ mod tests {
         );
         let payload = project.ritual_json(&["verify"])["payload"].clone();
         assert_eq!(payload["sound"], false);
-        assert!(!payload["problems"].as_array().unwrap().is_empty());
+        assert_ne!(
+            payload["problems"].as_array().unwrap().as_slice(),
+            &[] as &[serde_json::Value]
+        );
         assert_eq!(payload["problems"][0]["code"], "content_digest_mismatch");
         let _ = file;
     }

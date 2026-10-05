@@ -40,6 +40,16 @@ pub enum DigestDomain {
     RuntimeDefinition,
     /// Effective non-secret configuration snapshots pinned by graph instances.
     EffectiveConfiguration,
+    /// Canonical `GraphInstance` record bodies: the durable run root that
+    /// pins a loaded definition, admission evidence, and effective invocation
+    /// configuration.
+    GraphInstance,
+    /// Canonical `ExecutionContinuation` record bodies: one physical run of
+    /// a pinned graph instance from a recorded frontier.
+    ExecutionContinuation,
+    /// Canonical `Activation` record bodies: one visited graph node and its
+    /// invocation-time causal origin.
+    Activation,
     /// Recorded finite collection values as canonical values.
     CollectionValue,
     /// Semantic gather population records as canonical values.
@@ -127,7 +137,7 @@ pub enum DigestDomain {
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 34] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -137,6 +147,9 @@ impl DigestDomain {
         Self::ElaboratedGraph,
         Self::RuntimeDefinition,
         Self::EffectiveConfiguration,
+        Self::GraphInstance,
+        Self::ExecutionContinuation,
+        Self::Activation,
         Self::CollectionValue,
         Self::GatherPopulation,
         Self::HistoryGrimoire,
@@ -173,6 +186,9 @@ impl DigestDomain {
             Self::ElaboratedGraph => "elaborated-graph",
             Self::RuntimeDefinition => "runtime-definition",
             Self::EffectiveConfiguration => "effective-configuration",
+            Self::GraphInstance => "graph-instance",
+            Self::ExecutionContinuation => "execution-continuation",
+            Self::Activation => "activation",
             Self::CollectionValue => "collection-value",
             Self::GatherPopulation => "gather-population",
             Self::HistoryGrimoire => "history-grimoire",
@@ -215,6 +231,9 @@ impl DigestDomain {
             Self::ElaboratedGraph => "giwri:v1:elaborated-graph",
             Self::RuntimeDefinition => "giwri:v1:runtime-definition",
             Self::EffectiveConfiguration => "giwri:v1:effective-configuration",
+            Self::GraphInstance => "giwri:v1:graph-instance",
+            Self::ExecutionContinuation => "giwri:v1:execution-continuation",
+            Self::Activation => "giwri:v1:activation",
             Self::CollectionValue => "giwri:v1:collection-value",
             Self::GatherPopulation => "giwri:v1:gather-population",
             Self::HistoryGrimoire => "giwri:v1:history-grimoire",
@@ -574,6 +593,12 @@ mod tests {
                 DigestDomain::HistoryGrimoireDerivation,
                 "history-grimoire-derivation",
             ),
+            (DigestDomain::GraphInstance, "graph-instance"),
+            (
+                DigestDomain::ExecutionContinuation,
+                "execution-continuation",
+            ),
+            (DigestDomain::Activation, "activation"),
             (DigestDomain::ResolvedInputSet, "resolved-input-set"),
             (DigestDomain::InputConflict, "input-conflict"),
             (DigestDomain::RuntimeResolution, "runtime-resolution"),

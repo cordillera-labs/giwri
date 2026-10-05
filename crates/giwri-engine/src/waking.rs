@@ -599,6 +599,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 key,
                 answer,
             )
+            .in_continuation(plan.continuation())
         });
         if let Some(found) = substitution {
             let decision = decision.expect("a substitution is only found through a decision");
@@ -788,11 +789,12 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             plan.activation(),
             found.source(),
             slots,
-        );
+        )
+        .in_continuation(plan.continuation());
         record_substitution(self.content, self.registry, decision, &resolution)
             .map_err(unrecorded_substitution)?;
         Ok(ActivationOutcome::Substituted {
-            decision: decision.clone(),
+            decision: Box::new(decision.clone()),
             resolution,
         })
     }
@@ -1362,17 +1364,23 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             return None;
         }
         Some(match classification.disposition() {
-            Disposition::Resolved => ActivationFate::Resolved(ActivationResolution::of_candidates(
-                plan.mint_record(RecordKind::ActivationResolution),
-                plan.activation(),
-                waking.waking(),
-                result.candidates(),
-            )),
-            disposition => ActivationFate::Terminal(TerminalDisposition::new(
-                plan.mint_record(RecordKind::TerminalDisposition),
-                plan.activation(),
-                disposition,
-            )),
+            Disposition::Resolved => ActivationFate::Resolved(
+                ActivationResolution::of_candidates(
+                    plan.mint_record(RecordKind::ActivationResolution),
+                    plan.activation(),
+                    waking.waking(),
+                    result.candidates(),
+                )
+                .in_continuation(plan.continuation()),
+            ),
+            disposition => ActivationFate::Terminal(
+                TerminalDisposition::new(
+                    plan.mint_record(RecordKind::TerminalDisposition),
+                    plan.activation(),
+                    disposition,
+                )
+                .in_continuation(plan.continuation()),
+            ),
         })
     }
 }
@@ -1843,16 +1851,14 @@ impl Attempt {
 pub enum ActivationOutcome {
     /// A physical attempt was authorized and observed.
     ///
-    /// Boxed: an [`Attempt`] carries a whole `Waking` and a whole
-    /// `WakingResult`, and a substitution carries two much smaller records, so
-    /// an unboxed pair would make every caller of the common answer pay for
-    /// the rarer one.
+    /// Boxed so callers of the common outcome do not pay for an entire
+    /// Waking/result pair when the attempt branch is the rarer, larger shape.
     Attempted(Box<Attempt>),
     /// An eligible prior resolution was substituted. No process ran, no Waking
     /// exists, and no fault decision was evaluated.
     Substituted {
-        /// The decision that reached the substitution.
-        decision: ReuseDecision,
+        /// The decision that reached the substitution, boxed to bound enum size.
+        decision: Box<ReuseDecision>,
         /// The current-run resolution it produced.
         resolution: ActivationResolution,
     },
@@ -1874,9 +1880,9 @@ impl ActivationOutcome {
     /// the Waking it authorized rather than carried here: this answers only
     /// "was this outcome a substitution, and which one".
     #[must_use]
-    pub const fn decision(&self) -> Option<&ReuseDecision> {
+    pub fn decision(&self) -> Option<&ReuseDecision> {
         match self {
-            Self::Substituted { decision, .. } => Some(decision),
+            Self::Substituted { decision, .. } => Some(decision.as_ref()),
             Self::Attempted(_) => None,
         }
     }
@@ -2705,11 +2711,9 @@ mod tests {
             1,
             "the bootstrap Runtime's two admissions became durable before the interruption"
         );
-        assert!(
-            registry
-                .enumerate(Some(RecordKind::Waking))
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            registry.enumerate(Some(RecordKind::Waking)).unwrap(),
+            [] as [giwri_store::RegisteredRecord; 0]
         );
     }
 
@@ -2946,7 +2950,7 @@ mod tests {
              and a record of externally observable work is not withdrawn because a \
              later step failed"
         );
-        assert!(entries(&timeline).is_empty());
+        assert_eq!(entries(&timeline), [] as [std::string::String; 0]);
         assert!(failure.to_string().contains("no Waking was authorized"));
         assert!(std::error::Error::source(&failure).is_some());
     }
@@ -3356,11 +3360,11 @@ mod tests {
         assert!(first.left_activation_unresolved());
         assert_eq!(first.fate(), None);
         assert!(registry.lookup(first.result().id()).unwrap().is_some());
-        assert!(
+        assert_eq!(
             registry
                 .enumerate(Some(RecordKind::ActivationResolution))
-                .unwrap()
-                .is_empty()
+                .unwrap(),
+            [] as [giwri_store::RegisteredRecord; 0]
         );
         assert!(
             registry
@@ -3448,7 +3452,7 @@ mod tests {
                 .all(|value| !value.path().as_node().starts_with("/dist/tmp")),
             "scratch is not eligible state and never enters the retained set"
         );
-        assert!(!retained_evidence(&attempt).is_empty());
+        assert_ne!(retained_evidence(&attempt), []);
     }
 
     /// The retention seam: §13's second question, asked of the same eligible
@@ -3554,11 +3558,11 @@ mod tests {
                 .is_empty(),
             "and no terminal fact was synthesized to make retry policy applicable"
         );
-        assert!(
+        assert_eq!(
             registry
                 .enumerate(Some(RecordKind::TerminalDisposition))
-                .unwrap()
-                .is_empty()
+                .unwrap(),
+            [] as [giwri_store::RegisteredRecord; 0]
         );
         assert!(launched(&timeline));
         assert_eq!(waking.as_uuid().get_version_num(), 7);
@@ -4058,7 +4062,7 @@ mod tests {
                 ("check", Disposition::Resolved)
             ]
         );
-        assert!(runner.skipped.is_empty());
+        assert_eq!(runner.skipped, [] as [giwri_grammar::Name; 0]);
         assert_eq!(runner.attempts.len(), 2);
 
         // Every record the two attempts produced is authoritative, and every
@@ -4209,7 +4213,7 @@ mod tests {
             stopped,
             crate::scheduler::TraversalError::Decision(_)
         ));
-        assert!(runner.attempts.is_empty());
+        assert_eq!(runner.attempts, [] as [crate::waking::Attempt; 0]);
         assert!(
             registry
                 .enumerate(Some(RecordKind::Waking))
@@ -4361,7 +4365,7 @@ mod tests {
         ));
 
         for failure in [slots, harvest, record] {
-            assert!(!failure.to_string().is_empty());
+            assert_ne!(failure.to_string(), "");
             assert!(std::error::Error::source(&failure).is_some());
             assert!(format!("{failure:?}").len() > 2);
         }
@@ -4525,11 +4529,9 @@ mod tests {
         assert_eq!(provenance.secrets()[0].delivery(), "env");
 
         // And it is a Waking with a result, so ambiguity recovery never sees it.
-        assert!(
-            !registry
-                .enumerate(Some(RecordKind::WakingResult))
-                .unwrap()
-                .is_empty()
+        assert_ne!(
+            registry.enumerate(Some(RecordKind::WakingResult)).unwrap(),
+            [] as [giwri_store::RegisteredRecord; 0]
         );
     }
 
@@ -5759,11 +5761,11 @@ mod tests {
             attempt.result().classification().detail().unwrap().code(),
             DetailCode::CaptureUnenforceable
         );
-        assert!(
+        assert_eq!(
             registry
                 .enumerate(Some(RecordKind::StdioFragment))
-                .expect("the registry answers")
-                .is_empty()
+                .expect("the registry answers"),
+            [] as [giwri_store::RegisteredRecord; 0]
         );
     }
 
@@ -6650,7 +6652,7 @@ mod tests {
         assert!(refused.resolution().is_none());
 
         let substituted = ActivationOutcome::Substituted {
-            decision: ReuseDecision::new(
+            decision: Box::new(ReuseDecision::new(
                 RecordId::generate(RecordKind::ReuseDecision),
                 ActivationId::generate(),
                 None,
@@ -6658,7 +6660,7 @@ mod tests {
                     source: RecordId::generate(RecordKind::ActivationResolution),
                     witnesses: 1,
                 },
-            ),
+            )),
             resolution: ActivationResolution::of_substitution(
                 RecordId::generate(RecordKind::ActivationResolution),
                 ActivationId::generate(),
@@ -6709,7 +6711,7 @@ mod tests {
             Vec::new(),
         );
         let substituted = ActivationOutcome::Substituted {
-            decision,
+            decision: Box::new(decision),
             resolution,
         };
         assert!(substituted.resolution().is_some());
