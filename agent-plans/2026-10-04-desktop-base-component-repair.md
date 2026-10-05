@@ -1,7 +1,7 @@
 # Plan: Desktop base component repair
 
 **Date:** 2026-10-04
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Repair the desktop Viewer's base components before any further presentation work. Each component's layout and styling is currently spread across 9–12 of the 24 global stylesheets, which load in sequence and each re-position components absolutely, so nothing shares a layout and later passes collide with earlier ones. This plan gives each base component one owning stylesheet section, puts the peripheral instruments on one shared layout so they cannot overlap by construction, bundles the fonts the layout depends on, and makes the native screenshot workflow wait on state instead of fixed delays. A browser layout witness (real frontend, fixture host data, DOM geometry assertions) becomes the red-green test for every fix.
 **Consumes:** `apps/giwri-desktop/src/` (App.svelte, Shell.svelte, the 24 imported stylesheets), `scripts/desktop-screenshot.sh`, `.github/workflows/desktop-screenshot.yml`, `examples/boundary-summons/`, `docs/gui-visual-design.md` (§2.4 profiles differ structurally, §4 shape language, §4.5 frame/terminal logic, §5 colour, §7 typography), `design/prototypes/conjured-material-candidates/` (only as the reason this plan comes first).
 **Unblocks:** prototyping conjured-matter reactions (selection pooling, inspector summon, lens unfolding) against stable base components; landing PR #123.
@@ -130,4 +130,6 @@ App fixes found while driving the native capture: keyboard focus follows inspect
 - [x] Native screenshot workflow green, including the blurred mode-differentiation checks; inspect every captured surface by eye against the audit table. CI run 37297387912 green (on `zebes`); locally green on WebKitGTK, which renders slower than `zebes`. Not yet exercised on `phobos` in CI, since the runner cannot be chosen.
 
 CI's `desktop` job (run 37297387853) landed on `phobos` and could not start Playwright's WebKit: the host lacks `libgtk-4-1` and `libavif13` (Mint 21.3 is not a Playwright-supported OS; it falls back to the Ubuntu 22.04 build). Installing them needs sudo, an owner action like the WebKitGTK packages. The gate now launches WebKit once and refuses with Playwright's install line instead of failing 24 tests. Every other CI job passed.
-- [ ] `cargo clean` in the worktree's Tauri target and remove any witness build output after the final gate.
+- [x] `cargo clean` in the worktree's Tauri target and remove any witness build output after the final gate. Removed the Tauri crate's target (4.3 GiB) and the native capture's release tree (1.6 GiB).
+
+Owner action outstanding: provision `phobos` for the layout witness (`sudo apt-get install libgtk-4-1 libavif13`, or `sudo pnpm --filter giwri-desktop exec playwright install-deps webkit`). Until then a `desktop` job that lands on `phobos` refuses with that line.
