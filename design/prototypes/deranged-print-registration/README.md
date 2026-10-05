@@ -195,6 +195,28 @@ The shared-transform pass also separates **hard ink** from **field visibility**:
 This preserves the invariant that vector ink and GPU field share one transform
 per colour while allowing the field to remain visually energetic.
 
+
+## Outline field revision
+
+A later visual pass removed the sparse point-mote channel. The motes read as
+decorative particles placed over the surface rather than energy belonging to
+the plate geometry.
+
+The field is now organized into three material bands derived from each colour's
+mask:
+
+1. **vector ink** — the settled authored SVG plate;
+2. **outline ring** — a distinct luminous exterior band immediately outside the
+   vector edge;
+3. **outer field** — a softer, wider apparition halo beyond the outline.
+
+The outline and halo share the same canonical per-colour transform as the
+vector ink. Interference is formed from overlap between those continuous
+per-colour fields and uses broad traveling bands rather than isolated particle
+speckles.
+
+> **Energy follows the plate geometry; it is not sprinkled over it.**
+
 ## Semantic boundary
 
 The prototype does **not** encode failure, uncertainty, stale state, execution progress, or instability. Deranged presentation preference is the only source of the ambient registration motion shown here.
