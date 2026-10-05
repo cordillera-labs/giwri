@@ -1,0 +1,121 @@
+# Plan: Desktop base component repair
+
+**Date:** 2026-10-04
+**Status:** Not Started
+**Scope:** Repair the desktop Viewer's base components before any further presentation work. Each component's layout and styling is currently spread across 9–12 of the 24 global stylesheets, which load in sequence and each re-position components absolutely, so nothing shares a layout and later passes collide with earlier ones. This plan gives each base component one owning stylesheet section, puts the peripheral instruments on one shared layout so they cannot overlap by construction, bundles the fonts the layout depends on, and makes the native screenshot workflow wait on state instead of fixed delays. A browser layout witness (real frontend, fixture host data, DOM geometry assertions) becomes the red-green test for every fix.
+**Consumes:** `apps/giwri-desktop/src/` (App.svelte, Shell.svelte, the 24 imported stylesheets), `scripts/desktop-screenshot.sh`, `.github/workflows/desktop-screenshot.yml`, `examples/boundary-summons/`, `docs/gui-visual-design.md` (§2.4 profiles differ structurally, §4 shape language, §4.5 frame/terminal logic, §5 colour, §7 typography), `design/prototypes/conjured-material-candidates/` (only as the reason this plan comes first).
+**Unblocks:** prototyping conjured-matter reactions (selection pooling, inspector summon, lens unfolding) against stable base components; landing PR #123.
+**Does not implement:** conjured-matter / ink effects or any new animation; new components or surfaces; changes to the host bridge contract, GIWRI execution, history or storage; a new visual direction (the doctrine in `docs/gui-visual-design.md` is the reference, not under revision here).
+
+## Diagnosis: native screenshot failure (2026-10-04)
+
+The native screenshot workflow on PR #123 failed with five witnesses red: the Ritual-profile Viewer, Inspector, Static Plan and Hypillary captures timed out on the project picker, and the first-run Ritual/Deranged blur comparison failed.
+
+- **It is runner-specific and deterministic.** Every success on this branch ran on `zebes`; both runs on `phobos` (2026-09-30 run 36667604767 and 2026-10-05 run 37247171030) failed with pixel-identical frame metrics. The branch's own changes between the last green run and the failing one touched only `design/prototypes/`.
+- **The app is not at fault in the obvious way.** The same frontend driven through the same flow in Chromium (see "Layout witness" below) reaches the Ritual Viewer in every profile.
+- **What fails on `phobos`:** inputs that arrive during the Ritual and Deranged profiles' heavier rendering are not reflected in time. The Deranged first-run frame shows focus on the Deranged detent but the Ritual profile still applied; the Ritual-profile catalog click never selects the row. The Deranged Viewer path succeeds only because the script sleeps an extra 1.2 s on that path; Subdued (lightest rendering) always succeeds.
+- **Most likely cause (unconfirmed):** `phobos` (no AVX, Mint 21.3, older jammy WebKitGTK) renders the GPU/filter-heavy profiles far slower, and `scripts/desktop-screenshot.sh` drives the app with fixed settle times (`settle=0.55`, `0.75`, `1.1`). Confirming needs `phobos` logs (renderer backend, time-to-paint), which are not visible from here.
+- `phobos` carries the generic labels `[self-hosted, linux]`, so it draws this job whenever `zebes` is busy.
+
+## Audit: base component defects (2026-10-04)
+
+Captured at the CI window size (1100×750) in all three profiles, through first run, selection, Viewer, inspector, Static Plan lens and Key. Grouped by component, with the rule each breaks.
+
+| Component | Defect | Profiles | Rule |
+|---|---|---|---|
+| Identity / title plate | Motif diamond sits inside the title text ("vie◇r" in Subdued, inside "VIEWER" in Ritual/Deranged); left bracket crowds the back seal | all | §4.5 terminals must not cross content |
+| Title watermark | Ghost word collides with the live title ("RITUAL" behind VIEWER, "RESOLVE" through the GIWRI identity plate, "CALIBRATE" behind the headline) | Ritual, Deranged | §6.1 scarce emphasis; §7 legibility |
+| Projection segmented control | Last segment ("EMPIRICAL") clipped by the panel edge; vertical "PROJECTION" label cramped | all | §4.2 one instrument |
+| Field Camera | Overlaps the Projection panel; its terminal diamond overlaps the "F" of its own label; hides the R3 rank label (Subdued) | all | overlap |
+| Static Plan heading | Heading and summary line sit on the gold trace rail and over the "STRUCTURE" watermark | Ritual, Deranged | legibility |
+| Rank labels | Vertical "RANK n · 1 SUMMON" and R0–R3 labels too small to read | all | §7 minimum readable size |
+| Node plate meta | "IN 0 · OUT 3" nearly invisible | all | §7 |
+| Compact inspector | Header wraps to three cramped lines; dismiss control clipped to a glyph fragment; panel covers the selected node's top edge | all | overlap, clipping |
+| Static Plan lens | Covers rank numerals and nodes' lower field; overlaps the Hypillary chip and footer | all | overlap |
+| Key legend | Opens underneath the Static Plan lens when both are summoned; text hidden | all | lens stacking |
+| Static Plan / Key chips | "STATIC PLAN" collides with its "STRUCTURE" caption; stray square on both chips | Subdued | clipping, stray marks |
+| Footer cartouche | Shifts position between profiles; collides with the Key legend | Deranged | layout drift |
+| Selection: Enter Viewer | Nearly invisible until ready; no legible disabled state | all | §5.4 state legible |
+| Selection: Host Linkage | Orphaned label with no attached instrument | all | §4.2 |
+| Selection: headline block | Lede overlaps the "HOST / PROJECT REGISTER" label; large dead area lower-left | all | overlap, composition |
+| First run: specimen | Specimen panel covers the 00/01/02 detent numerals | all | overlap |
+| First run: readout and advisory | The large profile readout overflows the specimen into Startup Advisory text; "UNCHANGED" clipped at the advisory edge | Ritual, Deranged | overlap, clipping |
+| First run: capability panel | Display Capability panel overlaps the specimen and detents | Deranged | overlap |
+| Typography (all surfaces) | Fonts are not bundled; stacks start with "Arial Narrow" / "Roboto Condensed" and fall back to whatever the host has, so wrapping and every overlap above vary by machine | all | host-independent layout |
+
+**Root cause.** The overlaps are not independent mistakes. Each base component is styled in 9–12 stylesheets (for example `inspector` in 12, `schema-lens` in 11, `projection` and `legend` in 10, `camera` in 9), imported in sequence from `App.svelte`, and positioned with absolute offsets per pass. There is no shared layout for the peripheral instruments, so each pass places its component in isolation and the cascade order decides the winner. Fixing the table row by row would repeat the pattern.
+
+## Approach
+
+1. **Layout witness first.** A Playwright script drives the real frontend (Vite dev server) through first run → selection → Viewer → inspector → lenses in all three profiles at 1100×750. Host data comes from a fixture installed at the Tauri `invoke` boundary inside the test harness only; the shipped browser mock keeps refusing host facts. The fixture is the `boundary-summons` example's catalog and static plan. The witness asserts DOM geometry, not pixels:
+   - registered component boxes do not intersect (pairs listed in step 1);
+   - control labels are not clipped (`scrollWidth <= clientWidth`);
+   - readable labels meet a minimum computed font size;
+   - the disabled Enter Viewer control meets a minimum contrast.
+2. **Bundle fonts** so layout is host-independent: one condensed sans and one mono, open-licensed, served from the app, with the existing stacks as fallbacks.
+3. **One owner per component.** Move each base component's rules into one stylesheet section (or a component-scoped `<style>`), profile differences expressed as variants of that component rather than later global overrides.
+4. **One periphery layout.** The right-hand instruments (Projection, Field Camera, summoned lenses, Key, Static Plan chip, Hypillary chip) become one rail with a defined order and stacking, so they cannot overlap by construction. Summoned lenses stack within that rail; only one lens occupies the lower slot at a time, or they stack without overlap.
+5. **Fix the remaining per-component defects** in the audit table against the witness.
+6. **Screenshot workflow robustness:** replace fixed settles with waits on visible state (frame change after profile selection; catalog row selected and Enter enabled before clicking; bounded retries), log the WebKit renderer backend, and capture per-step timings so a `phobos` failure is diagnosable.
+
+## Decisions needed before execution
+
+- **Test harness dependency.** The layout witness needs Playwright as a dev dependency of `giwri-desktop` and a pinned browser in CI. Alternative: run the same assertions inside the native screenshot workflow through the Tauri webview (no new dependency, slower, X11-only).
+- **Fonts.** Which condensed sans and mono to bundle (licence must be OFL or Apache-2.0).
+- **Branch.** Land this on `ui/prototype-convergence` as part of PR #123, or merge #123 first and do this as a follow-up PR. #123 is already 201 commits ahead of main and 54 behind.
+- **`phobos`.** Whether to also restrict the screenshot job to `zebes` with a dedicated runner label (an admin change on the runner) while the waits are hardened.
+
+## Implementation checklist
+
+### 1. Tests first (red)
+
+- [ ] Add the fixture host data for `boundary-summons` (catalog + static plan) under the desktop app's test directory, with a note that it is a test fixture, not mock host behaviour.
+- [ ] Add the layout witness script and a `pnpm --filter giwri-desktop layout-check` entry.
+- [ ] Collision assertions, per profile: identity plate × title watermark; Projection × Field Camera; Field Camera × rank labels; inspector × selected node; Static Plan lens × Key legend × Hypillary chip × footer; Static Plan heading × trace rail; first-run specimen × detent numerals; profile readout × Startup Advisory; Display Capability × specimen and detents; selection lede × register label.
+- [ ] Clipping assertions: Projection segments, inspector header and dismiss, Startup Advisory values, Static Plan / Key chip labels.
+- [ ] Readability assertions: minimum computed font size for rank labels and node meta; minimum contrast for the disabled Enter Viewer control.
+- [ ] Run the witness and record which assertions fail (expected: every audit row).
+
+### 2. Fonts
+
+- [ ] Bundle the chosen condensed sans and mono with `@font-face`; keep the existing stacks as fallbacks.
+- [ ] Re-run the witness; record any assertions that change.
+
+### 3. Component ownership
+
+- [ ] Inventory every rule per base component across the 24 stylesheets (identity plate, title watermark, Projection, Field Camera, inspector, lenses, Key, chips, footer, node plate, rank labels, first-run specimen/readout/advisory/capability, selection lede/register/Enter).
+- [ ] Consolidate each component's rules into one owning section; express Subdued/Ritual/Deranged as variants there.
+- [ ] Remove now-dead rules and empty stylesheets; keep the visual result unchanged except where the audit says it is wrong.
+
+### 4. Periphery layout
+
+- [ ] Put Projection, Field Camera, lens slot, Key, Static Plan chip and Hypillary chip on one rail layout with explicit order.
+- [ ] Define lens stacking: one lower lens slot, or non-overlapping stack.
+- [ ] Witness collision assertions for the periphery pass.
+
+### 5. Per-component fixes
+
+- [ ] Identity/title plate: motif terminals outside the text box; back seal clearance.
+- [ ] Title watermarks: placed and scaled so they never sit behind live headings.
+- [ ] Projection: segments fit; label readable.
+- [ ] Static Plan heading clear of the trace rail.
+- [ ] Rank labels and node meta at readable size.
+- [ ] Inspector: header on one or two lines, dismiss fully visible, offset clear of the selected node.
+- [ ] Static Plan / Key chips: no caption collision, stray squares removed.
+- [ ] Footer cartouche: one position across profiles.
+- [ ] Selection: legible disabled Enter Viewer; Host Linkage attached to an instrument or removed; lede and register label separated.
+- [ ] First run: specimen clear of detent numerals; readout contained; advisory values unclipped; capability panel placed clear of specimen and detents.
+- [ ] Witness green in all three profiles.
+
+### 6. Screenshot workflow robustness
+
+- [ ] Replace fixed settles in `scripts/desktop-screenshot.sh` with state waits and bounded retries for profile selection, catalog selection and Viewer entry.
+- [ ] Log the WebKit renderer backend and per-step timings.
+- [ ] Decide and apply the `phobos` handling (label restriction or none).
+
+### 7. Validation
+
+- [ ] `scripts/desktop-check.sh` (svelte-check, lint, production build, Tauri cargo check/clippy/fmt).
+- [ ] Layout witness green in all three profiles.
+- [ ] Native screenshot workflow green, including the blurred mode-differentiation checks; inspect every captured surface by eye against the audit table.
+- [ ] `cargo clean` in the worktree's Tauri target and remove any witness build output after the final gate.
