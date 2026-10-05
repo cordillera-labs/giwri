@@ -1,4 +1,4 @@
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig } from "@playwright/test";
 
 // The config runs in Node, but the desktop tsconfig is browser-only; declare
 // the one Node global it reads instead of pulling in @types/node.
@@ -25,9 +25,11 @@ export default defineConfig({
   projects: [
     {
       name: "webkit",
+      // The native capture runs at device scale 1; so does the witness.
       use: {
-        ...devices["Desktop Safari"],
+        browserName: "webkit",
         viewport: { width: 1100, height: 750 },
+        deviceScaleFactor: 1,
       },
     },
   ],
