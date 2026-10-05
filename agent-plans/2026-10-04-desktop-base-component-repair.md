@@ -125,7 +125,7 @@ App fixes found while driving the native capture: keyboard focus follows inspect
 
 ### 7. Validation
 
-- [ ] `scripts/desktop-check.sh` (svelte-check, lint, production build, Tauri cargo check/clippy/fmt).
-- [ ] Layout witness green in all three profiles.
-- [ ] Native screenshot workflow green, including the blurred mode-differentiation checks; inspect every captured surface by eye against the audit table.
+- [x] `scripts/desktop-check.sh` (svelte-check, lint, production build, Tauri cargo check/clippy/fmt). Passes locally, now including the layout witness; it found two pre-existing pedantic Clippy failures in `host_telemetry.rs` (fixed) and a `Cargo.lock` missing `sysinfo` (recorded).
+- [x] Layout witness green in all three profiles: 24 of 24.
+- [ ] Native screenshot workflow green, including the blurred mode-differentiation checks; inspect every captured surface by eye against the audit table. Green locally on WebKitGTK (12 of 12 captures, both differentiation checks); CI run pending on push.
 - [ ] `cargo clean` in the worktree's Tauri target and remove any witness build output after the final gate.
