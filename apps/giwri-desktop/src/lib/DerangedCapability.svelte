@@ -70,7 +70,8 @@
     z-index: 9;
     left: 28px;
     bottom: 28px;
-    width: 244px;
+    /* The left instrument column's width: never into the calibration frame. */
+    width: 165px;
     padding: 13px 18px 13px 20px;
     color: var(--ink);
     background: linear-gradient(
@@ -174,7 +175,7 @@
 
   @media (max-width: 1180px) {
     .capability-instrument {
-      width: 205px;
+      width: 165px;
     }
     .capability-row {
       grid-template-columns: 1fr;

@@ -103,10 +103,6 @@
     display: none;
   }
 
-  :global(.resolution-stack > .host-link) {
-    order: -1;
-  }
-
   :global(.resolution-stack > .host-link > summary) {
     color: var(--giwri-color-inspection);
     letter-spacing: 0.16em;

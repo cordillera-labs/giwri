@@ -21,12 +21,13 @@
   align-content: start;
 }
 
-.intensity-shell .selector::before {
-  content: "CALIBRATE";
+.intensity-shell .selector > .surface-watermark {
+  /* Wholly above the headline and right of the GIWRI plate. */
   position: absolute;
   z-index: -1;
-  left: -26px;
-  top: -42px;
+  left: 24px;
+  top: auto;
+  bottom: calc(100% + 4px);
   color: color-mix(in srgb, var(--giwri-color-authority) 5%, transparent);
   font-size: clamp(4.6rem, 8vw, 7.8rem);
   font-weight: 950;
@@ -87,8 +88,7 @@
   margin-top: 20px;
 }
 
-.intensity-shell .calibration-frame::before {
-  content: "PRESENTATION CALIBRATION / LOCAL ONLY";
+.intensity-shell .calibration-frame > .calibration-frame-label {
   position: absolute;
   z-index: 4;
   left: 12px;
@@ -757,9 +757,7 @@
   );
 }
 
-.intensity-shell[data-intensity="deranged"] .selector::before {
-  left: -36px;
-  top: -52px;
+.intensity-shell[data-intensity="deranged"] .selector > .surface-watermark {
   transform: rotate(-3deg);
   color: color-mix(in srgb, var(--giwri-color-historical) 7%, transparent);
 }
@@ -818,7 +816,7 @@
   top: 118px;
 }
 
-.intensity-shell[data-intensity="subdued"] .selector::before {
+.intensity-shell[data-intensity="subdued"] .selector > .surface-watermark {
   display: none;
 }
 
@@ -853,7 +851,9 @@
   margin-top: 18px;
 }
 
-.intensity-shell[data-intensity="subdued"] .calibration-frame::before {
+.intensity-shell[data-intensity="subdued"]
+  .calibration-frame
+  > .calibration-frame-label {
   left: 0;
   background: #06090b;
   color: color-mix(
@@ -1017,9 +1017,7 @@
   top: 104px;
 }
 
-.intensity-shell[data-intensity="ritual"] .selector::before {
-  left: -34px;
-  top: -48px;
+.intensity-shell[data-intensity="ritual"] .selector > .surface-watermark {
   color: color-mix(in srgb, var(--giwri-color-authority) 6%, transparent);
   font-size: clamp(5.1rem, 8.7vw, 8.4rem);
 }
@@ -1042,12 +1040,15 @@
 }
 
 .intensity-shell[data-intensity="ritual"] .calibration-frame {
-  width: calc(100% + 22px);
+  /* Extends left only; its right edge stays inside the column. */
+  width: calc(100% + 8px);
   margin-left: -8px;
   margin-top: 19px;
 }
 
-.intensity-shell[data-intensity="ritual"] .calibration-frame::before {
+.intensity-shell[data-intensity="ritual"]
+  .calibration-frame
+  > .calibration-frame-label {
   left: 18px;
 }
 
@@ -1288,9 +1289,7 @@
   top: 104px;
 }
 
-.intensity-shell[data-intensity="deranged"] .selector::before {
-  left: -34px;
-  top: -48px;
+.intensity-shell[data-intensity="deranged"] .selector > .surface-watermark {
   font-size: clamp(5.2rem, 8.9vw, 8.5rem);
   transform: none;
   color: color-mix(in srgb, var(--giwri-color-historical) 9%, transparent);
@@ -1326,13 +1325,16 @@
 }
 
 .intensity-shell[data-intensity="deranged"] .calibration-frame {
-  width: calc(100% + 22px);
+  /* Extends left only; its right edge stays inside the column. */
+  width: calc(100% + 8px);
   margin-left: -8px;
   margin-top: 19px;
   transform: none;
 }
 
-.intensity-shell[data-intensity="deranged"] .calibration-frame::before {
+.intensity-shell[data-intensity="deranged"]
+  .calibration-frame
+  > .calibration-frame-label {
   left: 18px;
   top: -13px;
   color: color-mix(

@@ -132,6 +132,17 @@
       ? ritualWorldToViewportPercent(cameraViewport, selected.x, selected.y)
       : undefined,
   );
+  // The selected node's top edge (outer contour included), so compact
+  // inspection can sit above the node at any camera zoom.
+  const selectedViewportTop = $derived(
+    selected
+      ? ritualWorldToViewportPercent(
+          cameraViewport,
+          selected.x,
+          selected.y - 52,
+        ).y
+      : undefined,
+  );
   const selectedIncomingEdges = $derived(
     selected
       ? (ritualDefinition?.edges.filter(
@@ -684,6 +695,7 @@
     </nav>
 
     <section class="selection-field" aria-labelledby="selection-title">
+      <span class="surface-watermark" aria-hidden="true">RESOLVE</span>
       <div class="selection-sigil" aria-hidden="true">
         <span class="triangle">△</span>
         <span class="core">◇</span>
@@ -710,6 +722,9 @@
       </span>
 
       <div class="choice-row">
+        <span class="choice-row-label" aria-hidden="true"
+          >HOST / PROJECT REGISTER</span
+        >
         <div
           class="choice project project-readout motif-rail-host"
           class:chosen={projectResolved}
@@ -1357,7 +1372,7 @@
         {#if selected && selectedViewportPosition && inspectorVisible && !inspectorWard}
           {@render inspectorPanel(
             selected,
-            `--node-x: ${selectedViewportPosition.x}%; --node-y: ${selectedViewportPosition.y}%;`,
+            `--node-x: ${selectedViewportPosition.x}%; --node-y: ${selectedViewportPosition.y}%; --node-top: ${selectedViewportTop}%;`,
           )}
         {/if}
       {/if}
@@ -2031,7 +2046,8 @@
     );
   }
   .enter-workstation:disabled {
-    opacity: 0.27;
+    /* Dimmed but legible: its caption says what entry still needs. */
+    opacity: 0.72;
     cursor: not-allowed;
     border-color: rgba(232, 226, 207, 0.2);
     color: #858b88;

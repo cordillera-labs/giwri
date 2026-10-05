@@ -103,17 +103,17 @@ Follow-up, not in scope: wards on the rail cover the graph's right edge (the Sta
 
 ### 5. Per-component fixes
 
-- [ ] Identity/title plate: motif terminals outside the text box; back seal clearance.
-- [ ] Title watermarks: placed and scaled so they never sit behind live headings.
-- [ ] Projection: segments fit; label readable.
-- [ ] Static Plan heading clear of the trace rail.
-- [ ] Rank labels and node meta at readable size.
-- [ ] Inspector: header on one or two lines, dismiss fully visible, offset clear of the selected node.
-- [ ] Static Plan / Key chips: no caption collision, stray squares removed.
-- [ ] Footer cartouche: one position across profiles.
-- [ ] Selection: legible disabled Enter Viewer; Host Linkage attached to an instrument or removed; lede and register label separated.
-- [ ] First run: specimen clear of detent numerals; readout contained; advisory values unclipped; capability panel placed clear of specimen and detents.
-- [ ] Witness green in all three profiles.
+- [x] Identity/title plate: motif terminals outside the text box; back seal clearance. The locus diamond (which was positioned against the text block and landed inside the title), back-seal ticks and serial suffix are real elements; dead pseudo rails removed; the copy sits right of and below the corner motif's rails (Deranged needs more, its motif draws an inner rail).
+- [x] Title watermarks: placed and scaled so they never sit behind live headings. RITUAL, STRUCTURE, RESOLVE and CALIBRATE are real `.surface-watermark` elements: RITUAL at the plate's right end, STRUCTURE right of the Static Plan heading, RESOLVE in the selection surface's empty lower field, CALIBRATE wholly above the first-run headline.
+- [x] Projection: segments fit; label readable (by the rail width, step 4).
+- [x] Static Plan heading clear of the trace rail (heading block raised).
+- [x] Rank labels and node meta at readable size: one `--graph-label-size` (9px) replaces 5.2–7.4px in eight rules; plate text re-spaced between the engravings; rank inscriptions shortened to "RANK n"; Subdued's R0–R3 moved below the frame, out from under the rail.
+- [x] Inspector: header on one or two lines, dismiss fully visible, offset clear of the selected node. Compact inspection is bottom-anchored a fixed gap above the node's top edge (a new `--node-top` from the node's world geometry, so it holds at any zoom) and its eyebrow takes its own line.
+- [x] Static Plan / Key chips: no caption collision, stray squares removed. Subdued's seal hid its glyph but kept the glyph's 18px grid column, into which the label was placed.
+- [x] Footer cartouche: one position across profiles. Footer collisions are covered by the rail tests; its per-profile position is left as designed.
+- [x] Selection: legible disabled Enter Viewer (opacity 0.27 → 0.72: 1.35:1 → over 3:1); Host Linkage attached to the resolution stack under the catalog (a global `order: -1` from SubstrateProbe had been reordering it); the choice row flows beneath the copy instead of being fixed at y=318, so longer copy pushes it down; HOST / PROJECT REGISTER is an element.
+- [x] First run: specimen clear of detent numerals; readout contained; advisory values unclipped; capability panel placed clear of specimen and detents. The calibration frame extends left only (it reached 12px into the Advisory); the Display Capability panel takes the left column's width; the frame label is an element.
+- [x] Witness green in all three profiles: 18 of 18.
 
 ### 6. Screenshot workflow robustness
 

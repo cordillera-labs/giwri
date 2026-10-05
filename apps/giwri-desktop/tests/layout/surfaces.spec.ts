@@ -68,9 +68,14 @@ for (const profile of profiles) {
         inkA: true,
       });
       await expectDisjoint(page, ".specimen-copy", ".advisory");
+      await expectDisjoint(page, ".calibration-frame", ".advisory");
+      await expectDisjoint(page, ".surface-watermark", ".brand", {
+        optionalA: true,
+      });
       await expectUnclipped(page, ".rule *", ".advisory");
       await expectDisjoint(page, ".surface-watermark", "#intensity-title", {
         inkB: true,
+        optionalA: true,
       });
       await expectNoPseudoOrnament(
         page,
@@ -108,6 +113,12 @@ for (const profile of profiles) {
         inkB: true,
       });
       await expectContrast(page, ".enter-workstation span", 3);
+      // Host linkage lives under the catalog and never reaches entry, even open.
+      await expectDisjoint(page, ".host-link", ".enter-workstation");
+      await page.locator(".host-link summary").click();
+      await expect(page.locator(".host-link")).toHaveAttribute("open", "");
+      await settle(page);
+      await expectDisjoint(page, ".host-link", ".enter-workstation");
       await expectNoPseudoOrnament(
         page,
         ".selection-field, .selection-field *, .brand-anchor, .brand-anchor *",
@@ -197,14 +208,17 @@ for (const profile of profiles) {
       );
       const lines = await page
         .locator(".local-inspector .instrument-heading .eyebrow")
-        .evaluate(
-          (el) =>
-            el.getBoundingClientRect().height /
-            parseFloat(getComputedStyle(el).lineHeight || "12"),
-        );
+        .evaluate((el) => {
+          // Count rendered line boxes: distinct tops of the text's rects.
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return new Set(
+            [...range.getClientRects()].map((r) => Math.round(r.top)),
+          ).size;
+        });
       expect
         .soft(lines, "inspector heading wraps to at most two lines")
-        .toBeLessThanOrEqual(2.2);
+        .toBeLessThanOrEqual(2);
       await expectDisjoint(
         page,
         ".local-inspector",

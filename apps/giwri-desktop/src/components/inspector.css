@@ -512,9 +512,36 @@
 .profile-host
   .ritual-field
   .local-inspector[data-pinned="false"]:not(.expanded) {
+  /* Compact inspection stands a fixed gap above its node's top edge and
+     grows upward, so a taller header can never cover the node. */
+  --inspector-gap: 28px;
   left: clamp(18px, calc(var(--node-x) - 110px), calc(100% - 238px));
-  top: clamp(84px, calc(var(--node-y) - 158px), calc(100% - 150px));
+  top: auto;
+  bottom: calc(100% - var(--node-top) + var(--inspector-gap));
+  max-height: calc(var(--node-top) - var(--inspector-gap) - 12px);
   width: 220px;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="false"]:not(.expanded)::before {
+  height: var(--inspector-gap);
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="false"]:not(.expanded)
+  > .instrument-heading {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="false"]:not(.expanded)
+  > .instrument-heading
+  > .eyebrow {
+  flex: 1 0 100%;
 }
 
 .profile-host .ritual-field .local-inspector[data-pinned="true"] {

@@ -40,12 +40,13 @@
   text-align: left;
 }
 
-.selection-surface .selection-field::before {
-  content: "RESOLVE";
+.selection-surface .selection-field > .surface-watermark {
+  /* Below the choice row, in the surface's open lower field: never behind
+     the GIWRI plate or the headline. */
   position: absolute;
   z-index: -1;
   left: -18px;
-  top: -48px;
+  top: calc(100% + 28px);
   color: color-mix(in srgb, var(--giwri-color-authority) 5%, transparent);
   font-family: var(--font-display);
   font-size: clamp(5.4rem, 9.5vw, 9.2rem);
@@ -140,16 +141,15 @@
 }
 
 .selection-surface .choice-row {
-  position: fixed;
-  left: 64px;
-  top: 318px;
+  /* In flow beneath the copy, never pinned to the viewport: longer copy
+     pushes the row down instead of running into it. */
+  position: relative;
   width: min(43vw, 500px);
-  margin: 0;
+  margin: 30px 0 0;
   grid-template-columns: 1fr;
 }
 
-.selection-surface .choice-row::before {
-  content: "HOST / PROJECT REGISTER";
+.selection-surface .choice-row > .choice-row-label {
   position: absolute;
   left: 10px;
   top: -16px;
@@ -390,11 +390,14 @@
 }
 
 .selection-surface .host-link {
-  position: fixed;
-  right: 58px;
-  top: 112px;
-  bottom: auto;
-  width: 270px;
+  /* In the resolution stack's flow, directly under the tracked-binding
+     catalog it explains, instead of floating alone at the top right. */
+  position: relative;
+  inset: auto;
+  width: auto;
+  margin-top: 12px;
+  max-height: 132px;
+  overflow: auto;
   padding: 8px 10px;
   clip-path: none;
   border: 0;
@@ -541,8 +544,6 @@
 
 @media (max-width: 1120px) {
   .selection-surface .choice-row {
-    left: 52px;
-    top: 318px;
     width: 43vw;
   }
 }
@@ -569,14 +570,6 @@
 }
 
 @media (max-width: 1120px) {
-  .selection-surface .host-link {
-    right: 42px;
-    top: 106px;
-    width: 244px;
-  }
-}
-
-@media (max-width: 1120px) {
   .selection-surface .selection-field h1 {
     font-size: clamp(2.6rem, 5vw, 4.4rem);
   }
@@ -599,12 +592,7 @@
 }
 
 .selection-surface .choice-row {
-  position: fixed;
-  left: 64px;
-  right: auto;
-  top: 318px;
   width: min(43vw, 500px);
-  margin-top: 0;
 }
 
 .selection-surface .resolution-stack {
@@ -638,10 +626,6 @@
   pointer-events: none;
 }
 
-.selection-surface .host-link {
-  right: 58px;
-}
-
 @media (max-width: 1120px) {
   .selection-surface .selection-field {
     left: 52px;
@@ -652,8 +636,6 @@
 
 @media (max-width: 1120px) {
   .selection-surface .choice-row {
-    left: 52px;
-    top: 318px;
     width: 43vw;
   }
 }
@@ -669,13 +651,6 @@
 @media (max-width: 1120px) {
   .selection-surface .choice-row::after {
     width: clamp(22px, 5vw, 62px);
-  }
-}
-
-@media (max-width: 1120px) {
-  .selection-surface .host-link {
-    right: 42px;
-    top: 106px;
   }
 }
 

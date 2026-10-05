@@ -139,6 +139,7 @@
     </aside>
 
     <section class="selector" aria-labelledby="intensity-title">
+      <span class="surface-watermark" aria-hidden="true">CALIBRATE</span>
       <span class="eyebrow center">PRESENTATION PROFILE</span>
       <h1 id="intensity-title">
         {intensity === "subdued"
@@ -151,6 +152,9 @@
       </p>
 
       <div class="calibration-frame">
+        <span class="calibration-frame-label" aria-hidden="true"
+          >PRESENTATION CALIBRATION / LOCAL ONLY</span
+        >
         <div class="calibration-specimen">
           <div class="specimen-heading">
             <span>LIVE PRESENTATION SPECIMEN</span>

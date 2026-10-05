@@ -450,6 +450,13 @@
   display: none;
 }
 
+/* With the glyph hidden, the seal's label and caption share one column;
+   otherwise the label is placed into the 18px glyph column and wraps over
+   its caption. */
+.profile-host[data-intensity="subdued"] .schema-lens-seal {
+  grid-template-columns: 1fr;
+}
+
 .profile-host[data-intensity="subdued"] .schema-lens-seal::before {
   border-left-color: rgba(184, 178, 157, 0.28);
 }
