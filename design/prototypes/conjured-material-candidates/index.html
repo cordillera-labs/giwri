@@ -1,0 +1,952 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>GIWRI — Conjured Material Candidates</title>
+<style>
+  :root{
+    color-scheme:dark;
+    --void:#030506;
+    --ink:#eee9dc;
+    --muted:#7a878a;
+    --gold:#d7bd64;
+    --cyan:#58d9df;
+    --violet:#a96cff;
+    --green:#b4f04a;
+    --mono:"SFMono-Regular","Roboto Mono","Liberation Mono",monospace;
+    --sans:"Arial Narrow","Roboto Condensed","Liberation Sans Narrow",Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{
+    margin:0;width:100%;height:100%;overflow:hidden;background:var(--void);
+    color:var(--ink);font-family:var(--sans)
+  }
+  button,input{font:inherit}
+
+  .app{
+    height:100vh;display:grid;grid-template-columns:minmax(0,1fr) 320px;
+    background:radial-gradient(circle at 42% 48%,rgba(169,108,255,.05),transparent 34%),var(--void)
+  }
+  .stage{position:relative;overflow:hidden;min-width:0}
+  .controls{
+    border-left:1px solid rgba(88,217,223,.22);
+    padding:20px 18px;background:rgba(5,8,10,.97);overflow:auto;position:relative;z-index:30
+  }
+
+  .eyebrow{font:7px var(--mono);letter-spacing:.19em;text-transform:uppercase;color:var(--cyan)}
+  .masthead{position:absolute;left:4.5%;top:3.2vh;z-index:20;max-width:900px;pointer-events:none}
+  .masthead h1{
+    margin:6px 0 6px;font:900 clamp(26px,3.4vw,50px)/.9 var(--sans);
+    letter-spacing:-.035em;text-transform:uppercase
+  }
+  .masthead p{margin:0;max-width:700px;color:#8d999b;font:9px/1.55 var(--mono);letter-spacing:.04em}
+
+  /* ---------- Compare view: one row per material, identical geometry. ---------- */
+  .compare{
+    position:absolute;left:0;right:0;top:15vh;bottom:2vh;
+    display:grid;grid-template-rows:repeat(3,1fr);padding:0 4.5%
+  }
+  .cand-row{
+    position:relative;display:grid;grid-template-columns:230px minmax(0,1fr);
+    gap:4%;align-items:center;min-height:0;cursor:pointer
+  }
+  .cand-row + .cand-row{border-top:1px solid rgba(88,217,223,.07)}
+  .cand-copy{align-self:center}
+  .cand-copy .letter{font:8px var(--mono);letter-spacing:.2em;color:var(--gold);text-transform:uppercase}
+  .cand-copy h2{margin:4px 0 4px;font:900 26px/.95 var(--sans);letter-spacing:.02em;text-transform:uppercase}
+  .cand-copy .claim{margin:0 0 8px;color:var(--ink);opacity:.82;font:9px/1.5 var(--mono)}
+  .cand-copy dl{margin:0;display:grid;grid-template-columns:62px 1fr;gap:3px 8px;font:7.5px/1.45 var(--mono);color:#839093}
+  .cand-copy dt{color:var(--cyan);letter-spacing:.12em;text-transform:uppercase}
+  .cand-copy dd{margin:0}
+  .cand-row.selected .cand-copy h2{color:var(--green)}
+  .cand-row.selected:before{
+    content:"";position:absolute;left:-14px;top:22%;bottom:22%;width:2px;background:var(--green)
+  }
+  .cand-row .specimen-slot{position:relative;height:84%;min-height:0;display:flex;align-items:center}
+  .cand-row .conjured{height:100%;width:auto;max-width:100%}
+
+  /* ---------- Focus view: one material in a fuller composition. ---------- */
+  .focus{position:absolute;left:4.5%;right:4.5%;top:17vh;bottom:5vh}
+  .focus[hidden],.compare[hidden]{display:none}
+  .focus .conjured.hero{position:absolute;left:3%;top:6%;width:66%}
+  .focus .conjured.mini-a{position:absolute;left:4%;bottom:8%;width:36%}
+  .focus .conjured.mini-b{position:absolute;right:4%;bottom:16%;width:33%}
+  .focus-label{
+    position:absolute;right:0;top:40%;width:240px;padding:9px 12px;
+    border-top:1px solid rgba(215,189,100,.34);border-right:1px solid rgba(88,217,223,.24);
+    color:#849092;font:7.5px/1.6 var(--mono);letter-spacing:.07em
+  }
+  .focus-label b{display:block;color:var(--gold);font-weight:500;letter-spacing:.16em;text-transform:uppercase}
+
+  /*
+   * A conjured object has no panel. The GPU canvas renders the conjured matter
+   * and extends past the object so tendrils, smoke and shed particles can leave
+   * the silhouette. The apparatus SVG is durable machinery and never moves.
+   */
+  .conjured{position:relative;aspect-ratio:600/260;container-type:inline-size;isolation:isolate}
+  .conjured.mini{aspect-ratio:360/150}
+  .conjured .apparatus{position:absolute;inset:0;width:100%;height:100%;overflow:visible;z-index:1;pointer-events:none}
+  .apparatus path{fill:none;vector-effect:non-scaling-stroke}
+  .apparatus .rail{stroke:rgba(215,189,100,.40);stroke-width:1.1}
+  .apparatus .rail2{stroke:rgba(88,217,223,.24);stroke-width:.9}
+  .apparatus .locus{fill:var(--void);stroke:rgba(215,189,100,.78);stroke-width:1}
+  .conjured canvas{
+    position:absolute;left:-14%;top:-30%;width:128%;height:160%;z-index:2;pointer-events:none;display:block
+  }
+  .conjured .fallback{position:absolute;inset:0;width:100%;height:100%;z-index:2;display:none;opacity:.62;mix-blend-mode:screen}
+  .conjured.no-gpu .fallback{display:block}
+  .fallback .gold{color:var(--gold)} .fallback .cyan{color:var(--cyan)} .fallback .violet{color:var(--violet)}
+  .fallback .solid{fill:currentColor}
+  .fallback .fine,.fallback .dash{fill:none;stroke:currentColor;stroke-width:1.6}
+
+  /* Stable readable layer: fixed, unbacked, floats over the matter. */
+  .copy{position:absolute;inset:0;z-index:5;pointer-events:none;padding:8.5cqw 8cqw 0;
+    text-shadow:0 0 .6cqw rgba(3,5,6,.95),0 0 1.6cqw rgba(3,5,6,.7)}
+  .copy .eyebrow{font-size:max(6px,1.25cqw)}
+  .copy strong{display:block;width:55%;margin-top:.6cqw;font:900 max(11px,3.9cqw)/1 var(--sans);letter-spacing:.04em;text-transform:uppercase}
+  .copy small{display:block;margin-top:.7cqw;color:var(--cyan);font:max(6px,1.2cqw) var(--mono);letter-spacing:.15em;text-transform:uppercase}
+  .copy p{position:absolute;left:8cqw;bottom:9.5cqw;width:42%;margin:0;color:#c9cdc3;font:max(6.5px,1.4cqw)/1.55 var(--mono);letter-spacing:.03em}
+  .copy .serial{position:absolute;right:6cqw;bottom:4cqw;color:rgba(238,233,220,.30);font:800 8cqw/.78 var(--sans);letter-spacing:-.04em}
+  .mini .copy{padding:8cqw 7cqw 0}
+  .mini .copy strong{font-size:max(10px,4.6cqw)}
+  .mini .copy .serial{font-size:10cqw}
+
+  /* ---------- Controls ---------- */
+  .control-title{font:800 20px var(--sans);letter-spacing:.05em;text-transform:uppercase;margin:6px 0 4px}
+  .control-copy{font:8px/1.55 var(--mono);color:#7f8b8e;margin:0 0 14px}
+  .seg{display:grid;margin:8px 0 14px;border-top:1px solid rgba(215,189,100,.24);border-bottom:1px solid rgba(88,217,223,.16)}
+  .seg.two{grid-template-columns:1fr 1fr}
+  .seg.three{grid-template-columns:1fr 1fr 1fr}
+  .seg button{
+    appearance:none;border:0;border-right:1px solid rgba(88,217,223,.16);background:transparent;
+    padding:9px 6px;color:#879395;font:8px var(--mono);letter-spacing:.12em;text-transform:uppercase;cursor:pointer
+  }
+  .seg button:last-child{border-right:0}
+  .seg button.active{color:var(--green);box-shadow:inset 0 -2px var(--green);background:rgba(180,240,74,.035)}
+  .seg-label{font:7px var(--mono);letter-spacing:.16em;color:var(--muted);text-transform:uppercase}
+  .group{margin:14px 0;padding-top:10px;border-top:1px solid rgba(215,189,100,.14)}
+  .row{display:grid;grid-template-columns:1fr 58px;gap:10px;align-items:center;margin:8px 0 4px;color:#adb5b2;font:8px var(--mono);letter-spacing:.09em;text-transform:uppercase}
+  .row output{text-align:right;color:var(--gold)}
+  input[type=range]{width:100%;accent-color:var(--green)}
+  .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+  .actions button{
+    appearance:none;border:1px solid rgba(88,217,223,.26);background:transparent;color:var(--cyan);
+    padding:9px;font:8px var(--mono);letter-spacing:.11em;text-transform:uppercase;cursor:pointer
+  }
+  .actions button:hover{border-color:var(--green);color:var(--green)}
+  .note{margin-top:16px;padding:10px 12px;border-left:2px solid var(--green);color:#a7b0ad;font:8px/1.55 var(--mono);letter-spacing:.05em}
+  .note b{color:var(--green);font-weight:500}
+  .backend{margin-top:6px;color:var(--green);font:7px var(--mono);letter-spacing:.13em;text-transform:uppercase}
+  kbd{font:7px var(--mono);color:var(--gold);border:1px solid rgba(215,189,100,.3);padding:0 3px}
+
+  @media(max-width:900px){
+    .app{grid-template-columns:1fr}
+    .controls{position:fixed;right:0;top:0;bottom:0;width:280px}
+    .stage{margin-right:280px}
+    .cand-row{grid-template-columns:1fr}
+    .cand-copy dl{display:none}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <main class="stage" id="stage">
+    <header class="masthead">
+      <span class="eyebrow">GIWRI / conjured material study / presentation only</span>
+      <h1>What does magic look like?</h1>
+      <p>Three candidate substances for conjured matter, on identical geometry, drift, and particle rules. Print ideas — misregistration, overprint, colour mixing — are lifted to suggest embedded physicality, not clean hologram. The apparatus lines never move.</p>
+    </header>
+
+    <section class="compare" id="compareView" aria-label="Material candidates"></section>
+    <section class="focus" id="focusView" hidden aria-label="Focused material"></section>
+  </main>
+
+  <aside class="controls">
+    <span class="eyebrow">Presentation experiment</span>
+    <div class="control-title">Conjured matter</div>
+    <p class="control-copy">Each candidate answers the same question with a different substance. Judge by whether the surface reads as a material being held in shape, not as a lit screen.</p>
+    <div class="backend" id="backendReadout">GPU / INITIALIZING</div>
+
+    <div class="group">
+      <span class="seg-label">View</span>
+      <div class="seg two">
+        <button id="viewCompare" type="button" class="active">Compare</button>
+        <button id="viewFocus" type="button">Focus</button>
+      </div>
+      <span class="seg-label">Candidate <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></span>
+      <div class="seg three" id="candButtons"></div>
+      <span class="seg-label">Profile</span>
+      <div class="seg two">
+        <button id="ritualMode" type="button">Ritual</button>
+        <button id="derangedMode" type="button" class="active">Deranged</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="row"><label for="strain">Strain / max drift</label><output id="strainOut"></output></div>
+      <input id="strain" type="range" min="0" max="18" value="9" step="1"/>
+      <div class="row"><label for="flow">Flow</label><output id="flowOut"></output></div>
+      <input id="flow" type="range" min="0" max="100" value="55" step="1"/>
+      <div class="row"><label for="density">Density</label><output id="densityOut"></output></div>
+      <input id="density" type="range" min="30" max="100" value="82" step="1"/>
+      <div class="row"><label for="particles">Shedding</label><output id="particlesOut"></output></div>
+      <input id="particles" type="range" min="0" max="100" value="60" step="1"/>
+    </div>
+
+    <div class="actions">
+      <button id="pause" type="button">Pause</button>
+      <button id="bind" type="button">Bind</button>
+      <button id="conjure" type="button">Re-conjure</button>
+      <button id="reset" type="button">Reset</button>
+    </div>
+
+    <div class="note" id="candNote"></div>
+    <div class="note"><b>POINTER</b> — attention holds the binding: matter near the cursor thickens and pulls back toward registration, and loose particles are stirred. This responds to the operator, never to workflow state.</div>
+  </aside>
+</div>
+
+<script>
+"use strict";
+
+/* ------------------------------------------------------------------------ *
+ * Candidate definitions. Copy is part of the experiment: each row states
+ * which print idea it lifts and what that idea is made to mean.
+ * ------------------------------------------------------------------------ */
+const CANDIDATES=[
+  {
+    key:"suspension",letter:"A",name:"Suspension",
+    claim:"Pigment held in a liquid that is not there.",
+    overprint:"Clouds of pigment diffuse into each other and make new colours where they meet.",
+    drift:"Layers pull through the medium and leave trailing tendrils behind.",
+    shed:"Pigment flecks drift on slow currents.",
+    note:"<b>SUSPENSION</b> — density varies inside the shape like ink in water; pigment gathers at the boundary like a drying bloom. Strongest overprint colour mixing of the three."
+  },
+  {
+    key:"lamina",letter:"B",name:"Lamina",
+    claim:"Thin sheets of conjured mineral, stacked.",
+    overprint:"Stacked translucent sheets deepen and saturate where they overlap.",
+    drift:"Laminae slide over one another; fracture lines catch the light.",
+    shed:"Sparse glints break off along the cleavage.",
+    note:"<b>LAMINA</b> — mica / stained-glass cells of varying thickness with bright cleavage veins. The most solid and the least animated; tests whether stillness can still read as magic."
+  },
+  {
+    key:"cinder",letter:"C",name:"Cinder",
+    claim:"Smouldering light, held in shape.",
+    overprint:"Where layers overlap they burn hotter and paler.",
+    drift:"Strained edges flare and smoke; the binding visibly costs energy.",
+    shed:"Embers rise and fade.",
+    note:"<b>CINDER</b> — a dark body with slow hot veins and a flickering rim; smoke and embers rise from strained edges. Most energetic; risks reading as literal fire."
+  }
+];
+
+/* ------------------------------------------------------------------------ *
+ * Authored geometry. Every layer owns its own blocked regions; three mid
+ * slabs deliberately overlap so overprint colours exist even when aligned.
+ * ------------------------------------------------------------------------ */
+const HERO={
+  w:600,h:260,
+  layers:[
+    { // gold: authority slabs, lower stencil, upper mid slab
+      solid:["M18 28H356L378 49V86H232L214 104H18Z","M18 116H92V228H42L18 204Z","M116 184H356L374 202H318L300 220H116Z",
+             "M420 31H486V45H420Z","M438 54H558V64H438Z","M150 50H430L446 66V118H150Z"],
+      fine:["M31 20H370L391 41M105 176H365L387 198H454"],dash:["M34 236H278"]
+    },
+    { // cyan: inspection mass, interior bars, right mid slab
+      solid:["M356 28H548L582 62V147L558 171H392L372 151H326V86H378V49Z","M102 116H214L232 134V165H102Z","M376 184H552V218L532 238H398L376 216Z",
+             "M248 112H294V122H248Z","M248 130H314V140H248Z","M248 148H283V158H248Z","M260 92H500L516 108V160H276L260 144Z"],
+      fine:["M326 77H566L592 103M372 175H565"],dash:["M400 246H558"]
+    },
+    { // violet: historical wedges, sparse underprint, lower mid slab
+      solid:["M394 18H560V33L582 55H500L482 73H394Z","M224 92H326V108H224Z","M224 166H376V184H224Z","M82 222H264V242H82Z",
+             "M548 176H582V228L568 242H548Z","M200 130H420L436 146V176H200Z"],
+      fine:["M208 83H338M207 158H386"],dash:["M410 12H566"]
+    }
+  ],
+  apparatus:'<path class="rail" d="M-60 252H-6L6 240H612"/><path class="rail2" d="M-60 6H140L152 -6H660"/><path class="rail2" d="M596 300V60L610 46H660"/>'+
+            '<rect class="locus" x="1" y="235" width="10" height="10" transform="rotate(45 6 240)"/>',
+  copy:'<span class="eyebrow">Conjured inspector / presentation only</span><strong>Static definition</strong>'+
+       '<small>4 summons · 4 ranks · authored</small>'+
+       '<p>Why, Values and History project here. The matter around them is presentation; the facts are not.</p><span class="serial">01</span>'
+};
+const MINI_A={
+  w:360,h:150,mini:true,
+  layers:[
+    {solid:["M12 18H210L228 36V60H96L82 74H12Z","M12 88H58V136H24L12 124Z"],fine:["M70 98H244"],dash:[]},
+    {solid:["M210 18H334L350 34V96L334 112H236L220 96H192V60H228V36Z","M72 88H194V106H72Z"],fine:[],dash:["M224 124H334"]},
+    {solid:["M236 8H344V22L356 34H286L272 48H236Z","M82 118H218V136H82Z"],fine:[],dash:[]}
+  ],
+  apparatus:'<path class="rail" d="M-40 146H380"/>',
+  copy:'<span class="eyebrow">Projection locus</span><strong>Schema</strong><small>stencil field</small><span class="serial">02</span>'
+};
+const MINI_B={
+  w:340,h:140,mini:true,
+  layers:[
+    {solid:["M14 20H184L202 38V62H92L78 76H14Z","M16 90H108V124H28L16 112Z"],fine:["M118 101H244"],dash:[]},
+    {solid:["M184 20H316L330 34V92L314 108H218L202 92H180V62H202V38Z","M120 90H218V105H120Z"],fine:[],dash:[]},
+    {solid:["M226 10H320V22L334 34H276L262 48H226Z","M96 116H238V132H96Z"],fine:[],dash:[]}
+  ],
+  apparatus:'<path class="rail2" d="M-30 136H360"/>',
+  copy:'<span class="eyebrow">Summoned lens</span><strong>Rank field</strong><small>plate-bearing apparition</small><span class="serial">03</span>'
+};
+const LAYER_NAMES=["gold","cyan","violet"];
+
+function conjuredMarkup(def,cls){
+  const plates=def.layers.map(function(l,i){
+    return '<g class="'+LAYER_NAMES[i]+'">'+
+      l.solid.map(function(d){return '<path class="solid" d="'+d+'"/>';}).join("")+
+      l.fine.map(function(d){return '<path class="fine" d="'+d+'"/>';}).join("")+
+      l.dash.map(function(d){return '<path class="dash" stroke-dasharray="18 7 3 9" d="'+d+'"/>';}).join("")+
+    '</g>';
+  }).join("");
+  return '<article class="conjured '+cls+(def.mini?" mini":"")+'">'+
+    '<svg class="apparatus" viewBox="0 0 '+def.w+' '+def.h+'" preserveAspectRatio="none" aria-hidden="true">'+def.apparatus+'</svg>'+
+    '<canvas aria-hidden="true"></canvas>'+
+    '<svg class="fallback" viewBox="0 0 '+def.w+' '+def.h+'" preserveAspectRatio="none" aria-hidden="true">'+plates+'</svg>'+
+    '<div class="copy">'+def.copy+'</div>'+
+  '</article>';
+}
+
+/* ------------------------------------------------------------------------ *
+ * DOM construction
+ * ------------------------------------------------------------------------ */
+const compareView=document.getElementById("compareView");
+const focusView=document.getElementById("focusView");
+CANDIDATES.forEach(function(c,i){
+  const row=document.createElement("div");
+  row.className="cand-row";
+  row.dataset.cand=String(i);
+  row.innerHTML=
+    '<div class="cand-copy"><span class="letter">Candidate '+c.letter+'</span><h2>'+c.name+'</h2>'+
+    '<p class="claim">'+c.claim+'</p><dl>'+
+    '<dt>Overprint</dt><dd>'+c.overprint+'</dd>'+
+    '<dt>Drift</dt><dd>'+c.drift+'</dd>'+
+    '<dt>Shedding</dt><dd>'+c.shed+'</dd></dl></div>'+
+    '<div class="specimen-slot">'+conjuredMarkup(HERO,"hero")+'</div>';
+  row.querySelector(".conjured").dataset.cand=String(i);
+  row.addEventListener("click",function(){setCandidate(i);});
+  compareView.appendChild(row);
+});
+focusView.innerHTML=conjuredMarkup(HERO,"hero")+conjuredMarkup(MINI_A,"mini-a")+conjuredMarkup(MINI_B,"mini-b")+
+  '<div class="focus-label" id="focusLabel"></div>';
+const focusDefs=[HERO,MINI_A,MINI_B];
+[...focusView.querySelectorAll(".conjured")].forEach(function(el,i){el.dataset.cand="focus";el.dataset.def=String(i);});
+[...compareView.querySelectorAll(".conjured")].forEach(function(el){el.dataset.def="0";});
+
+const candButtons=document.getElementById("candButtons");
+CANDIDATES.forEach(function(c,i){
+  const b=document.createElement("button");
+  b.type="button";b.textContent=c.letter+" "+c.name;b.onclick=function(){setCandidate(i);};
+  candButtons.appendChild(b);
+});
+
+/* ------------------------------------------------------------------------ *
+ * Controls and global state
+ * ------------------------------------------------------------------------ */
+const $=function(id){return document.getElementById(id);};
+const strain=$("strain"),flow=$("flow"),density=$("density"),particles=$("particles");
+const FIXED_STEP=new URLSearchParams(location.search).has("fixed");
+const reduceMotion=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const state={view:"compare",cand:0,mode:"deranged",der:1,paused:false,clock:0,snapUntil:0,
+  revealStart:-1,bindRequest:-1,pointer:null};
+
+function syncControls(){
+  $("strainOut").textContent=strain.value+" px";
+  $("flowOut").textContent=flow.value+"%";
+  $("densityOut").textContent=density.value+"%";
+  $("particlesOut").textContent=particles.value+"%";
+}
+[strain,flow,density,particles].forEach(function(el){el.addEventListener("input",syncControls);});
+syncControls();
+
+function setCandidate(i){
+  state.cand=i;
+  [...candButtons.children].forEach(function(b,j){b.classList.toggle("active",j===i);});
+  [...compareView.children].forEach(function(r,j){r.classList.toggle("selected",j===i);});
+  $("candNote").innerHTML=CANDIDATES[i].note;
+  $("focusLabel").innerHTML="<b>Candidate "+CANDIDATES[i].letter+" · "+CANDIDATES[i].name+"</b>"+CANDIDATES[i].claim;
+}
+function setView(v){
+  state.view=v;
+  compareView.hidden=v!=="compare";
+  focusView.hidden=v!=="focus";
+  $("viewCompare").classList.toggle("active",v==="compare");
+  $("viewFocus").classList.toggle("active",v==="focus");
+}
+function setMode(m){
+  state.mode=m;
+  $("ritualMode").classList.toggle("active",m==="ritual");
+  $("derangedMode").classList.toggle("active",m==="deranged");
+}
+$("viewCompare").onclick=function(){setView("compare");};
+$("viewFocus").onclick=function(){setView("focus");};
+$("ritualMode").onclick=function(){setMode("ritual");};
+$("derangedMode").onclick=function(){setMode("deranged");};
+$("pause").onclick=function(){state.paused=!state.paused;this.textContent=state.paused?"Resume":"Pause";};
+$("bind").onclick=function(){state.snapUntil=state.clock+1.6;state.bindRequest=state.clock;};
+$("conjure").onclick=function(){state.revealStart=state.clock;renderers.forEach(function(r){r.revealBurst();});};
+$("reset").onclick=function(){
+  strain.value="9";flow.value="55";density.value="82";particles.value="60";
+  syncControls();setMode("deranged");state.revealStart=-1;
+};
+window.addEventListener("keydown",function(e){
+  if(e.key==="1"||e.key==="2"||e.key==="3")setCandidate(Number(e.key)-1);
+  if(e.key==="f")setView(state.view==="focus"?"compare":"focus");
+  if(e.key==="b")$("bind").onclick();
+  if(e.key==="r")$("conjure").onclick();
+  if(e.key===" "){e.preventDefault();$("pause").onclick.call($("pause"));}
+});
+$("stage").addEventListener("pointermove",function(e){state.pointer=[e.clientX,e.clientY];});
+$("stage").addEventListener("pointerleave",function(){state.pointer=null;});
+
+/* ------------------------------------------------------------------------ *
+ * Masks. Per layer, one RGBA texture: R = crisp silhouette, G = small blur
+ * (edge band), B = large blur (outer field / tendrils / smoke source).
+ * Edge points with outward normals feed particle emission. All channels
+ * derive from the same authored paths.
+ * ------------------------------------------------------------------------ */
+const MASK_SCALE=3;
+const maskCache=new Map();
+function drawLayer(ctx,layer,scale,blurPx){
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.clearRect(0,0,ctx.canvas.width,ctx.canvas.height);
+  ctx.filter=blurPx>0?"blur("+blurPx+"px)":"none";
+  ctx.setTransform(scale,0,0,scale,0,0);
+  ctx.fillStyle="#fff";ctx.strokeStyle="#fff";ctx.lineCap="butt";ctx.lineJoin="miter";
+  layer.solid.forEach(function(d){ctx.fill(new Path2D(d));});
+  ctx.lineWidth=1.8;ctx.setLineDash([]);
+  layer.fine.forEach(function(d){ctx.stroke(new Path2D(d));});
+  ctx.lineWidth=2.1;ctx.setLineDash([18,7,3,9]);
+  layer.dash.forEach(function(d){ctx.stroke(new Path2D(d));});
+  ctx.setLineDash([]);
+  return ctx.getImageData(0,0,ctx.canvas.width,ctx.canvas.height).data;
+}
+function buildMask(def,li){
+  const key=def.w+"x"+def.h+":"+JSON.stringify(def.layers[li]);
+  if(maskCache.has(key))return maskCache.get(key);
+  const W=def.w*MASK_SCALE,H=def.h*MASK_SCALE;
+  const c=document.createElement("canvas");c.width=W;c.height=H;
+  const ctx=c.getContext("2d",{willReadFrequently:true});
+  const crisp=drawLayer(ctx,def.layers[li],MASK_SCALE,0);
+  const small=drawLayer(ctx,def.layers[li],MASK_SCALE,5*MASK_SCALE);
+  const large=drawLayer(ctx,def.layers[li],MASK_SCALE,16*MASK_SCALE);
+  const data=new Uint8Array(W*H*4);
+  for(let i=0,p=0;i<W*H;i++,p+=4){
+    data[p]=crisp[p+3];data[p+1]=small[p+3];data[p+2]=large[p+3];data[p+3]=255;
+  }
+  // Edge points: crisp transitions, normal from the large-blur gradient.
+  const pts=[];
+  const step=2;
+  for(let y=step;y<H-step;y+=step){
+    for(let x=step;x<W-step;x+=step){
+      const i=(y*W+x)*4;
+      const a=crisp[i+3]>127;
+      if(a!==(crisp[i+3+4*step]>127)||a!==(crisp[i+3+4*step*W]>127)){
+        const gx=large[i+3+12]-large[i+3-12];
+        const gy=large[i+3+12*W]-large[i+3-12*W];
+        const len=Math.hypot(gx,gy)||1;
+        pts.push([x/W,y/H,-gx/len,-gy/len]);
+      }
+    }
+  }
+  for(let i=pts.length-1;i>0;i--){const j=(Math.random()*(i+1))|0;const t=pts[i];pts[i]=pts[j];pts[j]=t;}
+  const result={W:W,H:H,data:data,edges:pts.slice(0,1600)};
+  maskCache.set(key,result);
+  return result;
+}
+
+/* ------------------------------------------------------------------------ *
+ * Shaders
+ * ------------------------------------------------------------------------ */
+const FIELD_VS=`#version 300 es
+in vec2 a_pos; out vec2 v_uv;
+void main(){ v_uv=a_pos*0.5+0.5; gl_Position=vec4(a_pos,0.0,1.0); }`;
+
+const FIELD_FS=`#version 300 es
+precision highp float;
+in vec2 v_uv; out vec4 o;
+uniform sampler2D u_m0,u_m1,u_m2;
+uniform vec2 u_res;            // framebuffer px
+uniform vec4 u_inner;          // object rect in canvas uv, top-left origin
+uniform vec2 u_off0,u_off1,u_off2;   // framebuffer px
+uniform vec2 u_vel0,u_vel1,u_vel2;   // framebuffer px / s
+uniform float u_time,u_flowT,u_der,u_density,u_bind,u_reveal,u_dpr;
+uniform int u_cand;
+uniform vec3 u_pointer;        // framebuffer px, z = presence
+
+float hash21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+vec2 grad2(vec2 p){ float a=6.2831853*hash21(p); return vec2(cos(a),sin(a)); }
+float noise(vec2 p){
+  vec2 i=floor(p), f=fract(p), u=f*f*f*(f*(f*6.0-15.0)+10.0);
+  float a=dot(grad2(i),f), b=dot(grad2(i+vec2(1,0)),f-vec2(1,0));
+  float c=dot(grad2(i+vec2(0,1)),f-vec2(0,1)), d=dot(grad2(i+vec2(1,1)),f-vec2(1,1));
+  return 0.5+0.5*mix(mix(a,b,u.x),mix(c,d,u.x),u.y);
+}
+float fbm(vec2 p){
+  float s=0.0, a=0.53; mat2 r=mat2(0.8,-0.6,0.6,0.8);
+  for(int i=0;i<4;i++){ s+=a*noise(p); p=r*p*2.03+vec2(11.7,-7.3); a*=0.5; }
+  return s;
+}
+vec3 voronoi(vec2 x, float t){
+  vec2 n=floor(x), f=fract(x); float F1=8.0, F2=8.0, id=0.0;
+  for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
+    vec2 g=vec2(i,j);
+    vec2 h=vec2(hash21(n+g),hash21(n+g+19.7));
+    vec2 r=g+0.5+0.36*sin(t+6.2831*h)-f;
+    float d=dot(r,r);
+    if(d<F1){ F2=F1; F1=d; id=hash21(n+g+3.1); } else if(d<F2){ F2=d; }
+  }
+  return vec3(sqrt(F2)-sqrt(F1), id, sqrt(F1));
+}
+
+vec2 toMask(vec2 px){ vec2 uv=px/u_res; return (uv-u_inner.xy)/(u_inner.zw-u_inner.xy); }
+vec3 tap(sampler2D t, vec2 m){
+  if(m.x<0.0||m.y<0.0||m.x>1.0||m.y>1.0) return vec3(0.0);
+  return texture(t,m).rgb;
+}
+
+struct L { float fill; float edge; float far; float trail; float rise; vec2 m; };
+
+float attention(vec2 px){
+  vec2 d=px-u_pointer.xy; float r=150.0*u_dpr;
+  return u_pointer.z*exp(-dot(d,d)/(r*r));
+}
+
+L layer(sampler2D t, vec2 px, vec2 off, vec2 vel, float k){
+  // Attention holds the binding: matter near the pointer is pulled back
+  // toward registration. This is a local bend, not a moved control.
+  vec2 o=off*(1.0-0.8*attention(px));
+  // Organic boundary: the silhouette breathes a little; binding stills it.
+  float wob=mix(0.7,2.4,u_der)*(1.0-0.85*u_bind)*u_dpr;
+  vec2 q=px/u_dpr*0.014+vec2(k*7.1,k*3.7);
+  vec2 w=vec2(noise(q+u_flowT*0.21), noise(q.yx+4.0-u_flowT*0.17))-0.5;
+  vec2 p=px-o+w*2.0*wob;
+  vec3 s=tap(t,toMask(p));
+  L r;
+  float aa=max(fwidth(s.r)*1.2,0.02);
+  r.fill=smoothstep(0.5-aa,0.5+aa,s.r);
+  r.far=s.b;
+  r.edge=r.fill*(1.0-smoothstep(0.52,0.97,s.g));
+  // Matter lags its transform: sample where the layer was a moment ago.
+  vec2 lag=vel*0.07;
+  float tr=tap(t,toMask(p+lag)).r*0.55;
+  tr=max(tr,tap(t,toMask(p+lag*2.0)).r*0.32);
+  tr=max(tr,tap(t,toMask(p+lag*3.3)).r*0.15);
+  r.trail=tr*(1.0-r.fill);
+  // Smoke / vapour source: the far field below this point.
+  float sway=(noise(px/u_dpr*0.01+vec2(u_flowT*0.3,k))-0.5)*28.0;
+  r.rise=tap(t,toMask(p+vec2(sway,30.0)*u_dpr)).b;
+  r.m=toMask(p);
+  return r;
+}
+
+// ---- Candidate A: suspension (ink in water) ----
+float suspension(L l, float k, out float e){
+  vec2 p=l.m*vec2(7.0,3.0)+k*13.1; float t=u_flowT;
+  vec2 w=vec2(fbm(p*0.7+vec2(t*0.11,-t*0.07)), fbm(p*0.7+vec2(-t*0.08,t*0.10)+5.2));
+  float cloud=fbm(p+w*2.4+vec2(t*0.05,0.0));
+  float body=l.fill*mix(0.04,0.86,smoothstep(0.34,0.80,cloud));
+  // Pigment gathers unevenly at the boundary, like a drying bloom, not a stroke.
+  float bloom=l.edge*0.42*smoothstep(0.30,0.75,fbm(p*2.3+vec2(t*0.04,k)));
+  float grain=0.88+0.24*noise(l.m*vec2(240.0,104.0)+k*5.0);
+  body*=grain;
+  float tendril=(1.0-l.fill)*smoothstep(0.06,0.5,l.far)*smoothstep(0.50,0.80,fbm(p*1.6+w*3.0-vec2(0.0,t*0.12)));
+  tendril*=mix(0.2,1.0,u_der)*(1.0-u_bind);
+  e=l.fill*0.035*cloud;
+  return clamp(body+bloom+tendril*0.6+l.trail*0.65,0.0,1.0);
+}
+// ---- Candidate B: lamina (mica / stained glass) ----
+float lamina(L l, float k, out float e){
+  float ca=0.35+k*0.9; mat2 rot=mat2(cos(ca),-sin(ca),sin(ca),cos(ca));
+  vec2 p=rot*(l.m*vec2(600.0,260.0)/34.0)*vec2(0.42,1.0)+k*3.3; float t=u_flowT;
+  vec3 v=voronoi(p+vec2(fbm(p*0.8)*0.6,0.0),t*0.10);
+  float h=fract(v.y*7.13+k*0.37);
+  float thick=0.06+0.72*h*h;
+  thick*=0.86+0.14*sin(t*0.6+v.y*40.0);
+  thick*=0.9+0.2*noise(l.m*vec2(180.0,78.0)+k);
+  float vein=(1.0-smoothstep(0.0,0.035,v.x))*smoothstep(0.35,0.7,noise(p*1.7+k*4.0));
+  float sheen=smoothstep(0.72,1.0,sin(dot(l.m,vec2(3.2,-7.0))+t*0.45+v.y*2.2));
+  e=l.fill*(vein*0.30+sheen*0.30*thick)+l.edge*0.10+l.trail*0.18;
+  return clamp(l.fill*(thick+vein*0.12)+l.edge*0.22+l.trail*0.22,0.0,1.0);
+}
+// ---- Candidate C: cinder (ember / smoke) ----
+float cinder(L l, float k, out float e){
+  vec2 p=l.m*vec2(8.0,3.4)+k*9.7; float t=u_flowT;
+  float n=fbm(p+vec2(0.0,t*0.32)+fbm(p*0.6-vec2(0.0,t*0.18))*1.8);
+  float veins=pow(1.0-abs(2.0*n-1.0),11.0)*smoothstep(0.35,0.65,noise(p*0.9+vec2(0.0,t*0.2)));
+  float flick=0.55+0.45*noise(vec2(t*2.6+k*11.0,l.m.x*14.0+l.m.y*3.0));
+  float smoke=(1.0-l.fill)*l.rise*smoothstep(0.42,0.82,fbm(p*1.3-vec2(0.0,t*0.55)))*mix(0.25,0.85,u_der);
+  e=l.fill*veins*0.95*flick+l.edge*flick*0.38*smoothstep(0.3,0.7,noise(l.m*vec2(40.0,17.0)+vec2(t*0.8,k)))+l.trail*0.35;
+  return clamp(l.fill*(0.16+0.30*n)+smoke*0.5+l.trail*0.3,0.0,1.0);
+}
+
+void main(){
+  vec2 px=vec2(v_uv.x,1.0-v_uv.y)*u_res;
+  L a=layer(u_m0,px,u_off0,u_vel0,0.0);
+  L b=layer(u_m1,px,u_off1,u_vel1,1.0);
+  L c=layer(u_m2,px,u_off2,u_vel2,2.0);
+  float d0,d1,d2,e0,e1,e2;
+  vec3 GC,CV,GV,GCV; float alphaK, emitK, bodyK;
+  if(u_cand==0){
+    d0=suspension(a,0.0,e0); d1=suspension(b,1.0,e1); d2=suspension(c,2.0,e2);
+    GC=vec3(0.58,0.88,0.34); CV=vec3(0.36,0.42,0.98); GV=vec3(0.88,0.47,0.52); GCV=vec3(0.48,0.56,0.62);
+    alphaK=0.90; emitK=0.6; bodyK=0.66;
+  }else if(u_cand==1){
+    d0=lamina(a,0.0,e0); d1=lamina(b,1.0,e1); d2=lamina(c,2.0,e2);
+    GC=vec3(0.36,0.66,0.30); CV=vec3(0.24,0.28,0.82); GV=vec3(0.66,0.30,0.42); GCV=vec3(0.18,0.20,0.32);
+    alphaK=0.72; emitK=0.9; bodyK=0.62;
+  }else{
+    d0=cinder(a,0.0,e0); d1=cinder(b,1.0,e1); d2=cinder(c,2.0,e2);
+    GC=vec3(0.80,1.0,0.52); CV=vec3(0.58,0.66,1.0); GV=vec3(1.0,0.66,0.55); GCV=vec3(1.0,0.95,0.82);
+    alphaK=0.88; emitK=1.0; bodyK=0.42;
+  }
+
+  // Re-conjuration: matter condenses through a continuous density front.
+  if(u_reveal<0.999){
+    vec2 mp=px/u_dpr*0.012;
+    float mf=fbm(mp+vec2(fbm(mp*0.7+u_time*0.05),fbm(mp*0.9-u_time*0.04))*2.2);
+    float th=mix(1.05,-0.1,u_reveal);
+    float aa=max(fwidth(mf)*2.5,0.05);
+    float m=smoothstep(th-aa,th+aa,mf);
+    float front=smoothstep(th-0.12,th,mf)*(1.0-m);
+    d0*=m; d1*=m; d2*=m;
+    e0=e0*m+front*0.9; e1=e1*m+front*0.9; e2=e2*m+front*0.9;
+  }
+
+  float att=attention(px);
+  float dens=u_density*(1.0+0.35*att);
+  d0=clamp(d0*dens,0.0,1.0); d1=clamp(d1*dens,0.0,1.0); d2=clamp(d2*dens,0.0,1.0);
+
+  vec3 G=vec3(0.84,0.71,0.35), C=vec3(0.31,0.81,0.85), V=vec3(0.62,0.39,1.0);
+  // Coverage-probability mixing: overlapping media make their own colours.
+  float w0=d0*(1.0-d1)*(1.0-d2), w1=d1*(1.0-d0)*(1.0-d2), w2=d2*(1.0-d0)*(1.0-d1);
+  float w01=d0*d1*(1.0-d2), w12=d1*d2*(1.0-d0), w02=d0*d2*(1.0-d1), w012=d0*d1*d2;
+  float wsum=w0+w1+w2+w01+w12+w02+w012;
+  vec3 col=(G*w0+C*w1+V*w2+GC*w01+CV*w12+GV*w02+GCV*w012)/max(wsum,1e-4);
+  float alpha=1.0-(1.0-d0)*(1.0-d1)*(1.0-d2);
+
+  // Binding takes hold: a brief tightening glow along every boundary.
+  float bindGlow=u_bind*(a.edge+b.edge+c.edge)*0.35;
+  vec3 emit=(G*e0+C*e1+V*e2)*emitK*mix(0.55,1.0,u_der);
+  if(u_cand==2){ emit+=vec3(1.0,0.90,0.74)*(w01+w12+w02+w012*1.4)*(e0+e1+e2)*0.35; }
+  emit+=mix(G,C,0.5)*bindGlow;
+
+  vec3 rgb=col*alpha*bodyK+emit;
+  o=vec4(rgb,clamp(alpha*alphaK,0.0,1.0));
+}`;
+
+const PART_VS=`#version 300 es
+in vec2 a_p; in float a_size; in vec4 a_col;
+uniform vec2 u_css; uniform float u_dpr;
+out vec4 v_col;
+void main(){
+  v_col=a_col;
+  gl_Position=vec4(a_p.x/u_css.x*2.0-1.0, 1.0-a_p.y/u_css.y*2.0, 0.0, 1.0);
+  gl_PointSize=a_size*u_dpr;
+}`;
+const PART_FS=`#version 300 es
+precision mediump float;
+in vec4 v_col; out vec4 o;
+uniform float u_hard;
+void main(){
+  float r=length(gl_PointCoord-0.5)*2.0;
+  if(r>1.0) discard;
+  float soft=exp(-r*r*3.2)*(1.0-r);
+  float hard=pow(max(0.0,1.0-r),2.6);
+  float f=mix(soft,hard,u_hard);
+  // v_col.a is opacity; alpha output 0 => additive, else normal premultiplied.
+  o=vec4(v_col.rgb*f*v_col.a, f*v_col.a*u_hard*0.0 + f*v_col.a*(1.0-u_hard)*0.5);
+}`;
+
+function compile(gl,type,src){
+  const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function link(gl,vs,fs){
+  const p=gl.createProgram();
+  gl.attachShader(p,compile(gl,gl.VERTEX_SHADER,vs));
+  gl.attachShader(p,compile(gl,gl.FRAGMENT_SHADER,fs));
+  gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+
+/* ------------------------------------------------------------------------ *
+ * Drift: organic, multi-timescale, and periodically bound back to exact
+ * registration. env==0 for stretches of time; that is the binding holding.
+ * ------------------------------------------------------------------------ */
+const BASE_ANGLES=[2.05,-0.48,0.86];
+function envelopeAt(t){
+  const raw=0.62*Math.sin(t*0.41)+0.28*Math.sin(t*0.97+1.1)+0.12*Math.sin(t*2.3+0.5);
+  const x=Math.max(0,Math.min(1,(raw+0.05)/0.9));
+  return x*x*(3-2*x);
+}
+function layerOffset(i,t,amp,env){
+  const ang=BASE_ANGLES[i]+0.8*Math.sin(t*0.13+i*2.1)+0.4*Math.sin(t*0.31+i);
+  // Strain tremor: only while separated, small, never jitter at rest.
+  const tremor=1+0.07*env*Math.sin(t*19.0+i*2.3)*Math.sin(t*13.1+i);
+  const m=amp*env*tremor;
+  return [Math.cos(ang)*m,Math.sin(ang)*m];
+}
+
+/* ------------------------------------------------------------------------ *
+ * Particle behaviour per candidate
+ * ------------------------------------------------------------------------ */
+const PCOLS=[[0.86,0.74,0.40],[0.36,0.85,0.88],[0.66,0.44,1.0]];
+const PART={
+  suspension:{rate:30,strainRate:80,life:[2.6,5.2],size:[3.5,8.0],speed:[3,10],flow:20,drag:1.1,buoy:2.0,hard:0},
+  lamina:{rate:14,strainRate:40,life:[1.0,2.6],size:[2.0,3.6],speed:[2,7],flow:5,drag:0.6,buoy:6.0,hard:1},
+  cinder:{rate:34,strainRate:90,life:[1.4,3.4],size:[2.2,4.4],speed:[6,15],flow:26,drag:0.8,buoy:-22,hard:1}
+};
+function rnd(a){return a[0]+Math.random()*(a[1]-a[0]);}
+function flowField(x,y,t){
+  // Curl of a smooth potential: divergence-free, so motion swirls instead of pooling.
+  const e=2.0;
+  function psi(x,y){
+    return Math.sin(x*0.019+t*0.35)*Math.cos(y*0.023-t*0.27)+0.55*Math.sin(x*0.041-y*0.033+t*0.52);
+  }
+  return [(psi(x,y+e)-psi(x,y-e))/(2*e)*60,-(psi(x+e,y)-psi(x-e,y))/(2*e)*60];
+}
+
+/* ------------------------------------------------------------------------ *
+ * Renderer: one per conjured object
+ * ------------------------------------------------------------------------ */
+const MAXP=520;
+class Conjured{
+  constructor(el){
+    this.el=el;
+    this.def=[HERO,MINI_A,MINI_B][Number(el.dataset.def)];
+    this.fixedCand=el.dataset.cand==="focus"?null:Number(el.dataset.cand);
+    this.seed=el.dataset.cand==="focus"?Number(el.dataset.def)*1.7:0;
+    this.canvas=el.querySelector("canvas");
+    const gl=this.gl=this.canvas.getContext("webgl2",{alpha:true,premultipliedAlpha:true,antialias:true});
+    if(!gl)throw new Error("WebGL2 unavailable");
+    this.field=link(gl,FIELD_VS,FIELD_FS);
+    this.part=link(gl,PART_VS,PART_FS);
+
+    this.vaoField=gl.createVertexArray();gl.bindVertexArray(this.vaoField);
+    const quad=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,quad);
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+    const ap=gl.getAttribLocation(this.field,"a_pos");gl.enableVertexAttribArray(ap);gl.vertexAttribPointer(ap,2,gl.FLOAT,false,0,0);
+
+    this.masks=[0,1,2].map((i)=>buildMask(this.def,i));
+    this.tex=this.masks.map(function(m){
+      const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,m.W,m.H,0,gl.RGBA,gl.UNSIGNED_BYTE,m.data);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      return t;
+    });
+    gl.useProgram(this.field);
+    this.u={};
+    ["u_m0","u_m1","u_m2","u_res","u_inner","u_off0","u_off1","u_off2","u_vel0","u_vel1","u_vel2",
+     "u_time","u_flowT","u_der","u_density","u_bind","u_reveal","u_dpr","u_cand","u_pointer"]
+      .forEach((n)=>{this.u[n]=gl.getUniformLocation(this.field,n);});
+    gl.uniform1i(this.u.u_m0,0);gl.uniform1i(this.u.u_m1,1);gl.uniform1i(this.u.u_m2,2);
+
+    // Particles: x,y,size,r,g,b,a interleaved.
+    this.pdata=new Float32Array(MAXP*7);
+    this.p=[];
+    this.vaoPart=gl.createVertexArray();gl.bindVertexArray(this.vaoPart);
+    this.pbuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,this.pbuf);
+    gl.bufferData(gl.ARRAY_BUFFER,this.pdata.byteLength,gl.DYNAMIC_DRAW);
+    const loc=(n)=>gl.getAttribLocation(this.part,n);
+    gl.enableVertexAttribArray(loc("a_p"));gl.vertexAttribPointer(loc("a_p"),2,gl.FLOAT,false,28,0);
+    gl.enableVertexAttribArray(loc("a_size"));gl.vertexAttribPointer(loc("a_size"),1,gl.FLOAT,false,28,8);
+    gl.enableVertexAttribArray(loc("a_col"));gl.vertexAttribPointer(loc("a_col"),4,gl.FLOAT,false,28,12);
+    this.pu={css:gl.getUniformLocation(this.part,"u_css"),dpr:gl.getUniformLocation(this.part,"u_dpr"),hard:gl.getUniformLocation(this.part,"u_hard")};
+    gl.bindVertexArray(null);
+
+    this.offsets=[[0,0],[0,0],[0,0]];
+    this.vel=[[0,0],[0,0],[0,0]];
+    this.prevEnv=0;this.bindAt=-10;this.spawnAcc=0;
+    el.classList.add("gpu");
+  }
+  cand(){return this.fixedCand===null?state.cand:this.fixedCand;}
+  visible(){return this.el.offsetParent!==null;}
+  layout(){
+    const dpr=Math.min(window.devicePixelRatio||1,2);
+    const cr=this.canvas.getBoundingClientRect();
+    const or=this.el.getBoundingClientRect();
+    this.dpr=dpr;this.cssW=cr.width;this.cssH=cr.height;this.cr=cr;
+    this.inner=[(or.left-cr.left),(or.top-cr.top),or.width,or.height]; // css px within canvas
+    const w=Math.max(2,Math.round(cr.width*dpr)),h=Math.max(2,Math.round(cr.height*dpr));
+    if(this.canvas.width!==w||this.canvas.height!==h){this.canvas.width=w;this.canvas.height=h;}
+  }
+  edgeToCss(li,pt){
+    const off=this.offsets[li];
+    return [this.inner[0]+pt[0]*this.inner[2]+off[0],this.inner[1]+pt[1]*this.inner[3]+off[1]];
+  }
+  revealBurst(){
+    if(!this.visible())return;
+    this.layout();
+    const cfg=PART[CANDIDATES[this.cand()].key];
+    for(let n=0;n<160&&this.p.length<MAXP;n++){
+      const li=n%3,edges=this.masks[li].edges;if(!edges.length)continue;
+      const src=edges[(Math.random()*edges.length)|0];
+      const ang=Math.random()*Math.PI*2,rad=60+Math.random()*120;
+      const target=this.edgeToCss(li,src);
+      this.p.push({x:target[0]+Math.cos(ang)*rad,y:target[1]+Math.sin(ang)*rad*0.6,vx:0,vy:0,
+        age:0,life:2.2,size:rnd(cfg.size),li:li,src:src,converge:true,seed:Math.random()});
+    }
+  }
+  step(dt,t,amp,der,flowT){
+    const c=this.cand(),key=CANDIDATES[c].key,cfg=PART[key];
+    // Drift
+    let env=reduceMotion||t<state.snapUntil?0:envelopeAt(t+this.seed)*der;
+    if(this.prevEnv>0.12&&env<=0.002)this.bindAt=t;
+    if(state.bindRequest>=0&&t-state.bindRequest<0.05)this.bindAt=t;
+    this.prevEnv=env;
+    for(let i=0;i<3;i++){
+      const o=layerOffset(i,t+this.seed,amp,env);
+      const s=Math.min(1,dt*60);
+      // a little inertia so the matter feels like it has mass
+      const nx=this.offsets[i][0]+(o[0]-this.offsets[i][0])*s*0.35;
+      const ny=this.offsets[i][1]+(o[1]-this.offsets[i][1])*s*0.35;
+      this.vel[i]=[dt>0?(nx-this.offsets[i][0])/dt:0,dt>0?(ny-this.offsets[i][1])/dt:0];
+      this.offsets[i]=[nx,ny];
+    }
+    this.bind=Math.exp(-Math.max(0,t-this.bindAt)/0.45);
+
+    // Particles
+    const rate=reduceMotion?0:Number(particles.value)/100;
+    const strainNow=(Math.hypot(...this.offsets[0])+Math.hypot(...this.offsets[1])+Math.hypot(...this.offsets[2]))/Math.max(1,3*Number(strain.value));
+    const area=this.inner[2]*this.inner[3]/(560*240);
+    this.spawnAcc+=dt*rate*area*(cfg.rate*(0.4+0.6*der)+cfg.strainRate*strainNow*der);
+    while(this.spawnAcc>=1&&this.p.length<MAXP){
+      this.spawnAcc-=1;
+      const w=this.offsets.map(function(o){return Math.hypot(o[0],o[1])+1.5;});
+      let r=Math.random()*(w[0]+w[1]+w[2]),li=0;while(r>w[li]&&li<2){r-=w[li];li++;}
+      const edges=this.masks[li].edges;if(!edges.length)continue;
+      const src=edges[(Math.random()*edges.length)|0];
+      const pos=this.edgeToCss(li,src);const sp=rnd(cfg.speed);
+      this.p.push({x:pos[0],y:pos[1],vx:src[2]*sp-this.vel[li][0]/this.dpr*0.25,vy:src[3]*sp-this.vel[li][1]/this.dpr*0.25,
+        age:0,life:rnd(cfg.life),size:rnd(cfg.size),li:li,src:src,converge:false,seed:Math.random()});
+    }
+    if(this.spawnAcc>1)this.spawnAcc=1;
+
+    const ptr=state.pointer&&this.cr?[state.pointer[0]-this.cr.left,state.pointer[1]-this.cr.top]:null;
+    const out=this.pdata;let n=0;
+    const keep=[];
+    for(const q of this.p){
+      q.age+=dt;
+      if(q.converge){
+        const tgt=this.edgeToCss(q.li,q.src);
+        const dx=tgt[0]-q.x,dy=tgt[1]-q.y;
+        q.vx+=dx*7*dt;q.vy+=dy*7*dt;q.vx*=Math.exp(-dt*3.5);q.vy*=Math.exp(-dt*3.5);
+        if(dx*dx+dy*dy<4||q.age>q.life)continue;
+      }else{
+        if(q.age>q.life)continue;
+        const f=flowField(q.x,q.y,flowT);
+        q.vx+=f[0]*cfg.flow*0.02*dt;q.vy+=(f[1]*cfg.flow*0.02+cfg.buoy)*dt;
+        q.vx*=Math.exp(-dt*cfg.drag);q.vy*=Math.exp(-dt*cfg.drag);
+        if(this.bind>0.05){ // binding draws loose matter home
+          const tgt=this.edgeToCss(q.li,q.src);
+          q.vx+=(tgt[0]-q.x)*this.bind*9*dt;q.vy+=(tgt[1]-q.y)*this.bind*9*dt;
+          q.life-=dt*this.bind*2;
+        }
+      }
+      if(ptr){
+        const dx=q.x-ptr[0],dy=q.y-ptr[1],d2=dx*dx+dy*dy,r=110;
+        const f=Math.exp(-d2/(r*r)),d=Math.sqrt(d2)+1e-3;
+        q.vx+=(-dy/d*70+dx/d*18)*f*dt;q.vy+=(dx/d*70+dy/d*18)*f*dt;
+      }
+      q.x+=q.vx*dt;q.y+=q.vy*dt;
+      const u=Math.min(1,q.age/q.life);
+      let a,size=q.size,col=PCOLS[q.li];
+      if(key==="suspension"){a=Math.sin(Math.PI*u)*0.7;}
+      else if(key==="lamina"){a=Math.sin(Math.PI*u)*(0.25+0.75*Math.pow(0.5+0.5*Math.sin(q.seed*50+q.age*13),4));}
+      else{
+        a=Math.pow(1-u,1.4)*0.95;size=q.size*(1-0.5*u);
+        const heat=Math.max(0,1-u*2.2);
+        col=[col[0]+(1-col[0])*heat*0.7,col[1]+(0.95-col[1])*heat*0.7,col[2]+(0.8-col[2])*heat*0.7];
+      }
+      if(q.converge)a=0.7*Math.min(1,q.age*3);
+      if(n<MAXP){
+        const o=n*7;out[o]=q.x;out[o+1]=q.y;out[o+2]=size;out[o+3]=col[0];out[o+4]=col[1];out[o+5]=col[2];out[o+6]=a;n++;
+      }
+      keep.push(q);
+    }
+    this.p=keep;this.pn=n;
+    this.envNow=env;
+  }
+  render(t,der,flowT){
+    const gl=this.gl,u=this.u,dpr=this.dpr;
+    gl.viewport(0,0,this.canvas.width,this.canvas.height);
+    gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+
+    gl.useProgram(this.field);gl.bindVertexArray(this.vaoField);
+    for(let i=0;i<3;i++){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,this.tex[i]);}
+    gl.uniform2f(u.u_res,this.canvas.width,this.canvas.height);
+    gl.uniform4f(u.u_inner,this.inner[0]/this.cssW,this.inner[1]/this.cssH,(this.inner[0]+this.inner[2])/this.cssW,(this.inner[1]+this.inner[3])/this.cssH);
+    [u.u_off0,u.u_off1,u.u_off2].forEach((loc,i)=>gl.uniform2f(loc,this.offsets[i][0]*dpr,this.offsets[i][1]*dpr));
+    [u.u_vel0,u.u_vel1,u.u_vel2].forEach((loc,i)=>gl.uniform2f(loc,this.vel[i][0]*dpr,this.vel[i][1]*dpr));
+    gl.uniform1f(u.u_time,t);gl.uniform1f(u.u_flowT,flowT);gl.uniform1f(u.u_der,der);
+    gl.uniform1f(u.u_density,Number(density.value)/100);gl.uniform1f(u.u_bind,this.bind||0);
+    const rv=state.revealStart<0?1:Math.min(1,(t-state.revealStart)/2.4);
+    gl.uniform1f(u.u_reveal,rv*rv*(3-2*rv));gl.uniform1f(u.u_dpr,dpr);gl.uniform1i(u.u_cand,this.cand());
+    const ptr=state.pointer;
+    if(ptr)gl.uniform3f(u.u_pointer,(ptr[0]-this.cr.left)*dpr,(ptr[1]-this.cr.top)*dpr,1);
+    else gl.uniform3f(u.u_pointer,-1e4,-1e4,0);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+
+    if(this.pn>0){
+      gl.useProgram(this.part);gl.bindVertexArray(this.vaoPart);
+      gl.bindBuffer(gl.ARRAY_BUFFER,this.pbuf);
+      gl.bufferSubData(gl.ARRAY_BUFFER,0,this.pdata,0,this.pn*7);
+      gl.uniform2f(this.pu.css,this.cssW,this.cssH);gl.uniform1f(this.pu.dpr,dpr);
+      gl.uniform1f(this.pu.hard,PART[CANDIDATES[this.cand()].key].hard);
+      gl.drawArrays(gl.POINTS,0,this.pn);
+    }
+    gl.bindVertexArray(null);
+  }
+}
+
+const renderers=[];
+let gpuError=null;
+document.querySelectorAll(".conjured").forEach(function(el){
+  try{renderers.push(new Conjured(el));}
+  catch(err){gpuError=err;el.classList.add("no-gpu");}
+});
+$("backendReadout").textContent=gpuError?"GPU FALLBACK / FLAT SVG LAYERS":"GPU / WEBGL2 MASK FIELD + SHED PARTICLES"+(reduceMotion?" / REDUCED MOTION":"");
+if(gpuError){$("backendReadout").style.color="var(--gold)";console.warn(gpuError);}
+
+setCandidate(0);
+let last=performance.now(),flowT=0;
+function frame(now){
+  requestAnimationFrame(frame);
+  const dt=FIXED_STEP?1/30:Math.min(0.05,(now-last)/1000);last=now;
+  const target=state.mode==="deranged"?1:0;
+  state.der+=(target-state.der)*Math.min(1,dt*3);
+  if(!state.paused&&!reduceMotion){
+    state.clock+=dt;
+    flowT+=dt*(Number(flow.value)/55)*(0.45+0.55*state.der);
+  }
+  const step=state.paused||reduceMotion?0:dt;
+  const amp=Number(strain.value);
+  renderers.forEach(function(r){
+    if(!r.visible())return;
+    r.layout();
+    r.step(step,state.clock,amp,state.der,flowT);
+    r.render(state.clock,state.der,flowT);
+  });
+}
+// Capture aid: advance the simulation without rendering (e.g. warm(6)).
+function warm(seconds){
+  const dt=1/30;
+  for(let k=0;k<seconds*30;k++){
+    state.clock+=dt;
+    flowT+=dt*(Number(flow.value)/55)*(0.45+0.55*state.der);
+    renderers.forEach(function(r){if(r.visible()){r.layout();r.step(dt,state.clock,Number(strain.value),state.der,flowT);}});
+  }
+}
+window.warm=warm;
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
