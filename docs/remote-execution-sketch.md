@@ -28,7 +28,7 @@ store. In the motivating example that store is Cloudflare Artifacts, which
 - a git tree hash is not a GIWRI `ContentDigest`, and git file modes are not
   the OS-agnostic intent flags of
   [`portable-tree-and-effect-semantics.md`](portable-tree-and-effect-semantics.md);
-- a git commit DAG is not the causal fact graph of
+- git's history graph is not the causal fact graph of
   [`causal-history-and-convergence-semantics.md`](causal-history-and-convergence-semantics.md),
   and it does not preserve legitimate concurrent facts by identity-preserving
   union;
