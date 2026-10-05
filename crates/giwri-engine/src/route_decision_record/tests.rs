@@ -482,3 +482,87 @@ fn route_fact_codec_round_trips_all_typed_selector_variants() {
         record
     );
 }
+
+#[test]
+fn route_record_and_rule_identity_accessors_preserve_the_decision_key() {
+    let continuation = continuation();
+    let source = activation(continuation.id(), "decide");
+    let fate = resolved_fate(&source);
+    let current = RouteDecisionRecord::new(
+        record_id(RecordKind::RouteDecision),
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::NoMatch,
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    assert!(current.observed_at().utc_ms() > 0);
+
+    let record = fixture();
+    let key = record.causal_key();
+    assert_eq!(record.id().kind(), RecordKind::RouteDecision);
+    assert_eq!(record.continuation(), key.continuation());
+    assert_eq!(record.source_activation(), key.source_activation());
+    assert_eq!(record.route_site(), key.route_site());
+    assert_eq!(record.visit(), key.visit());
+    assert_eq!(
+        record.terminal_fate().kind(),
+        RecordKind::ActivationResolution
+    );
+    assert_eq!(record.cohort(), None);
+    assert_eq!(record.waking_result(), None);
+    assert_eq!(record.evaluated_facts().len(), 1);
+    assert!(matches!(record.matching(), RouteDecisionMatch::Rules(_)));
+    assert_eq!(record.requested_targets(), record.admitted_targets());
+    assert_eq!(record.observed_at().utc_ms(), 1_759_500_000_123);
+
+    let ordinary = ordinary_rule("report");
+    assert!(!ordinary.is_otherwise().unwrap());
+    assert_eq!(
+        CanonicalRouteRuleIdentity::from_canonical_bytes(ordinary.as_bytes()).unwrap(),
+        ordinary
+    );
+    let value = ordinary.to_value().unwrap();
+    assert_eq!(
+        CanonicalRouteRuleIdentity::from_value(&value).unwrap(),
+        ordinary
+    );
+    let normalized = normalized_route_rule_identity(&RouteRule {
+        when: RouteWhen::Output {
+            path: OutputPath {
+                slot: Name::new("assessment").unwrap(),
+                fields: vec![Name::new("verdict").unwrap()],
+            },
+            comparison: RouteComparison::Eq(CanonicalJson::string("done")),
+        },
+        targets: BTreeSet::from([Name::new("report").unwrap()]),
+    })
+    .unwrap();
+    assert_eq!(
+        CanonicalRouteRuleIdentity::from_rule_identity(&normalized).unwrap(),
+        ordinary
+    );
+    assert!(fallback_rule().is_otherwise().unwrap());
+
+    for member in [
+        RouteDetailEvidenceMember::ExitCode,
+        RouteDetailEvidenceMember::Signal,
+        RouteDetailEvidenceMember::Slot,
+    ] {
+        let keyword = member.keyword();
+        assert_eq!(
+            RouteDetailEvidenceMember::from_keyword(keyword),
+            Some(member)
+        );
+    }
+    let fact = EvaluatedRouteFact::Attempt {
+        waking_result: record_id(RecordKind::WakingResult),
+    };
+    assert_eq!(fact.partial_cmp(&fact), Some(Ordering::Equal));
+    assert_eq!(fact.cmp(&fact), Ordering::Equal);
+}

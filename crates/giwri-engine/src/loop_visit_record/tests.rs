@@ -273,3 +273,67 @@ fn carry_codec_covers_invocation_project_and_prior_resolution_origins() {
         assert_eq!(decode_carry(&reader).unwrap(), carry);
     }
 }
+
+#[test]
+fn loop_visit_and_carry_accessors_describe_first_and_next_origins() {
+    let instance = graph_instance();
+    let continuation = continuation(instance.id());
+    let first = LoopVisitRecord::first(
+        record_id(RecordKind::LoopVisit, "23"),
+        &instance,
+        &continuation,
+        Name::new("review").unwrap(),
+        3,
+        vec![first_carry(
+            instance.id(),
+            instance.admission_capture(),
+            instance.admission_tree(),
+        )],
+    )
+    .unwrap();
+    assert_eq!(first.id().kind(), RecordKind::LoopVisit);
+    assert_eq!(first.continuation(), continuation.id());
+    assert_eq!(first.cycle_entry().as_str(), "review");
+    assert_eq!(first.ordinal(), 1);
+    assert_eq!(first.previous(), None);
+    assert_eq!(first.budget(), 3);
+    assert!(first.observed_at().utc_ms() > 0);
+    assert_eq!(first.content_references().count(), 1);
+    let carry = &first.carries()[0];
+    assert_eq!(carry.name().as_str(), "plan");
+    assert_eq!(carry.value(), instance.admission_tree());
+    assert_eq!(carry.origin().stage(), LoopCarryStage::First);
+    assert!(matches!(
+        carry.origin().source(),
+        LoopCarryValueOrigin::ProjectCapture { graph_instance, capture }
+            if *graph_instance == instance.id() && *capture == instance.admission_capture()
+    ));
+
+    let next_carry = LoopCarryValueReference::new(
+        Name::new("plan").unwrap(),
+        ContentDigest::compute(DigestDomain::Tree, b"next"),
+        LoopCarryOrigin::next(LoopCarryValueOrigin::ActivationResolution {
+            resolution: record_id(RecordKind::ActivationResolution, "24"),
+            slot: Name::new("plan").unwrap(),
+            visit: first.id(),
+        }),
+    );
+    let next = LoopVisitRecord::next(
+        record_id(RecordKind::LoopVisit, "25"),
+        &first,
+        record_id(RecordKind::RouteDecision, "26"),
+        vec![next_carry],
+    )
+    .unwrap();
+    assert_eq!(next.ordinal(), 2);
+    assert_eq!(next.previous().unwrap().visit(), first.id());
+    assert_eq!(
+        next.previous().unwrap().back_edge_decision().kind(),
+        RecordKind::RouteDecision
+    );
+    assert_eq!(next.carries()[0].origin().stage(), LoopCarryStage::Next);
+    for stage in [LoopCarryStage::First, LoopCarryStage::Next] {
+        assert_eq!(LoopCarryStage::from_keyword(stage.keyword()), Some(stage));
+    }
+    assert_eq!(LoopCarryStage::from_keyword("other"), None);
+}

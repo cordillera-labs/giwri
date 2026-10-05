@@ -759,8 +759,20 @@ mod tests {
             vec![],
         )
         .unwrap();
+        assert_eq!(obligation.id().kind(), RecordKind::EdgeObligation);
         assert_eq!(obligation.source(), None);
         assert_eq!(obligation.path_token(), obligation.id());
+        assert_eq!(obligation.continuation(), continuation.id());
+        assert!(matches!(
+            obligation.origin(),
+            EdgeObligationOrigin::InitialEntry { invocation_values }
+                if invocation_values.kind() == RecordKind::InvocationValues
+        ));
+        assert_eq!(obligation.target().as_str(), "start");
+        assert_eq!(obligation.visit(), None);
+        assert_eq!(obligation.cohort(), None);
+        assert!(obligation.bindings().is_empty());
+        assert!(obligation.observed_at().utc_ms() > 0);
         assert_eq!(
             EdgeObligationRecord::decode(&obligation.to_canonical_bytes()).unwrap(),
             obligation
@@ -818,6 +830,38 @@ mod tests {
         assert_eq!(decoded, obligation);
         assert_eq!(decoded.cohort(), Some(inherited_cohort));
         assert_eq!(decoded.id().kind(), RecordKind::EdgeObligation);
+        assert_eq!(decoded.path_token(), decoded.id());
+        assert_eq!(decoded.continuation(), continuation.id());
+        assert_eq!(decoded.source(), Some(&name("review")));
+        assert_eq!(decoded.target(), &name("fold"));
+        assert_eq!(decoded.visit(), Some(scoped_visit));
+        assert_eq!(
+            decoded.origin(),
+            EdgeObligationOrigin::RouteDecision { decision }
+        );
+        assert_eq!(decoded.bindings().len(), 2);
+        assert!(decoded.observed_at().utc_ms() > 0);
+        assert!(matches!(
+            decoded.bindings()[0].destination(),
+            EdgeBindingDestination::Environment(name) if name.as_str() == "ROUND"
+        ));
+        assert!(matches!(
+            decoded.bindings()[0].source(),
+            EdgeBindingSourceReference::VisitValue {
+                value: VisitValueReference::Number,
+                ..
+            }
+        ));
+        assert!(matches!(
+            decoded.bindings()[1].destination(),
+            EdgeBindingDestination::View { target, access: AccessMode::Read }
+                if target.as_node() == "/in/plan"
+        ));
+        assert!(matches!(
+            decoded.bindings()[1].source(),
+            EdgeBindingSourceReference::ActivationResolution { slot, .. }
+                if slot.as_str() == "plan"
+        ));
         assert_eq!(EdgeObligationRecord::DOMAIN, DigestDomain::EdgeObligation);
     }
 

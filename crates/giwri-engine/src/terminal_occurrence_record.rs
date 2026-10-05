@@ -617,7 +617,31 @@ mod tests {
         );
         assert_eq!(record.causal_key().continuation(), record.continuation());
         assert_eq!(record.causal_key().path(), record.path());
+        assert_eq!(record.id().kind(), RecordKind::TerminalOccurrence);
+        assert_eq!(record.path().token().kind(), RecordKind::EdgeObligation);
+        assert_eq!(record.visit().unwrap().kind(), RecordKind::LoopVisit);
+        assert_eq!(record.cohort().unwrap().kind(), RecordKind::RouteDecision);
+        assert!(matches!(
+            record.cause(),
+            TerminalOccurrenceCause::ResolvedActivation { .. }
+        ));
+        assert_eq!(record.category(), TerminalOccurrenceCategory::Success);
+        assert_eq!(record.observed_at().utc_ms(), 1_759_500_000_123);
         assert_eq!(record.content_references().count(), 0);
+
+        for (category, keyword) in [
+            (TerminalOccurrenceCategory::Success, "success"),
+            (TerminalOccurrenceCategory::Failure, "failure"),
+            (TerminalOccurrenceCategory::Exhausted, "exhausted"),
+            (TerminalOccurrenceCategory::Blocked, "blocked"),
+        ] {
+            assert_eq!(category.keyword(), keyword);
+            assert_eq!(
+                TerminalOccurrenceCategory::from_keyword(keyword),
+                Some(category)
+            );
+        }
+        assert_eq!(TerminalOccurrenceCategory::from_keyword("ambiguous"), None);
     }
 
     #[test]

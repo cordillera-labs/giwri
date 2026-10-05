@@ -80,7 +80,27 @@ fn join_decision_has_a_closed_canonical_v1_encoding_and_causal_key() {
     assert_eq!(record.causal_key().join_summon(), record.join_summon());
     assert_eq!(record.causal_key().cohort(), record.cohort());
     assert_eq!(record.causal_key().visit(), record.visit());
+    assert_eq!(record.id().kind(), RecordKind::JoinDecision);
+    assert_eq!(record.join_summon(), &id_name("choose"));
+    assert_eq!(record.required_branches().len(), 2);
+    assert!(matches!(
+        record.outcome(),
+        JoinDecisionOutcome::Eligible { .. }
+    ));
+    assert_eq!(record.observed_at().utc_ms(), 1_759_500_000_123);
     assert_eq!(record.content_references().count(), 0);
+    for branch in record.required_branches() {
+        assert_eq!(branch.fork_obligation().kind(), RecordKind::EdgeObligation);
+        assert!(!branch.expected_source().as_str().is_empty());
+        assert_eq!(
+            branch.join_obligation().unwrap().kind(),
+            RecordKind::EdgeObligation
+        );
+        assert!(matches!(
+            branch.evidence(),
+            JoinBranchEvidence::Satisfied { .. }
+        ));
+    }
 }
 
 #[test]
