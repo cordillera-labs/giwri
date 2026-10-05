@@ -153,13 +153,13 @@
 }
 
 .profile-host
-    .ritual-field
-    .local-inspector.motif-rail-host.expanded
-    > .frame-motif--rail,
+  .ritual-field
+  .local-inspector.motif-rail-host.expanded
+  > .frame-motif--rail,
 .profile-host
-    .ritual-field
-    .local-inspector.motif-rail-host[data-pinned="true"]
-    > .frame-motif--rail {
+  .ritual-field
+  .local-inspector.motif-rail-host[data-pinned="true"]
+  > .frame-motif--rail {
   display: none;
 }
 

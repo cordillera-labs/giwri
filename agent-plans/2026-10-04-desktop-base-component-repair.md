@@ -1,7 +1,7 @@
 # Plan: Desktop base component repair
 
 **Date:** 2026-10-04
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** Repair the desktop Viewer's base components before any further presentation work. Each component's layout and styling is currently spread across 9–12 of the 24 global stylesheets, which load in sequence and each re-position components absolutely, so nothing shares a layout and later passes collide with earlier ones. This plan gives each base component one owning stylesheet section, puts the peripheral instruments on one shared layout so they cannot overlap by construction, bundles the fonts the layout depends on, and makes the native screenshot workflow wait on state instead of fixed delays. A browser layout witness (real frontend, fixture host data, DOM geometry assertions) becomes the red-green test for every fix.
 **Consumes:** `apps/giwri-desktop/src/` (App.svelte, Shell.svelte, the 24 imported stylesheets), `scripts/desktop-screenshot.sh`, `.github/workflows/desktop-screenshot.yml`, `examples/boundary-summons/`, `docs/gui-visual-design.md` (§2.4 profiles differ structurally, §4 shape language, §4.5 frame/terminal logic, §5 colour, §7 typography), `design/prototypes/conjured-material-candidates/` (only as the reason this plan comes first).
 **Unblocks:** prototyping conjured-matter reactions (selection pooling, inspector summon, lens unfolding) against stable base components; landing PR #123.
@@ -58,12 +58,13 @@ Captured at the CI window size (1100×750) in all three profiles, through first 
 5. **Fix the remaining per-component defects** in the audit table against the witness.
 6. **Screenshot workflow robustness:** replace fixed settles with waits on visible state (frame change after profile selection; catalog row selected and Enter enabled before clicking; bounded retries), log the WebKit renderer backend, and capture per-step timings so a `phobos` failure is diagnosable.
 
-## Decisions needed before execution
+## Decisions (2026-10-05)
 
-- **Test harness dependency.** The layout witness needs Playwright as a dev dependency of `giwri-desktop` and a pinned browser in CI. Alternative: run the same assertions inside the native screenshot workflow through the Tauri webview (no new dependency, slower, X11-only).
-- **Fonts.** Which condensed sans and mono to bundle (licence must be OFL or Apache-2.0).
-- **Branch.** Land this on `ui/prototype-convergence` as part of PR #123, or merge #123 first and do this as a follow-up PR. #123 is already 201 commits ahead of main and 54 behind.
-- **`phobos`.** Whether to also restrict the screenshot job to `zebes` with a dedicated runner label (an admin change on the runner) while the waits are hardened.
+- **Test harness:** Playwright (`@playwright/test`) as an exact-pinned dev dependency of `giwri-desktop`.
+- **Branch:** this work lands on `ui/prototype-convergence` as part of PR #123.
+- **Timing:** no test or capture step may depend on a specific delay to be correct. Waits are on observable state (DOM state in the layout witness; visible frame state in the native capture); a timeout is only a ceiling that turns a hang into a failure.
+- **Fonts:** open. The owner proposed mononoki for the mono face; the condensed sans is undecided.
+- **`phobos`:** not restricted; the capture waits are hardened instead.
 
 ## Implementation checklist
 
