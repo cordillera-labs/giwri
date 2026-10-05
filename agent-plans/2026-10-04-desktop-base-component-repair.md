@@ -70,12 +70,15 @@ Captured at the CI window size (1100×750) in all three profiles, through first 
 
 ### 1. Tests first (red)
 
-- [ ] Add the fixture host data for `boundary-summons` (catalog + static plan) under the desktop app's test directory, with a note that it is a test fixture, not mock host behaviour.
-- [ ] Add the layout witness script and a `pnpm --filter giwri-desktop layout-check` entry.
-- [ ] Collision assertions, per profile: identity plate × title watermark; Projection × Field Camera; Field Camera × rank labels; inspector × selected node; Static Plan lens × Key legend × Hypillary chip × footer; Static Plan heading × trace rail; first-run specimen × detent numerals; profile readout × Startup Advisory; Display Capability × specimen and detents; selection lede × register label.
-- [ ] Clipping assertions: Projection segments, inspector header and dismiss, Startup Advisory values, Static Plan / Key chip labels.
-- [ ] Readability assertions: minimum computed font size for rank labels and node meta; minimum contrast for the disabled Enter Viewer control.
-- [ ] Run the witness and record which assertions fail (expected: every audit row).
+- [x] Add the fixture host data for `boundary-summons` (catalog + static plan) under the desktop app's test directory, with a note that it is a test fixture, not mock host behaviour.
+- [x] Add the layout witness script and a `pnpm --filter giwri-desktop layout-check` entry.
+- [x] Collision assertions, per profile: identity plate × title watermark; Projection × Field Camera; Field Camera × rank labels; inspector × selected node; Static Plan lens × Key legend × Hypillary chip × footer; Static Plan heading × trace rail; first-run specimen × detent numerals; profile readout × Startup Advisory; Display Capability × specimen and detents; selection lede × register label.
+- [x] Clipping assertions: Projection segments, inspector header and dismiss, Startup Advisory values, Static Plan / Key chip labels.
+- [x] Readability assertions: minimum computed font size for rank labels and node meta; minimum contrast for the disabled Enter Viewer control.
+- [x] Run the witness and record which assertions fail (expected: every audit row).
+- [x] Structural rule added while red: base-component ornaments must be elements, not `::before`/`::after` content, because pseudo-elements cannot be measured (the "vie◇r" diamond and the CALIBRATE/RESOLVE watermarks are pseudo-elements).
+
+Red result (2026-10-05, `6ba70db9`): 15 of 15 tests fail in WebKit, every audit row represented, including motif rails crossing the Viewer title glyphs, `.chassis-outline` crossing the Static Plan heading, labels rendering at 6.1–8.9 px, disabled Enter Viewer at 1.35:1, and missing watermark elements. Running the witness also showed `src/frame-motifs.css` already failing the Prettier gate (fixed in the same commit) and the node advisory gate failing on this branch's stale lockfile (`devalue` 5.9.2, `brace-expansion` 5.0.9), which `main` has already fixed.
 
 ### 2. Fonts
 
