@@ -37,8 +37,10 @@ Under the shell/manual form of the process an exact snapshot is a full 40-hex Gi
 7. **Recommend a disposition for each new finding**: `fix`, `reject`, or `defer`, with reasoning. This is the reviewer's recommendation, not proof that the maintainer has accepted it.
 8. **Record lifecycle transitions** for previously open findings — `resolved`, `reopened`, `rejected`, or `deferred` — with evidence and, where relevant, the actor or source of the decision. A reviewer may confirm a fix as `resolved` or reopen it; a maintainer's decision to reject or defer a finding is recorded as a transition, separately from the reviewer's original recommendation.
 9. **State the round verdict**:
-   - `findings` if any finding remains open or reopened, or the round introduces a new finding;
-   - `converged` only when no finding remains open and the reviewer found no new defect in the reviewed snapshot.
+   - `converged` when no `blocking` or `should-fix` finding remains open or reopened, and the round introduces and reopens no `blocking` or `should-fix` finding. `minor` findings do not prevent it: the round may introduce, leave open, or reopen them;
+   - `findings` otherwise.
+
+   Return `converged` whenever its conditions hold. A `findings` verdict over `minor` findings alone is still a valid record, but it asks for a round the line does not need.
 10. **Check the plan's layout** against the separation rule below: strip the `## Review history` section and read what remains as a guided execution plan. Any review residue outside that section — a finding id, a round number, a probe or record name, a "superseded" narrative, a checklist note that points at the history — is a finding like any other, because it is what the eventual Ritual's mechanical strip will leave behind.
 11. **Append the convergence assessment** described below. It is a reading of the whole review line, not a verdict about this round, and it is what tells the maintainer whether another round is the right next step at all.
 
@@ -53,6 +55,14 @@ Every finding and every closing or reopening transition carries evidence of one 
 Reviewer identity (`reviewer.kind`, `reported_agent`, `reported_model`) is asserted metadata. Only recorded GIWRI execution evidence (a Waking) is stronger, and a Waking proves that GIWRI authorized and observed one payload attempt — not which remote model service actually answered.
 
 The record carries `reviewer.tier`, `high` or `mid`, relative to the project's own dispatch policy: `high` is the reviewer class the project uses when a plan needs its strongest review, and `mid` is its ordinary reviewer. It is asserted exactly like `reported_model` — the reviewer, or whoever writes the candidate, states it, and nothing verifies it. A consumer may cap it with its own trust configuration: the effective tier is the lower of the asserted tier and the tier the consumer grants that reviewer identity.
+
+### Severity
+
+Every finding carries one severity. The round that introduces the finding sets it, and it never changes. A transition carries no severity.
+
+- `blocking` — the plan, executed as written, produces a wrong result, breaks an invariant, or cannot complete.
+- `should-fix` — the fix changes behaviour, a test, a checklist item, or a decision, but the plan still executes to a correct result.
+- `minor` — the fix changes no behaviour, test, checklist item, or decision. Examples: wording, sentence length, a pronoun, a cross-reference, formatting.
 
 ### Finding lifecycle
 
@@ -69,7 +79,9 @@ reopened    -> resolved | rejected | deferred
 
 A reopened finding is outstanding again under the same id until another closing transition appears. A round transitions a given finding at most once. A finding may *recommend* `defer`; the history does not treat it as deferred until a transition records that decision.
 
-A `converged` verdict is valid only when every earlier finding reconstructs to a closed state, the round introduces no new finding, and the round introduces no `reopened` transition. A `findings` verdict on a round with nothing open and nothing new is a disagreement the verifier reports.
+A `converged` verdict is valid when three conditions hold after the round's transitions. No `blocking` or `should-fix` finding is open or reopened. The round introduces no `blocking` or `should-fix` finding. The round reopens no `blocking` or `should-fix` finding. A `findings` verdict is valid whenever any finding of any severity is outstanding or new. A `findings` verdict on a round with nothing open and nothing new is a disagreement the verifier reports.
+
+**Open minor findings carry forward.** They stay recorded as open, and they do not hold the line from converging. The author folds them with the plan's next substantive change. The round that reviews that change closes them through transitions, as for any finding. A change made only to fold minor findings would cost a round and change no behaviour, so it waits for a substantive change. A converged round over open minor findings certifies the snapshot it reviewed, and freshness compares against that round as for any converged round.
 
 ## Between rounds: addressing findings with options, a recommendation, and its reason
 
@@ -125,7 +137,7 @@ From these signals the assessment recommends exactly one of:
 - **spike first** — an unmeasured premise blocks the fold;
 - **verify** — a finding turns on a claim about the tree that the plan text cannot settle; the next round is a verification round, below;
 - **simplify** — mechanism added per fold for two folds; the next round's brief asks the maintainer for the simplest answer that fails closed, and names what that answer would delete, rather than asking for another guard;
-- **freeze and execute** — converged, or the remaining findings are `minor` and the plan is small enough that execution is the cheaper reviewer;
+- **freeze and execute** — converged, including a line whose only open findings are `minor`; those carry forward to the next substantive change;
 - **stop / Vigil** — budget exhausted, or a disagreement the loop cannot resolve.
 
 The recommendation is the responder's; the maintainer decides. The round record carries it as `assessment`, one of `another-round`, `question-the-decision`, `close-the-class`, `split-the-plan`, `spike-first`, `verify`, `simplify`, `freeze-and-execute`, or `stop` (the last for **stop / Vigil**). The "by construction" wording is guidance on how to close a class, not a different recommendation, so it shares the token `close-the-class`. The verifier checks that the value is one of these and relates it to no other field: the assessment is advisory.
@@ -177,7 +189,7 @@ review(Pn) -> assessment: unmeasured premise
 
 ## Convergence and automated budget
 
-Convergence, not round count, is the success criterion. A review converges when the outstanding finding set is empty and a fresh pass finds nothing new.
+Convergence, not round count, is the success criterion. A review converges when no `blocking` or `should-fix` finding is outstanding and a fresh pass finds no new one. Open `minor` findings carry forward (see "Finding lifecycle").
 
 **One clean pass stops the line.** A reviewer is not deterministic: corpbook ran the same reviewer twice over one unchanged revision and got no findings in the first pass and three blocking findings in the second. A single clean pass is therefore weaker evidence than it looks, and it does not prove the plan is finished.
 

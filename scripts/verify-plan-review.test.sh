@@ -491,11 +491,15 @@ h4="$(round_body "${repo}" 4 "${h3}" converged '[]' "[$(transition r1-f1 rejecte
 run_verifier "${repo}" --require-converged "${plan_rel}"
 expect_pass 'reopened then rejected converges again'
 
-# A converged round may not introduce findings or reopen anything.
-round_body "${repo}" 5 "${h4}" converged "[$(finding r5-f1 minor "$(doc_evidence)")]" '[]' | write_round "${dir}" 5 > /dev/null
-run_verifier "${repo}" "${plan_rel}"
-expect_fail_with 'converged' 'a converged round that introduces a finding'
-rm "${dir}"/0005-*.json
+# A converged round may not introduce a blocking or should-fix finding, or
+# reopen one. The minor-severity cases are pinned in their own section below.
+for severity in blocking should-fix; do
+  round_body "${repo}" 5 "${h4}" converged "[$(finding r5-f1 "${severity}" "$(doc_evidence)")]" '[]' | write_round "${dir}" 5 > /dev/null
+  run_verifier "${repo}" "${plan_rel}"
+  expect_fail_with 'converged' "a converged round that introduces a ${severity} finding"
+  expect_fail_with "r5-f1(${severity})" "the diagnostic names the introduced ${severity} finding"
+  rm "${dir}"/0005-*.json
+done
 round_body "${repo}" 5 "${h4}" converged '[]' "[$(transition r1-f1 reopened)]" | write_round "${dir}" 5 > /dev/null
 run_verifier "${repo}" "${plan_rel}"
 expect_fail_with 'converged' 'a converged round that reopens a finding'
@@ -532,6 +536,105 @@ round_body "${repo}" 5 "${h4}" findings "[$(finding r5-f1 minor "$(doc_evidence)
 run_verifier "${repo}" "${plan_rel}"
 expect_fail_with 'r1-f1' 'one finding transitioned twice in one round'
 rm "${dir}"/0005-*.json
+
+# ---------------------------------------------------------------------------
+# Minor findings carry forward: they never hold a round from converging
+# ---------------------------------------------------------------------------
+
+# The severity of a finding is the severity of the round that introduced it.
+# A converged round may introduce, leave open, or reopen a minor finding; it
+# may not introduce, leave open, or reopen a blocking or should-fix one. A
+# findings round stays valid whenever anything is outstanding or new.
+
+repo="${tmp_dir}/minor-carry"
+new_repo "${repo}"
+dir="${repo}/${review_rel}"
+
+# A converged round that introduces only minor findings.
+round_body "${repo}" 1 "" converged \
+  "[$(finding r1-f1 minor "$(doc_evidence)"),$(finding r1-f2 minor "$(source_evidence)")]" '[]' \
+  | write_round "${dir}" 1 > /dev/null
+run_verifier "${repo}" --require-converged --require-ci-verifiable --require-current-plan "${plan_rel}"
+expect_pass 'a converged round that introduces only minor findings'
+run_verifier "${repo}" --assess "${plan_rel}"
+expect_pass 'precondition: --assess runs over the minor-only converged round'
+if ! grep -Eq '^ *1 +converged +2 +0 +0 +2 ' <<< "${out}"; then
+  fail "precondition: the minor-only converged round reports two new and two open findings, or the pass above is vacuous. Output:
+${out}"
+fi
+rm -r "${dir}"
+
+# A minor finding still open from an earlier round does not block, and a
+# later round closes it through an ordinary transition.
+h1="$(round_body "${repo}" 1 "" findings \
+  "[$(finding r1-f1 should-fix "$(source_evidence)"),$(finding r1-f2 minor "$(doc_evidence)")]" '[]' \
+  | write_round "${dir}" 1)"
+h2="$(round_body "${repo}" 2 "${h1}" converged '[]' "[$(transition r1-f1 resolved)]" | write_round "${dir}" 2)"
+run_verifier "${repo}" --require-converged --require-ci-verifiable --require-current-plan "${plan_rel}"
+expect_pass 'a converged round with a minor finding still open from an earlier round'
+
+# The same line with the should-fix finding left open does not converge.
+mv "${dir}"/0002-*.json "${tmp_dir}/minor-carry-round-2.json"
+round_body "${repo}" 2 "${h1}" converged '[]' "[$(transition r1-f2 resolved)]" | write_round "${dir}" 2 > /dev/null
+run_verifier "${repo}" "${plan_rel}"
+expect_fail_with 'still outstanding' 'a converged round that leaves a should-fix finding open'
+expect_fail_with 'r1-f1(open)' 'the outstanding diagnostic names the should-fix finding'
+if [[ "${out}" == *"r1-f2"* ]]; then
+  fail "the outstanding diagnostic names a minor finding as blocking. Output:
+${out}"
+fi
+rm "${dir}"/0002-*.json
+mv "${tmp_dir}/minor-carry-round-2.json" "${dir}/0002-${h2}.json"
+
+# A findings round whose only outstanding finding is minor stays valid; the
+# verifier does not force the verdict.
+h3="$(round_body "${repo}" 3 "${h2}" findings '[]' '[]' | write_round "${dir}" 3)"
+run_verifier "${repo}" "${plan_rel}"
+expect_pass 'a findings round whose only outstanding finding is minor'
+run_verifier "${repo}" --require-converged "${plan_rel}"
+expect_fail_with 'require-converged' 'precondition: the minor-only findings round is the latest round'
+
+# A later round closes the carried minor finding through a transition.
+h4="$(round_body "${repo}" 4 "${h3}" converged '[]' "[$(transition r1-f2 resolved)]" | write_round "${dir}" 4)"
+run_verifier "${repo}" --require-converged "${plan_rel}"
+expect_pass 'a later round closes the carried minor finding'
+run_verifier "${repo}" --assess "${plan_rel}"
+if ! grep -Eq '^ *4 +converged +0 +0 +0 +0 ' <<< "${out}"; then
+  fail "the closing round leaves nothing open. Output:
+${out}"
+fi
+
+# Reopening a minor finding does not block convergence.
+h5="$(round_body "${repo}" 5 "${h4}" converged '[]' "[$(transition r1-f2 reopened)]" | write_round "${dir}" 5)"
+run_verifier "${repo}" --require-converged "${plan_rel}"
+expect_pass 'a converged round that reopens a minor finding'
+
+# Reopening a should-fix or a blocking finding does.
+round_body "${repo}" 6 "${h5}" converged '[]' "[$(transition r1-f1 reopened)]" | write_round "${dir}" 6 > /dev/null
+run_verifier "${repo}" "${plan_rel}"
+expect_fail_with 'reopens' 'a converged round that reopens a should-fix finding'
+expect_fail_with 'r1-f1(should-fix)' 'the reopen diagnostic names the should-fix finding'
+rm "${dir}"/0006-*.json
+
+# A converged round that introduces a minor finding and a should-fix finding
+# does not converge, and the diagnostic names only the should-fix one.
+round_body "${repo}" 6 "${h5}" converged \
+  "[$(finding r6-f1 minor "$(doc_evidence)"),$(finding r6-f2 should-fix "$(doc_evidence)")]" '[]' \
+  | write_round "${dir}" 6 > /dev/null
+run_verifier "${repo}" "${plan_rel}"
+expect_fail_with 'r6-f2(should-fix)' 'a converged round that introduces a should-fix finding beside a minor one'
+if [[ "${out}" == *"r6-f1"* ]]; then
+  fail "the introduce diagnostic names a minor finding as blocking. Output:
+${out}"
+fi
+rm "${dir}"/0006-*.json
+
+# A converged round with a blocking finding still open does not converge.
+h6="$(round_body "${repo}" 6 "${h5}" findings "[$(finding r6-f1 blocking "$(source_evidence)")]" '[]' | write_round "${dir}" 6)"
+round_body "${repo}" 7 "${h6}" converged '[]' '[]' | write_round "${dir}" 7 > /dev/null
+run_verifier "${repo}" "${plan_rel}"
+expect_fail_with 'r6-f1(open)' 'a converged round that leaves a blocking finding open'
+rm "${dir}"/0007-*.json
 
 # ---------------------------------------------------------------------------
 # Reviewed content: citations, plan hashes, Capture-only rounds

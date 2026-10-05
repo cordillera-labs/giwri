@@ -498,8 +498,28 @@ round_count=$((expected - 1))
 
 # Reconstruction (§5): the finding lifecycle across the whole line, plus the
 # per-round linkage and verdict rules.
+#
+# A finding's severity is the severity of the round that introduced it; a
+# transition carries none. Only a blocking or should-fix finding holds a
+# round from converging. A converged round may introduce, leave open, or
+# reopen a minor finding (PROCESS.md, "Finding lifecycle").
 declare -A finding_state
 declare -A finding_severity
+
+# Prints " <id>(<label>)" for each id in $@ whose severity is not minor; $1
+# names what the label is: "state" or "severity".
+holding_findings() {
+  local what="$1" id
+  shift
+  for id in "$@"; do
+    [[ "${finding_severity[${id}]}" != minor ]] || continue
+    if [[ "${what}" == state ]]; then
+      printf ' %s(%s)' "${id}" "${finding_state[${id}]}"
+    else
+      printf ' %s(%s)' "${id}" "${finding_severity[${id}]}"
+    fi
+  done
+}
 assess_rows=()
 latest_verdict=""
 latest_converged_review_hash=""
@@ -520,7 +540,8 @@ for ((n = 1; n <= round_count; n++)); do
   new_count=0
   blocking_count=0
   premise_failures=0
-  reopened_in_round=0
+  reopened_this_round=()
+  introduced_this_round=()
   declare -A transitioned_this_round=()
   while IFS="${unit_sep}" read -r kind a b c _rest; do
     case "${kind}" in
@@ -534,7 +555,7 @@ for ((n = 1; n <= round_count; n++)); do
         transitioned_this_round[${id}]=1
         case "${current}:${state}" in
           open:resolved | open:rejected | open:deferred | reopened:resolved | reopened:rejected | reopened:deferred) ;;
-          resolved:reopened | rejected:reopened | deferred:reopened) reopened_in_round=$((reopened_in_round + 1)) ;;
+          resolved:reopened | rejected:reopened | deferred:reopened) reopened_this_round+=("${id}") ;;
           *) die "${label}: illegal transition of ${id} from ${current} to ${state}" ;;
         esac
         finding_state[${id}]="${state}"
@@ -548,6 +569,7 @@ for ((n = 1; n <= round_count; n++)); do
           || die "${label}: finding ${id} is introduced in round ${n} but is not prefixed r${n}-"
         finding_state[${id}]=open
         finding_severity[${id}]="${b}"
+        introduced_this_round+=("${id}")
         new_count=$((new_count + 1))
         if [[ "${b}" == blocking ]]; then blocking_count=$((blocking_count + 1)); fi
         ;;
@@ -555,27 +577,28 @@ for ((n = 1; n <= round_count; n++)); do
   done < "${records}"
 
   open_after=0
+  outstanding_ids=()
   for id in "${!finding_state[@]}"; do
     case "${finding_state[${id}]}" in
-      open | reopened) open_after=$((open_after + 1)) ;;
+      open | reopened)
+        open_after=$((open_after + 1))
+        outstanding_ids+=("${id}")
+        ;;
     esac
   done
   case "${meta_verdict}" in
     converged)
-      if ((new_count > 0)); then
-        die "${label}: verdict converged but the round introduces ${new_count} new finding(s); a converged round may not open findings"
+      held="$(holding_findings severity "${introduced_this_round[@]}")"
+      if [[ -n "${held}" ]]; then
+        die "${label}: verdict converged but the round introduces blocking or should-fix finding(s):${held}; a converged round may introduce minor findings only"
       fi
-      if ((reopened_in_round > 0)); then
-        die "${label}: verdict converged but the round reopens ${reopened_in_round} finding(s)"
+      held="$(holding_findings severity "${reopened_this_round[@]}")"
+      if [[ -n "${held}" ]]; then
+        die "${label}: verdict converged but the round reopens blocking or should-fix finding(s):${held}"
       fi
-      if ((open_after > 0)); then
-        outstanding=""
-        for id in "${!finding_state[@]}"; do
-          case "${finding_state[${id}]}" in
-            open | reopened) outstanding="${outstanding} ${id}(${finding_state[${id}]})" ;;
-          esac
-        done
-        die "${label}: verdict converged but findings are still outstanding:${outstanding# }"
+      held="$(holding_findings state "${outstanding_ids[@]}")"
+      if [[ -n "${held}" ]]; then
+        die "${label}: verdict converged but blocking or should-fix findings are still outstanding:${held}"
       fi
       latest_converged_review_hash="${meta_review}"
       latest_converged_round="${n}"
