@@ -9,30 +9,11 @@
 
 /* Constructed technical housings use registered orthogonal geometry rather
  * than the rotated seal language reserved for Ritual/Deranged presentation. */
-.profile-host[data-intensity="subdued"] .brand-anchor .sigil,
-.profile-host[data-intensity="subdued"] .choice-icon,
-.profile-host[data-intensity="subdued"] .status-gem {
-  transform: none;
-}
 
 /* Grounded mode should not inherit ceremonial display typography. Keep the
  * anti-real workstation hierarchy, but make labels read as engineering
  * instrumentation rather than inscription. */
-.profile-host[data-intensity="subdued"] .selection-field h1,
-.profile-host[data-intensity="subdued"] .choice-copy strong,
-.profile-host[data-intensity="subdued"] .ritual-catalog button span,
-.profile-host[data-intensity="subdued"] .identity-anchor strong,
-.profile-host[data-intensity="subdued"] .local-inspector > strong,
 .profile-host[data-intensity="subdued"] .definition-state strong {
-  font-family: var(--font-display);
-}
-
-.profile-host[data-intensity="subdued"] .selection-field h1 {
-  letter-spacing: 0.035em;
-}
-
-.profile-host[data-intensity="subdued"] .lede {
-  color: #98a4a0;
   font-family: var(--font-display);
 }
 
@@ -69,29 +50,6 @@
 
 /* Peripheral controls should read as registered workstation instruments, not
  * miniature seals, while retaining the same actions and accessibility state. */
-.profile-host[data-intensity="subdued"] .legend-seal,
-.profile-host[data-intensity="subdued"] .schema-lens-seal {
-  border-color: rgba(143, 199, 202, 0.28);
-  color: #8fc7ca;
-  clip-path: none;
-  box-shadow: none;
-}
-
-.profile-host[data-intensity="subdued"] .legend-seal > span,
-.profile-host[data-intensity="subdued"] .schema-lens-seal > span {
-  display: none;
-}
-
-.profile-host[data-intensity="subdued"] .schema-lens-seal::before {
-  border-left-color: rgba(184, 178, 157, 0.28);
-}
-
-.profile-host[data-intensity="subdued"] .camera-instrument,
-.profile-host[data-intensity="subdued"] .legend,
-.profile-host[data-intensity="subdued"] .schema-lens,
-.profile-host[data-intensity="subdued"] .local-inspector {
-  border-color: rgba(143, 199, 202, 0.22);
-}
 
 /* Major mode-differentiation pass.
  *
@@ -156,37 +114,6 @@
 .profile-host[data-intensity="subdued"] .graph .node-role,
 .profile-host[data-intensity="subdued"] .graph .node-ports {
   fill: rgba(143, 199, 202, 0.55);
-}
-
-.profile-host[data-intensity="subdued"] .viewer-peripheral-rail .rail-spine {
-  border-right-color: rgba(143, 199, 202, 0.14);
-}
-
-.profile-host[data-intensity="subdued"] .viewer-peripheral-rail .rail-locus {
-  rotate: 0deg;
-  border-color: rgba(143, 199, 202, 0.34);
-  background: #070a0c;
-}
-
-.profile-host[data-intensity="subdued"] .camera-instrument {
-  width: 238px;
-  border-left: 1px solid rgba(143, 199, 202, 0.22);
-  background: rgba(5, 10, 12, 0.9);
-}
-
-.profile-host[data-intensity="subdued"] .trace-control button {
-  border-radius: 0;
-}
-
-.profile-host[data-intensity="subdued"] .attention-rail {
-  border-top: 1px solid rgba(143, 199, 202, 0.18);
-  border-bottom: 1px solid rgba(143, 199, 202, 0.12);
-  background: rgba(5, 10, 12, 0.72);
-}
-
-.profile-host[data-intensity="subdued"] .attention-rail .status-gem {
-  rotate: -45deg;
-  border-color: rgba(143, 199, 202, 0.52);
 }
 
 .profile-host[data-intensity="subdued"] .ritual-field::before,

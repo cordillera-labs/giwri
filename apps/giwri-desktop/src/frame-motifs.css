@@ -78,32 +78,6 @@
 }
 
 /* A motif owns the visible partial-frame edge. Remove the old plain strokes. */
-.intensity-shell .brand.motif-host,
-.selection-surface .brand-anchor.motif-host,
-.profile-host .identity-anchor.motif-host {
-  border: 0;
-  clip-path: none;
-}
-
-.intensity-shell .brand.motif-host,
-.selection-surface .brand-anchor.motif-host {
-  padding-top: 14px;
-  padding-left: 17px;
-}
-
-.profile-host .identity-anchor.motif-host {
-  border: 0;
-}
-
-.profile-host .identity-anchor.motif-host::after {
-  display: none;
-}
-
-.intensity-shell .brand.motif-host::before,
-.selection-surface .brand-anchor.motif-host::before,
-.profile-host .identity-anchor.motif-host::before {
-  display: none;
-}
 
 .motif-host > :not(.frame-motif),
 .motif-rule-host > :not(.frame-motif),
@@ -126,135 +100,25 @@
   transform-origin: center;
 }
 
-.intensity-shell .profile-datum.motif-rail-host,
-.intensity-shell .advisory.motif-rail-host,
-.selection-surface .choice.motif-rail-host,
-.selection-surface .host-link.motif-rail-host,
-.selection-surface .selection-footnote.motif-rail-host,
-.profile-host .mode-anchor.motif-rail-host,
-.profile-host .camera-instrument.motif-rail-host {
-  border: 0;
-  clip-path: none;
-}
-
-.profile-host .mode-anchor.motif-rail-host,
-.profile-host .camera-instrument.motif-rail-host,
-.profile-host
-  .ritual-field
-  .local-inspector.motif-rail-host:not(.expanded):not([data-pinned="true"]) {
-  box-shadow: none;
-}
-
-.profile-host
-  .ritual-field
-  .local-inspector.motif-rail-host:not(.expanded):not([data-pinned="true"]) {
-  border: 0;
-  clip-path: none;
-}
-
-.profile-host
-  .ritual-field
-  .local-inspector.motif-rail-host.expanded
-  > .frame-motif--rail,
-.profile-host
-  .ritual-field
-  .local-inspector.motif-rail-host[data-pinned="true"]
-  > .frame-motif--rail {
-  display: none;
-}
-
 /* Row rules replace dead-ended top borders with bracket/terminal construction. */
-.selection-surface .ritual-catalog button.motif-rule-host {
-  overflow: visible;
-  border-top: 0;
-  border-left: 0;
-  padding-top: 12px;
-}
-
-.selection-surface .ritual-catalog button.motif-rule-host .frame-motif--rule {
-  top: -1px;
-  height: 28px;
-  opacity: 0.78;
-}
-
-.intensity-shell .profile-detent.motif-rule-host {
-  overflow: visible;
-}
-
-.intensity-shell .profile-detents:has(.motif-rule-host)::before {
-  display: none;
-}
-
-.intensity-shell .profile-detent.motif-rule-host .frame-motif--rule {
-  top: -2px;
-  height: 31px;
-  opacity: 0.52;
-}
-
-.selection-surface
-  .ritual-catalog
-  button.motif-rule-host.selected
-  .frame-motif
-  .motif-primary,
-.intensity-shell
-  .profile-detent.motif-rule-host.selected
-  .frame-motif
-  .motif-primary {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-selected) 82%,
-    var(--giwri-color-authority)
-  );
-}
-
-.selection-surface
-  .ritual-catalog
-  button.motif-rule-host.selected
-  .frame-motif
-  .motif-locus,
-.intensity-shell
-  .profile-detent.motif-rule-host.selected
-  .frame-motif
-  .motif-locus {
-  fill: color-mix(
-    in srgb,
-    var(--giwri-color-selected) 24%,
-    var(--giwri-color-field)
-  );
-  stroke: var(--giwri-color-selected);
-}
 
 /* Legacy cap-only treatment is retained only as a fallback for surfaces that
  * have not opted into the authored rail component. Converted instrument-level
  * surfaces suppress these pseudo-elements so they do not double the motif. */
-.intensity-shell .profile-datum.motif-rail-host::before,
-.intensity-shell .profile-datum.motif-rail-host::after,
-.intensity-shell .advisory.motif-rail-host::before,
-.intensity-shell .advisory.motif-rail-host::after,
-.selection-surface .host-link.motif-rail-host::before,
-.selection-surface .host-link.motif-rail-host::after,
-.selection-surface .selection-footnote.motif-rail-host::before,
-.selection-surface .selection-footnote.motif-rail-host::after {
-  display: none;
-}
 
 /* Subdued uses the sparsest expression of the canonical faceted grammar. */
-.intensity-shell[data-intensity="subdued"] .frame-motif .motif-ritual,
 .profile-host[data-intensity="subdued"] .frame-motif .motif-ritual {
   display: none;
 }
 
-.intensity-shell[data-intensity="subdued"] .frame-motif .motif-machined,
 .profile-host[data-intensity="subdued"] .frame-motif .motif-machined {
   display: block;
 }
 
-.intensity-shell[data-intensity="subdued"] .frame-motif .motif-primary,
 .profile-host[data-intensity="subdued"] .frame-motif .motif-primary {
   stroke: color-mix(in srgb, var(--giwri-color-inspection) 56%, transparent);
 }
 
-.intensity-shell[data-intensity="subdued"] .frame-motif .motif-secondary,
 .profile-host[data-intensity="subdued"] .frame-motif .motif-secondary {
   stroke: color-mix(in srgb, var(--giwri-color-structure) 38%, transparent);
 }
@@ -262,31 +126,25 @@
 /* Ritual keeps the same angular grammar and increases articulation instead
  * of introducing ornamental curves. Diamonds, split rails, stepped branches,
  * and chamfers should remain legible under arbitrary host aspect ratios. */
-.intensity-shell[data-intensity="ritual"] .frame-motif .motif-machined,
 .profile-host[data-intensity="ritual"] .frame-motif .motif-machined {
   display: none;
 }
 
-.intensity-shell[data-intensity="ritual"] .frame-motif .motif-ritual,
 .profile-host[data-intensity="ritual"] .frame-motif .motif-ritual {
   display: block;
 }
 
 /* Deranged keeps the Ritual frame skeleton exactly coherent and spends more
  * on spectral copies, light, and motion rather than geometric complication. */
-.intensity-shell[data-intensity="deranged"] .frame-motif .motif-machined,
 .profile-host[data-intensity="deranged"] .frame-motif .motif-machined {
   display: none;
 }
 
-.intensity-shell[data-intensity="deranged"] .frame-motif .motif-ritual,
 .profile-host[data-intensity="deranged"] .frame-motif .motif-ritual,
-.intensity-shell[data-intensity="deranged"] .frame-motif .motif-spectral,
 .profile-host[data-intensity="deranged"] .frame-motif .motif-spectral {
   display: block;
 }
 
-.intensity-shell[data-intensity="deranged"] .frame-motif .motif-primary,
 .profile-host[data-intensity="deranged"] .frame-motif .motif-primary {
   stroke: color-mix(in srgb, var(--giwri-color-authority) 78%, transparent);
   filter: drop-shadow(
@@ -294,17 +152,14 @@
   );
 }
 
-.intensity-shell[data-intensity="deranged"] .frame-motif .motif-secondary,
 .profile-host[data-intensity="deranged"] .frame-motif .motif-secondary {
   stroke: color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent);
 }
 
-.intensity-shell[data-intensity="deranged"] .frame-motif .motif-spectral,
 .profile-host[data-intensity="deranged"] .frame-motif .motif-spectral {
   animation: giwri-frame-motif-phase 4.8s ease-in-out infinite;
 }
 
-.intensity-shell[data-intensity="deranged"] .frame-motif .motif-spectral path,
 .profile-host[data-intensity="deranged"] .frame-motif .motif-spectral path {
   animation: giwri-frame-motif-travel 5.8s linear infinite;
 }

@@ -8,29 +8,6 @@
  * inventing execution, traversal, health, or loading progress.
  */
 
-.profile-host .workstation:not(.selection-surface) .identity-anchor {
-  animation: viewer-identity-register 180ms cubic-bezier(0.2, 0.72, 0.24, 1)
-    both;
-  transform-origin: left top;
-}
-
-.profile-host .workstation:not(.selection-surface) .identity-anchor strong {
-  text-shadow: 0 0 calc(var(--giwri-selection-halo-radius) * 0.32)
-    color-mix(
-      in srgb,
-      var(--giwri-color-selected) calc(var(--giwri-selection-halo-alpha) * 32%),
-      transparent
-    );
-}
-
-.profile-host .workstation:not(.selection-surface) .identity-anchor .machine {
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 62%,
-    var(--giwri-color-text-muted)
-  );
-}
-
 /* While the static definition is being read, the canonical alias/path in the
  * identity anchor stays dominant and the loading surface reads as a subordinate
  * projection instrument. The line is UI registration, not workflow flow. */
@@ -107,19 +84,6 @@
 
 .profile-host[data-intensity="subdued"]
   .workstation:not(.selection-surface)
-  .identity-anchor {
-  animation-duration: 1ms;
-}
-
-.profile-host[data-intensity="subdued"]
-  .workstation:not(.selection-surface)
-  .identity-anchor
-  strong {
-  text-shadow: none;
-}
-
-.profile-host[data-intensity="subdued"]
-  .workstation:not(.selection-surface)
   .ritual-field:has(.definition-state)
   .definition-state {
   animation-duration: 1ms;
@@ -130,12 +94,6 @@
   .ritual-field:has(.definition-state)
   .definition-state::before {
   box-shadow: none;
-}
-
-.profile-host[data-intensity="deranged"]
-  .workstation:not(.selection-surface)
-  .identity-anchor {
-  animation-duration: 260ms;
 }
 
 .profile-host[data-intensity="deranged"]
@@ -175,7 +133,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .profile-host .workstation:not(.selection-surface) .identity-anchor,
   .profile-host
     .workstation:not(.selection-surface)
     .ritual-field:has(.definition-state)

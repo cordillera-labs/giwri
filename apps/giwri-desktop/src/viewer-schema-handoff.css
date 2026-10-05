@@ -23,77 +23,8 @@
     0 14px 34px rgba(0, 0, 0, 0.28);
 }
 
-.profile-host
-  .workstation:has(.schema-lens .rank-register button[aria-pressed="true"])
-  .mode-switch
-  button.active {
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-selected) 64%,
-    var(--giwri-color-inspection)
-  );
-  color: var(--giwri-color-selected);
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--giwri-color-inspection) 5%, transparent),
-    color-mix(in srgb, var(--giwri-color-selected) 4%, transparent)
-  );
-  box-shadow:
-    inset 0 -1px var(--giwri-color-selected),
-    inset 3px 0
-      color-mix(in srgb, var(--giwri-color-inspection) 28%, transparent);
-}
-
 /*
  * Cyan remains the analytical projection channel; green marks the currently
  * isolated UI choice. The stronger double registration appears only while a
  * real rank detent is pressed in Static Plan.
  */
-.profile-host
-  .workstation:has(.schema-lens .rank-register button[aria-pressed="true"])
-  .graph
-  .schema-geometry
-  path.rank-focused {
-  fill: color-mix(in srgb, var(--giwri-color-inspection) 4%, transparent);
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 72%,
-    var(--giwri-color-selected)
-  );
-  stroke-width: 1.35;
-  filter: drop-shadow(
-    0 0 5px color-mix(in srgb, var(--giwri-color-inspection) 9%, transparent)
-  );
-}
-
-.profile-host
-  .workstation:has(.schema-lens .rank-register button[aria-pressed="true"])
-  .graph
-  .schema-geometry
-  path.rank-muted,
-.profile-host
-  .workstation:has(.schema-lens .rank-register button[aria-pressed="true"])
-  .graph
-  .node.rank-muted {
-  opacity: 0.14;
-}
-
-.profile-host
-  .workstation:has(.schema-lens .rank-register button[aria-pressed="true"])
-  .graph
-  .node.rank-focused
-  .node-chassis {
-  stroke: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 58%,
-    var(--giwri-color-selected)
-  );
-}
-
-.profile-host[data-intensity="subdued"]
-  .workstation:has(.schema-lens .rank-register button[aria-pressed="true"])
-  .graph
-  .schema-geometry
-  path.rank-focused {
-  filter: none;
-}

@@ -87,9 +87,11 @@ Red result (2026-10-05, `6ba70db9`): 15 of 15 tests fail in WebKit, every audit 
 
 ### 3. Component ownership
 
-- [ ] Inventory every rule per base component across the 24 stylesheets (identity plate, title watermark, Projection, Field Camera, inspector, lenses, Key, chips, footer, node plate, rank labels, first-run specimen/readout/advisory/capability, selection lede/register/Enter).
-- [ ] Consolidate each component's rules into one owning section; express Subdued/Ritual/Deranged as variants there.
-- [ ] Remove now-dead rules and empty stylesheets; keep the visual result unchanged except where the audit says it is wrong.
+- [x] Inventory every rule per base component across the 24 stylesheets. Classified by the live DOM, not selector text: every selector part of every global rule was matched against the rendered page in all three profiles and six states, and assigned to the component container(s) its elements sit in. Parts that match nothing in any visited state fall back to naming exactly one container class.
+- [x] Consolidate each component's rules into one owning section; express Subdued/Ritual/Deranged as variants there. 656 rules moved and 44 mixed selector lists split into `src/components/{identity,projection,camera,inspector,lenses,footer,first-run,selection}.css`, each in original cascade order, imported before nothing else could override them. Profile variants now sit together in the owning file; merging them into fewer rules is left to the per-component fixes in step 5. Scoped base styles inside `App.svelte`/`Shell.svelte` stay in their components.
+- [x] Remove now-dead rules and empty stylesheets; keep the visual result unchanged except where the audit says it is wrong. Six stylesheets left with only comments were removed. Never-matching selector parts were kept, since they may serve states the witness does not visit. Verified with an exact computed-style diff of every element and pseudo-element in 27 states (3 profiles × first run, selection, chosen, Viewer, inspector, lenses, pinned, expanded, Schema): zero differences.
+
+New defect found while snapshotting: the pinned inspector's DEEPEN action sits under the Field Camera in Subdued, which intercepts its clicks.
 
 ### 4. Periphery layout
 

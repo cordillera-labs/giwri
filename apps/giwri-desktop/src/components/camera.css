@@ -1,0 +1,502 @@
+/*
+ * camera: the single owner of this base component's global rules, in
+ * their original cascade order. Profile differences are variants here, not
+ * later overrides elsewhere (agent-plans/2026-10-04-desktop-base-component-repair.md).
+ */
+
+/* --- originally in viewer-registration.css --- */
+
+.profile-host .camera-instrument {
+  clip-path: none;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--giwri-color-field) 72%, transparent);
+  border: 0;
+}
+
+.profile-host .camera-instrument {
+  top: 111px;
+  right: 28px;
+  width: 166px;
+  padding: 8px 0 8px 12px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 26%, transparent);
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 30%, transparent);
+}
+
+.profile-host .camera-instrument > div {
+  grid-template-columns: 25px 1fr 25px 37px;
+}
+
+.profile-host .camera-instrument button {
+  background: color-mix(in srgb, var(--giwri-color-field) 52%, transparent);
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 18%,
+    transparent
+  );
+}
+
+.profile-host[data-intensity="subdued"] .camera-instrument {
+  background: color-mix(in srgb, var(--giwri-color-plate) 82%, transparent);
+}
+
+/* --- originally in viewer-periphery-focus.css --- */
+
+.profile-host .camera-instrument {
+  top: 92px;
+  right: 24px;
+  width: 150px;
+  padding: 6px 0 6px 10px;
+  background: color-mix(in srgb, var(--giwri-color-field) 54%, transparent);
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 18%,
+    transparent
+  );
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 20%,
+    transparent
+  );
+}
+
+.profile-host .camera-instrument > div {
+  grid-template-columns: 23px 1fr 23px 33px;
+  gap: 3px;
+}
+
+.profile-host .camera-instrument button {
+  min-height: 24px;
+  padding-inline: 4px;
+}
+
+.profile-host .camera-instrument .eyebrow {
+  opacity: 0.82;
+}
+
+.profile-host[data-intensity="subdued"] .camera-instrument {
+  background: color-mix(in srgb, var(--giwri-color-plate) 62%, transparent);
+}
+
+.profile-host .camera-instrument {
+  top: 87px;
+  right: 24px;
+  width: 176px;
+  padding: 8px 0 7px 16px;
+  overflow: visible;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 30%,
+    transparent
+  );
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 24%,
+    transparent
+  );
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 10%, transparent);
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-field) 78%, transparent) 0%,
+    color-mix(in srgb, var(--giwri-color-plate) 42%, transparent) 76%,
+    transparent 100%
+  );
+}
+
+.profile-host .camera-instrument::before {
+  content: "";
+  position: absolute;
+  right: 9px;
+  top: -9px;
+  width: 8px;
+  height: 8px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 76%, transparent);
+  background: var(--giwri-color-field);
+  rotate: 45deg;
+  box-shadow: 0 0 8px
+    color-mix(in srgb, var(--giwri-color-inspection) 10%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .camera-instrument::after {
+  content: "";
+  position: absolute;
+  right: 13px;
+  top: -18px;
+  height: 10px;
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 34%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .camera-instrument > div {
+  grid-template-columns: 24px 1fr 24px 36px;
+}
+
+.profile-host .camera-instrument strong {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 78%,
+    var(--giwri-color-text)
+  );
+}
+
+.profile-host[data-intensity="subdued"] .camera-instrument::after {
+  opacity: 0.52;
+}
+
+.profile-host[data-intensity="subdued"] .camera-instrument::before {
+  box-shadow: none;
+}
+
+/* --- originally in subdued-operational-art-direction.css --- */
+
+.profile-host[data-intensity="subdued"] .camera-instrument {
+  border-color: rgba(143, 199, 202, 0.22);
+}
+
+.profile-host[data-intensity="subdued"] .camera-instrument {
+  width: 238px;
+  border-left: 1px solid rgba(143, 199, 202, 0.22);
+  background: rgba(5, 10, 12, 0.9);
+}
+
+.profile-host[data-intensity="subdued"] .trace-control button {
+  border-radius: 0;
+}
+
+/* --- originally in workstation-materiality.css --- */
+
+.profile-host .camera-instrument {
+  background-color: rgb(7 10 11 / var(--giwri-plate-opacity));
+}
+
+/* --- originally in prototype-convergence.css --- */
+
+.profile-host .camera-instrument {
+  top: 80px;
+  right: 42px;
+  width: 168px;
+  padding: 7px 12px 7px 9px;
+  border-right: 0;
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 26%,
+    transparent
+  );
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-field) 88%, transparent),
+    transparent
+  );
+}
+
+.profile-host .camera-instrument::before {
+  right: -28px;
+  top: 12px;
+}
+
+.profile-host .camera-instrument::after {
+  content: "";
+  position: absolute;
+  right: -22px;
+  top: 16px;
+  width: 22px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 32%, transparent);
+}
+
+.profile-host .camera-instrument > small {
+  opacity: 0.62;
+}
+
+.profile-host .camera-instrument {
+  width: 232px;
+}
+
+.profile-host .camera-instrument > div:first-of-type {
+  grid-template-columns: 28px 1fr 28px 42px;
+}
+
+.profile-host .trace-control {
+  display: grid;
+  grid-template-columns: 42px 1fr;
+  gap: 5px 7px;
+  align-items: center;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 14%, transparent);
+}
+
+.profile-host .trace-control > span {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 78%,
+    var(--giwri-color-text-muted)
+  );
+  font: 0.43rem var(--font-mono);
+  letter-spacing: 0.16em;
+}
+
+.profile-host .trace-control > div {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.profile-host .trace-control button {
+  min-width: 0;
+  height: 20px;
+  padding: 0 3px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 18%, transparent);
+  background: transparent;
+  color: color-mix(in srgb, var(--giwri-color-text-muted) 76%, transparent);
+  font: 0.34rem var(--font-mono);
+  letter-spacing: 0.03em;
+}
+
+.profile-host .trace-control button:hover,
+.profile-host .trace-control button:focus-visible {
+  color: var(--giwri-color-inspection);
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 46%,
+    transparent
+  );
+}
+
+.profile-host .trace-control button.active {
+  color: var(--giwri-color-selected);
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 56%,
+    transparent
+  );
+  background: color-mix(in srgb, var(--giwri-color-selected) 5%, transparent);
+}
+
+.profile-host .trace-control > small {
+  grid-column: 2;
+  margin: 0;
+  color: color-mix(in srgb, var(--giwri-color-text-muted) 54%, transparent);
+  font: 0.32rem var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+/* --- originally in ritual-operational-art-direction.css --- */
+
+.profile-host[data-intensity="ritual"] .camera-instrument {
+  top: 79px;
+  right: 40px;
+  width: 248px;
+}
+
+.profile-host[data-intensity="ritual"] .camera-instrument > .eyebrow {
+  display: block;
+  margin-bottom: 4px;
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.28em;
+}
+
+.profile-host[data-intensity="ritual"] .camera-instrument > .eyebrow::after {
+  content: "  // VIEW / TRACE / PAN";
+  color: color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
+  font: 0.36rem var(--font-mono);
+  letter-spacing: 0.11em;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument {
+  top: 82px;
+  right: 31px;
+  width: 270px;
+  padding: 8px 0 8px 18px;
+  border-left: 0;
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-field) 86%, transparent),
+    color-mix(in srgb, var(--giwri-color-plate) 44%, transparent) 78%,
+    transparent
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument
+  > .eyebrow {
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.25em;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument
+  > div:first-of-type {
+  grid-template-columns: 29px 1fr 29px 44px;
+  gap: 4px;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument
+  button {
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 24%,
+    transparent
+  );
+  background: color-mix(in srgb, var(--giwri-color-field) 74%, transparent);
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .trace-control {
+  margin-top: 7px;
+  padding-top: 6px;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument {
+  top: 84px;
+  right: 31px;
+  width: 270px;
+  padding: 8px 0 8px 18px;
+  overflow: visible;
+  border-left: 0;
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 34%,
+    transparent
+  );
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 24%,
+    transparent
+  );
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 18%,
+    transparent
+  );
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-field) 90%, transparent),
+    color-mix(in srgb, var(--giwri-color-plate) 46%, transparent) 78%,
+    transparent
+  );
+  box-shadow: none;
+  clip-path: none;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument::before {
+  right: 11px;
+  top: -10px;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 76%,
+    var(--giwri-color-authority)
+  );
+  box-shadow: none;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument::after {
+  right: 15px;
+  top: -17px;
+  height: 8px;
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 42%,
+    transparent
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument
+  button {
+  background: transparent;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 20%,
+    transparent
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .camera-instrument
+  .fit-camera {
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 36%,
+    transparent
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .trace-control {
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 18%,
+    transparent
+  );
+}
+
+/* --- originally in deranged-operational-art-direction.css --- */
+
+.profile-host[data-intensity="deranged"] .camera-instrument {
+  width: 232px;
+  background: linear-gradient(
+    270deg,
+    rgba(9, 8, 16, 0.94),
+    rgba(5, 8, 11, 0.62) 76%,
+    transparent
+  );
+}
+
+.profile-host[data-intensity="deranged"] .trace-control {
+  border-top-color: rgba(170, 124, 255, 0.2);
+}
+
+.profile-host[data-intensity="deranged"] .trace-control > span {
+  color: rgba(170, 124, 255, 0.82);
+}
+
+.profile-host[data-intensity="deranged"] .camera-instrument {
+  top: 86px;
+  right: 23px;
+  width: 258px;
+  border-top-color: rgba(101, 217, 223, 0.2);
+  border-bottom-color: rgba(170, 124, 255, 0.12);
+  background: linear-gradient(
+    270deg,
+    rgba(9, 8, 16, 0.92),
+    rgba(5, 8, 11, 0.5) 74%,
+    transparent
+  );
+}
+
+.profile-host[data-intensity="deranged"] .camera-instrument {
+  border-right-color: rgba(170, 124, 255, 0.28);
+  border-bottom-color: rgba(101, 217, 223, 0.12);
+}
+
+.profile-host[data-intensity="deranged"] .camera-instrument::after {
+  border-right-color: rgba(170, 124, 255, 0.34);
+}
+
+/* --- originally in frame-motifs.css --- */
+
+.profile-host .camera-instrument.motif-rail-host {
+  border: 0;
+  clip-path: none;
+}
+
+.profile-host .camera-instrument.motif-rail-host {
+  box-shadow: none;
+}
