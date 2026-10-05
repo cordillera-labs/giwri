@@ -112,6 +112,34 @@
   .mini .copy strong{font-size:max(10px,4.6cqw)}
   .mini .copy .serial{font-size:10cqw}
 
+  /* ---------- Selection view: matter that reacts to real selection state. ---------- */
+  .selection{position:absolute;left:4.5%;right:4.5%;top:18vh;bottom:4vh;display:flex;flex-direction:column;gap:6.5vh}
+  .selection[hidden]{display:none}
+  .sel-head{display:flex;align-items:baseline;gap:16px;margin-bottom:22px}
+  .sel-head h2{margin:0;font:900 22px/.95 var(--sans);letter-spacing:.03em;text-transform:uppercase}
+  .sel-head p{margin:0;max-width:520px;color:#839093;font:8px/1.5 var(--mono)}
+  .sel-group{position:relative;isolation:isolate;max-width:860px}
+  .sel-group canvas{position:absolute;left:-60px;top:-60px;width:calc(100% + 120px);height:calc(100% + 120px);z-index:2;pointer-events:none;display:block}
+  .sel-group.pool{display:grid;grid-template-columns:repeat(3,1fr);gap:30px;height:92px}
+  .sel-group.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:24px 30px}
+  .sel-group.cards .opt{height:100px}
+  .opt{
+    position:relative;z-index:5;appearance:none;background:transparent;border:0;margin:0;
+    padding:18px 22px;text-align:left;color:var(--ink);cursor:pointer;font:inherit
+  }
+  /* Durable apparatus: a fixed rail and terminal on every option, selected or not. */
+  .opt:before{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:rgba(215,189,100,.34)}
+  .opt:after{content:"";position:absolute;left:-4px;bottom:-4px;width:7px;height:7px;rotate:45deg;border:1px solid rgba(215,189,100,.6);background:var(--void)}
+  .opt:focus-visible{outline:1px solid var(--green);outline-offset:5px}
+  .opt-label{display:block;font:900 19px/1 var(--sans);letter-spacing:.04em;text-transform:uppercase;color:#a9b1ad;
+    text-shadow:0 0 6px rgba(3,5,6,.95),0 0 14px rgba(3,5,6,.6);transition:color .4s}
+  .opt-sub{display:block;margin-top:6px;font:8px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:rgba(88,217,223,.7);
+    text-shadow:0 0 6px rgba(3,5,6,.95)}
+  .opt[aria-checked="true"] .opt-label,.opt[aria-selected="true"] .opt-label{color:var(--ink)}
+  /* A plain state mark independent of the matter: selection never depends on the effect. */
+  .opt .mark{position:absolute;right:14px;top:14px;width:7px;height:7px;rotate:45deg;border:1px solid rgba(180,240,74,.35)}
+  .opt[aria-checked="true"] .mark,.opt[aria-selected="true"] .mark{background:var(--green);border-color:var(--green)}
+
   /* ---------- Controls ---------- */
   .control-title{font:800 20px var(--sans);letter-spacing:.05em;text-transform:uppercase;margin:6px 0 4px}
   .control-copy{font:8px/1.55 var(--mono);color:#7f8b8e;margin:0 0 14px}
@@ -160,6 +188,29 @@
 
     <section class="compare" id="compareView" aria-label="Material candidates"></section>
     <section class="focus" id="focusView" hidden aria-label="Focused material"></section>
+    <section class="selection" id="selectionView" hidden aria-label="Selection study">
+      <div>
+        <div class="sel-head"><h2>Projection</h2><p>Radio group as one pool of ink. The choice is where the binding holds: the pigment gathers there and stops drifting. Changing it sends the ink across.</p></div>
+        <div class="sel-group pool" id="poolGroup" role="radiogroup" aria-label="Projection">
+          <canvas aria-hidden="true"></canvas>
+          <button class="opt" role="radio" aria-checked="true" tabindex="0"><span class="opt-label">Structure</span><span class="opt-sub">authored graph</span><i class="mark"></i></button>
+          <button class="opt" role="radio" aria-checked="false" tabindex="-1"><span class="opt-label">Schema</span><span class="opt-sub">derived regions</span><i class="mark"></i></button>
+          <button class="opt" role="radio" aria-checked="false" tabindex="-1"><span class="opt-label">Realized</span><span class="opt-sub">recorded run</span><i class="mark"></i></button>
+        </div>
+      </div>
+      <div>
+        <div class="sel-head"><h2>Tracked Rituals</h2><p>Selectable cards. Unselected cards are only apparatus; ink condenses beneath a selected card and disperses when it is released.</p></div>
+        <div class="sel-group cards" id="cardGroup" role="listbox" aria-multiselectable="true" aria-label="Tracked Rituals">
+          <canvas aria-hidden="true"></canvas>
+          <div class="opt" role="option" aria-selected="true" tabindex="0"><span class="opt-label">viewer</span><span class="opt-sub">ritual.toml</span><i class="mark"></i></div>
+          <div class="opt" role="option" aria-selected="false" tabindex="0"><span class="opt-label">reobserve</span><span class="opt-sub">reobserve.toml</span><i class="mark"></i></div>
+          <div class="opt" role="option" aria-selected="false" tabindex="0"><span class="opt-label">vigil-report</span><span class="opt-sub">vigil.toml</span><i class="mark"></i></div>
+          <div class="opt" role="option" aria-selected="true" tabindex="0"><span class="opt-label">publish</span><span class="opt-sub">publish.toml</span><i class="mark"></i></div>
+          <div class="opt" role="option" aria-selected="false" tabindex="0"><span class="opt-label">nightly-capture</span><span class="opt-sub">capture.toml</span><i class="mark"></i></div>
+          <div class="opt" role="option" aria-selected="false" tabindex="0"><span class="opt-label">boundary-summons</span><span class="opt-sub">boundary.toml</span><i class="mark"></i></div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <aside class="controls">
@@ -170,9 +221,10 @@
 
     <div class="group">
       <span class="seg-label">View</span>
-      <div class="seg two">
+      <div class="seg three">
         <button id="viewCompare" type="button" class="active">Compare</button>
         <button id="viewFocus" type="button">Focus</button>
+        <button id="viewSelection" type="button">Selection</button>
       </div>
       <span class="seg-label">Variation <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></span>
       <div class="seg three" id="candButtons"></div>
@@ -376,8 +428,10 @@ function setView(v){
   state.view=v;
   compareView.hidden=v!=="compare";
   focusView.hidden=v!=="focus";
+  $("selectionView").hidden=v!=="selection";
   $("viewCompare").classList.toggle("active",v==="compare");
   $("viewFocus").classList.toggle("active",v==="focus");
+  $("viewSelection").classList.toggle("active",v==="selection");
 }
 function setMode(m){
   state.mode=m;
@@ -386,6 +440,7 @@ function setMode(m){
 }
 $("viewCompare").onclick=function(){setView("compare");};
 $("viewFocus").onclick=function(){setView("focus");};
+$("viewSelection").onclick=function(){setView("selection");};
 $("ritualMode").onclick=function(){setMode("ritual");};
 $("derangedMode").onclick=function(){setMode("deranged");};
 $("pause").onclick=function(){state.paused=!state.paused;this.textContent=state.paused?"Resume":"Pause";};
@@ -398,6 +453,8 @@ $("reset").onclick=function(){
   syncControls();setMode("deranged");state.revealStart=-1;
 };
 window.addEventListener("keydown",function(e){
+  if(e.target.closest&&e.target.closest("button,[role=option],[role=radio],input"))return;
+  if(e.key==="s")setView("selection");
   if(e.key==="1"||e.key==="2"||e.key==="3")setCandidate(Number(e.key)-1);
   if(e.key==="f")setView(state.view==="focus"?"compare":"focus");
   if(e.key==="b")$("bind").onclick();
@@ -485,8 +542,19 @@ uniform vec4 u_va;   // bodyMin, bodyMax, cloudLo, cloudHi
 uniform vec4 u_vb;   // bloom, hold, tendril, grain
 uniform vec4 u_vc;   // mixBoost, cloudScale, bodyK, alphaK
 uniform vec4 u_vd;   // wobble, reach, spark, clearK
-uniform vec4 u_clear[6];       // readable text rects, framebuffer px (x0,y0,x1,y1)
+uniform vec4 u_clear[12];      // readable text rects, framebuffer px (x0,y0,x1,y1)
 uniform int u_clearN;
+// Selection: rects in framebuffer px with animated weights. Selection is real
+// operator-chosen interface state; the matter only shows that it is held.
+uniform vec4 u_sel[8];
+uniform float u_selW[8];
+uniform int u_selN;
+uniform int u_selMode;         // 0 = pooled radio group, 1 = condensing cards
+uniform float u_unsel;         // density multiplier for unselected pool matter
+uniform vec4 u_xfer;           // transfer from (xy) to (zw), framebuffer px
+uniform float u_xferT;         // transfer progress 0..1, <0 when idle
+uniform vec4 u_pressRect;
+uniform float u_press;
 
 float hash21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 vec2 grad2(vec2 p){ float a=6.2831853*hash21(p); return vec2(cos(a),sin(a)); }
@@ -519,7 +587,7 @@ float attention(vec2 px){
 // irregular, slowly moving margin instead of a backing panel.
 float clearing(vec2 px){
   float c=0.0;
-  for(int i=0;i<6;i++){
+  for(int i=0;i<12;i++){
     if(i>=u_clearN) break;
     vec4 r=u_clear[i];
     vec2 d=max(max(r.xy-px,px-r.zw),0.0);
@@ -529,12 +597,27 @@ float clearing(vec2 px){
   return c;
 }
 
-L layer(sampler2D t, vec2 px, vec2 off, vec2 vel, float k){
+float sdBox(vec2 p, vec4 r){
+  vec2 c=(r.xy+r.zw)*0.5, h=(r.zw-r.xy)*0.5, d=abs(p-c)-h;
+  return length(max(d,0.0))+min(max(d.x,d.y),0.0);
+}
+float selField(vec2 px){
+  float s=0.0;
+  for(int i=0;i<8;i++){
+    if(i>=u_selN) break;
+    float soft=(10.0+12.0*noise(px/u_dpr*0.04+float(i)*2.3+u_flowT*0.1))*u_dpr;
+    s=max(s,u_selW[i]*(1.0-smoothstep(-soft*0.3,soft,sdBox(px,u_sel[i]))));
+  }
+  return s;
+}
+
+L layer(sampler2D t, vec2 px, vec2 off, vec2 vel, float k, float held){
   // Attention holds the binding: matter near the pointer is pulled back
   // toward registration. This is a local bend, not a moved control.
-  vec2 o=off*(1.0-0.8*attention(px));
+  // Selection holds it completely: the selected matter stays in registration.
+  vec2 o=off*(1.0-0.8*attention(px))*(1.0-0.95*held);
   // Organic boundary: the silhouette breathes a little; binding stills it.
-  float wob=u_vd.x*mix(0.6,2.0,u_der)*(1.0-0.85*u_bind)*u_dpr;
+  float wob=u_vd.x*mix(0.6,2.0,u_der)*(1.0-0.85*u_bind)*(1.0-0.8*held)*u_dpr;
   vec2 q=px/u_dpr*0.014+vec2(k*7.1,k*3.7);
   vec2 w=vec2(noise(q+u_flowT*0.21), noise(q.yx+4.0-u_flowT*0.17))-0.5;
   vec2 p=px-o+w*2.0*wob;
@@ -582,9 +665,12 @@ float suspension(L l, float k, out float e){
 
 void main(){
   vec2 px=vec2(v_uv.x,1.0-v_uv.y)*u_res;
-  L a=layer(u_m0,px,u_off0,u_vel0,0.0);
-  L b=layer(u_m1,px,u_off1,u_vel1,1.0);
-  L c=layer(u_m2,px,u_off2,u_vel2,2.0);
+  float sel=u_selN>0?selField(px):0.0;
+  float press=u_press*(1.0-smoothstep(0.0,14.0*u_dpr,sdBox(px,u_pressRect)));
+  float held=max(sel,press);
+  L a=layer(u_m0,px,u_off0,u_vel0,0.0,held);
+  L b=layer(u_m1,px,u_off1,u_vel1,1.0,held);
+  L c=layer(u_m2,px,u_off2,u_vel2,2.0,held);
   float e0,e1,e2;
   float d0=suspension(a,0.0,e0), d1=suspension(b,1.0,e1), d2=suspension(c,2.0,e2);
 
@@ -598,6 +684,41 @@ void main(){
     float front=smoothstep(th-0.12,th,mf)*(1.0-m);
     d0*=m; d1*=m; d2*=m;
     e0=e0*m+front*0.6; e1=e1*m+front*0.6; e2=e2*m+front*0.6;
+  }
+
+  if(u_selN>0){
+    if(u_selMode==0){
+      // Pool: one body of ink; it gathers where the selection is.
+      float k=mix(u_unsel,1.0,sel);
+      d0*=k; d1*=k; d2*=k;
+    }else{
+      // Cards: ink condenses beneath a selected card through a density front.
+      float mf=fbm(px/u_dpr*0.02+vec2(3.1,u_time*0.03));
+      float th=mix(1.02,-0.05,sel);
+      float aa=max(fwidth(mf)*2.5,0.05);
+      float m=smoothstep(th-aa,th+aa,mf);
+      // The front only exists where there is matter to condense.
+      float front=smoothstep(th-0.10,th,mf)*(1.0-m)*step(0.02,sel)*step(sel,0.98)*max(a.fill,max(b.fill,c.fill));
+      d0*=m; d1*=m; d2*=m;
+      e0+=front*0.22; e1+=front*0.08;
+    }
+    if(u_xferT>=0.0){
+      // A slug of pigment travels through the pool from the old choice to the new.
+      float t=u_xferT, ease=t*t*(3.0-2.0*t);
+      vec2 pos=mix(u_xfer.xy,u_xfer.zw,ease);
+      vec2 dir=normalize(u_xfer.zw-u_xfer.xy+vec2(1e-4,0.0));
+      vec2 dv=px-pos;
+      float along=dot(dv,dir), across=dot(dv,vec2(-dir.y,dir.x));
+      float r=46.0*u_dpr;
+      float blob=exp(-(along*along)/(r*r*2.4)-(across*across)/(r*r*0.30))*sin(3.14159*t);
+      float pool=max(a.fill,max(b.fill,c.fill));
+      float wisp=smoothstep(0.30,0.70,fbm(px/u_dpr*0.05+vec2(u_flowT*0.4,0.0)));
+      float add=blob*(0.45+0.55*wisp)*(0.30+0.70*pool);
+      d0=clamp(d0+add*1.15,0.0,1.0); d1=clamp(d1+add*0.70,0.0,1.0);
+    }
+    float pk=1.0+press*0.35;
+    d0*=pk; d1*=pk; d2*=pk;
+    e0+=press*a.edge*0.5; e1+=press*b.edge*0.5; e2+=press*c.edge*0.5;
   }
 
   float att=attention(px);
@@ -707,14 +828,19 @@ function flowField(x,y,t){
  * ------------------------------------------------------------------------ */
 const MAXP=520;
 class Conjured{
-  constructor(el){
+  constructor(el,opts){
+    opts=opts||{};
     this.el=el;
-    this.def=[HERO,MINI_A,MINI_B][Number(el.dataset.def)];
-    this.fixedCand=el.dataset.cand==="focus"?null:Number(el.dataset.cand);
-    this.seed=el.dataset.cand==="focus"?Number(el.dataset.def)*1.7:0;
+    this.group=opts.group||null;
+    this.geometry=opts.geometry||null;
+    this.textSelector=opts.textSelector||".copy .eyebrow,.copy strong,.copy small,.copy p";
+    this.def=this.geometry?null:[HERO,MINI_A,MINI_B][Number(el.dataset.def)];
+    this.fixedCand=opts.cand!==undefined?opts.cand:(el.dataset.cand==="focus"?null:Number(el.dataset.cand));
+    this.seed=opts.seed!==undefined?opts.seed:(el.dataset.cand==="focus"?Number(el.dataset.def)*1.7:0);
     this.canvas=el.querySelector("canvas");
     const gl=this.gl=this.canvas.getContext("webgl2",{alpha:true,premultipliedAlpha:true,antialias:true});
     if(!gl)throw new Error("WebGL2 unavailable");
+    this.p=[];
     this.field=link(gl,FIELD_VS,FIELD_FS);
     this.part=link(gl,PART_VS,PART_FS);
 
@@ -723,21 +849,13 @@ class Conjured{
     gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
     const ap=gl.getAttribLocation(this.field,"a_pos");gl.enableVertexAttribArray(ap);gl.vertexAttribPointer(ap,2,gl.FLOAT,false,0,0);
 
-    this.masks=[0,1,2].map((i)=>buildMask(this.def,i));
-    this.tex=this.masks.map(function(m){
-      const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
-      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,m.W,m.H,0,gl.RGBA,gl.UNSIGNED_BYTE,m.data);
-      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-      gl.generateMipmap(gl.TEXTURE_2D);
-      return t;
-    });
+    this.tex=null;
+    if(this.def)this.setGeometry(this.def);
     gl.useProgram(this.field);
     this.u={};
     ["u_m0","u_m1","u_m2","u_res","u_inner","u_off0","u_off1","u_off2","u_vel0","u_vel1","u_vel2",
-     "u_time","u_flowT","u_der","u_density","u_bind","u_reveal","u_dpr","u_env","u_pointer","u_va","u_vb","u_vc","u_vd","u_clear","u_clearN"]
+     "u_time","u_flowT","u_der","u_density","u_bind","u_reveal","u_dpr","u_env","u_pointer","u_va","u_vb","u_vc","u_vd","u_clear","u_clearN",
+     "u_sel","u_selW","u_selN","u_selMode","u_unsel","u_xfer","u_xferT","u_pressRect","u_press"]
       .forEach((n)=>{this.u[n]=gl.getUniformLocation(this.field,n);});
     gl.uniform1i(this.u.u_m0,0);gl.uniform1i(this.u.u_m1,1);gl.uniform1i(this.u.u_m2,2);
 
@@ -759,6 +877,22 @@ class Conjured{
     this.prevEnv=0;this.bindAt=-10;this.spawnAcc=0;
     el.classList.add("gpu");
   }
+  setGeometry(def){
+    const gl=this.gl;
+    if(this.tex)this.tex.forEach(function(t){gl.deleteTexture(t);});
+    this.def=def;
+    this.masks=[0,1,2].map((i)=>buildMask(def,i));
+    this.tex=this.masks.map(function(m){
+      const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,m.W,m.H,0,gl.RGBA,gl.UNSIGNED_BYTE,m.data);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      return t;
+    });
+  }
   cand(){return this.fixedCand===null?state.cand:this.fixedCand;}
   visible(){return this.el.offsetParent!==null;}
   layout(){
@@ -769,9 +903,14 @@ class Conjured{
     this.inner=[(or.left-cr.left),(or.top-cr.top),or.width,or.height]; // css px within canvas
     const w=Math.max(2,Math.round(cr.width*dpr)),h=Math.max(2,Math.round(cr.height*dpr));
     if(this.canvas.width!==w||this.canvas.height!==h){this.canvas.width=w;this.canvas.height=h;}
-    this.clear=new Float32Array(24);this.clearN=0;
-    this.el.querySelectorAll(".copy .eyebrow,.copy strong,.copy small,.copy p").forEach((t)=>{
-      if(this.clearN>=6)return;
+    // DOM-derived geometry (selection groups) is built once visible and rebuilt on resize.
+    if(this.geometry){
+      const key=Math.round(or.width)+"x"+Math.round(or.height);
+      if(key!==this.geomKey){this.geomKey=key;this.setGeometry(this.geometry());}
+    }
+    this.clear=new Float32Array(48);this.clearN=0;
+    this.el.querySelectorAll(this.textSelector).forEach((t)=>{
+      if(this.clearN>=12)return;
       const r=t.getBoundingClientRect();
       if(r.width<1)return;
       // Hug the inked text, not the full block width.
@@ -800,6 +939,7 @@ class Conjured{
   }
   step(dt,t,amp,der,flowT){
     const c=this.cand(),key=CANDIDATES[c].key,cfg=PART[key];
+    if(this.group)this.group.step(dt);
     // Drift
     let env=reduceMotion||t<state.snapUntil?0:envelopeAt(t+this.seed)*der;
     if(this.prevEnv>0.12&&env<=0.002)this.bindAt=t;
@@ -828,6 +968,7 @@ class Conjured{
       const edges=this.masks[li].edges;if(!edges.length)continue;
       const src=edges[(Math.random()*edges.length)|0];
       const pos=this.edgeToCss(li,src);const sp=rnd(cfg.speed);
+      if(this.group&&Math.random()>this.group.spawnWeight(src[0]*this.inner[2],src[1]*this.inner[3]))continue;
       this.p.push({x:pos[0],y:pos[1],vx:src[2]*sp-this.vel[li][0]/this.dpr*0.25,vy:src[3]*sp-this.vel[li][1]/this.dpr*0.25,
         age:0,life:rnd(cfg.life),size:rnd(cfg.size),li:li,src:src,converge:false,seed:Math.random()});
     }
@@ -860,10 +1001,10 @@ class Conjured{
         q.vx+=(-dy/d*70+dx/d*18)*f*dt;q.vy+=(dx/d*70+dy/d*18)*f*dt;
       }
       q.x+=q.vx*dt;q.y+=q.vy*dt;
-      const u=Math.min(1,q.age/q.life);
+      const u=Math.max(0,Math.min(1,q.age/q.life));
       let a,size=q.size,col=PCOLS[q.li];
       a=Math.sin(Math.PI*u)*cfg.alpha;
-      if(q.converge)a=0.7*Math.min(1,q.age*3);
+      if(q.converge)a=0.7*Math.max(0,Math.min(1,q.age*3));
       if(n<MAXP){
         const o=n*7;out[o]=q.x;out[o+1]=q.y;out[o+2]=size;out[o+3]=col[0];out[o+4]=col[1];out[o+5]=col[2];out[o+6]=a;n++;
       }
@@ -892,6 +1033,8 @@ class Conjured{
     gl.uniform4fv(u.u_va,v.va);gl.uniform4fv(u.u_vb,v.vb);gl.uniform4fv(u.u_vc,v.vc);
     gl.uniform4f(u.u_vd,v.vd[0],v.vd[1],state.spark?1:0,state.clearText?v.vd[3]:0);
     gl.uniform4fv(u.u_clear,this.clear);gl.uniform1i(u.u_clearN,this.clearN);
+    if(this.group)this.group.uniforms(gl,u,this);
+    else gl.uniform1i(u.u_selN,0);
     const ptr=state.pointer;
     if(ptr)gl.uniform3f(u.u_pointer,(ptr[0]-this.cr.left)*dpr,(ptr[1]-this.cr.top)*dpr,1);
     else gl.uniform3f(u.u_pointer,-1e4,-1e4,0);
@@ -909,11 +1052,181 @@ class Conjured{
   }
 }
 
+/* ------------------------------------------------------------------------ *
+ * Selection groups. Geometry comes from the live DOM layout: every option is
+ * a faceted plate in all three layers (so overprint exists), and a pooled
+ * radio group also has a channel joining its options. Weights animate toward
+ * the real selection; the shader holds selected matter in registration.
+ * ------------------------------------------------------------------------ */
+function chamfer(x,y,w,h,c){
+  const f=function(n){return n.toFixed(1);};
+  return "M"+f(x+c)+" "+f(y)+"H"+f(x+w)+"V"+f(y+h-c)+"L"+f(x+w-c)+" "+f(y+h)+"H"+f(x)+"V"+f(y+c)+"Z";
+}
+function optionRects(el){
+  const gr=el.getBoundingClientRect();
+  return [...el.querySelectorAll(".opt")].map(function(o){
+    const r=o.getBoundingClientRect();
+    return {x:r.left-gr.left,y:r.top-gr.top,w:r.width,h:r.height};
+  });
+}
+function groupDef(el,mode){
+  const gr=el.getBoundingClientRect();
+  const rects=optionRects(el);
+  const L=[{solid:[],fine:[],dash:[]},{solid:[],fine:[],dash:[]},{solid:[],fine:[],dash:[]}];
+  rects.forEach(function(r){
+    L[0].solid.push(chamfer(r.x,r.y,r.w,r.h,10));
+    L[1].solid.push(chamfer(r.x+r.w*0.44,r.y+r.h*0.10,r.w*0.56-6,r.h*0.58,8));
+    L[2].solid.push(chamfer(r.x+r.w*0.05,r.y+r.h*0.72,r.w*0.6,r.h*0.16,4));
+  });
+  if(mode==="pool"&&rects.length>1){
+    const a=rects[0],b=rects[rects.length-1],cy=a.y+a.h*0.5;
+    L[0].solid.push("M"+(a.x+a.w*0.5)+" "+(cy-a.h*0.14)+"H"+(b.x+b.w*0.5)+"V"+(cy+a.h*0.14)+"H"+(a.x+a.w*0.5)+"Z");
+    L[1].fine.push("M"+(a.x+a.w*0.5)+" "+(cy+a.h*0.26)+"H"+(b.x+b.w*0.5));
+  }
+  return {w:Math.max(2,Math.round(gr.width)),h:Math.max(2,Math.round(gr.height)),layers:L};
+}
+
+class SelectGroup{
+  constructor(el,mode){
+    this.el=el;this.mode=mode;
+    this.opts=[...el.querySelectorAll(".opt")];
+    const attr=mode==="pool"?"aria-checked":"aria-selected";
+    this.attr=attr;
+    this.w=new Float32Array(8);
+    this.target=this.opts.map(function(o){return o.getAttribute(attr)==="true"?1:0;});
+    this.target.forEach((t,i)=>{this.w[i]=t;});
+    this.cur=this.target.indexOf(1);
+    this.xferT=-1;this.xferFrom=-1;
+    this.press=0;this.pressIdx=-1;
+    this.renderer=null;
+    this.opts.forEach((o,i)=>{
+      o.addEventListener("pointerdown",()=>{this.pressIdx=i;this.press=1;});
+      o.addEventListener("click",()=>{mode==="pool"?this.select(i,true):this.toggle(i);});
+      o.addEventListener("keydown",(e)=>{
+        if(mode==="pool"){
+          const d={ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}[e.key];
+          if(d){e.preventDefault();const n=(i+d+this.opts.length)%this.opts.length;this.select(n,true);this.opts[n].focus();}
+        }else if(e.key===" "||e.key==="Enter"){e.preventDefault();this.pressIdx=i;this.press=1;this.toggle(i);}
+      });
+    });
+  }
+  rects(){return optionRects(this.el);}
+  select(i){
+    if(i===this.cur)return;
+    const old=this.cur;this.cur=i;
+    this.opts.forEach((o,j)=>{o.setAttribute("aria-checked",j===i?"true":"false");o.tabIndex=j===i?0:-1;});
+    this.target=this.opts.map(function(_,j){return j===i?1:0;});
+    if(reduceMotion){this.target.forEach((t,j)=>{this.w[j]=t;});return;}
+    this.xferFrom=old;this.xferT=0;
+    if(this.renderer)this.renderer.transferBurst(old,i);
+  }
+  toggle(i){
+    const on=this.target[i]?0:1;
+    this.target[i]=on;
+    this.opts[i].setAttribute("aria-selected",on?"true":"false");
+    if(reduceMotion){this.w[i]=on;return;}
+    if(this.renderer)this.renderer.cardBurst(i,on);
+  }
+  step(dt){
+    this.press*=Math.exp(-dt*5);
+    if(this.mode==="pool"){
+      if(this.xferT>=0){
+        this.xferT+=dt/0.95;
+        const ss=function(a,b,x){const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t);};
+        this.opts.forEach((_,j)=>{
+          if(j===this.cur)this.w[j]=ss(0.35,1,this.xferT);
+          else if(j===this.xferFrom)this.w[j]=1-ss(0,0.55,this.xferT);
+          else this.w[j]=Math.max(0,this.w[j]-dt*3);
+        });
+        if(this.xferT>=1){this.xferT=-1;this.target.forEach((t,j)=>{this.w[j]=t;});}
+      }
+    }else{
+      this.target.forEach((t,j)=>{
+        const rate=t?1/1.1:1/0.8;
+        this.w[j]+=Math.max(-rate*dt,Math.min(rate*dt,t-this.w[j]));
+      });
+    }
+  }
+  // Particles: unselected pool matter sheds less; unselected cards shed nothing.
+  spawnWeight(x,y){
+    const rs=this.rects();let s=0;
+    rs.forEach((r,j)=>{if(x>=r.x-6&&x<=r.x+r.w+6&&y>=r.y-6&&y<=r.y+r.h+6)s=Math.max(s,this.w[j]);});
+    return this.mode==="pool"?0.25+0.75*s:s;
+  }
+  uniforms(gl,u,r){
+    const dpr=r.dpr,ox=r.inner[0],oy=r.inner[1];
+    const rs=this.rects(),buf=new Float32Array(32);
+    rs.forEach(function(q,j){
+      if(j>=8)return;
+      buf[j*4]=(ox+q.x)*dpr;buf[j*4+1]=(oy+q.y)*dpr;buf[j*4+2]=(ox+q.x+q.w)*dpr;buf[j*4+3]=(oy+q.y+q.h)*dpr;
+    });
+    gl.uniform4fv(u.u_sel,buf);gl.uniform1fv(u.u_selW,this.w);
+    gl.uniform1i(u.u_selN,Math.min(8,rs.length));gl.uniform1i(u.u_selMode,this.mode==="pool"?0:1);
+    gl.uniform1f(u.u_unsel,this.mode==="pool"?0.24:1.0);
+    if(this.xferT>=0&&this.xferFrom>=0){
+      const a=rs[this.xferFrom],b=rs[this.cur];
+      gl.uniform4f(u.u_xfer,(ox+a.x+a.w/2)*dpr,(oy+a.y+a.h/2)*dpr,(ox+b.x+b.w/2)*dpr,(oy+b.y+b.h/2)*dpr);
+      gl.uniform1f(u.u_xferT,this.xferT);
+    }else gl.uniform1f(u.u_xferT,-1);
+    if(this.pressIdx>=0&&this.press>0.01){
+      const q=rs[this.pressIdx];
+      gl.uniform4f(u.u_pressRect,(ox+q.x)*dpr,(oy+q.y)*dpr,(ox+q.x+q.w)*dpr,(oy+q.y+q.h)*dpr);
+      gl.uniform1f(u.u_press,this.press);
+    }else gl.uniform1f(u.u_press,0);
+  }
+}
+
+function perimeterPoint(r){
+  const t=Math.random()*2*(r.w+r.h);
+  if(t<r.w)return [r.x+t,r.y];
+  if(t<r.w+r.h)return [r.x+r.w,r.y+t-r.w];
+  if(t<2*r.w+r.h)return [r.x+(t-r.w-r.h),r.y+r.h];
+  return [r.x,r.y+(t-2*r.w-r.h)];
+}
+// Pool transfer: flecks leave the old choice and travel to the new one.
+Conjured.prototype.transferBurst=function(from,to){
+  if(!this.masks)return;
+  const rs=this.group.rects(),a=rs[from],b=rs[to],cfg=PART[CANDIDATES[this.cand()].key];
+  for(let n=0;n<70&&this.p.length<MAXP;n++){
+    const s=perimeterPoint(a),e=perimeterPoint(b);
+    this.p.push({x:this.inner[0]+s[0],y:this.inner[1]+s[1],vx:(Math.random()-0.5)*30,vy:-10-Math.random()*25,
+      age:-Math.random()*0.35,life:1.6,size:rnd(cfg.size),li:n%3,src:[e[0]/this.inner[2],e[1]/this.inner[3],0,0],
+      converge:true,seed:Math.random()});
+  }
+};
+// Cards: condensing pulls flecks in from around the card; release lets them go.
+Conjured.prototype.cardBurst=function(i,on){
+  if(!this.masks)return;
+  const r=this.group.rects()[i],cfg=PART[CANDIDATES[this.cand()].key];
+  const cx=this.inner[0]+r.x+r.w/2,cy=this.inner[1]+r.y+r.h/2;
+  for(let n=0;n<55&&this.p.length<MAXP;n++){
+    const e=perimeterPoint(r);
+    if(on){
+      const ang=Math.random()*Math.PI*2,rad=50+Math.random()*80;
+      this.p.push({x:this.inner[0]+e[0]+Math.cos(ang)*rad,y:this.inner[1]+e[1]+Math.sin(ang)*rad*0.6,vx:0,vy:0,
+        age:-Math.random()*0.3,life:1.8,size:rnd(cfg.size),li:n%3,src:[e[0]/this.inner[2],e[1]/this.inner[3],0,0],converge:true,seed:Math.random()});
+    }else{
+      const x=this.inner[0]+e[0],y=this.inner[1]+e[1],dx=x-cx,dy=y-cy,d=Math.hypot(dx,dy)||1,sp=8+Math.random()*16;
+      this.p.push({x:x,y:y,vx:dx/d*sp,vy:dy/d*sp,age:0,life:rnd(cfg.life),size:rnd(cfg.size),li:n%3,
+        src:[e[0]/this.inner[2],e[1]/this.inner[3],0,0],converge:false,seed:Math.random()});
+    }
+  }
+};
+
 const renderers=[];
 let gpuError=null;
 document.querySelectorAll(".conjured").forEach(function(el){
   try{renderers.push(new Conjured(el));}
   catch(err){gpuError=err;el.classList.add("no-gpu");}
+});
+[["poolGroup","pool"],["cardGroup","cards"]].forEach(function(entry){
+  const el=$(entry[0]),group=new SelectGroup(el,entry[1]);
+  try{
+    // Selection groups use Dense ink only.
+    const r=new Conjured(el,{group:group,geometry:function(){return groupDef(el,entry[1]);},
+      textSelector:".opt-label,.opt-sub",cand:0,seed:entry[1]==="pool"?3.3:5.1});
+    group.renderer=r;renderers.push(r);
+  }catch(err){gpuError=err;}
 });
 $("backendReadout").textContent=gpuError?"GPU FALLBACK / FLAT SVG LAYERS":"GPU / WEBGL2 MASK FIELD + SHED PARTICLES"+(reduceMotion?" / REDUCED MOTION":"");
 if(gpuError){$("backendReadout").style.color="var(--gold)";console.warn(gpuError);}

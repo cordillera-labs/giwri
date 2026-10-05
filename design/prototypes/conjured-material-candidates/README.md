@@ -53,6 +53,39 @@ Two shared additions in this pass:
 - **Spark** (optional, off by default): the one idea kept from Cinder, a faint
   travelling brightening along strained edges at peak strain only.
 
+## Selection study: Dense ink reacting to selection
+
+Dense ink was preferred among the variations. The **Selection** view (`s`)
+tests matter that reacts to selection. Selection is real interface state the
+operator chose, so matter that responds to it is honest in the same way as
+the pointer response.
+
+> **Selection is where the binding holds.**
+
+- **Radio group as one pool of ink.** The options share one body of
+  pigment, joined by a channel. The selected option holds dense, registered
+  ink; the rest of the pool is thin and keeps drifting. Changing the choice
+  sends a slug of pigment through the pool, with flecks travelling from the
+  old option to the new one, and the ink settles under the new choice.
+- **Selectable cards.** Unselected cards are only their rails. Selecting a
+  card condenses ink beneath it through a density front, with flecks drawn in
+  from around it; releasing it lets the ink disperse.
+- **Press** gives a brief compression pulse under the pressed option.
+- Geometry comes from the live DOM layout and is rebuilt on resize.
+- Keyboard: arrow keys move the radio selection (roving tabindex); Space or
+  Enter toggles a card.
+
+Guardrails:
+
+- The ink shows only that something is selected, never quality, health or
+  progress.
+- Every option also carries a plain state mark (a filled diamond), so the
+  selection never depends on the effect, the GPU or motion.
+- With reduced motion, weights change immediately with no transfer or
+  particles.
+- All options use the same palette. A colour-to-meaning mapping would need to
+  be documented first.
+
 ## Shared material rules
 
 - **Varying translucency.** Density varies inside every shape; the void shows
@@ -105,8 +138,10 @@ normal ambient-state rules.
 
 ## Open questions
 
-- Which variation, or which blend? Dense ink carries surfaces; Vapour is the
-  most haunted; Pigment bloom has the richest colour.
+- Dense ink is preferred; does it hold up on larger surfaces such as an
+  inspector, or only on small controls?
+- Which other controls should react to selection (tabs, projection switches,
+  graph node selection)?
 - Should the variation depend on surface role (for example, Dense ink for
   inspectors, Vapour for transient apparitions)?
 - Is Spark worth keeping at all?
