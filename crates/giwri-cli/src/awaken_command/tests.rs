@@ -2966,6 +2966,7 @@ fn resume_preflight_refuses_reachable_evidence_and_collection_inputs() {
         &std::collections::BTreeSet::from([Name::new("build").unwrap()]),
         &BTreeMap::new(),
         &BTreeMap::new(),
+        &BTreeMap::new(),
         true,
     )
     .expect_err("resume cannot faithfully restore evidence-from inputs");
@@ -2990,6 +2991,7 @@ fn resume_preflight_refuses_reachable_evidence_and_collection_inputs() {
         &std::collections::BTreeSet::from([Name::new("list").unwrap()]),
         &BTreeMap::new(),
         &BTreeMap::new(),
+        &BTreeMap::new(),
         true,
     )
     .expect_err("resume cannot faithfully restore collection inputs");
@@ -2999,6 +3001,7 @@ fn resume_preflight_refuses_reachable_evidence_and_collection_inputs() {
     preflight_resume(
         &collection_graph,
         &std::collections::BTreeSet::from([Name::new("list").unwrap()]),
+        &BTreeMap::new(),
         &BTreeMap::new(),
         &BTreeMap::new(),
         false,
@@ -3086,6 +3089,7 @@ fn resume_preflight_refuses_a_retry_that_could_rewrite_an_admitted_route() {
         &std::collections::BTreeSet::new(),
         &prior,
         &last_reported,
+        &BTreeMap::new(),
         true,
     )
     .expect_err("the retry could invalidate an already-admitted successor origin");
@@ -3152,6 +3156,7 @@ fn resume_preflight_ignores_skip_only_policy_routes_for_eligible_retries() {
             &std::collections::BTreeSet::new(),
             &prior,
             &last_reported,
+            &BTreeMap::new(),
             true,
         )
         .expect("Skipped is not a possible result from an eligible retry"),
@@ -3207,6 +3212,7 @@ fn no_work_does_not_refuse_an_ineligible_activation_for_a_possible_future_route(
             &graph,
             &std::collections::BTreeSet::new(),
             &prior,
+            &BTreeMap::new(),
             &BTreeMap::new(),
             true,
         )

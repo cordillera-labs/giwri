@@ -1099,8 +1099,16 @@ where
                 )),
             )
         })?;
+        let continuation_authorized = obligation.continuation() == activation.continuation()
+            || obligation_is_in_descendant_cut(
+                content,
+                registry,
+                obligation.id(),
+                obligation.continuation(),
+                activation.continuation(),
+            )?;
         if obligation.id() != *obligation_id
-            || obligation.continuation() != activation.continuation()
+            || !continuation_authorized
             || obligation.target() != activation.summon()
         {
             return Err(StoreError::new(
@@ -1144,6 +1152,61 @@ where
     }
 
     record_activation(content, registry, activation)
+}
+
+/// Whether `obligation` was carried across the exact continuation edge from
+/// its owning continuation to a descendant. A resumed Activation may claim a
+/// parent-owned route obligation only when the first child of that owner pins
+/// the obligation in its immutable direct frontier; sibling continuations do
+/// not inherit that authority merely by sharing an ancestor.
+fn obligation_is_in_descendant_cut<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    obligation: RecordId,
+    owner: RecordId,
+    descendant: RecordId,
+) -> Result<bool, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let registered: std::collections::HashMap<_, _> = registry
+        .enumerate(Some(RecordKind::ExecutionContinuation))?
+        .into_iter()
+        .map(|record| (record.id(), record.digest()))
+        .collect();
+    let mut current = descendant;
+    let mut visited = std::collections::HashSet::new();
+    while current != owner {
+        if !visited.insert(current) {
+            return Ok(false);
+        }
+        let Some(digest) = registered.get(&current) else {
+            return Ok(false);
+        };
+        let bytes = content.load(digest)?;
+        let continuation = ExecutionContinuationRecord::decode(&bytes).map_err(|error| {
+            StoreError::new(
+                current.to_string(),
+                StoreErrorKind::UnexpectedRegistryEntry(format!(
+                    "invalid descendant ExecutionContinuation: {error}"
+                )),
+            )
+        })?;
+        if continuation.id() != current {
+            return Ok(false);
+        }
+        let Some(parent) = continuation.parent() else {
+            return Ok(false);
+        };
+        if parent == owner {
+            return Ok(continuation
+                .frontier()
+                .is_some_and(|frontier| frontier.contains(&obligation)));
+        }
+        current = parent;
+    }
+    Ok(false)
 }
 
 /// Atomically admits one finalized route decision and all selected successor
@@ -2124,6 +2187,75 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn a_resumed_activation_claims_an_obligation_only_through_its_pinned_child_cut() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let graph_instance = record_id(RecordKind::GraphInstance);
+        let parent = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            graph_instance,
+        )
+        .unwrap();
+        let obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &parent,
+            EdgeObligationOrigin::RouteDecision {
+                decision: record_id(RecordKind::RouteDecision),
+            },
+            Some(Name::new("build").unwrap()),
+            Name::new("only").unwrap(),
+            None,
+            None,
+            vec![],
+        )
+        .unwrap();
+        let body = content
+            .preserve(
+                EdgeObligationRecord::DOMAIN,
+                &obligation.to_canonical_bytes(),
+            )
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(obligation.id(), body).unwrap();
+        transaction.finalize().unwrap();
+
+        let sibling = ExecutionContinuationRecord::child(
+            record_id(RecordKind::ExecutionContinuation),
+            graph_instance,
+            parent.id(),
+            vec![],
+        )
+        .unwrap();
+        super::admit_execution_continuation(&content, &registry, &sibling).unwrap();
+        let sibling_id = ExecutionContinuationId::from_uuid(sibling.id().as_uuid()).unwrap();
+        let sibling_claim = ActivationRecord::new(
+            &one_context()
+                .with_obligations(vec![obligation.id()])
+                .unwrap(),
+            sibling_id,
+        );
+        assert!(record_obligation_activation(&content, &registry, &sibling_claim).is_err());
+
+        let child = ExecutionContinuationRecord::child(
+            record_id(RecordKind::ExecutionContinuation),
+            graph_instance,
+            parent.id(),
+            vec![obligation.id()],
+        )
+        .unwrap();
+        super::admit_execution_continuation(&content, &registry, &child).unwrap();
+        let child_id = ExecutionContinuationId::from_uuid(child.id().as_uuid()).unwrap();
+        let child_claim = ActivationRecord::new(
+            &one_context()
+                .with_obligations(vec![obligation.id()])
+                .unwrap(),
+            child_id,
+        );
+        record_obligation_activation(&content, &registry, &child_claim)
+            .expect("the exact parent cut authorizes the resumed successor");
     }
 
     #[test]

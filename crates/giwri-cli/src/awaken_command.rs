@@ -465,6 +465,8 @@ struct Engine<'engine, 'ev, S: Sandbox> {
     resolutions: BTreeMap<Name, ActivationResolution>,
     activation_records: BTreeMap<ActivationId, ActivationRecord>,
     route_sources: BTreeMap<ActivationId, RouteSourceFacts>,
+    /// Finalized decisions inherited from the selected parent branch.
+    prior_route_targets: BTreeMap<(Name, ActivationId), BTreeSet<Name>>,
     obligations_by_edge: BTreeMap<(Name, Name), RecordId>,
     /// What each completed boundary Capture Activation observed, by Summon.
     captures: BTreeMap<Name, BoundaryCapture>,
@@ -2070,8 +2072,11 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         _disposition: Disposition,
     ) -> Result<Option<std::collections::BTreeSet<Name>>, Self::Error> {
         let Some(route_source) = self.route_sources.get(&activation).cloned() else {
-            // Boundary records currently have a separate outcome contract;
-            // they are not coerced into ActivationFate for routing.
+            if let Some(targets) = self.prior_route_targets.get(&(summon.clone(), activation)) {
+                return Ok(Some(targets.clone()));
+            }
+            // A resumed settled source is never reevaluated when its pinned
+            // decision is missing from the selected branch.
             return Ok(None);
         };
         self.route_targets_for(summon, activation, &route_source)
@@ -2902,6 +2907,7 @@ fn run_observed_with_local_config(
         resolutions: BTreeMap::new(),
         activation_records: BTreeMap::new(),
         route_sources: BTreeMap::new(),
+        prior_route_targets: BTreeMap::new(),
         obligations_by_edge: BTreeMap::new(),
         captures: BTreeMap::new(),
         content: content.as_ref(),

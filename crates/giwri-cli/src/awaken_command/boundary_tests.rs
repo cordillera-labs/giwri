@@ -1533,6 +1533,109 @@ fn resume_finds_a_policy_successor_absent_at_the_selected_cut() {
 }
 
 #[test]
+fn resume_reuses_the_recorded_route_decision_and_obligation() {
+    let ritual = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"resume-routed\"\nentries = [\"build\"]\n\n",
+        "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        "route = [{ when = \"otherwise\", to = [\"finish\"] }]\n\n",
+        "[ritual.summon.finish]\ncommand = [\"true\"]\nafter = [\"build\"]\n",
+    );
+    let mut interrupted = None;
+    for nth in 1..100 {
+        let project = project();
+        let path = write_ritual(project.path(), ritual);
+        let observer = Arc::new(StopAtNthTransaction::new(
+            RegistryFailPoint::BeforeTransaction,
+            nth,
+        ));
+        let result = run_observed(
+            &held(project.path()),
+            &path,
+            &[],
+            true,
+            &[],
+            None,
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+            &mut Vec::new(),
+        );
+        if result.is_ok() {
+            continue;
+        }
+        let decisions = recorded(
+            project.path(),
+            RecordKind::RouteDecision,
+            RouteDecisionRecord::decode,
+        );
+        let [decision] = decisions.as_slice() else {
+            continue;
+        };
+        if recorded(
+            project.path(),
+            RecordKind::Activation,
+            ActivationRecord::decode,
+        )
+        .iter()
+        .any(|activation| activation.summon().as_str() == "finish")
+        {
+            continue;
+        }
+        let obligations = recorded(
+            project.path(),
+            RecordKind::EdgeObligation,
+            EdgeObligationRecord::decode,
+        );
+        let [obligation] = obligations.as_slice() else {
+            continue;
+        };
+        let Some(root) = recorded(
+            project.path(),
+            RecordKind::ExecutionContinuation,
+            ExecutionContinuationRecord::decode,
+        )
+        .into_iter()
+        .find(|continuation| continuation.parent().is_none()) else {
+            continue;
+        };
+        interrupted = Some((project, decision.id(), obligation.id(), root));
+        break;
+    }
+    let (project, decision_id, obligation_id, root) = interrupted
+        .expect("the interruption falls after atomic route admission and before successor visit");
+    let continuation =
+        ExecutionContinuationId::from_uuid(root.id().as_uuid()).expect("typed root identity");
+    let (resumed, sound) = run_resume_anchored(
+        &held(project.path()),
+        continuation,
+        &[],
+        None,
+        &mut Vec::new(),
+    )
+    .expect("resume follows the immutable route decision");
+    assert!(sound, "{resumed:?}");
+    assert_eq!(disposition_of(&resumed, "finish"), "resolved");
+
+    let decisions = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    );
+    assert_eq!(decisions.len(), 1, "resume must not reevaluate the route");
+    assert_eq!(decisions[0].id(), decision_id);
+    let finish = recorded(
+        project.path(),
+        RecordKind::Activation,
+        ActivationRecord::decode,
+    )
+    .into_iter()
+    .find(|activation| activation.summon().as_str() == "finish")
+    .expect("the admitted target is visited in the child continuation");
+    assert_eq!(finish.obligations(), &[obligation_id]);
+}
+
+#[test]
 fn resume_does_not_treat_project_attribution_as_authorization() {
     let project = project();
     let path = write_ritual(project.path(), LINEAR);
