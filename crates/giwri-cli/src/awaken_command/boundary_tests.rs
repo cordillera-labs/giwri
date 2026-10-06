@@ -6181,6 +6181,47 @@ fn a_capture_slot_that_does_not_match_the_observed_kind_fails_the_activation() {
     );
 }
 
+#[test]
+fn a_boundary_failure_can_follow_a_fallback_without_waking_evidence() {
+    let ritual = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"boundary-failure-route\"\nentries = [\"observe\"]\n\n",
+        "[ritual.summon.observe]\n",
+        "capture = { source = \"incoming/\" }\n",
+        "slots.snapshot = { kind = \"file\" }\n",
+        "route = [{ when = \"otherwise\", to = [\"recover\"] }]\n\n",
+        "[ritual.summon.recover]\ncommand = [\"true\"]\nafter = [\"observe\"]\n",
+    );
+    let project = project();
+    incoming(&project, b"a tree Capture cannot satisfy a file slot\n");
+    let (payload, sound) = awaken(&project, ritual);
+    assert!(
+        !sound,
+        "the failed boundary remains part of the outcome: {payload:?}"
+    );
+    assert_eq!(disposition_of(&payload, "observe"), "execution_failed");
+    assert_eq!(disposition_of(&payload, "recover"), "resolved");
+
+    let decisions = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    );
+    let [decision] = decisions.as_slice() else {
+        panic!("the Capture's terminal disposition routes without a WakingResult")
+    };
+    assert_eq!(
+        decision.terminal_fate().kind(),
+        RecordKind::TerminalDisposition
+    );
+    assert!(decision.waking_result().is_none());
+    assert!(matches!(
+        decision.matching(),
+        giwri_engine::RouteDecisionMatch::Fallback(_)
+    ));
+}
+
 /// A sandbox is arranged for the payloads this invocation can reach, and
 /// for no others.
 ///

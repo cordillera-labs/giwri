@@ -518,7 +518,8 @@ struct Engine<'engine, 'ev, S: Sandbox> {
 #[derive(Clone)]
 struct RouteSourceFacts {
     fate: ActivationFate,
-    classification: TerminalClassification,
+    disposition: Disposition,
+    classification: Option<TerminalClassification>,
     waking_result: Option<WakingResultRoutingFacts>,
     input_conflict: Option<RecordId>,
 }
@@ -528,6 +529,31 @@ struct PreparedRouteFacts {
     evaluated_facts: std::collections::BTreeSet<EvaluatedRouteFact>,
     uses_waking_result: bool,
     uses_own_output: bool,
+}
+
+fn route_fact_inputs<'a>(
+    source: &'a RouteSourceFacts,
+    own_output: Option<&'a SuccessfulJsonOutput>,
+    semantic_values: &'a BTreeMap<SemanticValueSource, CanonicalJson>,
+) -> RouteFactInputs<'a> {
+    source.classification.as_ref().map_or_else(
+        || {
+            RouteFactInputs::from_disposition(
+                source.disposition,
+                source.waking_result.as_ref(),
+                own_output,
+                semantic_values,
+            )
+        },
+        |classification| {
+            RouteFactInputs::new(
+                classification,
+                source.waking_result.as_ref(),
+                own_output,
+                semantic_values,
+            )
+        },
+    )
 }
 
 /// What one boundary Activation actually did at the mutable filesystem, for
@@ -666,7 +692,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         for rule in &rules.0 {
             match &rule.when {
                 RouteWhen::Output { path, .. }
-                    if route_source.classification.disposition() == Disposition::Resolved =>
+                    if route_source.disposition == Disposition::Resolved =>
                 {
                     uses_own_output = true;
                     evaluated_facts.insert(EvaluatedRouteFact::Value(
@@ -678,7 +704,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     ));
                 }
                 RouteWhen::Classified { disposition, test }
-                    if *disposition == route_source.classification.disposition() =>
+                    if *disposition == route_source.disposition =>
                 {
                     match test {
                         ClassifiedTest::Value { source, .. } => {
@@ -736,9 +762,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                                 result.id()
                             } else if let Some(conflict) = route_source.input_conflict {
                                 conflict
-                            } else if route_source.classification.disposition()
-                                == Disposition::Skipped
-                            {
+                            } else if route_source.disposition == Disposition::Skipped {
                                 route_source.fate.id()
                             } else {
                                 return Err(ExecError::new(
@@ -949,12 +973,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         } else {
             None
         };
-        let facts = RouteFactInputs::new(
-            &route_source.classification,
-            route_source.waking_result.as_ref(),
-            own_output.as_ref(),
-            &prepared.semantic_values,
-        );
+        let facts = route_fact_inputs(route_source, own_output.as_ref(), &prepared.semantic_values);
         let evaluation = evaluate_route(rules, facts).map_err(|error| {
             ExecError::new(
                 format!("ritual.summon.{name}"),
@@ -1487,9 +1506,10 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                         activation,
                         RouteSourceFacts {
                             fate: ActivationFate::Terminal(terminal.clone()),
-                            classification: TerminalClassification::detailed(
+                            disposition: Disposition::InputConflicted,
+                            classification: Some(TerminalClassification::detailed(
                                 DispositionDetail::input_conflicted(Vec::new()),
-                            ),
+                            )),
                             waking_result: None,
                             input_conflict: Some(fact.id()),
                         },
@@ -1629,7 +1649,8 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                             })?;
                     Some(RouteSourceFacts {
                         fate: fate.clone(),
-                        classification: attempt.result().classification().clone(),
+                        disposition: attempt.result().classification().disposition(),
+                        classification: Some(attempt.result().classification().clone()),
                         waking_result: Some(waking_result),
                         input_conflict: None,
                     })
@@ -1640,7 +1661,8 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             giwri_engine::ActivationOutcome::Substituted { resolution, .. } => {
                 Some(RouteSourceFacts {
                     fate: ActivationFate::Resolved(resolution.clone()),
-                    classification: TerminalClassification::resolved(),
+                    disposition: Disposition::Resolved,
+                    classification: Some(TerminalClassification::resolved()),
                     waking_result: None,
                     input_conflict: None,
                 })
@@ -1694,10 +1716,12 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         // caused by this Activation already says it completed, and a second
         // fact saying the same thing would be a second thing to keep in
         // agreement with it.
-        if !matches!(
+        let terminal = if matches!(
             (boundary, disposition),
             (BoundarySummon::Capture(_), Disposition::Resolved)
         ) {
+            None
+        } else {
             let terminal = TerminalDisposition::new(
                 RecordId::generate(RecordKind::TerminalDisposition),
                 activation,
@@ -1727,29 +1751,37 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                         ExecErrorKind::BoundaryTerminal(error.to_string()),
                     )
                 })?;
-        }
+            Some(terminal)
+        };
 
         self.boundaries.insert(name.clone(), progress);
-        if matches!(boundary, BoundarySummon::Capture(_)) && disposition == Disposition::Resolved {
+        let (fate, classification) = if let Some(terminal) = terminal {
+            (ActivationFate::Terminal(terminal), None)
+        } else {
             let record = self
                 .captures
                 .get(name)
                 .expect("a resolved Capture retains the record it just created")
                 .record
                 .clone();
-            self.route_sources.insert(
-                activation,
-                RouteSourceFacts {
-                    fate: ActivationFate::Capture {
-                        activation,
-                        record: Box::new(record),
-                    },
-                    classification: TerminalClassification::resolved(),
-                    waking_result: None,
-                    input_conflict: None,
+            (
+                ActivationFate::Capture {
+                    activation,
+                    record: Box::new(record),
                 },
-            );
-        }
+                Some(TerminalClassification::resolved()),
+            )
+        };
+        self.route_sources.insert(
+            activation,
+            RouteSourceFacts {
+                fate,
+                disposition,
+                classification,
+                waking_result: None,
+                input_conflict: None,
+            },
+        );
         Ok(Decided {
             disposition,
             waking: None,
@@ -2137,9 +2169,10 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                 activation,
                 RouteSourceFacts {
                     fate: ActivationFate::Terminal(disposition),
-                    classification: TerminalClassification::detailed(
+                    disposition: Disposition::Skipped,
+                    classification: Some(TerminalClassification::detailed(
                         DispositionDetail::upstream_not_activated(),
-                    ),
+                    )),
                     waking_result: None,
                     input_conflict: None,
                 },

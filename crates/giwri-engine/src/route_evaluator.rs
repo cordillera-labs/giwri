@@ -1,11 +1,11 @@
 //! Pure evaluation of the unordered predicates in one route declaration.
 //!
 //! Callers provide only the immutable facts named by the predicate vocabulary:
-//! successful own JSON output, the source terminal classification, an optional
-//! validated durable Waking result for attempt tests, and exact semantic values
-//! keyed by their typed source. This module performs no lookup, I/O, or
-//! scheduling. Missing facts and values that violate the scalar contract are
-//! errors, not predicate nonmatches.
+//! the source disposition, optional terminal detail classification, successful
+//! own JSON output, an optional validated durable Waking result for attempt
+//! tests, and exact semantic values keyed by their typed source. This module
+//! performs no lookup, I/O, or scheduling. Missing required values and values
+//! that violate the scalar contract are errors, not predicate nonmatches.
 
 use crate::{
     CanonicalRouteRuleIdentity, RouteDecisionMatch, TerminalClassification, TerminalEvidence,
@@ -52,9 +52,11 @@ impl SuccessfulJsonOutput {
 /// only when a predicate actually reads one.
 #[derive(Debug, Clone, Copy)]
 pub struct RouteFactInputs<'a> {
-    /// The source Activation's authoritative terminal classification, even
-    /// when it has no physical `WakingResult`.
-    pub terminal: &'a TerminalClassification,
+    /// The source Activation's authoritative final disposition.
+    pub disposition: Disposition,
+    /// Registered terminal detail, when its cause has one. A route may test
+    /// disposition without requiring a physical attempt or detail record.
+    pub terminal: Option<&'a TerminalClassification>,
     /// The validated physical result that governed the terminal fate, when
     /// one exists. Attempt predicates require it; disposition and detail
     /// predicates use `terminal` and cover no-Waking outcomes.
@@ -77,7 +79,26 @@ impl<'a> RouteFactInputs<'a> {
         semantic_values: &'a BTreeMap<ValueSource, CanonicalJson>,
     ) -> Self {
         Self {
-            terminal,
+            disposition: terminal.disposition(),
+            terminal: Some(terminal),
+            waking_result,
+            own_successful_output,
+            semantic_values,
+        }
+    }
+
+    /// Build route facts for a disposition whose cause has no
+    /// `TerminalClassification`, such as a boundary Capture or Publish.
+    #[must_use]
+    pub const fn from_disposition(
+        disposition: Disposition,
+        waking_result: Option<&'a WakingResultRoutingFacts>,
+        own_successful_output: Option<&'a SuccessfulJsonOutput>,
+        semantic_values: &'a BTreeMap<ValueSource, CanonicalJson>,
+    ) -> Self {
+        Self {
+            disposition,
+            terminal: None,
             waking_result,
             own_successful_output,
             semantic_values,
@@ -187,7 +208,7 @@ pub enum RouteEvaluationError {
     ExpectedInteger(String),
     /// A directly constructed `RouteRules` value contained multiple fallbacks.
     MultipleFallbacks,
-    /// The supplied `WakingResult` contradicts the source terminal classification.
+    /// The supplied `WakingResult` contradicts the source disposition or detail.
     InconsistentWakingResult,
     /// A matched rule could not be represented by canonical JSON bytes.
     UnrepresentableRuleIdentity(String),
@@ -248,10 +269,12 @@ pub fn evaluate_route(
     rules: &RouteRules,
     facts: RouteFactInputs<'_>,
 ) -> Result<RouteEvaluation, RouteEvaluationError> {
-    if facts
-        .waking_result
-        .is_some_and(|result| result.classification() != facts.terminal)
-    {
+    if facts.waking_result.is_some_and(|result| {
+        result.classification().disposition() != facts.disposition
+            || facts
+                .terminal
+                .is_some_and(|terminal| result.classification() != terminal)
+    }) {
         return Err(RouteEvaluationError::InconsistentWakingResult);
     }
     let mut matched_rule_indices = Vec::new();
@@ -300,7 +323,7 @@ fn matches_when(
 ) -> Result<bool, RouteEvaluationError> {
     match when {
         RouteWhen::Output { path, comparison } => {
-            if facts.terminal.disposition() != Disposition::Resolved {
+            if facts.disposition != Disposition::Resolved {
                 return Ok(false);
             }
             let output = facts
@@ -314,7 +337,7 @@ fn matches_when(
             compare(value, comparison, &output_path_name(path))
         }
         RouteWhen::Classified { disposition, test } => {
-            if facts.terminal.disposition() != *disposition {
+            if facts.disposition != *disposition {
                 return Ok(false);
             }
             match test {
@@ -324,7 +347,8 @@ fn matches_when(
                     compare(value, comparison, &source.to_string())
                 }
                 ClassifiedTest::Detail(expected) => {
-                    let Some(actual) = facts.terminal.detail() else {
+                    let Some(actual) = facts.terminal.and_then(TerminalClassification::detail)
+                    else {
                         return Ok(false);
                     };
                     if actual.code() != expected.code {

@@ -507,3 +507,22 @@ fn disposition_and_detail_routes_cover_a_no_waking_terminal_fate() {
         &BTreeSet::from([name("resolve-conflict")])
     );
 }
+
+#[test]
+fn fallback_routes_do_not_require_attempt_classification_evidence() {
+    let route = rules(r#"[{ when = "otherwise", to = ["recover"] }]"#);
+    let result = evaluate_route(
+        &route,
+        RouteFactInputs::from_disposition(
+            Disposition::ExecutionFailed,
+            None,
+            None,
+            &BTreeMap::new(),
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        result.selected_targets(),
+        &BTreeSet::from([name("recover")])
+    );
+}
