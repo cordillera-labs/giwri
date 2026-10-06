@@ -416,7 +416,7 @@ pub use local_cas_reclamation::{
     LocalCasReclamationReport, apply_local_cas_reclamation, plan_local_cas_reclamation,
 };
 pub use loop_visit_record::{
-    LoopCarryOrigin, LoopCarryStage, LoopCarryValueOrigin, LoopCarryValueReference,
+    LoopCarryOrigin, LoopCarryStage, LoopCarryValueOrigin, LoopCarryValueReference, LoopVisitKey,
     LoopVisitRecord, MAX_LOOP_VISITS, PreviousLoopVisit,
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};

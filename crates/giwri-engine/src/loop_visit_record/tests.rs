@@ -90,6 +90,32 @@ fn first_visit_has_a_closed_canonical_v1_encoding() {
 }
 
 #[test]
+fn loop_visit_causal_key_excludes_uuid_and_timestamp() {
+    let original = first_visit();
+    let instance = graph_instance();
+    let continuation = continuation(instance.id());
+    let repeated_claim = LoopVisitRecord::first_at(
+        record_id(RecordKind::LoopVisit, "07"),
+        &instance,
+        &continuation,
+        Name::new("review").unwrap(),
+        4,
+        vec![first_carry(
+            instance.id(),
+            instance.admission_capture(),
+            instance.admission_tree(),
+        )],
+        ObservationTimestamp::new(1_759_500_000_789, ClockQuality::Unknown),
+    )
+    .unwrap();
+    assert_ne!(original.id(), repeated_claim.id());
+    assert_ne!(original.observed_at(), repeated_claim.observed_at());
+    assert_eq!(original.causal_key(), repeated_claim.causal_key());
+    assert_eq!(original.causal_key().ordinal(), 1);
+    assert_eq!(original.causal_key().cycle_entry().as_str(), "review");
+}
+
+#[test]
 fn next_visit_names_the_immediate_prior_visit_and_back_edge_decision() {
     let previous = first_visit();
     let resolution = record_id(RecordKind::ActivationResolution, "04");

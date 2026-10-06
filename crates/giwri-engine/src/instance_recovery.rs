@@ -612,6 +612,40 @@ impl BranchRecovery {
         &self.loop_visits
     }
 
+    /// The unique recorded visit for one causal cycle coordinate, if present.
+    ///
+    /// UUIDs and timestamps do not elect among duplicate claims for the same
+    /// `(continuation, entry, ordinal)`; such a branch is divergent and must
+    /// be reconciled before execution continues.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecoveryFailure::InvalidBranch`] when multiple durable visits
+    /// claim the requested causal key.
+    pub fn loop_visit_for(
+        &self,
+        key: &crate::LoopVisitKey,
+    ) -> Result<Option<&crate::LoopVisitRecord>, RecoveryFailure> {
+        let mut matching = self
+            .loop_visits
+            .iter()
+            .filter(|visit| visit.causal_key() == *key);
+        let Some(first) = matching.next() else {
+            return Ok(None);
+        };
+        if let Some(rival) = matching.next() {
+            return Err(invalid_branch(format!(
+                "LoopVisit key for continuation {}, cycle entry '{}' at ordinal {} has competing claims {} and {}",
+                key.continuation(),
+                key.cycle_entry(),
+                key.ordinal(),
+                first.id(),
+                rival.id()
+            )));
+        }
+        Ok(Some(first))
+    }
+
     /// Immutable scheduler decisions in the selected lineage.
     #[must_use]
     pub fn route_decisions(&self) -> &[crate::RouteDecisionRecord] {

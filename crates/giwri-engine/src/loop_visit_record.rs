@@ -160,6 +160,34 @@ pub struct PreviousLoopVisit {
     back_edge_decision: RecordId,
 }
 
+/// Causal identity of one cycle visit, independent of its UUID and timestamp.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LoopVisitKey {
+    continuation: RecordId,
+    cycle_entry: Name,
+    ordinal: u32,
+}
+
+impl LoopVisitKey {
+    /// The continuation that owns the visit.
+    #[must_use]
+    pub const fn continuation(&self) -> RecordId {
+        self.continuation
+    }
+
+    /// The statically inferred bounded-cycle entry.
+    #[must_use]
+    pub const fn cycle_entry(&self) -> &Name {
+        &self.cycle_entry
+    }
+
+    /// The one-based visit ordinal within that continuation.
+    #[must_use]
+    pub const fn ordinal(&self) -> u32 {
+        self.ordinal
+    }
+}
+
 impl PreviousLoopVisit {
     /// The immediately preceding `LoopVisit` identity.
     #[must_use]
@@ -385,6 +413,16 @@ impl LoopVisitRecord {
     #[must_use]
     pub const fn observed_at(&self) -> ObservationTimestamp {
         self.observed_at
+    }
+
+    /// The causal lookup key, excluding generated identity and chronology.
+    #[must_use]
+    pub fn causal_key(&self) -> LoopVisitKey {
+        LoopVisitKey {
+            continuation: self.continuation,
+            cycle_entry: self.cycle_entry.clone(),
+            ordinal: self.ordinal,
+        }
     }
 
     /// The carried CAS identities this body keeps live.
