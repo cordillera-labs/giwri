@@ -50,18 +50,24 @@ use giwri_domain::{
     TreeEntryKind,
 };
 use giwri_engine::{
-    ActivationDecider, ActivationPlan, ActivationRecord, ActivationResolution, ArgumentDeclaration,
-    BoundScope, BoundaryCrossing, BoundaryFailure, EffectiveConfigurationSnapshot,
-    ExecutionContinuationRecord, ExecutionFailure, Executor, GraphInstanceRecord,
-    GraphInstanceSource, ImmutableValue, InvocationValues, InvocationValuesRecord,
-    MaterializationCache, MaterializationSource, PredecessorValue, ProjectAnchor, PublishFailure,
-    Resolution, ResolvedStdin, RoutedInput, TerminalDisposition, TraversalError, ViewSpec,
-    record_activation, record_boundary_terminal, record_input_conflict, record_resolved_inputs,
-    resolve_entry_selection, resolve_inputs, safe_publish_disposition, traverse,
+    ActivationDecider, ActivationFate, ActivationPlan, ActivationRecord, ActivationResolution,
+    ArgumentDeclaration, BoundScope, BoundaryCrossing, BoundaryFailure, DispositionDetail,
+    EdgeBindingReference, EdgeObligationOrigin, EdgeObligationRecord,
+    EffectiveConfigurationSnapshot, EvaluatedRouteFact, ExecutionContinuationRecord,
+    ExecutionFailure, Executor, GraphInstanceRecord, GraphInstanceSource, ImmutableValue,
+    InvocationValues, InvocationValuesRecord, MaterializationCache, MaterializationSource,
+    PredecessorValue, ProjectAnchor, PublishFailure, Resolution, ResolvedStdin,
+    RouteDecisionRecord, RouteDetailEvidenceMember, RouteFactInputs, RouteValueSelector,
+    RoutedInput, SuccessfulJsonOutput, TerminalClassification, TerminalDisposition, TraversalError,
+    ViewSpec, WakingResultRoutingFacts, evaluate_route, record_activation,
+    record_boundary_terminal, record_input_conflict, record_resolved_inputs,
+    record_route_admission, record_terminal_disposition, resolve_entry_selection, resolve_inputs,
+    safe_publish_disposition, traverse_routed, unsupported_execution_routed,
 };
 use giwri_grammar::{
-    BoundarySummon, CapturePattern, CaptureSummon, Disposition, Name, ProjectConfig, PublishSummon,
-    ReservedPaths, SlotKind, SlotRef,
+    BoundarySummon, CapturePattern, CaptureSummon, ClassifiedTest, Disposition, Name,
+    ProjectConfig, PublishSummon, ReservedPaths, RouteDetailEvidence, RouteWhen, SlotKind, SlotRef,
+    ValueSource as SemanticValueSource,
 };
 use giwri_protocol::MachineWarning;
 use giwri_ritual::{ValidatedRitual, ValueSource};
@@ -73,9 +79,12 @@ use giwri_store::{
     ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore,
     PhysicalObjectStore, StoreResult,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
+
+#[cfg(test)]
+use giwri_engine::traverse;
 
 mod report;
 mod resume;
@@ -426,9 +435,10 @@ fn unavailable(location: &str, producer: &Name, slot: &Name, instead: &'static s
 /// that produced the values and a boundary Activation has none. The recorded
 /// Capture observation *is* the fact that resolved the slot, and it is what
 /// dataflow routes by.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct BoundaryCapture {
     observation: RecordId,
+    record: giwri_engine::CaptureRecord,
     tree: ContentDigest,
 }
 
@@ -438,6 +448,7 @@ struct Engine<'engine, 'ev, S: Sandbox> {
     graph: &'engine ValidatedRitual,
     executor: Executor<'engine, LocalObjectStore, DurableRecordRegistry, S>,
     continuation: ExecutionContinuationId,
+    continuation_record: &'engine ExecutionContinuationRecord,
     invocation_values: &'engine InvocationValues,
     invocation_record: Option<&'engine InvocationValuesRecord>,
     graph_instance: RecordId,
@@ -452,6 +463,9 @@ struct Engine<'engine, 'ev, S: Sandbox> {
     /// Waking, when the unresolved Activation has a retryable attempt.
     retry_coordinates: BTreeMap<ActivationId, giwri_engine::AttemptCoordinates>,
     resolutions: BTreeMap<Name, ActivationResolution>,
+    activation_records: BTreeMap<ActivationId, ActivationRecord>,
+    route_sources: BTreeMap<ActivationId, RouteSourceFacts>,
+    obligations_by_edge: BTreeMap<(Name, Name), RecordId>,
     /// What each completed boundary Capture Activation observed, by Summon.
     captures: BTreeMap<Name, BoundaryCapture>,
     content: &'engine ContentStore<LocalObjectStore>,
@@ -496,6 +510,22 @@ struct Engine<'engine, 'ev, S: Sandbox> {
     /// the operator report. The recorded crossing is the authority; this is
     /// what the run still held when it finished.
     boundaries: BTreeMap<Name, BoundaryProgress>,
+}
+
+/// The exact settled facts a route decision may inspect for one Activation.
+#[derive(Clone)]
+struct RouteSourceFacts {
+    fate: ActivationFate,
+    classification: TerminalClassification,
+    waking_result: Option<WakingResultRoutingFacts>,
+    input_conflict: Option<RecordId>,
+}
+
+struct PreparedRouteFacts {
+    semantic_values: BTreeMap<SemanticValueSource, CanonicalJson>,
+    evaluated_facts: std::collections::BTreeSet<EvaluatedRouteFact>,
+    uses_waking_result: bool,
+    uses_own_output: bool,
 }
 
 /// What one boundary Activation actually did at the mutable filesystem, for
@@ -614,6 +644,390 @@ fn json_file_projection<P: PhysicalObjectStore>(
 }
 
 impl<S: Sandbox> Engine<'_, '_, S> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "this is the complete typed projection from authored route predicates to the immutable selectors that explain their evaluation"
+    )]
+    fn prepare_route_facts(
+        &self,
+        name: &Name,
+        route_source: &RouteSourceFacts,
+        rules: &giwri_grammar::RouteRules,
+    ) -> Result<PreparedRouteFacts, ExecError> {
+        let mut semantic_values = BTreeMap::new();
+        let mut evaluated_facts =
+            std::collections::BTreeSet::from([EvaluatedRouteFact::Disposition {
+                fate: route_source.fate.id(),
+            }]);
+        let mut uses_waking_result = false;
+        let mut uses_own_output = false;
+        for rule in &rules.0 {
+            match &rule.when {
+                RouteWhen::Output { path, .. }
+                    if route_source.classification.disposition() == Disposition::Resolved =>
+                {
+                    uses_own_output = true;
+                    evaluated_facts.insert(EvaluatedRouteFact::Value(
+                        RouteValueSelector::Resolution {
+                            resolution: route_source.fate.id(),
+                            slot: path.slot.clone(),
+                            fields: path.fields.clone(),
+                        },
+                    ));
+                }
+                RouteWhen::Classified { disposition, test }
+                    if *disposition == route_source.classification.disposition() =>
+                {
+                    match test {
+                        ClassifiedTest::Value { source, .. } => {
+                            let selector = match &source.source {
+                                SemanticValueSource::Invocation(argument) => {
+                                    let record = self.invocation_record.ok_or_else(|| {
+                                        ExecError::new(
+                                            "ritual.route",
+                                            ExecErrorKind::UnsupportedExecution(
+                                                "invocation route values have no durable InvocationValues record".to_owned(),
+                                            ),
+                                        )
+                                    })?;
+                                    RouteValueSelector::Invocation {
+                                        invocation_values: record.id(),
+                                        argument: argument.clone(),
+                                        fields: source.fields.clone(),
+                                    }
+                                }
+                                SemanticValueSource::Resolution(reference) => {
+                                    let resolution = self.resolutions.get(&reference.producer).ok_or_else(|| {
+                                        ExecError::new(
+                                            "ritual.route",
+                                            ExecErrorKind::UnsupportedExecution(format!(
+                                                "route source '{}' has no successful ActivationResolution",
+                                                reference.producer
+                                            )),
+                                        )
+                                    })?;
+                                    RouteValueSelector::Resolution {
+                                        resolution: resolution.id(),
+                                        slot: reference.slot.clone(),
+                                        fields: source.fields.clone(),
+                                    }
+                                }
+                                SemanticValueSource::Visit(_) => {
+                                    return Err(ExecError::new(
+                                        "ritual.route",
+                                        ExecErrorKind::UnsupportedExecution(
+                                            "visit values require bounded-cycle scheduling"
+                                                .to_owned(),
+                                        ),
+                                    ));
+                                }
+                            };
+                            semantic_values.insert(
+                                source.source.clone(),
+                                self.semantic_route_value(&source.source)?,
+                            );
+                            evaluated_facts.insert(EvaluatedRouteFact::Value(selector));
+                        }
+                        ClassifiedTest::Detail(detail) => {
+                            let source = if let Some(result) = &route_source.waking_result {
+                                uses_waking_result = true;
+                                result.id()
+                            } else if let Some(conflict) = route_source.input_conflict {
+                                conflict
+                            } else if route_source.classification.disposition()
+                                == Disposition::Skipped
+                            {
+                                route_source.fate.id()
+                            } else {
+                                return Err(ExecError::new(
+                                    format!("ritual.summon.{name}"),
+                                    ExecErrorKind::UnsupportedExecution(
+                                        "the matched terminal detail has no typed source record"
+                                            .to_owned(),
+                                    ),
+                                ));
+                            };
+                            let member = detail.evidence.as_ref().map(|evidence| match evidence {
+                                RouteDetailEvidence::ExitCode(_) => {
+                                    RouteDetailEvidenceMember::ExitCode
+                                }
+                                RouteDetailEvidence::Signal(_) => RouteDetailEvidenceMember::Signal,
+                                RouteDetailEvidence::Slot(_) => RouteDetailEvidenceMember::Slot,
+                            });
+                            evaluated_facts
+                                .insert(EvaluatedRouteFact::TerminalDetail { source, member });
+                        }
+                        ClassifiedTest::Attempt(_) => {
+                            let result = route_source.waking_result.as_ref().ok_or_else(|| {
+                                ExecError::new(
+                                    format!("ritual.summon.{name}"),
+                                    ExecErrorKind::UnsupportedExecution(
+                                        "attempt routing requires a governing WakingResult"
+                                            .to_owned(),
+                                    ),
+                                )
+                            })?;
+                            uses_waking_result = true;
+                            evaluated_facts.insert(EvaluatedRouteFact::Attempt {
+                                waking_result: result.id(),
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(PreparedRouteFacts {
+            semantic_values,
+            evaluated_facts,
+            uses_waking_result,
+            uses_own_output,
+        })
+    }
+
+    fn successful_route_output(
+        &self,
+        name: &Name,
+        route_source: &RouteSourceFacts,
+    ) -> Result<Option<SuccessfulJsonOutput>, ExecError> {
+        let Some(resolution) = route_source.fate.resolution() else {
+            return Ok(None);
+        };
+        let summon = &self.graph.ritual().summons[name];
+        let mut slots = BTreeMap::new();
+        for candidate in resolution.slots() {
+            if summon
+                .slots
+                .get(candidate.slot())
+                .is_some_and(|slot| slot.kind == SlotKind::Json)
+            {
+                let bytes = self.content.load(&candidate.value()).map_err(|error| {
+                    ExecError::new(
+                        format!("ritual.summon.{name}"),
+                        ExecErrorKind::ExecutionProvenance(error.to_string()),
+                    )
+                })?;
+                let value = CanonicalJson::parse(&bytes).map_err(|error| {
+                    ExecError::new(
+                        format!("ritual.summon.{name}"),
+                        ExecErrorKind::ExecutionProvenance(error.to_string()),
+                    )
+                })?;
+                slots.insert(candidate.slot().clone(), value);
+            }
+        }
+        Ok(Some(SuccessfulJsonOutput::new(slots)))
+    }
+
+    fn route_edge_obligations(
+        &self,
+        source_name: &Name,
+        targets: &[Name],
+        decision: RecordId,
+    ) -> Result<Vec<EdgeObligationRecord>, ExecError> {
+        let mut obligations = Vec::new();
+        for target in targets {
+            let edge = self
+                .graph
+                .edges()
+                .iter()
+                .find(|edge| edge.producer == *source_name && edge.consumer == *target)
+                .expect("static graph validation proves every route target is an edge");
+            let target_summon = &self.graph.ritual().summons[target];
+            let mut bindings: Vec<EdgeBindingReference> = Vec::new();
+            for edge_binding in &edge.bindings {
+                let input = target_summon
+                    .inputs
+                    .iter()
+                    .find(|input| {
+                        input.target == edge_binding.target
+                            && input.access == edge_binding.access
+                            && input.source.slot_ref().producer == *source_name
+                            && input.source.slot_ref().slot == edge_binding.slot
+                    })
+                    .ok_or_else(|| {
+                        ExecError::new(
+                            format!("ritual.summon.{target}"),
+                            ExecErrorKind::UnsupportedExecution(
+                                "the routed edge binding has no matching consumer input".to_owned(),
+                            ),
+                        )
+                    })?;
+                bindings.push(self.route_one_input(target, input).and_then(|input| {
+                    input.edge_binding_reference().map_err(|error| {
+                        ExecError::new(
+                            format!("ritual.summon.{target}"),
+                            ExecErrorKind::ExecutionProvenance(error.to_string()),
+                        )
+                    })
+                })?);
+            }
+            obligations.push(
+                EdgeObligationRecord::new(
+                    RecordId::generate(RecordKind::EdgeObligation),
+                    self.continuation_record,
+                    EdgeObligationOrigin::RouteDecision { decision },
+                    Some(source_name.clone()),
+                    target.clone(),
+                    None,
+                    (targets.len() > 1).then_some(decision),
+                    bindings,
+                )
+                .map_err(|error| {
+                    ExecError::new(
+                        format!("ritual.summon.{target}"),
+                        ExecErrorKind::ExecutionProvenance(error.to_string()),
+                    )
+                })?,
+            );
+        }
+        Ok(obligations)
+    }
+
+    fn semantic_route_value(
+        &self,
+        source: &SemanticValueSource,
+    ) -> Result<CanonicalJson, ExecError> {
+        let bytes = match source {
+            SemanticValueSource::Invocation(argument) => self
+                .invocation_values
+                .get(argument)
+                .map(|value| value.canonical_bytes().to_vec()),
+            SemanticValueSource::Resolution(reference) => self
+                .resolutions
+                .get(&reference.producer)
+                .and_then(|resolution| resolution.value(&reference.slot))
+                .map(|digest| self.content.load(&digest))
+                .transpose()
+                .map_err(|error| {
+                    ExecError::new(
+                        "ritual.route",
+                        ExecErrorKind::ExecutionProvenance(error.to_string()),
+                    )
+                })?,
+            SemanticValueSource::Visit(_) => {
+                return Err(ExecError::new(
+                    "ritual.route",
+                    ExecErrorKind::UnsupportedExecution(
+                        "visit values require bounded-cycle scheduling".to_owned(),
+                    ),
+                ));
+            }
+        }
+        .ok_or_else(|| {
+            ExecError::new(
+                "ritual.route",
+                ExecErrorKind::UnsupportedExecution(format!(
+                    "route value source '{source}' is unavailable"
+                )),
+            )
+        })?;
+        CanonicalJson::parse(&bytes).map_err(|error| {
+            ExecError::new(
+                "ritual.route",
+                ExecErrorKind::ExecutionProvenance(error.to_string()),
+            )
+        })
+    }
+
+    fn route_targets_for(
+        &mut self,
+        name: &Name,
+        activation: ActivationId,
+        route_source: &RouteSourceFacts,
+    ) -> Result<BTreeSet<Name>, ExecError> {
+        let policy = self
+            .graph
+            .policy(name)
+            .expect("a declared Summon has an effective policy");
+        let rules = policy.route().expect("caller checks this is a route site");
+        let prepared = self.prepare_route_facts(name, route_source, rules)?;
+        let own_output = if prepared.uses_own_output {
+            self.successful_route_output(name, route_source)?
+        } else {
+            None
+        };
+        let facts = RouteFactInputs::new(
+            &route_source.classification,
+            route_source.waking_result.as_ref(),
+            own_output.as_ref(),
+            &prepared.semantic_values,
+        );
+        let evaluation = evaluate_route(rules, facts).map_err(|error| {
+            ExecError::new(
+                format!("ritual.summon.{name}"),
+                ExecErrorKind::UnsupportedExecution(error.to_string()),
+            )
+        })?;
+        let matching = evaluation.decision_match(rules).map_err(|error| {
+            ExecError::new(
+                format!("ritual.summon.{name}"),
+                ExecErrorKind::UnsupportedExecution(error.to_string()),
+            )
+        })?;
+        let requested: Vec<_> = evaluation.selected_targets().iter().cloned().collect();
+        let admitted = requested.clone();
+        let waking_result = prepared
+            .uses_waking_result
+            .then(|| {
+                route_source
+                    .waking_result
+                    .as_ref()
+                    .map(giwri_engine::WakingResultRoutingFacts::id)
+            })
+            .flatten();
+        if prepared.uses_waking_result != waking_result.is_some() {
+            return Err(ExecError::new(
+                format!("ritual.summon{name}"),
+                ExecErrorKind::UnsupportedExecution(
+                    "route facts do not identify their governing WakingResult".to_owned(),
+                ),
+            ));
+        }
+        let source = self.activation_records.get(&activation).ok_or_else(|| {
+            ExecError::new(
+                format!("ritual.summon.{name}"),
+                ExecErrorKind::ExecutionProvenance(
+                    "the routed Activation has no retained ActivationRecord".to_owned(),
+                ),
+            )
+        })?;
+        let mut route_facts: Vec<_> = prepared.evaluated_facts.into_iter().collect();
+        route_facts.sort();
+        let decision = RouteDecisionRecord::new(
+            RecordId::generate(RecordKind::RouteDecision),
+            source,
+            &route_source.fate,
+            None,
+            None,
+            waking_result,
+            route_facts,
+            matching,
+            requested.clone(),
+            admitted.clone(),
+        )
+        .map_err(|error| {
+            ExecError::new(
+                format!("ritual.summon.{name}"),
+                ExecErrorKind::ExecutionProvenance(error.to_string()),
+            )
+        })?;
+        let obligations = self.route_edge_obligations(name, &admitted, decision.id())?;
+        record_route_admission(self.content, self.registry, &decision, &obligations).map_err(
+            |error| {
+                ExecError::new(
+                    format!("ritual.summon.{name}"),
+                    ExecErrorKind::ExecutionProvenance(error.to_string()),
+                )
+            },
+        )?;
+        for obligation in &obligations {
+            self.obligations_by_edge
+                .insert((name.clone(), obligation.target().clone()), obligation.id());
+        }
+        Ok(evaluation.selected_targets().clone())
+    }
+
     /// The authority context this engine performs one boundary Activation's
     /// filesystem crossing under.
     ///
@@ -1067,6 +1481,17 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     .in_continuation(self.continuation);
                     record_input_conflict(self.content, self.registry, &fact, &terminal)
                         .map_err(|error| map_input_conflict_error(name, &error))?;
+                    self.route_sources.insert(
+                        activation,
+                        RouteSourceFacts {
+                            fate: ActivationFate::Terminal(terminal.clone()),
+                            classification: TerminalClassification::detailed(
+                                DispositionDetail::input_conflicted(Vec::new()),
+                            ),
+                            waking_result: None,
+                            input_conflict: Some(fact.id()),
+                        },
+                    );
                     return Ok(Decided {
                         disposition: Disposition::InputConflicted,
                         waking: None,
@@ -1189,6 +1614,39 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         if let Some(resolution) = outcome.resolution() {
             self.resolutions.insert(name.clone(), resolution.clone());
         }
+        let route_source = match &outcome {
+            giwri_engine::ActivationOutcome::Attempted(attempt) => {
+                if let Some(fate) = attempt.fate() {
+                    let waking_result =
+                        WakingResultRoutingFacts::decode(&attempt.result().to_canonical_bytes())
+                            .map_err(|error| {
+                                ExecError::new(
+                                    format!("ritual.summon.{name}"),
+                                    ExecErrorKind::ExecutionProvenance(error.to_string()),
+                                )
+                            })?;
+                    Some(RouteSourceFacts {
+                        fate: fate.clone(),
+                        classification: attempt.result().classification().clone(),
+                        waking_result: Some(waking_result),
+                        input_conflict: None,
+                    })
+                } else {
+                    None
+                }
+            }
+            giwri_engine::ActivationOutcome::Substituted { resolution, .. } => {
+                Some(RouteSourceFacts {
+                    fate: ActivationFate::Resolved(resolution.clone()),
+                    classification: TerminalClassification::resolved(),
+                    waking_result: None,
+                    input_conflict: None,
+                })
+            }
+        };
+        if let Some(route_source) = route_source {
+            self.route_sources.insert(activation, route_source);
+        }
         Ok(Decided {
             disposition: outcome.disposition(),
             waking: outcome.waking(),
@@ -1270,6 +1728,26 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         }
 
         self.boundaries.insert(name.clone(), progress);
+        if matches!(boundary, BoundarySummon::Capture(_)) && disposition == Disposition::Resolved {
+            let record = self
+                .captures
+                .get(name)
+                .expect("a resolved Capture retains the record it just created")
+                .record
+                .clone();
+            self.route_sources.insert(
+                activation,
+                RouteSourceFacts {
+                    fate: ActivationFate::Capture {
+                        activation,
+                        record: Box::new(record),
+                    },
+                    classification: TerminalClassification::resolved(),
+                    waking_result: None,
+                    input_conflict: None,
+                },
+            );
+        }
         Ok(Decided {
             disposition,
             waking: None,
@@ -1339,6 +1817,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     name.clone(),
                     BoundaryCapture {
                         observation: outcome.record().id(),
+                        record: outcome.record().clone(),
                         tree: outcome.tree(),
                     },
                 );
@@ -1531,13 +2010,44 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         if self.prior_activations.contains(&context.activation()) {
             return Ok(());
         }
-        let record = ActivationRecord::new(context, self.continuation);
-        record_activation(self.content, self.registry, &record).map_err(|error| {
+        let obligation_ids: Vec<_> = match context.origin() {
+            giwri_engine::ActivationOrigin::Entry { .. } => Vec::new(),
+            giwri_engine::ActivationOrigin::IncomingEdges(edges) => edges
+                .iter()
+                .filter(|edge| edge.activated())
+                .filter_map(|edge| {
+                    self.obligations_by_edge
+                        .get(&(edge.producer().clone(), context.summon().clone()))
+                        .copied()
+                })
+                .collect(),
+        };
+        let context = if obligation_ids.is_empty() {
+            context.clone()
+        } else {
+            context
+                .clone()
+                .with_obligations(obligation_ids)
+                .map_err(|error| {
+                    ExecError::new(
+                        context.summon().to_string(),
+                        ExecErrorKind::ExecutionProvenance(error.to_string()),
+                    )
+                })?
+        };
+        let record = ActivationRecord::new(&context, self.continuation);
+        let admitted = if record.obligations().is_empty() {
+            record_activation(self.content, self.registry, &record)
+        } else {
+            giwri_engine::record_obligation_activation(self.content, self.registry, &record)
+        };
+        admitted.map_err(|error| {
             ExecError::new(
                 context.summon().to_string(),
                 ExecErrorKind::ExecutionProvenance(error.to_string()),
             )
         })?;
+        self.activation_records.insert(context.activation(), record);
         Ok(())
     }
 
@@ -1551,6 +2061,21 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         // from their typed records before the child was admitted. Replaying
         // never crosses a filesystem boundary or writes a replacement fact.
         Ok(())
+    }
+
+    fn route_targets(
+        &mut self,
+        summon: &Name,
+        activation: ActivationId,
+        _disposition: Disposition,
+    ) -> Result<Option<std::collections::BTreeSet<Name>>, Self::Error> {
+        let Some(route_source) = self.route_sources.get(&activation).cloned() else {
+            // Boundary records currently have a separate outcome contract;
+            // they are not coerced into ActivationFate for routing.
+            return Ok(None);
+        };
+        self.route_targets_for(summon, activation, &route_source)
+            .map(Some)
     }
 
     fn decide(
@@ -1584,6 +2109,37 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
     }
 
     fn skip(&mut self, summon: &Name, activation: ActivationId) -> Result<(), Self::Error> {
+        if self
+            .graph
+            .policy(summon)
+            .is_some_and(|policy| policy.route().is_some())
+        {
+            let disposition = TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                activation,
+                Disposition::Skipped,
+            )
+            .in_continuation(self.continuation);
+            record_terminal_disposition(self.content, self.registry, &disposition).map_err(
+                |error| {
+                    ExecError::new(
+                        format!("ritual.summon.{summon}"),
+                        ExecErrorKind::ExecutionProvenance(error.to_string()),
+                    )
+                },
+            )?;
+            self.route_sources.insert(
+                activation,
+                RouteSourceFacts {
+                    fate: ActivationFate::Terminal(disposition),
+                    classification: TerminalClassification::detailed(
+                        DispositionDetail::upstream_not_activated(),
+                    ),
+                    waking_result: None,
+                    input_conflict: None,
+                },
+            );
+        }
         if let Some(out) = self.events.as_deref_mut() {
             write_event(
                 out,
@@ -1676,6 +2232,11 @@ fn traversal_error_to_giwri(error: TraversalError<ExecError>) -> GiwriError {
         TraversalError::UnsupportedExecution(unsupported) => ExecError::new(
             "ritual",
             ExecErrorKind::UnsupportedExecution(unsupported.to_string()),
+        ),
+        route @ (TraversalError::RouteDecisionUnavailable(_)
+        | TraversalError::InvalidRouteTargets { .. }) => ExecError::new(
+            "ritual",
+            ExecErrorKind::UnsupportedExecution(route.to_string()),
         ),
         TraversalError::Unorderable(remaining) => ExecError::new(
             "ritual",
@@ -2161,8 +2722,7 @@ fn run_observed_with_local_config(
     // effective set at root admission, while actual typed delivery remains a
     // scheduler refusal below.
     let invocation_values = resolve_invocation_arguments(&loaded.graph, argument_selections)?;
-    if let Some(unsupported) = giwri_engine::unsupported_execution(&loaded.graph, &resolved_entries)
-    {
+    if let Some(unsupported) = unsupported_execution_routed(&loaded.graph, &resolved_entries) {
         return Err(GiwriError::from(ExecError::new(
             "Ritual",
             ExecErrorKind::UnsupportedExecution(unsupported.to_string()),
@@ -2332,6 +2892,7 @@ fn run_observed_with_local_config(
         graph: &loaded.graph,
         executor,
         continuation,
+        continuation_record: &continuation_record,
         invocation_values: &invocation_values,
         invocation_record: Some(&invocation),
         graph_instance: instance.id(),
@@ -2339,6 +2900,9 @@ fn run_observed_with_local_config(
         prior_inputs: BTreeMap::new(),
         retry_coordinates: BTreeMap::new(),
         resolutions: BTreeMap::new(),
+        activation_records: BTreeMap::new(),
+        route_sources: BTreeMap::new(),
+        obligations_by_edge: BTreeMap::new(),
         captures: BTreeMap::new(),
         content: content.as_ref(),
         registry: &registry,
@@ -2354,7 +2918,7 @@ fn run_observed_with_local_config(
     };
 
     let traversal =
-        traverse(&loaded.graph, &selected, &mut engine).map_err(traversal_error_to_giwri)?;
+        traverse_routed(&loaded.graph, &selected, &mut engine).map_err(traversal_error_to_giwri)?;
 
     let entries = effective_entries(&loaded.graph, &selected);
     let rendered_payload = payload(

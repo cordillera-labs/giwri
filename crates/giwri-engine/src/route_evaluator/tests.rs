@@ -63,6 +63,49 @@ fn durable_facts(
     .unwrap()
 }
 
+#[test]
+fn route_evaluation_converts_match_kind_without_conflating_empty_and_no_match() {
+    let rules_with_fallback = rules(
+        "[{ when = { output = 'choice', eq = 'go' }, to = [] }, { when = 'otherwise', to = ['report'] }]",
+    );
+    let terminal = TerminalClassification::resolved();
+    let output = SuccessfulJsonOutput::new(BTreeMap::from([(name("choice"), json("\"go\""))]));
+    let values = BTreeMap::new();
+    let matching_empty = evaluate_route(
+        &rules_with_fallback,
+        inputs(&terminal, None, Some(&output), &values),
+    )
+    .unwrap();
+    assert!(matching_empty.selected_targets().is_empty());
+    assert!(matches!(
+        matching_empty.decision_match(&rules_with_fallback),
+        Ok(RouteDecisionMatch::Rules(rules)) if rules.len() == 1
+    ));
+
+    let nonmatching_output =
+        SuccessfulJsonOutput::new(BTreeMap::from([(name("choice"), json("\"stop\""))]));
+    let fallback = evaluate_route(
+        &rules_with_fallback,
+        inputs(&terminal, None, Some(&nonmatching_output), &values),
+    )
+    .unwrap();
+    assert!(matches!(
+        fallback.decision_match(&rules_with_fallback),
+        Ok(RouteDecisionMatch::Fallback(_))
+    ));
+
+    let ordinary_only = rules("[{ when = { output = 'choice', eq = 'go' }, to = ['report'] }]");
+    assert_eq!(
+        evaluate_route(
+            &ordinary_only,
+            inputs(&terminal, None, Some(&nonmatching_output), &values),
+        )
+        .unwrap()
+        .decision_match(&ordinary_only),
+        Ok(RouteDecisionMatch::NoMatch)
+    );
+}
+
 fn resolved_facts() -> WakingResultRoutingFacts {
     durable_facts(
         TerminalClassification::resolved(),

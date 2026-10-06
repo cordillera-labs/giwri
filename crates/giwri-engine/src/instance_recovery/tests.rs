@@ -8,6 +8,10 @@ use crate::exec_records::{
 };
 use crate::execution_specimen::{Project, ambiguously, name, runtime_of, shell, summon};
 use crate::input_conflict::record_input_conflict;
+use crate::{
+    CanonicalRouteRuleIdentity, EdgeObligationOrigin, EdgeObligationRecord, EvaluatedRouteFact,
+    RouteDecisionMatch, RouteDecisionRecord, record_route_admission,
+};
 
 use crate::reuse_decision::{ReuseAnswer, ReuseDecision};
 use crate::reuse_key::ReuseKey;
@@ -15,15 +19,185 @@ use crate::terminal::{AttemptAuthority, AttemptOutcome, TerminalClassification};
 use crate::view_assembly::{BoundScope, ViewSpec};
 use crate::waking::ExecutionFailure;
 use giwri_domain::{
-    CanonicalJson, CaptureObservationId, ClockQuality, DigestDomain, ExecutorInstanceId, Interface,
-    InvocationCause, ObservationDuration, ObservationTimestamp, PrincipalCandidates, WakingId,
+    ActivationId, CanonicalJson, CaptureObservationId, ClockQuality, DigestDomain,
+    ExecutorInstanceId, Interface, InvocationCause, ObservationDuration, ObservationTimestamp,
+    PrincipalCandidates, RecordId, RecordKind, WakingId,
 };
-use giwri_grammar::{AmbiguousRetry, BindingKind, ViewPath};
+use giwri_grammar::{AmbiguousRetry, BindingKind, Name, RouteRule, RouteWhen, ViewPath};
+use giwri_ritual::normalized_route_rule_identity;
 use giwri_sandbox::TerminalOutcome;
 use giwri_store::{
     AssumedDurable, ContentStore, DurabilityPoint, FailPoint, MemoryObjectStore,
     MemoryRecordRegistry, RegistryFailPoint, physical_identity,
 };
+
+fn activation_origin_body(
+    id: RecordId,
+    continuation: RecordId,
+    summon: &str,
+    obligations: &[RecordId],
+) -> Vec<u8> {
+    crate::record_encoding::body(vec![
+        crate::record_encoding::member("id", CanonicalJson::string(id.to_string())),
+        crate::record_encoding::member(
+            "continuation",
+            CanonicalJson::string(continuation.to_string()),
+        ),
+        crate::record_encoding::member("summon", CanonicalJson::string(summon)),
+        crate::record_encoding::member(
+            "origin",
+            CanonicalJson::object_of_distinct_members(vec![
+                crate::record_encoding::member("kind", CanonicalJson::string("entry")),
+                crate::record_encoding::member("selected", CanonicalJson::boolean(true)),
+                crate::record_encoding::member(
+                    "selection",
+                    CanonicalJson::string("automatic_sole_entry"),
+                ),
+            ]),
+        ),
+        crate::record_encoding::member(
+            "obligations",
+            CanonicalJson::array(
+                obligations
+                    .iter()
+                    .map(|obligation| CanonicalJson::string(obligation.to_string())),
+            ),
+        ),
+    ])
+}
+
+fn ownership_for_obligation_claims(
+    continuation: &ExecutionContinuationRecord,
+    activations: &[(RecordId, String, Vec<RecordId>)],
+    obligations: &[crate::EdgeObligationRecord],
+) -> Result<BranchOwnership, RecoveryFailure> {
+    let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+    let registry = MemoryRecordRegistry::new();
+    let mut transaction = registry.begin().unwrap();
+    for (id, summon, claimed) in activations {
+        let body = activation_origin_body(*id, continuation.id(), summon, claimed);
+        let preserved = content.preserve(ActivationRecord::DOMAIN, &body).unwrap();
+        transaction.admit(*id, preserved).unwrap();
+    }
+    for obligation in obligations {
+        let body = content
+            .preserve(
+                crate::EdgeObligationRecord::DOMAIN,
+                &obligation.to_canonical_bytes(),
+            )
+            .unwrap();
+        transaction.admit(obligation.id(), body).unwrap();
+    }
+    transaction.finalize().unwrap();
+    let admissions = registry.enumerate(None)?;
+    BranchOwnership::read(&content, &admissions)
+}
+
+fn initial_obligation(
+    continuation: &ExecutionContinuationRecord,
+    target: &str,
+) -> crate::EdgeObligationRecord {
+    crate::EdgeObligationRecord::new(
+        RecordId::generate(RecordKind::EdgeObligation),
+        continuation,
+        crate::EdgeObligationOrigin::InitialEntry {
+            invocation_values: RecordId::generate(RecordKind::InvocationValues),
+        },
+        None,
+        giwri_grammar::Name::new(target).unwrap(),
+        None,
+        None,
+        Vec::new(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn recovery_accepts_a_claimed_edge_obligation_only_for_its_target_and_owner() {
+    let continuation = ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        RecordId::generate(RecordKind::GraphInstance),
+    )
+    .unwrap();
+    let activation = RecordId::generate(RecordKind::Activation);
+    let obligation = initial_obligation(&continuation, "entry");
+
+    ownership_for_obligation_claims(
+        &continuation,
+        &[(activation, "entry".to_owned(), vec![obligation.id()])],
+        std::slice::from_ref(&obligation),
+    )
+    .expect("the exact admitted obligation authorizes its target Activation");
+
+    assert!(
+        ownership_for_obligation_claims(
+            &continuation,
+            &[(activation, "different".to_owned(), vec![obligation.id()])],
+            std::slice::from_ref(&obligation),
+        )
+        .is_err()
+    );
+    assert!(
+        ownership_for_obligation_claims(
+            &continuation,
+            &[(activation, "entry".to_owned(), vec![obligation.id()])],
+            &[],
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn recovery_refuses_an_edge_obligation_claimed_by_two_activations() {
+    let continuation = ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        RecordId::generate(RecordKind::GraphInstance),
+    )
+    .unwrap();
+    let obligation = initial_obligation(&continuation, "entry");
+    assert!(
+        ownership_for_obligation_claims(
+            &continuation,
+            &[
+                (
+                    RecordId::generate(RecordKind::Activation),
+                    "entry".to_owned(),
+                    vec![obligation.id()],
+                ),
+                (
+                    RecordId::generate(RecordKind::Activation),
+                    "entry".to_owned(),
+                    vec![obligation.id()],
+                ),
+            ],
+            std::slice::from_ref(&obligation),
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn recovery_frontier_exposes_only_unclaimed_edge_obligations_for_dispatch() {
+    let continuation = ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        RecordId::generate(RecordKind::GraphInstance),
+    )
+    .unwrap();
+    let claimed = initial_obligation(&continuation, "first");
+    let pending = initial_obligation(&continuation, "second");
+    let activation = ActivationRecord::decode(&activation_origin_body(
+        RecordId::generate(RecordKind::Activation),
+        continuation.id(),
+        "first",
+        &[claimed.id()],
+    ))
+    .unwrap();
+    let obligations = [claimed, pending.clone()];
+    let unclaimed = unclaimed_edge_obligations(&obligations, &[activation])
+        .map(crate::EdgeObligationRecord::id)
+        .collect::<Vec<_>>();
+    assert_eq!(unclaimed, [pending.id()]);
+}
 
 /// A genuine, real-process observation failure through this module's
 /// own `Executor<Unsandboxed>` instantiation: the payload really exits
@@ -1670,6 +1844,146 @@ impl BranchFixture {
             &Promised::nothing(),
         )
     }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "this recovery conformance case admits real typed control records, reopens the lineage, and checks replay-ready projections end to end"
+)]
+fn branch_recovery_rehydrates_route_decisions_and_pending_successor_paths() {
+    let fixture = BranchFixture::new();
+    let (_, root) = fixture.graph_and_root();
+    let source_id = fixture.activation_named(root, "decide");
+    let source_admission = fixture
+        .registry
+        .enumerate(Some(RecordKind::Activation))
+        .unwrap()
+        .into_iter()
+        .find(|record| record.id() == source_id)
+        .unwrap();
+    let source =
+        ActivationRecord::decode(&fixture.content.load(&source_admission.digest()).unwrap())
+            .unwrap();
+    let continuation_admission = fixture
+        .registry
+        .enumerate(Some(RecordKind::ExecutionContinuation))
+        .unwrap()
+        .into_iter()
+        .find(|record| record.id() == root)
+        .unwrap();
+    let continuation = ExecutionContinuationRecord::decode(
+        &fixture
+            .content
+            .load(&continuation_admission.digest())
+            .unwrap(),
+    )
+    .unwrap();
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        ActivationId::from_uuid(source_id.as_uuid()).unwrap(),
+        Disposition::ExecutionFailed,
+    );
+    fixture.admit(
+        disposition.id(),
+        TerminalDisposition::DOMAIN,
+        &disposition.to_canonical_bytes(),
+    );
+    let fate = crate::exec_records::ActivationFate::Terminal(disposition);
+    let rule = RouteRule {
+        when: RouteWhen::Otherwise,
+        targets: std::collections::BTreeSet::from([Name::new("report").unwrap()]),
+    };
+    let identity = CanonicalRouteRuleIdentity::from_rule_identity(
+        &normalized_route_rule_identity(&rule).unwrap(),
+    )
+    .unwrap();
+    let decision = RouteDecisionRecord::new(
+        RecordId::generate(RecordKind::RouteDecision),
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::Fallback(identity),
+        vec![Name::new("report").unwrap()],
+        vec![Name::new("report").unwrap()],
+    )
+    .unwrap();
+    let obligation = EdgeObligationRecord::new(
+        RecordId::generate(RecordKind::EdgeObligation),
+        &continuation,
+        EdgeObligationOrigin::RouteDecision {
+            decision: decision.id(),
+        },
+        Some(Name::new("decide").unwrap()),
+        Name::new("report").unwrap(),
+        None,
+        None,
+        vec![],
+    )
+    .unwrap();
+    record_route_admission(
+        &fixture.content,
+        &fixture.registry,
+        &decision,
+        std::slice::from_ref(&obligation),
+    )
+    .unwrap();
+
+    let recovered = fixture.recover(root).unwrap();
+    assert_eq!(recovered.route_decisions().len(), 1);
+    assert_eq!(recovered.route_decisions()[0], decision);
+    assert_eq!(
+        recovered.route_decision_for(&decision.causal_key()),
+        Ok(Some(&decision)),
+        "resume can reuse the finalized choice instead of reevaluating predicates"
+    );
+    assert_eq!(
+        recovered.edge_obligations(),
+        std::slice::from_ref(&obligation)
+    );
+    assert_eq!(
+        recovered
+            .unclaimed_edge_obligations()
+            .map(EdgeObligationRecord::id)
+            .collect::<Vec<_>>(),
+        [obligation.id()]
+    );
+    assert!(recovered.loop_visits().is_empty());
+    assert!(recovered.join_decisions().is_empty());
+    assert!(recovered.terminal_occurrences().is_empty());
+
+    // A second durable claim for the same causal route key is divergence,
+    // not a tie broken by record identity or observation order.
+    let rival_identity = CanonicalRouteRuleIdentity::from_rule_identity(
+        &normalized_route_rule_identity(&rule).unwrap(),
+    )
+    .unwrap();
+    let rival = RouteDecisionRecord::new(
+        RecordId::generate(RecordKind::RouteDecision),
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::Fallback(rival_identity),
+        vec![Name::new("report").unwrap()],
+        vec![Name::new("report").unwrap()],
+    )
+    .unwrap();
+    fixture.admit(
+        rival.id(),
+        RouteDecisionRecord::DOMAIN,
+        &rival.to_canonical_bytes(),
+    );
+    let divergent = fixture.recover(root).unwrap();
+    assert!(matches!(
+        divergent.route_decision_for(&decision.causal_key()),
+        Err(RecoveryFailure::InvalidBranch { .. })
+    ));
 }
 
 #[test]

@@ -7,7 +7,10 @@
 //! scheduling. Missing facts and values that violate the scalar contract are
 //! errors, not predicate nonmatches.
 
-use crate::{TerminalClassification, TerminalEvidence, WakingResultRoutingFacts};
+use crate::{
+    CanonicalRouteRuleIdentity, RouteDecisionMatch, TerminalClassification, TerminalEvidence,
+    WakingResultRoutingFacts,
+};
 use giwri_domain::{CanonicalJson, Disposition};
 use giwri_grammar::{
     ClassifiedTest, Name, OutputPath, RouteComparison, RouteDetailEvidence, RouteRule, RouteRules,
@@ -112,6 +115,44 @@ impl RouteEvaluation {
     #[must_use]
     pub const fn selected_targets(&self) -> &BTreeSet<Name> {
         &self.selected_targets
+    }
+
+    /// Convert the pure evaluation into the canonical match classification a
+    /// durable `RouteDecision` records. This preserves the distinction between
+    /// an ordinary empty-target match, explicit fallback, and no match.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RouteEvaluationError::UnrepresentableRuleIdentity`] if a
+    /// matched normalized identity cannot be represented by the record codec.
+    pub fn decision_match(
+        &self,
+        rules: &RouteRules,
+    ) -> Result<RouteDecisionMatch, RouteEvaluationError> {
+        let fallback = rules
+            .0
+            .iter()
+            .find(|rule| matches!(rule.when, RouteWhen::Otherwise))
+            .map(rule_identity)
+            .transpose()?;
+        if let Some(fallback) = fallback
+            && self.matched_rule_identities.contains(&fallback)
+        {
+            return CanonicalRouteRuleIdentity::from_rule_identity(&fallback)
+                .map(RouteDecisionMatch::Fallback)
+                .map_err(|error| {
+                    RouteEvaluationError::UnrepresentableRuleIdentity(error.to_string())
+                });
+        }
+        if self.matched_rule_identities.is_empty() {
+            return Ok(RouteDecisionMatch::NoMatch);
+        }
+        self.matched_rule_identities
+            .iter()
+            .map(CanonicalRouteRuleIdentity::from_rule_identity)
+            .collect::<Result<Vec<_>, _>>()
+            .map(RouteDecisionMatch::Rules)
+            .map_err(|error| RouteEvaluationError::UnrepresentableRuleIdentity(error.to_string()))
     }
 }
 

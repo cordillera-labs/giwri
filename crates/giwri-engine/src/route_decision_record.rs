@@ -498,7 +498,9 @@ impl RouteDecisionRecord {
                 text.parse::<RecordId>().ok().filter(|id| {
                     matches!(
                         id.kind(),
-                        RecordKind::ActivationResolution | RecordKind::TerminalDisposition
+                        RecordKind::ActivationResolution
+                            | RecordKind::TerminalDisposition
+                            | RecordKind::Capture
                     )
                 })
             })?;
@@ -557,11 +559,13 @@ impl RouteDecisionRecord {
         )?;
         if !matches!(
             self.terminal_fate.kind(),
-            RecordKind::ActivationResolution | RecordKind::TerminalDisposition
+            RecordKind::ActivationResolution
+                | RecordKind::TerminalDisposition
+                | RecordKind::Capture
         ) {
             return Err(BodyReader::wrong_shape(
                 "terminal_fate",
-                "an ActivationResolution or TerminalDisposition record",
+                "an ActivationResolution, TerminalDisposition, or CaptureRecord",
             ));
         }
         if let Some(visit) = self.visit {
@@ -628,10 +632,11 @@ impl RouteDecisionRecord {
                         validate_governing_waking(*source, self.waking_result)?;
                     }
                     RecordKind::InputConflict => {}
+                    RecordKind::TerminalDisposition if *source == self.terminal_fate => {}
                     _ => {
                         return Err(BodyReader::wrong_shape(
                             "evaluated_facts.detail.source",
-                            "a WakingResult or InputConflict record",
+                            "a governing WakingResult, InputConflict, or skipped TerminalDisposition record",
                         ));
                     }
                 },
@@ -687,6 +692,22 @@ impl RouteDecisionRecord {
                     "source_activation/terminal_fate",
                     "the exact settled fate of this Activation in its continuation",
                 ));
+            }
+            if let crate::exec_records::ActivationFate::Capture { record, .. } = fate {
+                let belongs_to_source = matches!(
+                    record.authority().invocation(),
+                    giwri_domain::InvocationCause::Boundary { continuation, activation }
+                        if giwri_domain::ExecutionContinuationId::from_uuid(
+                            self.continuation.as_uuid(),
+                        ) == Ok(*continuation)
+                            && *activation == self.source_activation
+                );
+                if !belongs_to_source {
+                    return Err(BodyReader::wrong_shape(
+                        "terminal_fate",
+                        "the CaptureRecord caused by this boundary Activation",
+                    ));
+                }
             }
             if visit.map(LoopVisitRecord::id) != self.visit
                 || visit.is_some_and(|visit| visit.continuation() != self.continuation)

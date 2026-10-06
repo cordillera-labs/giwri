@@ -367,8 +367,8 @@ pub use capture_walk::{
     classify_root_at, preserve_anchored, preserve_root, preserve_subtree, preserve_subtree_at,
 };
 pub use edge_obligation_record::{
-    EdgeBindingReference, EdgeBindingSourceReference, EdgeObligationOrigin, EdgeObligationRecord,
-    VisitValueReference,
+    EdgeBindingDestination, EdgeBindingReference, EdgeBindingSourceReference, EdgeObligationOrigin,
+    EdgeObligationRecord, VisitValueReference,
 };
 pub use engine_private_location::EnginePrivateLocation;
 pub use exec_records::{
@@ -390,6 +390,7 @@ pub use harvest::{
 pub use input_conflict::{
     ConflictGroupError, ConflictGroupOutcome, InputConflictFact, InputConflictFacts,
     OverlapWitness, TerminalDisposition, WitnessedOverlap, record_input_conflict,
+    record_terminal_disposition,
 };
 pub use input_resolution::{
     InputResolutionError, PredecessorValue, Resolution, ResolvedInput, ResolvedInputSet,
@@ -434,7 +435,7 @@ pub use provenance::{
     ActivationRecord, EffectiveArgumentReference, EffectiveConfigurationSnapshot,
     ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource,
     admit_execution_continuation, admit_execution_root, admit_execution_root_with_invocation,
-    record_activation, source_path_spelling,
+    record_activation, record_obligation_activation, record_route_admission, source_path_spelling,
 };
 
 pub use record_encoding::RecordDecodeError;
@@ -497,7 +498,8 @@ pub use scheduler::{
     ActivationContext, ActivationDecider, ActivationEdgeOrigin, ActivationOrigin,
     EntrySelectionError, EntrySelectionSource, ResumedActivation, Traversal, TraversalError,
     UnsupportedExecution, Visit, reachable_from, resolve_entry_selection, traverse,
-    traverse_resuming, unsupported_execution,
+    traverse_resuming, traverse_routed, traverse_routed_resuming, unsupported_execution,
+    unsupported_execution_routed,
 };
 pub use secret_placement::{
     EphemeralCaptureDirectory, EphemeralSecretDirectory, PlacementBoundary, PlacementError,

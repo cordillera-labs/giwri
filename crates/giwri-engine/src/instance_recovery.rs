@@ -523,6 +523,11 @@ pub struct BranchRecovery {
     segments: Vec<ContinuationSegment>,
     selected_records: Vec<RegisteredRecord>,
     activation_records: Vec<ActivationRecord>,
+    loop_visits: Vec<crate::LoopVisitRecord>,
+    route_decisions: Vec<crate::RouteDecisionRecord>,
+    edge_obligations: Vec<crate::EdgeObligationRecord>,
+    join_decisions: Vec<JoinDecisionRecord>,
+    terminal_occurrences: Vec<TerminalOccurrenceRecord>,
     frontier: ExecutionFrontier,
 }
 
@@ -531,6 +536,14 @@ struct BranchPins {
     graph: GraphInstanceRecord,
     root: ExecutionContinuationRecord,
     admission_capture: CaptureRecord,
+}
+
+struct SelectedControlRecords {
+    loop_visits: Vec<crate::LoopVisitRecord>,
+    route_decisions: Vec<crate::RouteDecisionRecord>,
+    edge_obligations: Vec<crate::EdgeObligationRecord>,
+    join_decisions: Vec<JoinDecisionRecord>,
+    terminal_occurrences: Vec<TerminalOccurrenceRecord>,
 }
 
 impl BranchRecovery {
@@ -593,11 +606,95 @@ impl BranchRecovery {
         &self.activation_records
     }
 
+    /// Bounded-cycle visits in the selected lineage, in canonical record order.
+    #[must_use]
+    pub fn loop_visits(&self) -> &[crate::LoopVisitRecord] {
+        &self.loop_visits
+    }
+
+    /// Immutable scheduler decisions in the selected lineage.
+    #[must_use]
+    pub fn route_decisions(&self) -> &[crate::RouteDecisionRecord] {
+        &self.route_decisions
+    }
+
+    /// The already-finalized routing choice for one causal source key, if the
+    /// selected lineage contains it. A coordinator uses this before any
+    /// predicate evaluation so replay preserves the immutable admitted edge
+    /// set. Multiple records under the same key are reported as divergence;
+    /// identity order never elects a winner.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecoveryFailure::InvalidBranch`] when more than one durable
+    /// decision claims the requested causal key.
+    pub fn route_decision_for(
+        &self,
+        key: &crate::RouteDecisionKey,
+    ) -> Result<Option<&crate::RouteDecisionRecord>, RecoveryFailure> {
+        let mut matching = self
+            .route_decisions
+            .iter()
+            .filter(|decision| decision.causal_key() == *key);
+        let Some(first) = matching.next() else {
+            return Ok(None);
+        };
+        if let Some(rival) = matching.next() {
+            return Err(invalid_branch(format!(
+                "RouteDecision key for Activation {} at '{}' has competing claims {} and {}",
+                key.source_activation(),
+                key.route_site(),
+                first.id(),
+                rival.id()
+            )));
+        }
+        Ok(Some(first))
+    }
+
+    /// The selected lineage's typed path obligations, in canonical record
+    /// identity order.
+    #[must_use]
+    pub fn edge_obligations(&self) -> &[crate::EdgeObligationRecord] {
+        &self.edge_obligations
+    }
+
+    /// Cohort-scoped joins in the selected lineage.
+    #[must_use]
+    pub fn join_decisions(&self) -> &[JoinDecisionRecord] {
+        &self.join_decisions
+    }
+
+    /// Closed path outcomes in the selected lineage.
+    #[must_use]
+    pub fn terminal_occurrences(&self) -> &[TerminalOccurrenceRecord] {
+        &self.terminal_occurrences
+    }
+
+    /// Obligations in this selected lineage that no Activation has claimed.
+    /// This is a reconstruction primitive, not by itself a dispatch-ready
+    /// queue: a coordinator must still apply join, visit-budget, and path
+    /// closure facts before admitting work. A missing or ambiguous physical
+    /// result remains on its already-claimed Activation.
+    pub fn unclaimed_edge_obligations(&self) -> impl Iterator<Item = &crate::EdgeObligationRecord> {
+        unclaimed_edge_obligations(&self.edge_obligations, &self.activation_records)
+    }
+
     /// The selected branch's composed Activation lifecycle projection.
     #[must_use]
     pub const fn frontier(&self) -> &ExecutionFrontier {
         &self.frontier
     }
+}
+
+fn unclaimed_edge_obligations<'a>(
+    obligations: &'a [crate::EdgeObligationRecord],
+    activations: &'a [ActivationRecord],
+) -> impl Iterator<Item = &'a crate::EdgeObligationRecord> + 'a {
+    obligations.iter().filter(|obligation| {
+        !activations
+            .iter()
+            .any(|activation| activation.obligations().contains(&obligation.id()))
+    })
 }
 
 /// The trusted reads frontier reconstruction composes, with the backends
@@ -1023,12 +1120,14 @@ where
         .copied()
         .filter(|registered| member_ids.contains(&registered.id()))
         .collect();
-    let activation_records: Vec<ActivationRecord> = selected_records
-        .iter()
-        .copied()
-        .filter(|registered| registered.kind() == RecordKind::Activation)
-        .map(|registered| decode_admitted(content, registered, ActivationRecord::decode))
-        .collect::<Result<_, _>>()?;
+    let activation_records = decode_selected_family(
+        content,
+        &selected_records,
+        RecordKind::Activation,
+        ActivationRecord::decode,
+        ActivationRecord::id,
+    )?;
+    let control = decode_selected_control_records(content, &selected_records)?;
 
     let branch_history = SelectedHistory {
         content,
@@ -1045,6 +1144,11 @@ where
         segments,
         selected_records,
         activation_records,
+        loop_visits: control.loop_visits,
+        route_decisions: control.route_decisions,
+        edge_obligations: control.edge_obligations,
+        join_decisions: control.join_decisions,
+        terminal_occurrences: control.terminal_occurrences,
         frontier: branch_frontier,
     })
 }
@@ -1299,6 +1403,7 @@ struct BranchOwnership {
     records: HashMap<RecordId, OwnerFact>,
     activation_owner: HashMap<ActivationId, RecordId>,
     activation_records: HashMap<ActivationId, ActivationRecord>,
+    edge_obligations: HashMap<RecordId, crate::EdgeObligationRecord>,
     waking_record: HashMap<WakingId, (RecordId, RecordId, ActivationId)>,
     runtime_owner: HashMap<RecordId, RecordId>,
 }
@@ -1407,6 +1512,38 @@ impl BranchOwnership {
                 continue;
             }
             let fact = match registered.kind() {
+                RecordKind::LoopVisit => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        crate::LoopVisitRecord::decode,
+                        crate::LoopVisitRecord::id,
+                    )?;
+                    let previous = value.previous();
+                    OwnerFact {
+                        owner: Some(value.continuation()),
+                        activation: None,
+                        legacy_root_owner: false,
+                        joined_record: previous.map(crate::PreviousLoopVisit::visit),
+                        other_joined_record: previous
+                            .map(crate::PreviousLoopVisit::back_edge_decision),
+                    }
+                }
+                RecordKind::RouteDecision => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        crate::RouteDecisionRecord::decode,
+                        crate::RouteDecisionRecord::id,
+                    )?;
+                    OwnerFact {
+                        owner: Some(value.continuation()),
+                        activation: Some(value.source_activation()),
+                        legacy_root_owner: false,
+                        joined_record: Some(value.terminal_fate()),
+                        other_joined_record: value.waking_result(),
+                    }
+                }
                 RecordKind::EdgeObligation => {
                     let value = decode_admitted_identity(
                         content,
@@ -1414,6 +1551,9 @@ impl BranchOwnership {
                         crate::EdgeObligationRecord::decode,
                         crate::EdgeObligationRecord::id,
                     )?;
+                    ownership
+                        .edge_obligations
+                        .insert(registered.id(), value.clone());
                     OwnerFact {
                         owner: Some(value.continuation()),
                         activation: None,
@@ -1652,8 +1792,6 @@ impl BranchOwnership {
                 | RecordKind::GrimoireDerivation
                 | RecordKind::GraphInstance
                 | RecordKind::InvocationValues
-                | RecordKind::LoopVisit
-                | RecordKind::RouteDecision
                 | RecordKind::ExecutionContinuation
                 | RecordKind::ExpansionInstance
                 | RecordKind::MappedOccurrence
@@ -1665,6 +1803,35 @@ impl BranchOwnership {
             // before ownership was built. Earlier passes consumed their own
             // disjoint families; this pass skips every ID they inserted.
             let _ = ownership.records.insert(registered.id(), fact);
+        }
+
+        let mut claimed_obligations = HashSet::new();
+        for activation in ownership.activation_records.values() {
+            for obligation_id in activation.obligations() {
+                let obligation =
+                    ownership
+                        .edge_obligations
+                        .get(obligation_id)
+                        .ok_or_else(|| {
+                            invalid_branch(format!(
+                                "Activation {} claims missing EdgeObligation {obligation_id}",
+                                activation.id()
+                            ))
+                        })?;
+                if obligation.continuation() != activation.continuation()
+                    || obligation.target() != activation.summon()
+                {
+                    return Err(invalid_branch(format!(
+                        "Activation {} does not match claimed EdgeObligation {obligation_id}",
+                        activation.id()
+                    )));
+                }
+                if !claimed_obligations.insert(*obligation_id) {
+                    return Err(invalid_branch(format!(
+                        "EdgeObligation {obligation_id} is claimed by more than one Activation"
+                    )));
+                }
+            }
         }
 
         // Every join, including both Waking links, is checked against the
@@ -1708,6 +1875,70 @@ where
     let value = decode_admitted(content, registered, decode)?;
     require_body_identity(registered.id(), identity(&value))?;
     Ok(value)
+}
+
+fn decode_selected_family<P, T>(
+    content: &ContentStore<P>,
+    selected: &[RegisteredRecord],
+    kind: RecordKind,
+    decode: impl Fn(&[u8]) -> Result<T, RecordDecodeError>,
+    identity: impl Fn(&T) -> RecordId,
+) -> Result<Vec<T>, RecoveryFailure>
+where
+    P: PhysicalObjectStore,
+{
+    selected
+        .iter()
+        .copied()
+        .filter(|registered| registered.kind() == kind)
+        .map(|registered| decode_admitted_identity(content, registered, &decode, &identity))
+        .collect()
+}
+
+fn decode_selected_control_records<P>(
+    content: &ContentStore<P>,
+    selected: &[RegisteredRecord],
+) -> Result<SelectedControlRecords, RecoveryFailure>
+where
+    P: PhysicalObjectStore,
+{
+    Ok(SelectedControlRecords {
+        loop_visits: decode_selected_family(
+            content,
+            selected,
+            RecordKind::LoopVisit,
+            crate::LoopVisitRecord::decode,
+            crate::LoopVisitRecord::id,
+        )?,
+        route_decisions: decode_selected_family(
+            content,
+            selected,
+            RecordKind::RouteDecision,
+            crate::RouteDecisionRecord::decode,
+            crate::RouteDecisionRecord::id,
+        )?,
+        edge_obligations: decode_selected_family(
+            content,
+            selected,
+            RecordKind::EdgeObligation,
+            crate::EdgeObligationRecord::decode,
+            crate::EdgeObligationRecord::id,
+        )?,
+        join_decisions: decode_selected_family(
+            content,
+            selected,
+            RecordKind::JoinDecision,
+            JoinDecisionRecord::decode,
+            JoinDecisionRecord::id,
+        )?,
+        terminal_occurrences: decode_selected_family(
+            content,
+            selected,
+            RecordKind::TerminalOccurrence,
+            TerminalOccurrenceRecord::decode,
+            TerminalOccurrenceRecord::id,
+        )?,
+    })
 }
 
 fn boundary_authority(

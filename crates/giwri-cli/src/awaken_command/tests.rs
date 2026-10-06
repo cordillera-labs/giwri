@@ -186,6 +186,69 @@ fn invocation_typed_env_and_canonical_json_file_reach_a_real_payload() {
 }
 
 #[test]
+fn a_real_payload_resolves_a_shape_checked_json_output_slot() {
+    let project = project();
+    let document = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"json-output\"\nentries = [\"assess\"]\n\n",
+        "[ritual.summon.assess]\n",
+        "command = [\"sh\", \"-c\", \"printf '{\\\"score\\\":7,\\\"verdict\\\":\\\"revise\\\"}' > out/result.json\"]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.result = { path = \"/out/result.json\", kind = \"json\", ",
+        "shape = { type = \"object\", fields = { verdict = { type = \"enum\", values = [\"revise\", \"done\"] }, score = { type = \"integer\", min = 0, max = 10 } } } }\n",
+    );
+    let ritual = write_ritual(project.path(), document);
+    let anchor = held(project.path());
+    let workspace_root = default_workspace_root();
+    let search = crate::local_config::LocalConfigSearch::of_this_process();
+    let mut choose = unlinked_association_answer;
+    let (payload, sound) = run_observed_with_local_config(
+        &anchor,
+        &ritual,
+        &[],
+        &[],
+        true,
+        &[],
+        None,
+        DurabilityObservation::unobserved(),
+        &workspace_root,
+        &mut Vec::new(),
+        &search,
+        crate::history_association::AssociationRequest::Unlinked,
+        &mut choose,
+    )
+    .expect("the shape-valid JSON output is resolved");
+    assert!(sound);
+    assert_eq!(payload.visits.len(), 1);
+    assert_eq!(payload.visits[0].disposition, "resolved");
+
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) = open_content_substrate(project.path(), &observation).unwrap();
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
+    let resolutions = registry
+        .enumerate(Some(RecordKind::ActivationResolution))
+        .unwrap();
+    let [resolution] = resolutions.as_slice() else {
+        panic!("the resolved Activation has one resolution record");
+    };
+    let slots =
+        giwri_engine::recorded_slot_values(&content.load(&resolution.digest()).unwrap()).unwrap();
+    let value = slots
+        .into_iter()
+        .find_map(|(slot, digest)| (slot.as_str() == "result").then_some(digest))
+        .unwrap();
+    assert_eq!(
+        content.load(&value).unwrap(),
+        br#"{"score":7,"verdict":"revise"}"#
+    );
+}
+
+#[test]
 fn json_input_projection_preserves_typed_source_and_materializes_canonical_file() {
     let root = TempDir::new().unwrap();
     let content = source_test_store(root.path());

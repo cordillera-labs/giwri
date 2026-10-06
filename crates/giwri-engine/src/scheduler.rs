@@ -45,6 +45,7 @@
 //! the two; it is not a third place where either rule lives.
 
 use giwri_domain::ActivationId;
+use giwri_domain::RecordId;
 use giwri_grammar::{Disposition, Name};
 use giwri_ritual::{DerivedEdge, EffectivePolicy, ProducerKind, ValidatedRitual};
 use std::collections::{BTreeMap, BTreeSet};
@@ -117,6 +118,27 @@ pub trait ActivationDecider {
         disposition: Disposition,
     ) -> Option<Disposition> {
         Some(disposition)
+    }
+
+    /// Supplies the finalized target set for an authored `route` on one
+    /// settled Activation. Called only by [`traverse_routed`]; ordinary
+    /// [`traverse`] continues to refuse value-sensitive routing. A durable
+    /// implementation must admit the `RouteDecision` and its complete
+    /// `EdgeObligation` set before returning these targets.
+    ///
+    /// `None` means the implementation cannot route this Activation and is a
+    /// refusal, not an empty target set.
+    ///
+    /// # Errors
+    ///
+    /// Returns the implementation's own failure, which stops the traversal.
+    fn route_targets(
+        &mut self,
+        _summon: &Name,
+        _activation: ActivationId,
+        _disposition: Disposition,
+    ) -> Result<Option<BTreeSet<Name>>, Self::Error> {
+        Ok(None)
     }
 
     /// Records that `summon`'s Activation is `skipped` because an incoming
@@ -214,6 +236,7 @@ pub struct ActivationContext {
     summon: Name,
     activation: ActivationId,
     origin: ActivationOrigin,
+    obligations: Vec<RecordId>,
 }
 
 /// The prior durable state for one visited Activation when continuing a
@@ -280,6 +303,27 @@ impl ActivationContext {
     #[must_use]
     pub const fn origin(&self) -> &ActivationOrigin {
         &self.origin
+    }
+
+    /// The admitted edge obligations authorizing this Activation, when the
+    /// traversal is driven by durable control paths.
+    #[must_use]
+    pub fn obligations(&self) -> &[RecordId] {
+        &self.obligations
+    }
+
+    /// Attach the exact admitted paths that authorize this Activation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for wrong-family or non-canonical obligation IDs.
+    pub fn with_obligations(
+        mut self,
+        obligations: Vec<RecordId>,
+    ) -> Result<Self, crate::record_encoding::RecordDecodeError> {
+        crate::provenance::validate_obligations(&obligations)?;
+        self.obligations = obligations;
+        Ok(self)
     }
 }
 
@@ -381,6 +425,15 @@ pub enum TraversalError<E> {
     ResumeDispositionMismatch(Name),
     /// A prior Activation names no visitable Summon in this graph.
     UnknownPriorActivation(Name),
+    /// A routed traversal's decider did not provide the source's finalized
+    /// route target set.
+    RouteDecisionUnavailable(Name),
+    /// A routed traversal's decider selected a target that is not an outgoing
+    /// derived edge of the source Summon.
+    InvalidRouteTargets {
+        summon: Name,
+        targets: BTreeSet<Name>,
+    },
 }
 
 /// A validated execution feature the sequential V1 traversal cannot honor.
@@ -398,8 +451,6 @@ pub enum UnsupportedExecution {
     TypedStdin(Name),
     /// Invocation arguments are not yet admitted into effective configuration.
     InvocationArgument(Name),
-    /// JSON output slots are not yet bound into execution provenance.
-    JsonOutputSlot { summon: Name, slot: Name },
 }
 
 /// Checks the selected, already-resolved entry set for semantics the current
@@ -412,12 +463,27 @@ pub fn unsupported_execution(
     resolved_entries: &BTreeSet<Name>,
 ) -> Option<UnsupportedExecution> {
     let reached = routed_reach(graph, resolved_entries.iter().collect());
-    unsupported_execution_on_reach(graph, &reached)
+    unsupported_execution_on_reach(graph, &reached, false)
+}
+
+/// Checks a routed scheduler's selected branch before durable admission.
+///
+/// Unlike [`unsupported_execution`], this permits acyclic route sites while
+/// continuing to reject bounded cycles and typed execution shapes that the
+/// caller does not implement.
+#[must_use]
+pub fn unsupported_execution_routed(
+    graph: &ValidatedRitual,
+    resolved_entries: &BTreeSet<Name>,
+) -> Option<UnsupportedExecution> {
+    let reached = routed_reach(graph, resolved_entries.iter().collect());
+    unsupported_execution_on_reach(graph, &reached, true)
 }
 
 fn unsupported_execution_on_reach(
     graph: &ValidatedRitual,
     reached: &BTreeSet<&Name>,
+    routes_supported: bool,
 ) -> Option<UnsupportedExecution> {
     if let Some(cycle) = graph.cycle()
         && cycle.members.iter().any(|member| reached.contains(member))
@@ -429,19 +495,10 @@ fn unsupported_execution_on_reach(
             continue;
         }
         let summon = &graph.ritual().summons[summon_name];
-        if let Some((slot, _)) = summon
-            .slots
-            .iter()
-            .find(|(_, slot)| slot.kind == giwri_grammar::SlotKind::Json)
-        {
-            return Some(UnsupportedExecution::JsonOutputSlot {
-                summon: summon_name.clone(),
-                slot: slot.clone(),
-            });
-        }
-        if graph
-            .policy(summon_name)
-            .is_some_and(|policy| policy.route().is_some())
+        if !routes_supported
+            && graph
+                .policy(summon_name)
+                .is_some_and(|policy| policy.route().is_some())
         {
             return Some(UnsupportedExecution::Route(summon_name.clone()));
         }
@@ -478,9 +535,6 @@ impl fmt::Display for UnsupportedExecution {
             }
             Self::InvocationArgument(name) => {
                 write!(f, "Ritual declares invocation argument '{name}'")
-            }
-            Self::JsonOutputSlot { summon, slot } => {
-                write!(f, "Summon '{summon}' declares JSON output slot '{slot}'")
             }
         }
     }
@@ -575,6 +629,19 @@ impl<E: fmt::Display> fmt::Display for TraversalError<E> {
                 f,
                 "the selected branch contains an Activation for unknown or unvisited Summon '{name}'"
             ),
+            Self::RouteDecisionUnavailable(name) => write!(
+                f,
+                "the routed traversal has no finalized route decision for Summon '{name}'"
+            ),
+            Self::InvalidRouteTargets { summon, targets } => write!(
+                f,
+                "the route decision for Summon '{summon}' selected non-successor target(s): {}",
+                targets
+                    .iter()
+                    .map(Name::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         }
     }
 }
@@ -612,7 +679,26 @@ pub fn traverse<D: ActivationDecider>(
     selected: &BTreeSet<Name>,
     decider: &mut D,
 ) -> Result<Traversal, TraversalError<D::Error>> {
-    traverse_inner(graph, selected, None, decider)
+    traverse_inner(graph, selected, None, false, decider)
+}
+
+/// Walks an acyclic routed graph from `selected`, using the decider's
+/// finalized unordered target set at each routed Activation. Multi-predecessor
+/// consumers retain the existing all-inputs AND-join behavior. Bounded cycles
+/// and visit-scoped execution remain refused until the visit-aware scheduler
+/// is used.
+///
+/// # Errors
+///
+/// Returns [`TraversalError`] for invalid selection, unsupported recurrence or
+/// typed delivery, a missing route decision, a target not declared as an
+/// outgoing edge, or a decider failure.
+pub fn traverse_routed<D: ActivationDecider>(
+    graph: &ValidatedRitual,
+    selected: &BTreeSet<Name>,
+    decider: &mut D,
+) -> Result<Traversal, TraversalError<D::Error>> {
+    traverse_inner(graph, selected, None, true, decider)
 }
 
 /// Replays the pinned graph from recorded Activation identities and fates.
@@ -643,13 +729,40 @@ pub fn traverse_resuming<D: ActivationDecider>(
     if let Some(name) = prior.keys().find(|name| !visitable.contains(name)) {
         return Err(TraversalError::UnknownPriorActivation(name.clone()));
     }
-    traverse_inner(graph, selected, Some(prior), decider)
+    traverse_inner(graph, selected, Some(prior), false, decider)
+}
+
+/// Replays or extends an acyclic routed graph from its recorded Activation
+/// identities and fates. The decider must reuse each already-finalized route
+/// decision rather than reevaluate its predicates; newly settled Activations
+/// may create new decisions. Bounded cycles and visit-scoped execution remain
+/// refused.
+///
+/// # Errors
+///
+/// Returns the same failures as [`traverse_routed`] and [`traverse_resuming`].
+pub fn traverse_routed_resuming<D: ActivationDecider>(
+    graph: &ValidatedRitual,
+    selected: &BTreeSet<Name>,
+    prior: &BTreeMap<Name, ResumedActivation>,
+    decider: &mut D,
+) -> Result<Traversal, TraversalError<D::Error>> {
+    let visitable: BTreeSet<&Name> = graph
+        .summons()
+        .iter()
+        .filter(|summon| !graph.templates().contains(*summon))
+        .collect();
+    if let Some(name) = prior.keys().find(|name| !visitable.contains(name)) {
+        return Err(TraversalError::UnknownPriorActivation(name.clone()));
+    }
+    traverse_inner(graph, selected, Some(prior), true, decider)
 }
 
 fn traverse_inner<D: ActivationDecider>(
     graph: &ValidatedRitual,
     selected: &BTreeSet<Name>,
     prior: Option<&BTreeMap<Name, ResumedActivation>>,
+    routes_supported: bool,
     decider: &mut D,
 ) -> Result<Traversal, TraversalError<D::Error>> {
     let selection_source = if selected.is_empty() {
@@ -681,7 +794,7 @@ fn traverse_inner<D: ActivationDecider>(
     // a route cannot be treated as an empty/default policy and a cycle cannot
     // be linearized by the ordinary topological visit order. Refuse the whole
     // selected invocation before `visit` can admit even its entry Activation.
-    if let Some(unsupported) = unsupported_execution_on_reach(graph, &reached) {
+    if let Some(unsupported) = unsupported_execution_on_reach(graph, &reached, routes_supported) {
         return Err(TraversalError::UnsupportedExecution(unsupported));
     }
     for edge in graph.edges() {
@@ -705,6 +818,8 @@ fn traverse_inner<D: ActivationDecider>(
 
     let mut state = TraversalState {
         visits: Vec::with_capacity(order.len()),
+        routes_supported,
+        route_sites: reached,
         ..TraversalState::default()
     };
     for summon in order {
@@ -729,6 +844,8 @@ struct TraversalState<'graph> {
     activated: BTreeSet<(&'graph Name, &'graph Name)>,
     activation_by_summon: BTreeMap<Name, ActivationId>,
     visits: Vec<Visit>,
+    routes_supported: bool,
+    route_sites: BTreeSet<&'graph Name>,
 }
 
 fn visit_summon<'graph, D: ActivationDecider>(
@@ -771,23 +888,49 @@ fn visit_summon<'graph, D: ActivationDecider>(
         summon: summon.clone(),
         activation,
         origin,
+        obligations: Vec::new(),
     };
     decider.visit(&context).map_err(TraversalError::Decision)?;
     state
         .activation_by_summon
         .insert(summon.clone(), activation);
     let disposition = decide_disposition(summon, activation, eligible, resumed, decider)?;
-    if let Some(policy) = graph.policy(summon)
-        && let Some(routing_disposition) =
+    if let Some(policy) = graph.policy(summon) {
+        if state.routes_supported && state.route_sites.contains(summon) && policy.route().is_some()
+        {
+            let targets = decider
+                .route_targets(summon, activation, disposition)
+                .map_err(TraversalError::Decision)?
+                .ok_or_else(|| TraversalError::RouteDecisionUnavailable(summon.clone()))?;
+            let successors: BTreeSet<_> = graph
+                .edges()
+                .iter()
+                .filter(|edge| &edge.producer == summon)
+                .map(|edge| edge.consumer.clone())
+                .collect();
+            let invalid: BTreeSet<_> = targets.difference(&successors).cloned().collect();
+            if !invalid.is_empty() {
+                return Err(TraversalError::InvalidRouteTargets {
+                    summon: summon.clone(),
+                    targets: invalid,
+                });
+            }
+            for edge in graph.edges() {
+                if &edge.producer == summon && targets.contains(&edge.consumer) {
+                    state.activated.insert((&edge.producer, &edge.consumer));
+                }
+            }
+        } else if let Some(routing_disposition) =
             decider.disposition_for_routing(summon, activation, disposition)
-    {
-        record_activations(
-            policy,
-            routing_disposition,
-            summon,
-            graph.edges(),
-            &mut state.activated,
-        );
+        {
+            record_activations(
+                policy,
+                routing_disposition,
+                summon,
+                graph.edges(),
+                &mut state.activated,
+            );
+        }
     }
     Ok(Visit {
         summon: summon.clone(),

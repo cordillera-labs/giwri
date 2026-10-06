@@ -2,7 +2,9 @@ use super::*;
 use crate::input_conflict::TerminalDisposition;
 use crate::provenance::{ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource};
 use crate::record_encoding::member;
-use crate::{ActivationResolution, Basis};
+use crate::{
+    ActivationResolution, Basis, EdgeObligationOrigin, EdgeObligationRecord, record_route_admission,
+};
 use giwri_domain::{
     ClockQuality, DetailCode, Disposition, ExecutionContinuationId, SecretUnavailable, SetupStage,
     SetupStep, UnavailableReason, WakingId,
@@ -12,8 +14,13 @@ use giwri_grammar::{
     RouteRule, RouteWhen, ValuePath,
 };
 use giwri_ritual::normalized_route_rule_identity;
+use giwri_store::{
+    AssumedDurable, ContentStore, Continue, DurabilityObservation, DurabilityObserver,
+    MemoryObjectStore, MemoryRecordRegistry, RecordRegistry, RegistryFailPoint,
+};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 fn record_id(kind: RecordKind) -> RecordId {
     RecordId::generate(kind)
@@ -111,6 +118,18 @@ fn normalized_rule(when: RouteWhen) -> CanonicalRouteRuleIdentity {
     };
     CanonicalRouteRuleIdentity::from_rule_identity(&normalized_route_rule_identity(&rule).unwrap())
         .unwrap()
+}
+
+struct AbortMidTransaction;
+
+impl DurabilityObserver for AbortMidTransaction {
+    fn reach_registry(&self, point: RegistryFailPoint) -> Continue {
+        if point == RegistryFailPoint::MidTransaction {
+            Continue::Abort
+        } else {
+            Continue::Proceed
+        }
+    }
 }
 
 fn fixture() -> RouteDecisionRecord {
@@ -565,4 +584,82 @@ fn route_record_and_rule_identity_accessors_preserve_the_decision_key() {
     };
     assert_eq!(fact.partial_cmp(&fact), Some(Ordering::Equal));
     assert_eq!(fact.cmp(&fact), Ordering::Equal);
+}
+
+#[test]
+fn route_decision_and_its_selected_obligation_admit_as_one_group() {
+    let continuation = continuation();
+    let source = activation(continuation.id(), "decide");
+    let fate = resolved_fate(&source);
+    let mut rules = vec![ordinary_rule("report"), ordinary_rule("upload")];
+    rules.sort();
+    let decision = RouteDecisionRecord::new(
+        record_id(RecordKind::RouteDecision),
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::Rules(rules),
+        vec![Name::new("report").unwrap(), Name::new("upload").unwrap()],
+        vec![Name::new("report").unwrap(), Name::new("upload").unwrap()],
+    )
+    .unwrap();
+    let make_obligation = |target: &str| {
+        EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::RouteDecision {
+                decision: decision.id(),
+            },
+            Some(Name::new("decide").unwrap()),
+            Name::new(target).unwrap(),
+            None,
+            Some(decision.id()),
+            vec![],
+        )
+        .unwrap()
+    };
+    let obligations = [make_obligation("report"), make_obligation("upload")];
+    let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+    let registry = MemoryRecordRegistry::new();
+    record_route_admission(&content, &registry, &decision, &obligations)
+        .expect("the decision and complete edge set are finalized together");
+    assert_eq!(
+        registry
+            .enumerate(Some(RecordKind::RouteDecision))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        registry
+            .enumerate(Some(RecordKind::EdgeObligation))
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let interrupted =
+        MemoryRecordRegistry::observed_by(DurabilityObservation::by(Arc::new(AbortMidTransaction)));
+    assert!(record_route_admission(&content, &interrupted, &decision, &obligations).is_err());
+    assert!(interrupted.enumerate(None).unwrap().is_empty());
+
+    let invalid = EdgeObligationRecord::new(
+        record_id(RecordKind::EdgeObligation),
+        &continuation,
+        EdgeObligationOrigin::RouteDecision {
+            decision: decision.id(),
+        },
+        Some(Name::new("decide").unwrap()),
+        Name::new("not_admitted").unwrap(),
+        None,
+        None,
+        vec![],
+    )
+    .unwrap();
+    let empty_registry = MemoryRecordRegistry::new();
+    assert!(record_route_admission(&content, &empty_registry, &decision, &[invalid]).is_err());
+    assert!(empty_registry.enumerate(None).unwrap().is_empty());
 }

@@ -405,6 +405,20 @@ impl<'body> BodyReader<'body> {
             .ok_or_else(|| Self::shape(member, "an array"))
     }
 
+    /// The items of this array member, when the member is present.
+    pub(crate) fn optional_array(
+        &self,
+        member: &str,
+    ) -> Result<Option<&'body [CanonicalJson]>, RecordDecodeError> {
+        match self.claim(member) {
+            None => Ok(None),
+            Some(value) => value
+                .items()
+                .ok_or_else(|| Self::shape(member, "an array"))
+                .map(Some),
+        }
+    }
+
     /// Reads one item of an array as an object, refusing anything left over.
     pub(crate) fn item<T>(
         member: &str,

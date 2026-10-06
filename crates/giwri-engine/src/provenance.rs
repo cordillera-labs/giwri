@@ -6,7 +6,10 @@ use crate::record_encoding::{
     optional_timestamp, optional_timestamp_member, parsed, path_member, path_value,
     record_identity, timestamp_value,
 };
-use crate::{ActivationContext, ActivationEdgeOrigin, ActivationOrigin, EntrySelectionSource};
+use crate::{
+    ActivationContext, ActivationEdgeOrigin, ActivationOrigin, EdgeObligationOrigin,
+    EdgeObligationRecord, EntrySelectionSource, RouteDecisionRecord,
+};
 use giwri_domain::CanonicalJson;
 use giwri_domain::{
     ActivationId, ContentDigest, DigestDomain, ExecutionContinuationId, LogicalPath,
@@ -1044,6 +1047,184 @@ where
     transaction.finalize()
 }
 
+/// Admits an Activation that claims one or more already-admitted path
+/// obligations. The caller serializes this check-and-admit operation with the
+/// continuation's local writer lock; the registry transaction makes the
+/// Activation itself the durable claim, so recovery can safely discover it.
+///
+/// # Errors
+///
+/// Refuses missing obligations, obligations for another continuation or
+/// Summon, or obligations already claimed by another Activation. Store and
+/// content failures are returned unchanged.
+pub fn record_obligation_activation<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    activation: &ActivationRecord,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    if activation.obligations().is_empty() {
+        return Err(StoreError::new(
+            activation.id().to_string(),
+            StoreErrorKind::UnexpectedRegistryEntry(
+                "an obligation-backed Activation must claim at least one EdgeObligation".to_owned(),
+            ),
+        ));
+    }
+
+    let admitted_obligations: std::collections::HashMap<_, _> = registry
+        .enumerate(Some(RecordKind::EdgeObligation))?
+        .into_iter()
+        .map(|record| (record.id(), record.digest()))
+        .collect();
+    for obligation_id in activation.obligations() {
+        let Some(digest) = admitted_obligations.get(obligation_id) else {
+            return Err(StoreError::new(
+                activation.id().to_string(),
+                StoreErrorKind::UnexpectedRegistryEntry(format!(
+                    "Activation {} claims missing EdgeObligation {obligation_id}",
+                    activation.id()
+                )),
+            ));
+        };
+        let body = content.load(digest)?;
+        let obligation = EdgeObligationRecord::decode(&body).map_err(|error| {
+            StoreError::new(
+                activation.id().to_string(),
+                StoreErrorKind::UnexpectedRegistryEntry(format!(
+                    "EdgeObligation {obligation_id} has an invalid body: {error}"
+                )),
+            )
+        })?;
+        if obligation.id() != *obligation_id
+            || obligation.continuation() != activation.continuation()
+            || obligation.target() != activation.summon()
+        {
+            return Err(StoreError::new(
+                activation.id().to_string(),
+                StoreErrorKind::UnexpectedRegistryEntry(format!(
+                    "EdgeObligation {obligation_id} does not authorize Activation {}",
+                    activation.id()
+                )),
+            ));
+        }
+    }
+
+    let claimed: Vec<_> = registry
+        .enumerate(Some(RecordKind::Activation))?
+        .into_iter()
+        .map(|record| {
+            let body = content.load(&record.digest())?;
+            let prior = ActivationRecord::decode(&body).map_err(|error| {
+                StoreError::new(
+                    record.id().to_string(),
+                    StoreErrorKind::UnexpectedRegistryEntry(format!(
+                        "Activation {} has an invalid body: {error}",
+                        record.id()
+                    )),
+                )
+            })?;
+            Ok::<_, StoreError>((record.id(), prior.obligations().to_vec()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(duplicate) = activation.obligations().iter().find(|obligation| {
+        claimed.iter().any(|(prior_id, prior_obligations)| {
+            *prior_id != activation.id() && prior_obligations.contains(obligation)
+        })
+    }) {
+        return Err(StoreError::new(
+            activation.id().to_string(),
+            StoreErrorKind::UnexpectedRegistryEntry(format!(
+                "EdgeObligation {duplicate} is already claimed by an Activation"
+            )),
+        ));
+    }
+
+    record_activation(content, registry, activation)
+}
+
+/// Atomically admits one finalized route decision and all selected successor
+/// obligations. A coordinator must call this barrier before dispatching any
+/// target; replay can then reuse the same immutable edge set without
+/// reevaluating predicates.
+///
+/// # Errors
+///
+/// Refuses any obligation that does not exactly represent one admitted target
+/// of this decision, and propagates CAS or registry failures. A refusal before
+/// the transaction leaves no authoritative route decision or obligation.
+pub fn record_route_admission<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    decision: &RouteDecisionRecord,
+    obligations: &[EdgeObligationRecord],
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let mut targets = std::collections::BTreeSet::new();
+    let expected_cohort = if decision.admitted_targets().len() > 1 {
+        Some(decision.id())
+    } else {
+        decision.cohort()
+    };
+    for obligation in obligations {
+        if obligation.continuation() != decision.continuation()
+            || obligation.origin()
+                != (EdgeObligationOrigin::RouteDecision {
+                    decision: decision.id(),
+                })
+            || obligation.source() != Some(decision.route_site())
+            || obligation.visit() != decision.visit()
+            || obligation.cohort() != expected_cohort
+            || !decision.admitted_targets().contains(obligation.target())
+            || !targets.insert(obligation.target().clone())
+        {
+            return Err(StoreError::new(
+                decision.id().to_string(),
+                StoreErrorKind::UnexpectedRegistryEntry(format!(
+                    "EdgeObligation {} does not uniquely represent an admitted target of RouteDecision {}",
+                    obligation.id(),
+                    decision.id()
+                )),
+            ));
+        }
+    }
+    let admitted_targets: std::collections::BTreeSet<_> =
+        decision.admitted_targets().iter().cloned().collect();
+    if targets != admitted_targets {
+        return Err(StoreError::new(
+            decision.id().to_string(),
+            StoreErrorKind::UnexpectedRegistryEntry(format!(
+                "RouteDecision {} and its EdgeObligation set disagree",
+                decision.id()
+            )),
+        ));
+    }
+
+    let decision_body =
+        content.preserve(RouteDecisionRecord::DOMAIN, &decision.to_canonical_bytes())?;
+    let obligation_bodies = obligations
+        .iter()
+        .map(|obligation| {
+            content.preserve(
+                EdgeObligationRecord::DOMAIN,
+                &obligation.to_canonical_bytes(),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut transaction = registry.begin()?;
+    transaction.admit(decision.id(), decision_body)?;
+    for (obligation, body) in obligations.iter().zip(obligation_bodies) {
+        transaction.admit(obligation.id(), body)?;
+    }
+    transaction.finalize()
+}
+
 /// One continuation in a `GraphInstance`'s immutable parent/frontier lineage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutionContinuationRecord {
@@ -1266,6 +1447,7 @@ pub struct ActivationRecord {
     continuation: RecordId,
     summon: Name,
     origin: ActivationOrigin,
+    obligations: Vec<RecordId>,
     observed_at: Option<ObservationTimestamp>,
 }
 
@@ -1309,6 +1491,7 @@ impl ActivationRecord {
             continuation,
             summon: context.summon().clone(),
             origin: context.origin().clone(),
+            obligations: context.obligations().to_vec(),
             observed_at: Some(observed_at),
         }
     }
@@ -1348,6 +1531,12 @@ impl ActivationRecord {
         &self.origin
     }
 
+    /// The admitted path obligations claimed by this Activation.
+    #[must_use]
+    pub fn obligations(&self) -> &[RecordId] {
+        &self.obligations
+    }
+
     /// When this Activation fact was observed; absent only on legacy bodies.
     #[must_use]
     pub const fn observed_at(&self) -> Option<ObservationTimestamp> {
@@ -1366,6 +1555,16 @@ impl ActivationRecord {
             member("origin", origin_value(&self.origin)),
             member("summon", CanonicalJson::string(self.summon.as_str())),
         ];
+        if !self.obligations.is_empty() {
+            members.push(member(
+                "obligations",
+                CanonicalJson::array(
+                    self.obligations
+                        .iter()
+                        .map(|id| CanonicalJson::string(id.to_string())),
+                ),
+            ));
+        }
         members.extend(optional_timestamp_member(self.observed_at));
         body(members)
     }
@@ -1387,11 +1586,24 @@ impl ActivationRecord {
             let summon = reader.named("summon", |value| value.parse::<Name>().ok())?;
             let origin = reader.object("origin", decode_origin)?;
             validate_origin(&origin)?;
+            let obligations = reader
+                .optional_array("obligations")?
+                .unwrap_or_default()
+                .iter()
+                .map(|value| {
+                    value
+                        .text()
+                        .and_then(|value| value.parse::<RecordId>().ok())
+                        .ok_or_else(|| BodyReader::wrong_shape("obligations", "record IDs"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            validate_obligations(&obligations)?;
             Ok(Self {
                 id,
                 continuation,
                 summon,
                 origin,
+                obligations,
                 observed_at,
             })
         })
@@ -1532,6 +1744,28 @@ fn validate_origin(origin: &ActivationOrigin) -> Result<(), RecordDecodeError> {
     Ok(())
 }
 
+pub(crate) fn validate_obligations(obligations: &[RecordId]) -> Result<(), RecordDecodeError> {
+    if obligations
+        .windows(2)
+        .any(|pair| pair[0].to_string() >= pair[1].to_string())
+    {
+        return Err(BodyReader::wrong_shape(
+            "obligations",
+            "a strictly sorted set of EdgeObligation record IDs",
+        ));
+    }
+    if obligations
+        .iter()
+        .any(|obligation| obligation.kind() != RecordKind::EdgeObligation)
+    {
+        return Err(BodyReader::wrong_shape(
+            "obligations",
+            "EdgeObligation record IDs",
+        ));
+    }
+    Ok(())
+}
+
 fn origin_value(origin: &ActivationOrigin) -> CanonicalJson {
     match origin {
         ActivationOrigin::Entry {
@@ -1655,11 +1889,12 @@ mod tests {
     use super::{
         ActivationRecord, EffectiveConfigurationSnapshot, ExecutionContinuationRecord,
         GraphInstanceRecord, GraphInstanceSource, RecordDecodeError, is_execution_segment_family,
+        record_obligation_activation,
     };
     use crate::record_encoding::member;
     use crate::{
         ActivationContext, ActivationDecider, ActivationEdgeOrigin, ActivationOrigin,
-        EntrySelectionSource, traverse,
+        EdgeObligationOrigin, EdgeObligationRecord, EntrySelectionSource, traverse,
     };
     use giwri_domain::{
         ActivationId, CanonicalJson, ClockQuality, ContentDigest, DigestDomain,
@@ -1670,7 +1905,7 @@ mod tests {
     use giwri_ritual::{ProducerKind, ValidatedRitual};
     use giwri_store::{
         AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry, RecordRegistry,
-        StoreErrorKind,
+        RecordTransaction, StoreErrorKind,
     };
     use std::collections::BTreeSet;
     use std::path::PathBuf;
@@ -1814,6 +2049,81 @@ mod tests {
         let activation = ActivationRecord::new(&one_context(), continuation_id);
         super::record_activation(&content, &registry, &activation).unwrap();
         assert_eq!(registry.len(), 3);
+    }
+
+    #[test]
+    fn obligation_activation_claims_only_admitted_unclaimed_paths() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            record_id(RecordKind::GraphInstance),
+        )
+        .unwrap();
+        let obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::InitialEntry {
+                invocation_values: record_id(RecordKind::InvocationValues),
+            },
+            None,
+            Name::new("only").unwrap(),
+            None,
+            None,
+            vec![],
+        )
+        .unwrap();
+        let body = content
+            .preserve(
+                EdgeObligationRecord::DOMAIN,
+                &obligation.to_canonical_bytes(),
+            )
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(obligation.id(), body).unwrap();
+        transaction.finalize().unwrap();
+
+        let continuation_id =
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+        let activation = ActivationRecord::new(
+            &one_context()
+                .with_obligations(vec![obligation.id()])
+                .unwrap(),
+            continuation_id,
+        );
+        record_obligation_activation(&content, &registry, &activation).unwrap();
+        record_obligation_activation(&content, &registry, &activation)
+            .expect("retrying the same immutable Activation is idempotent");
+
+        let retry_claim = ActivationRecord::new(
+            &one_context()
+                .with_obligations(vec![obligation.id()])
+                .unwrap(),
+            continuation_id,
+        );
+        assert!(record_obligation_activation(&content, &registry, &retry_claim).is_err());
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::Activation))
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let wrong_target = ActivationRecord::new(
+            &consumer_context()
+                .with_obligations(vec![obligation.id()])
+                .unwrap(),
+            continuation_id,
+        );
+        assert!(record_obligation_activation(&content, &registry, &wrong_target).is_err());
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::Activation))
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -2843,6 +3153,38 @@ mod tests {
             .expect("the earlier body without time remains readable");
         assert_eq!(decoded_legacy.observed_at(), None);
         assert_eq!(decoded_legacy.to_canonical_bytes(), legacy);
+    }
+
+    #[test]
+    fn an_activation_round_trips_the_obligations_that_authorize_its_path() {
+        let obligation = record_id(RecordKind::EdgeObligation);
+        let context = one_context()
+            .with_obligations(vec![obligation])
+            .expect("the obligation reference is typed");
+        let activation = ActivationRecord::new(&context, ExecutionContinuationId::generate());
+        let decoded = ActivationRecord::decode(&activation.to_canonical_bytes()).unwrap();
+        assert_eq!(decoded.obligations(), &[obligation]);
+        assert_eq!(decoded, activation);
+
+        assert!(
+            one_context()
+                .with_obligations(vec![record_id(RecordKind::Capture)])
+                .is_err()
+        );
+        assert!(
+            one_context()
+                .with_obligations(vec![obligation, obligation])
+                .is_err()
+        );
+
+        let malformed = rewrite_member(
+            &activation.to_canonical_bytes(),
+            "obligations",
+            Some(CanonicalJson::array([CanonicalJson::string(
+                record_id(RecordKind::Capture).to_string(),
+            )])),
+        );
+        assert!(ActivationRecord::decode(&malformed).is_err());
     }
 
     #[test]

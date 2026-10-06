@@ -7,7 +7,9 @@ fn held(root: &Path) -> ProjectAnchor {
     ProjectAnchor::open(root).expect("a fixture project root opens")
 }
 use giwri_domain::{InvocationCause, RecordKind};
-use giwri_engine::{CaptureRecord, PublishAttempt, recorded_family};
+use giwri_engine::{
+    CaptureRecord, EdgeObligationRecord, PublishAttempt, RouteDecisionRecord, recorded_family,
+};
 use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
 use giwri_store::{
     DurabilityObservation, DurabilityPoint, DurableRecordRegistry, RecordRegistry,
@@ -837,6 +839,188 @@ fn awaken(project: &Project, text: &str) -> (AwakenPayload, bool) {
     let path = write_ritual(project.path(), text);
     run(project.path(), &path, &[], true, &[], None, &mut Vec::new())
         .expect("the engine infrastructure answers")
+}
+
+#[test]
+fn an_otherwise_route_is_admitted_atomically_and_claimed_by_its_successor() {
+    const ROUTED: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"routed\"\nentries = [\"build\"]\n\n",
+        "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        "route = [{ when = \"otherwise\", to = [\"finish\"] }]\n\n",
+        "[ritual.summon.finish]\ncommand = [\"true\"]\nafter = [\"build\"]\n",
+    );
+    let project = project();
+    let (payload, sound) = awaken(&project, ROUTED);
+    assert!(sound, "{payload:?}");
+    assert_eq!(disposition_of(&payload, "finish"), "resolved");
+
+    let decisions = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    );
+    let [decision] = decisions.as_slice() else {
+        panic!("the routed source records one RouteDecision")
+    };
+    assert_eq!(decision.route_site().as_str(), "build");
+    assert_eq!(decision.admitted_targets(), &[Name::new("finish").unwrap()]);
+
+    let obligations = recorded(
+        project.path(),
+        RecordKind::EdgeObligation,
+        EdgeObligationRecord::decode,
+    );
+    let [obligation] = obligations.as_slice() else {
+        panic!("the RouteDecision and its successor obligation are admitted together")
+    };
+    assert_eq!(
+        obligation.origin(),
+        giwri_engine::EdgeObligationOrigin::RouteDecision {
+            decision: decision.id(),
+        }
+    );
+    let finish = recorded(
+        project.path(),
+        RecordKind::Activation,
+        ActivationRecord::decode,
+    )
+    .into_iter()
+    .find(|activation| activation.summon().as_str() == "finish")
+    .expect("the routed target is visited");
+    assert_eq!(finish.obligations(), &[obligation.id()]);
+}
+
+#[test]
+fn a_capture_route_uses_its_capture_record_as_the_resolved_fate() {
+    const ROUTED_CAPTURE: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"capture-route\"\nentries = [\"observe\"]\n\n",
+        "[ritual.summon.observe]\n",
+        "capture = { source = \"incoming/\" }\n",
+        "slots.snapshot = { kind = \"tree\" }\n",
+        "route = [{ when = \"otherwise\", to = [\"finish\"] }]\n\n",
+        "[ritual.summon.finish]\ncommand = [\"true\"]\nafter = [\"observe\"]\n",
+    );
+    let project = project();
+    incoming(&project, b"captured for routing\n");
+    let (payload, sound) = awaken(&project, ROUTED_CAPTURE);
+    assert!(sound, "{payload:?}");
+
+    let decisions = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    );
+    let [decision] = decisions.as_slice() else {
+        panic!("the boundary Capture route records one decision")
+    };
+    let capture = recorded(project.path(), RecordKind::Capture, CaptureRecord::decode)
+        .into_iter()
+        .find(|capture| {
+            matches!(
+                capture.authority().invocation(),
+                InvocationCause::Boundary { activation, .. }
+                    if *activation == decision.source_activation()
+            )
+        })
+        .expect("the route source's CaptureRecord is retained");
+    assert_eq!(decision.terminal_fate(), capture.id());
+    assert_eq!(decision.admitted_targets(), &[Name::new("finish").unwrap()]);
+}
+
+#[test]
+fn an_output_predicate_routes_from_the_exact_successful_resolution() {
+    const ROUTED: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"output-route\"\nentries = [\"decide\"]\n\n",
+        "[ritual.summon.decide]\n",
+        "command = [\"sh\", \"-c\", \"printf '{\\\"choice\\\":\\\"go\\\"}' > out/result.json\"]\n",
+        "binding = [{ kind = \"create\", path = \"/out\" }]\n",
+        "slots.result = { path = \"/out/result.json\", kind = \"json\", shape = { type = \"object\", fields = { choice = { type = \"enum\", values = [\"go\", \"stop\"] } } } }\n",
+        "route = [\n",
+        "  { when = { output = \"result.choice\", eq = \"go\" }, to = [\"go\"] },\n",
+        "  { when = { output = \"result.choice\", eq = \"go\" }, to = [\"audit\"] },\n",
+        "  { when = \"otherwise\", to = [\"stop\"] },\n",
+        "]\n\n",
+        "[ritual.summon.go]\ncommand = [\"true\"]\n",
+        "input = [{ from = \"decide.result\", target = \"/in/result.json\", access = \"read\" }]\n\n",
+        "[ritual.summon.stop]\ncommand = [\"true\"]\nafter = [\"decide\"]\n",
+        "\n[ritual.summon.audit]\ncommand = [\"true\"]\n",
+        "input = [{ from = \"decide.result\", target = \"/in/result.json\", access = \"read\" }]\n",
+    );
+    let project = project();
+    let (payload, sound) = awaken(&project, ROUTED);
+    assert!(sound, "{payload:?}");
+    assert_eq!(disposition_of(&payload, "go"), "resolved");
+    assert_eq!(disposition_of(&payload, "audit"), "resolved");
+    assert_eq!(disposition_of(&payload, "stop"), "skipped");
+
+    let decision = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    )
+    .pop()
+    .expect("the output predicate records a decision");
+    assert_eq!(
+        decision.admitted_targets(),
+        &[Name::new("audit").unwrap(), Name::new("go").unwrap()]
+    );
+    assert!(decision.evaluated_facts().iter().any(|fact| matches!(
+        fact,
+        giwri_engine::EvaluatedRouteFact::Value(
+            giwri_engine::RouteValueSelector::Resolution { slot, .. }
+        ) if slot.as_str() == "result"
+    )));
+    let obligations = recorded(
+        project.path(),
+        RecordKind::EdgeObligation,
+        EdgeObligationRecord::decode,
+    );
+    assert_eq!(obligations.len(), 2);
+    assert!(
+        obligations
+            .iter()
+            .all(|obligation| obligation.cohort() == Some(decision.id()))
+    );
+}
+
+#[test]
+fn an_attempt_predicate_routes_using_the_governing_waking_result() {
+    const ROUTED: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"attempt-route\"\nentries = [\"build\"]\n\n",
+        "[ritual.summon.build]\ncommand = [\"false\"]\n",
+        "route = [{ when = { disposition = \"execution_failed\", attempt = { kind = \"exited\", code = 1 } }, to = [\"diagnose\"] }]\n\n",
+        "[ritual.summon.diagnose]\ncommand = [\"true\"]\nafter = [\"build\"]\n",
+    );
+    let project = project();
+    let (payload, sound) = awaken(&project, ROUTED);
+    assert!(
+        !sound,
+        "the source keeps its failed disposition in the report"
+    );
+    assert_eq!(disposition_of(&payload, "build"), "execution_failed");
+    assert_eq!(disposition_of(&payload, "diagnose"), "resolved");
+
+    let decision = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    )
+    .pop()
+    .expect("the attempt predicate records a decision");
+    assert!(decision.waking_result().is_some());
+    assert!(decision.evaluated_facts().iter().any(|fact| matches!(
+        fact,
+        giwri_engine::EvaluatedRouteFact::Attempt { waking_result }
+            if Some(*waking_result) == decision.waking_result()
+    )));
 }
 
 #[test]

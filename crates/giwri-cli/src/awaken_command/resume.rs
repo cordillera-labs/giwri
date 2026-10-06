@@ -567,6 +567,7 @@ pub(super) fn execute_resumed_branch_with(
         graph: &loaded.graph,
         executor,
         continuation: child_id,
+        continuation_record: &child,
         invocation_values: &invocation_values,
         invocation_record: invocation_record.as_ref(),
         graph_instance: branch.graph_instance(),
@@ -574,6 +575,9 @@ pub(super) fn execute_resumed_branch_with(
         prior_inputs: projection.prior_inputs,
         retry_coordinates: projection.retry_coordinates,
         resolutions: projection.resolutions,
+        activation_records: BTreeMap::new(),
+        route_sources: BTreeMap::new(),
+        obligations_by_edge: BTreeMap::new(),
         captures: projection.captures,
         content,
         registry,
@@ -1067,6 +1071,7 @@ pub(super) fn restore_boundary_capture(
         summon_name.clone(),
         BoundaryCapture {
             observation,
+            record: capture.clone(),
             tree: capture.tree(),
         },
     );

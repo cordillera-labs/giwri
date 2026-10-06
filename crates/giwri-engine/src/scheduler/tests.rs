@@ -48,6 +48,7 @@ struct Tabulated {
     contexts: Vec<ActivationContext>,
     lifecycle: Vec<(String, &'static str)>,
     replayed: Vec<String>,
+    routes: BTreeMap<String, BTreeSet<Name>>,
 }
 
 impl Default for Tabulated {
@@ -60,6 +61,7 @@ impl Default for Tabulated {
             contexts: Vec::new(),
             lifecycle: Vec::new(),
             replayed: Vec::new(),
+            routes: BTreeMap::new(),
         }
     }
 }
@@ -84,6 +86,19 @@ impl Tabulated {
             refuses,
             ..Self::default()
         }
+    }
+
+    fn routing(mut self, routes: &[(&str, &[&str])]) -> Self {
+        self.routes = routes
+            .iter()
+            .map(|(summon, targets)| {
+                (
+                    (*summon).to_owned(),
+                    targets.iter().map(|target| name(target)).collect(),
+                )
+            })
+            .collect();
+        self
     }
 }
 
@@ -123,6 +138,15 @@ impl ActivationDecider for Tabulated {
         }
         self.skipped.push(summon.as_str().to_owned());
         Ok(())
+    }
+
+    fn route_targets(
+        &mut self,
+        summon: &Name,
+        _activation: ActivationId,
+        _disposition: Disposition,
+    ) -> Result<Option<BTreeSet<Name>>, Self::Error> {
+        Ok(self.routes.get(summon.as_str()).cloned())
     }
 
     fn replay(
@@ -248,19 +272,6 @@ fn unsupported_execution_semantics_are_refused_before_any_decider_hook() {
                 "policy.resolved = [\"build\"]\n",
             ),
             UnsupportedExecution::BoundedCycle(name("build")),
-        ),
-        (
-            "JSON output slots",
-            concat!(
-                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
-                "name = \"json-output\"\nentries = [\"build\"]\n\n",
-                "[ritual.summon.build]\ncommand = [\"make\"]\n",
-                "slots.result = { path = \"/result.json\", kind = \"json\" }\n",
-            ),
-            UnsupportedExecution::JsonOutputSlot {
-                summon: name("build"),
-                slot: name("result"),
-            },
         ),
     ];
 
@@ -595,6 +606,83 @@ fn a_declared_policy_routes_each_disposition_to_its_own_successors() {
         resolved.disposition(&name("diagnose")),
         Some(Disposition::Skipped),
         "and the route the disposition does not name is skipped, not left pending"
+    );
+}
+
+const ROUTED_FORK_AND_JOIN: &str = concat!(
+    "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"routed\"\nentries = [\"fork\"]\n\n",
+    "[ritual.summon.fork]\ncommand = [\"true\"]\n",
+    "binding = [{ kind = \"create\", path = \"/out\" }]\n",
+    "slots.choice = { path = \"/out/choice\", kind = \"json\", shape = { type = \"enum\", values = [\"go\"] } }\n",
+    "route = [{ when = { output = \"choice\", eq = \"go\" }, to = [\"left\", \"right\"] }]\n\n",
+    "[ritual.summon.left]\ncommand = [\"true\"]\n",
+    "input = [{ from = \"fork.choice\", target = \"/in/choice\", access = \"read\" }]\n",
+    "binding = [{ kind = \"create\", path = \"/out\" }]\n",
+    "slots.result = { path = \"/out/result\", kind = \"file\" }\n\n",
+    "[ritual.summon.right]\ncommand = [\"true\"]\n",
+    "input = [{ from = \"fork.choice\", target = \"/in/choice\", access = \"read\" }]\n",
+    "binding = [{ kind = \"create\", path = \"/out\" }]\n",
+    "slots.result = { path = \"/out/result\", kind = \"file\" }\n\n",
+    "[ritual.summon.join]\ncommand = [\"true\"]\n",
+    "input = [\n",
+    "  { from = \"left.result\", target = \"/in/left\", access = \"read\" },\n",
+    "  { from = \"right.result\", target = \"/in/right\", access = \"read\" },\n",
+    "]\n",
+);
+
+#[test]
+fn routed_traversal_uses_the_finalized_target_set_for_fanout_and_join() {
+    let mut decider = Tabulated::default().routing(&[("fork", &["right", "left"])]);
+    let ritual = graph(ROUTED_FORK_AND_JOIN);
+    let traversal = traverse_routed(&ritual, &BTreeSet::new(), &mut decider)
+        .expect("the admitted unordered target set drives both fork branches");
+
+    assert_eq!(
+        traversal.attempted(),
+        [&name("fork"), &name("left"), &name("right"), &name("join")]
+    );
+    assert_eq!(
+        traversal.disposition(&name("join")),
+        Some(Disposition::Resolved)
+    );
+
+    let prior: BTreeMap<_, _> = traversal
+        .visits()
+        .iter()
+        .zip(&decider.contexts)
+        .map(|(visit, context)| {
+            (
+                visit.summon().clone(),
+                ResumedActivation::new(
+                    visit.activation(),
+                    context.origin().clone(),
+                    Some(visit.disposition()),
+                ),
+            )
+        })
+        .collect();
+    let mut resumed = Tabulated::default().routing(&[("fork", &["left", "right"])]);
+    let replayed =
+        traverse_routed_resuming(&ritual, &BTreeSet::new(), &prior, &mut resumed).unwrap();
+    assert_eq!(
+        replayed.disposition(&name("join")),
+        Some(Disposition::Resolved)
+    );
+    assert_eq!(resumed.replayed, ["fork", "left", "right", "join"]);
+}
+
+#[test]
+fn routed_traversal_refuses_missing_and_non_successor_decisions() {
+    let routed = graph(ROUTED_FORK_AND_JOIN);
+    let missing = traverse_routed(&routed, &BTreeSet::new(), &mut Tabulated::default());
+    assert!(
+        matches!(missing, Err(TraversalError::RouteDecisionUnavailable(summon)) if summon == name("fork"))
+    );
+
+    let mut invalid = Tabulated::default().routing(&[("fork", &["rogue"])]);
+    let refused = traverse_routed(&routed, &BTreeSet::new(), &mut invalid);
+    assert!(
+        matches!(refused, Err(TraversalError::InvalidRouteTargets { summon, targets }) if summon == name("fork") && targets == BTreeSet::from([name("rogue")]))
     );
 }
 

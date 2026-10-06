@@ -62,6 +62,7 @@ use giwri_store::{
 };
 use std::fmt;
 
+use crate::edge_obligation_record::EdgeBindingDestination;
 use crate::input_conflict::{InputConflictFact, OverlapWitness, WitnessedOverlap};
 use crate::projection::{Coherence, ImmutableValue, Projection, compose};
 use crate::record_encoding::{
@@ -69,6 +70,7 @@ use crate::record_encoding::{
     optional_timestamp, parsed, record_identity,
 };
 use crate::typed_input_delivery::{TypedDeliveryProvenance, TypedDeliveryTarget};
+use crate::{EdgeBindingReference, EdgeBindingSourceReference};
 
 /// The record family whose recorded fact makes a value of one source class
 /// authoritative.
@@ -259,6 +261,38 @@ impl RoutedInput {
             });
         }
         Ok(Self { binding, supply })
+    }
+
+    /// Project this realized input into the exact typed source selector an
+    /// `EdgeObligation` must retain before dispatch. The projection uses the
+    /// provenance already paired with the value; it performs no producer or
+    /// registry lookup.
+    ///
+    /// # Errors
+    ///
+    /// Returns a record-shape error if the already-validated source and
+    /// provenance cannot form a closed obligation selector.
+    pub fn edge_binding_reference(&self) -> Result<EdgeBindingReference, RecordDecodeError> {
+        let source = match self.supply.source() {
+            ValueSource::Resolution => EdgeBindingSourceReference::ActivationResolution {
+                resolution: self.supply.provenance(),
+                slot: self.binding.slot.clone(),
+            },
+            ValueSource::Capture => EdgeBindingSourceReference::Capture {
+                capture: self.supply.provenance(),
+            },
+            ValueSource::Evidence => EdgeBindingSourceReference::Evidence {
+                waking_result: self.supply.provenance(),
+                slot: self.binding.slot.clone(),
+            },
+        };
+        EdgeBindingReference::new(
+            EdgeBindingDestination::View {
+                target: self.binding.target.clone(),
+                access: self.binding.access,
+            },
+            source,
+        )
     }
 
     fn resolved(&self) -> ResolvedInput {
@@ -1269,6 +1303,45 @@ mod tests {
             }
         );
         assert!(wrong_slot.to_string().contains("slot 'workspace'"));
+    }
+
+    #[test]
+    fn realized_inputs_project_to_exact_obligation_binding_sources() {
+        let (store, _) = fixture::store();
+        let value = fixture::file_value(fixture::file(&store, b"payload"));
+        for (source, kind) in [
+            (ValueSource::Resolution, RecordKind::ActivationResolution),
+            (ValueSource::Capture, RecordKind::Capture),
+            (ValueSource::Evidence, RecordKind::WakingResult),
+        ] {
+            let provenance = RecordId::generate(kind);
+            let routed = RoutedInput::new(
+                fixture::binding("workspace", "/app", source),
+                PredecessorValue::new(source, provenance, fixture::name("workspace"), value)
+                    .unwrap(),
+            )
+            .unwrap();
+            let binding = routed.edge_binding_reference().unwrap();
+            assert!(matches!(
+                binding.destination(),
+                EdgeBindingDestination::View { target, access }
+                    if target.as_node() == "/app" && *access == AccessMode::Read
+            ));
+            let expected = match source {
+                ValueSource::Resolution => EdgeBindingSourceReference::ActivationResolution {
+                    resolution: provenance,
+                    slot: fixture::name("workspace"),
+                },
+                ValueSource::Capture => EdgeBindingSourceReference::Capture {
+                    capture: provenance,
+                },
+                ValueSource::Evidence => EdgeBindingSourceReference::Evidence {
+                    waking_result: provenance,
+                    slot: fixture::name("workspace"),
+                },
+            };
+            assert_eq!(binding.source(), &expected);
+        }
     }
 
     #[test]
