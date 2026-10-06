@@ -1987,6 +1987,67 @@ fn branch_recovery_rehydrates_route_decisions_and_pending_successor_paths() {
 }
 
 #[test]
+fn branch_recovery_refuses_competing_loop_visit_claims_for_one_ordinal() {
+    let fixture = BranchFixture::new();
+    let (graph_id, root_id) = fixture.graph_and_root();
+    let graph_admission = fixture
+        .registry
+        .enumerate(Some(RecordKind::GraphInstance))
+        .unwrap()
+        .into_iter()
+        .find(|record| record.id() == graph_id)
+        .unwrap();
+    let graph = crate::GraphInstanceRecord::decode(
+        &fixture.content.load(&graph_admission.digest()).unwrap(),
+    )
+    .unwrap();
+    let continuation_admission = fixture
+        .registry
+        .enumerate(Some(RecordKind::ExecutionContinuation))
+        .unwrap()
+        .into_iter()
+        .find(|record| record.id() == root_id)
+        .unwrap();
+    let continuation = ExecutionContinuationRecord::decode(
+        &fixture
+            .content
+            .load(&continuation_admission.digest())
+            .unwrap(),
+    )
+    .unwrap();
+    let carry = crate::LoopCarryValueReference::new(
+        Name::new("plan").unwrap(),
+        graph.admission_tree(),
+        crate::LoopCarryOrigin::first(crate::LoopCarryValueOrigin::ProjectCapture {
+            graph_instance: graph.id(),
+            capture: graph.admission_capture(),
+        }),
+    );
+    for _ in 0..2 {
+        let visit = crate::LoopVisitRecord::first_at(
+            RecordId::generate(RecordKind::LoopVisit),
+            &graph,
+            &continuation,
+            Name::new("review").unwrap(),
+            4,
+            vec![carry.clone()],
+            ObservationTimestamp::new(1_759_500_000_789, ClockQuality::Unknown),
+        )
+        .unwrap();
+        fixture.admit(
+            visit.id(),
+            crate::LoopVisitRecord::DOMAIN,
+            &visit.to_canonical_bytes(),
+        );
+    }
+
+    assert!(matches!(
+        fixture.recover(root_id),
+        Err(RecoveryFailure::InvalidBranch { .. })
+    ));
+}
+
+#[test]
 fn branch_recovery_refuses_undecodable_execution_segment_families() {
     let cases = [
         (RecordKind::InputConflict, DigestDomain::InputConflict),

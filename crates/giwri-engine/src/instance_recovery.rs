@@ -1162,6 +1162,7 @@ where
         ActivationRecord::id,
     )?;
     let control = decode_selected_control_records(content, &selected_records)?;
+    validate_loop_visit_chain(&control.loop_visits, &control.route_decisions)?;
 
     let branch_history = SelectedHistory {
         content,
@@ -1185,6 +1186,89 @@ where
         terminal_occurrences: control.terminal_occurrences,
         frontier: branch_frontier,
     })
+}
+
+/// Refuses recurrence histories whose visit chain cannot be replayed exactly.
+///
+/// A decoded record's typed references prove only that the referenced IDs have
+/// the right family. Recovery also has to prove that each later visit follows
+/// the immediately prior visit through the route decision that admitted the
+/// back edge, and that no two records claim the same causal ordinal.
+fn validate_loop_visit_chain(
+    visits: &[crate::LoopVisitRecord],
+    decisions: &[crate::RouteDecisionRecord],
+) -> Result<(), RecoveryFailure> {
+    let mut visits_by_id = HashMap::with_capacity(visits.len());
+    let mut visits_by_key = HashMap::with_capacity(visits.len());
+    for visit in visits {
+        if visits_by_id.insert(visit.id(), visit).is_some() {
+            return Err(invalid_branch(format!(
+                "LoopVisit {} has more than one admitted body",
+                visit.id()
+            )));
+        }
+        if let Some(rival) = visits_by_key.insert(visit.causal_key(), visit) {
+            return Err(invalid_branch(format!(
+                "LoopVisit causal key for continuation {}, cycle entry '{}' at ordinal {} has competing claims {} and {}",
+                visit.continuation(),
+                visit.cycle_entry(),
+                visit.ordinal(),
+                rival.id(),
+                visit.id()
+            )));
+        }
+    }
+    let decisions_by_id: HashMap<_, _> = decisions
+        .iter()
+        .map(|decision| (decision.id(), decision))
+        .collect();
+
+    for visit in visits {
+        let Some(previous) = visit.previous() else {
+            if visit.ordinal() != 1 {
+                return Err(invalid_branch(format!(
+                    "LoopVisit {} has ordinal {} but no predecessor",
+                    visit.id(),
+                    visit.ordinal()
+                )));
+            }
+            continue;
+        };
+        let prior = visits_by_id.get(&previous.visit()).ok_or_else(|| {
+            invalid_branch(format!(
+                "LoopVisit {} references missing prior visit {}",
+                visit.id(),
+                previous.visit()
+            ))
+        })?;
+        let decision = decisions_by_id
+            .get(&previous.back_edge_decision())
+            .ok_or_else(|| {
+                invalid_branch(format!(
+                    "LoopVisit {} references missing back-edge RouteDecision {}",
+                    visit.id(),
+                    previous.back_edge_decision()
+                ))
+            })?;
+        let expected_ordinal = prior.ordinal().checked_add(1);
+        if prior.continuation() != visit.continuation()
+            || prior.cycle_entry() != visit.cycle_entry()
+            || prior.budget() != visit.budget()
+            || expected_ordinal != Some(visit.ordinal())
+            || decision.continuation() != visit.continuation()
+            || decision.visit() != Some(prior.id())
+            || !decision.requested_targets().contains(visit.cycle_entry())
+            || !decision.admitted_targets().contains(visit.cycle_entry())
+        {
+            return Err(invalid_branch(format!(
+                "LoopVisit {} does not follow prior visit {} through its admitted back-edge decision {}",
+                visit.id(),
+                prior.id(),
+                decision.id()
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn read_branch_pins<P>(
