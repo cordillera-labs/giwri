@@ -2182,13 +2182,6 @@ fn branch_recovery_preserves_loop_scope_and_carry_lineage_across_resume() {
         vec![],
     )
     .unwrap();
-    record_route_admission(
-        &fixture.content,
-        &fixture.registry,
-        &decision,
-        std::slice::from_ref(&obligation),
-    )
-    .unwrap();
     let next = crate::LoopVisitRecord::next_on_continuation(
         RecordId::generate(RecordKind::LoopVisit),
         &child,
@@ -2205,11 +2198,54 @@ fn branch_recovery_preserves_loop_scope_and_carry_lineage_across_resume() {
         )],
     )
     .unwrap();
-    fixture.admit(
-        next.id(),
-        crate::LoopVisitRecord::DOMAIN,
-        &next.to_canonical_bytes(),
+    let rival_prior = crate::LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        &graph,
+        &root,
+        Name::new("review").unwrap(),
+        4,
+        vec![crate::LoopCarryValueReference::new(
+            Name::new("plan").unwrap(),
+            graph.admission_tree(),
+            crate::LoopCarryOrigin::first(crate::LoopCarryValueOrigin::ProjectCapture {
+                graph_instance: graph.id(),
+                capture: graph.admission_capture(),
+            }),
+        )],
+    )
+    .unwrap();
+    assert!(
+        crate::record_route_admission_with_next_visit(
+            &fixture.content,
+            &fixture.registry,
+            &decision,
+            std::slice::from_ref(&obligation),
+            Some((&rival_prior, &next)),
+        )
+        .is_err()
     );
+    assert!(
+        fixture
+            .registry
+            .enumerate(Some(RecordKind::RouteDecision))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        fixture
+            .registry
+            .enumerate(Some(RecordKind::EdgeObligation))
+            .unwrap()
+            .is_empty()
+    );
+    crate::record_route_admission_with_next_visit(
+        &fixture.content,
+        &fixture.registry,
+        &decision,
+        std::slice::from_ref(&obligation),
+        Some((&first, &next)),
+    )
+    .unwrap();
 
     let recovered = fixture.recover(child_id).unwrap();
     assert_eq!(recovered.loop_visits(), &[first.clone(), next.clone()]);

@@ -8,7 +8,7 @@ use crate::record_encoding::{
 };
 use crate::{
     ActivationContext, ActivationEdgeOrigin, ActivationOrigin, EdgeObligationOrigin,
-    EdgeObligationRecord, EntrySelectionSource, RouteDecisionRecord,
+    EdgeObligationRecord, EntrySelectionSource, LoopVisitRecord, RouteDecisionRecord,
 };
 use giwri_domain::CanonicalJson;
 use giwri_domain::{
@@ -1229,6 +1229,58 @@ where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
+    record_route_admission_with_next_visit(content, registry, decision, obligations, None)
+}
+
+/// Atomically admits a routed back-edge choice, its complete successor edge
+/// set, and the next bounded-cycle visit it authorizes.
+///
+/// The new visit must advance exactly the decision's source visit, preserve
+/// that visit's scope and budget, and name the cycle entry as both a requested
+/// and admitted target. Recovery additionally proves continuation ancestry
+/// from the immutable continuation records.
+///
+/// # Errors
+///
+/// Refuses an obligation set that disagrees with the decision, or a next visit
+/// that does not follow the exact source visit and selected back edge. Store
+/// failures are propagated. A refusal before finalization leaves none of these
+/// records authoritative.
+pub fn record_route_admission_with_next_visit<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    decision: &RouteDecisionRecord,
+    obligations: &[EdgeObligationRecord],
+    next_visit: Option<(&LoopVisitRecord, &LoopVisitRecord)>,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    if let Some((prior, next)) = next_visit {
+        let follows_prior = next.previous().is_some_and(|previous| {
+            previous.visit() == prior.id() && previous.back_edge_decision() == decision.id()
+        });
+        if decision.visit() != Some(prior.id())
+            || next.continuation() != decision.continuation()
+            || next.scope_continuation() != prior.scope_continuation()
+            || next.cycle_entry() != prior.cycle_entry()
+            || next.budget() != prior.budget()
+            || prior.ordinal().checked_add(1) != Some(next.ordinal())
+            || !follows_prior
+            || !decision.requested_targets().contains(prior.cycle_entry())
+            || !decision.admitted_targets().contains(prior.cycle_entry())
+        {
+            return Err(StoreError::new(
+                decision.id().to_string(),
+                StoreErrorKind::UnexpectedRegistryEntry(format!(
+                    "LoopVisit {} does not follow the admitted back edge from LoopVisit {}",
+                    next.id(),
+                    prior.id()
+                )),
+            ));
+        }
+    }
     let mut targets = std::collections::BTreeSet::new();
     let expected_cohort = if decision.admitted_targets().len() > 1 {
         Some(decision.id())
@@ -1280,10 +1332,16 @@ where
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let next_visit_body = next_visit
+        .map(|(_, visit)| content.preserve(LoopVisitRecord::DOMAIN, &visit.to_canonical_bytes()))
+        .transpose()?;
     let mut transaction = registry.begin()?;
     transaction.admit(decision.id(), decision_body)?;
     for (obligation, body) in obligations.iter().zip(obligation_bodies) {
         transaction.admit(obligation.id(), body)?;
+    }
+    if let (Some((_, visit)), Some(body)) = (next_visit, next_visit_body) {
+        transaction.admit(visit.id(), body)?;
     }
     transaction.finalize()
 }
