@@ -1,6 +1,6 @@
 # Typed value flow across invocation, control, and Summons
 
-**Status:** Design rationale, 2026-10-02. This extends `semantic-value-and-slot-model.md`; [bounded-recurrence-v1-contract.md](bounded-recurrence-v1-contract.md) now specifies the proposed first-slice syntax, value shapes, admission, delivery, and records. No authored schema or record layout is yet implemented or published.
+**Status:** Historical design rationale, 2026-10-02. Its open proposals are superseded by the owner-approved [bounded-recurrence-v1-contract.md](bounded-recurrence-v1-contract.md), which specifies the first-slice syntax, value shapes, admission, delivery, and records. The current working branch implements this surface and runtime; conformance work remains in progress, and no public release has been made.
 **Scope:** Extend the existing slot and consumer input-binding model to typed invocation and loop sources and to author-declared bindings across joins, with environment, filesystem-view, or stdin delivery to a Summon.
 **Motivation:** Bounded recurrence needs values from an invocation, values produced by work, and values produced by the control engine itself. Those sources should compose through one typed dataflow model.
 
@@ -121,7 +121,7 @@ The effective maximum may be supplied by an invocation argument constrained by t
 
 ## Specification closure for the first slice
 
-The four earlier gaps below are settled by the owner-approved syntax and proposed operational contract in [bounded-recurrence-v1-contract.md](bounded-recurrence-v1-contract.md). Their implementation and conformance evidence remain to be done.
+The four earlier design gaps below are settled by the owner-approved syntax and operational contract in [bounded-recurrence-v1-contract.md](bounded-recurrence-v1-contract.md). The implementation is in the current working branch; remaining work is conformance verification, not unresolved design.
 
 1. The first constraint vocabulary: JSON scalar kind, finite enum, bounded integer, and required named object fields used by predicates. The proposed `shape` syntax rejects undeclared object fields by default.
 2. Exact normalized syntax and record placement for invocation arguments, defaults, and engine-produced slots. The effective configuration must carry resolved argument values, while per-visit facts carry derived iteration values.
