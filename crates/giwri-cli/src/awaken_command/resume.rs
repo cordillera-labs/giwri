@@ -613,6 +613,19 @@ pub(super) fn execute_resumed_branch_with(
         retry_coordinates: projection.retry_coordinates,
         resolutions: projection.resolutions,
         activation_records: BTreeMap::new(),
+        activation_visits: branch
+            .activation_records()
+            .iter()
+            .filter_map(|activation| {
+                activation.loop_visit().and_then(|visit_id| {
+                    branch
+                        .loop_visits()
+                        .iter()
+                        .find(|visit| visit.id() == visit_id)
+                        .map(|visit| (activation.activation_id(), visit.clone()))
+                })
+            })
+            .collect(),
         route_sources: BTreeMap::new(),
         obligations_by_edge,
         prior_route_targets,

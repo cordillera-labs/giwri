@@ -464,6 +464,7 @@ struct Engine<'engine, 'ev, S: Sandbox> {
     retry_coordinates: BTreeMap<ActivationId, giwri_engine::AttemptCoordinates>,
     resolutions: BTreeMap<Name, ActivationResolution>,
     activation_records: BTreeMap<ActivationId, ActivationRecord>,
+    activation_visits: BTreeMap<ActivationId, giwri_engine::LoopVisitRecord>,
     route_sources: BTreeMap<ActivationId, RouteSourceFacts>,
     /// Finalized decisions inherited from the selected parent branch.
     prior_route_targets: BTreeMap<(Name, ActivationId), BTreeSet<Name>>,
@@ -671,6 +672,75 @@ fn json_file_projection<P: PhysicalObjectStore>(
         .expect("the input is a JSON digest and preserving file content returns a file digest"))
 }
 
+fn semantic_visit_route_value<P: PhysicalObjectStore>(
+    content: &ContentStore<P>,
+    source: &SemanticValueSource,
+    visit: &giwri_engine::LoopVisitRecord,
+    carries: &BTreeMap<Name, giwri_grammar::CarryDeclaration>,
+) -> Result<CanonicalJson, ExecError> {
+    let bytes = match source {
+        SemanticValueSource::Visit(giwri_grammar::VisitValue::Carry(name)) => {
+            let Some(carry) = visit.carries().iter().find(|carry| carry.name() == name) else {
+                return Err(ExecError::new(
+                    "ritual.route",
+                    ExecErrorKind::InputResolution(format!(
+                        "visit value '{source}' is unavailable"
+                    )),
+                ));
+            };
+            if carry.value().domain() != DigestDomain::JsonValue {
+                return Err(ExecError::new(
+                    "ritual.route",
+                    ExecErrorKind::InputResolution(format!(
+                        "visit carry '{name}' is not a semantic JSON value"
+                    )),
+                ));
+            }
+            content.load(&carry.value()).map_err(|error| {
+                ExecError::new(
+                    "ritual.route",
+                    ExecErrorKind::ExecutionProvenance(error.to_string()),
+                )
+            })?
+        }
+        SemanticValueSource::Visit(giwri_grammar::VisitValue::Number) => CanonicalJson::integer(
+            i32::try_from(visit.ordinal())
+                .expect("bounded visit ordinals fit canonical JSON integers"),
+        )
+        .to_canonical_bytes(),
+        SemanticValueSource::Visit(giwri_grammar::VisitValue::MaxVisits) => CanonicalJson::integer(
+            i32::try_from(visit.budget())
+                .expect("bounded visit budgets fit canonical JSON integers"),
+        )
+        .to_canonical_bytes(),
+        _ => {
+            return Err(ExecError::new(
+                "ritual.route",
+                ExecErrorKind::InputResolution(format!("'{source}' is not a visit-scoped value")),
+            ));
+        }
+    };
+    let value = CanonicalJson::parse(&bytes).map_err(|error| {
+        ExecError::new(
+            "ritual.route",
+            ExecErrorKind::ExecutionProvenance(error.to_string()),
+        )
+    })?;
+    if let SemanticValueSource::Visit(giwri_grammar::VisitValue::Carry(name)) = source
+        && let Some(shape) = carries.get(name).and_then(|carry| carry.shape.as_ref())
+    {
+        shape.validate(&value).map_err(|error| {
+            ExecError::new(
+                "ritual.route",
+                ExecErrorKind::InputResolution(format!(
+                    "visit carry '{name}' violates its pinned JSON shape: {error:?}"
+                )),
+            )
+        })?;
+    }
+    Ok(value)
+}
+
 impl<S: Sandbox> Engine<'_, '_, S> {
     #[expect(
         clippy::too_many_lines,
@@ -681,6 +751,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         name: &Name,
         route_source: &RouteSourceFacts,
         rules: &giwri_grammar::RouteRules,
+        visit: Option<&giwri_engine::LoopVisitRecord>,
     ) -> Result<PreparedRouteFacts, ExecError> {
         let mut semantic_values = BTreeMap::new();
         let mut evaluated_facts =
@@ -740,19 +811,37 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                                         fields: source.fields.clone(),
                                     }
                                 }
-                                SemanticValueSource::Visit(_) => {
-                                    return Err(ExecError::new(
-                                        "ritual.route",
-                                        ExecErrorKind::UnsupportedExecution(
-                                            "visit values require bounded-cycle scheduling"
-                                                .to_owned(),
-                                        ),
-                                    ));
+                                SemanticValueSource::Visit(value) => {
+                                    let visit = visit.ok_or_else(|| {
+                                        ExecError::new(
+                                            format!("ritual.route.{name}"),
+                                            ExecErrorKind::InputResolution(format!(
+                                                "route value '{}' has no bounded-cycle visit scope",
+                                                source.source
+                                            )),
+                                        )
+                                    })?;
+                                    let value = match value {
+                                        giwri_grammar::VisitValue::Carry(name) => {
+                                            giwri_engine::VisitValueSelector::Carry(name.clone())
+                                        }
+                                        giwri_grammar::VisitValue::Number => {
+                                            giwri_engine::VisitValueSelector::Number
+                                        }
+                                        giwri_grammar::VisitValue::MaxVisits => {
+                                            giwri_engine::VisitValueSelector::MaxVisits
+                                        }
+                                    };
+                                    RouteValueSelector::Visit {
+                                        visit: visit.id(),
+                                        value,
+                                        fields: source.fields.clone(),
+                                    }
                                 }
                             };
                             semantic_values.insert(
                                 source.source.clone(),
-                                self.semantic_route_value(&source.source)?,
+                                self.semantic_route_value(&source.source, visit)?,
                             );
                             evaluated_facts.insert(EvaluatedRouteFact::Value(selector));
                         }
@@ -850,6 +939,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         source_name: &Name,
         targets: &[Name],
         decision: RecordId,
+        visit: Option<RecordId>,
     ) -> Result<Vec<EdgeObligationRecord>, ExecError> {
         let mut obligations = Vec::new();
         for target in targets {
@@ -895,7 +985,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     EdgeObligationOrigin::RouteDecision { decision },
                     Some(source_name.clone()),
                     target.clone(),
-                    None,
+                    visit,
                     (targets.len() > 1).then_some(decision),
                     bindings,
                 )
@@ -913,7 +1003,26 @@ impl<S: Sandbox> Engine<'_, '_, S> {
     fn semantic_route_value(
         &self,
         source: &SemanticValueSource,
+        visit: Option<&giwri_engine::LoopVisitRecord>,
     ) -> Result<CanonicalJson, ExecError> {
+        if matches!(source, SemanticValueSource::Visit(_)) {
+            let visit = visit.ok_or_else(|| {
+                ExecError::new(
+                    "ritual.route",
+                    ExecErrorKind::InputResolution(format!(
+                        "route value '{source}' has no bounded-cycle visit scope"
+                    )),
+                )
+            })?;
+            let carries = &self
+                .graph
+                .ritual()
+                .summons
+                .get(visit.cycle_entry())
+                .expect("the validated cycle entry is a declared Summon")
+                .carry;
+            return semantic_visit_route_value(self.content, source, visit, carries);
+        }
         let bytes = match source {
             SemanticValueSource::Invocation(argument) => self
                 .invocation_values
@@ -931,14 +1040,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                         ExecErrorKind::ExecutionProvenance(error.to_string()),
                     )
                 })?,
-            SemanticValueSource::Visit(_) => {
-                return Err(ExecError::new(
-                    "ritual.route",
-                    ExecErrorKind::UnsupportedExecution(
-                        "visit values require bounded-cycle scheduling".to_owned(),
-                    ),
-                ));
-            }
+            SemanticValueSource::Visit(_) => unreachable!("handled before source resolution"),
         }
         .ok_or_else(|| {
             ExecError::new(
@@ -967,7 +1069,8 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             .policy(name)
             .expect("a declared Summon has an effective policy");
         let rules = policy.route().expect("caller checks this is a route site");
-        let prepared = self.prepare_route_facts(name, route_source, rules)?;
+        let visit = self.activation_visits.get(&activation);
+        let prepared = self.prepare_route_facts(name, route_source, rules, visit)?;
         let own_output = if prepared.uses_own_output {
             self.successful_route_output(name, route_source)?
         } else {
@@ -1019,7 +1122,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             RecordId::generate(RecordKind::RouteDecision),
             source,
             &route_source.fate,
-            None,
+            visit,
             None,
             waking_result,
             route_facts,
@@ -1033,7 +1136,12 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 ExecErrorKind::ExecutionProvenance(error.to_string()),
             )
         })?;
-        let obligations = self.route_edge_obligations(name, &admitted, decision.id())?;
+        let obligations = self.route_edge_obligations(
+            name,
+            &admitted,
+            decision.id(),
+            visit.map(giwri_engine::LoopVisitRecord::id),
+        )?;
         record_route_admission(self.content, self.registry, &decision, &obligations).map_err(
             |error| {
                 ExecError::new(
@@ -2041,6 +2149,19 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
     type Error = ExecError;
 
     fn visit(&mut self, context: &giwri_engine::ActivationContext) -> Result<(), Self::Error> {
+        if let Some(visit) = context.loop_visit()
+            && self
+                .activation_visits
+                .insert(context.activation(), visit.clone())
+                .is_some_and(|prior| prior != *visit)
+        {
+            return Err(ExecError::new(
+                context.summon().to_string(),
+                ExecErrorKind::ExecutionProvenance(
+                    "one Activation was assigned competing LoopVisit scopes".to_owned(),
+                ),
+            ));
+        }
         if self.prior_activations.contains(&context.activation()) {
             return Ok(());
         }
@@ -2939,6 +3060,7 @@ fn run_observed_with_local_config(
         retry_coordinates: BTreeMap::new(),
         resolutions: BTreeMap::new(),
         activation_records: BTreeMap::new(),
+        activation_visits: BTreeMap::new(),
         route_sources: BTreeMap::new(),
         prior_route_targets: BTreeMap::new(),
         obligations_by_edge: BTreeMap::new(),

@@ -1555,7 +1555,7 @@ impl ActivationRecord {
             continuation,
             summon: context.summon().clone(),
             origin: context.origin().clone(),
-            loop_visit: context.loop_visit(),
+            loop_visit: context.loop_visit().map(crate::LoopVisitRecord::id),
             obligations: context.obligations().to_vec(),
             observed_at: Some(observed_at),
         }

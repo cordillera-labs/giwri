@@ -11,10 +11,11 @@ fn held(root: &Path) -> ProjectAnchor {
     ProjectAnchor::open(root).expect("a fixture project root opens")
 }
 use giwri_store::{
-    ContentIndex, Continue, DurabilityObserver, DurableRecordRegistry, RecordRegistry,
-    RecordingDurability, RegistryFailPoint,
+    AssumedDurable, ContentIndex, Continue, DurabilityObserver, DurableRecordRegistry,
+    MemoryObjectStore, RecordRegistry, RecordingDurability, RegistryFailPoint,
 };
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use tempfile::TempDir;
@@ -90,6 +91,119 @@ fn invocation_arguments_reject_bad_json_duplicates_unknowns_and_missing_values()
     ] {
         assert!(resolve(&values).is_err(), "{values:?}");
     }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "this conformance test constructs valid carried visit history and checks all visit route-value selectors"
+)]
+fn visit_scoped_route_values_read_the_recorded_carry_and_counters() {
+    let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+    let carry_name = Name::new("score").unwrap();
+    let json_value = CanonicalJson::integer(7);
+    let json_digest = content
+        .preserve(DigestDomain::JsonValue, &json_value.to_canonical_bytes())
+        .unwrap()
+        .digest();
+    let tree = ContentDigest::compute(DigestDomain::Tree, b"first visit tree");
+    let graph = GraphInstanceRecord::new(
+        RecordId::generate(RecordKind::GraphInstance),
+        ContentDigest::compute(DigestDomain::DefinitionText, b"definition"),
+        ContentDigest::compute(DigestDomain::NormalizedDefinition, b"normalized"),
+        None,
+        None,
+        ContentDigest::compute(DigestDomain::ElaboratedGraph, b"graph"),
+        ContentDigest::compute(DigestDomain::EffectiveConfiguration, b"configuration"),
+        RecordId::generate(RecordKind::Capture),
+        tree,
+        GraphInstanceSource::ExternalLocalPath(PathBuf::from("/fixture/ritual.toml")),
+        ObservationTimestamp::new(1, ClockQuality::Unknown),
+        "test",
+        "0.1.0",
+        None,
+    )
+    .unwrap();
+    let continuation = ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        graph.id(),
+    )
+    .unwrap();
+    let first = giwri_engine::LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        &graph,
+        &continuation,
+        Name::new("review").unwrap(),
+        5,
+        vec![giwri_engine::LoopCarryValueReference::new(
+            carry_name.clone(),
+            tree,
+            giwri_engine::LoopCarryOrigin::first(
+                giwri_engine::LoopCarryValueOrigin::ProjectCapture {
+                    graph_instance: graph.id(),
+                    capture: graph.admission_capture(),
+                },
+            ),
+        )],
+    )
+    .unwrap();
+    let visit = giwri_engine::LoopVisitRecord::next(
+        RecordId::generate(RecordKind::LoopVisit),
+        &first,
+        RecordId::generate(RecordKind::RouteDecision),
+        vec![giwri_engine::LoopCarryValueReference::new(
+            carry_name.clone(),
+            json_digest,
+            giwri_engine::LoopCarryOrigin::next(
+                giwri_engine::LoopCarryValueOrigin::ActivationResolution {
+                    resolution: RecordId::generate(RecordKind::ActivationResolution),
+                    slot: carry_name.clone(),
+                    visit: first.id(),
+                },
+            ),
+        )],
+    )
+    .unwrap();
+    let carries = BTreeMap::from([(
+        carry_name.clone(),
+        giwri_grammar::CarryDeclaration {
+            kind: SlotKind::Json,
+            shape: Some(giwri_grammar::JsonShape::Integer { min: 1, max: 10 }),
+            first: SemanticValueSource::Invocation(Name::new("initial").unwrap()),
+            next: SemanticValueSource::Resolution(SlotRef::parse("fold.score").unwrap()),
+        },
+    )]);
+
+    assert_eq!(
+        semantic_visit_route_value(
+            &content,
+            &SemanticValueSource::Visit(giwri_grammar::VisitValue::Carry(carry_name)),
+            &visit,
+            &carries,
+        )
+        .unwrap(),
+        json_value
+    );
+    assert_eq!(
+        semantic_visit_route_value(
+            &content,
+            &SemanticValueSource::Visit(giwri_grammar::VisitValue::Number),
+            &visit,
+            &carries,
+        )
+        .unwrap(),
+        CanonicalJson::integer(2)
+    );
+    assert_eq!(
+        semantic_visit_route_value(
+            &content,
+            &SemanticValueSource::Visit(giwri_grammar::VisitValue::MaxVisits),
+            &visit,
+            &carries,
+        )
+        .unwrap(),
+        CanonicalJson::integer(5)
+    );
 }
 
 #[test]

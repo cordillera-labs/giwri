@@ -236,7 +236,7 @@ pub struct ActivationContext {
     summon: Name,
     activation: ActivationId,
     origin: ActivationOrigin,
-    loop_visit: Option<RecordId>,
+    loop_visit: Option<crate::LoopVisitRecord>,
     obligations: Vec<RecordId>,
 }
 
@@ -315,14 +315,14 @@ impl ActivationContext {
 
     /// The bounded-cycle visit that scopes this Activation, if any.
     #[must_use]
-    pub const fn loop_visit(&self) -> Option<RecordId> {
-        self.loop_visit
+    pub const fn loop_visit(&self) -> Option<&crate::LoopVisitRecord> {
+        self.loop_visit.as_ref()
     }
 
     /// Attach the exact durable visit that scopes this Activation.
     #[must_use]
     pub fn with_loop_visit(mut self, visit: &crate::LoopVisitRecord) -> Self {
-        self.loop_visit = Some(visit.id());
+        self.loop_visit = Some(visit.clone());
         self
     }
 
