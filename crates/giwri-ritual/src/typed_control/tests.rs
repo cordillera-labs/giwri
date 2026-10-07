@@ -194,6 +194,16 @@ fn invocation_value_routes_and_file_stdin_sources_have_static_contracts() {
 }
 
 #[test]
+fn a_cycle_route_can_stop_on_its_scoped_visit_number() {
+    let document = BOUNDED_ROUTE.replace(
+        "policy.resolved = [\"review\"]",
+        "route = [{ when = { disposition = \"resolved\", value = \"visit.number\", lt = 10 }, to = [\"review\"] }]",
+    );
+
+    parse(&document).expect("the recurrent body can test its own one-based visit number");
+}
+
+#[test]
 fn route_target_must_match_an_existing_derived_edge() {
     let invalid = BOUNDED_ROUTE.replacen(
         "eq = \"revise\" }, to = [\"fold\"]",

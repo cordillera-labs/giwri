@@ -8,7 +8,8 @@ fn held(root: &Path) -> ProjectAnchor {
 }
 use giwri_domain::{InvocationCause, RecordKind};
 use giwri_engine::{
-    CaptureRecord, EdgeObligationRecord, PublishAttempt, RouteDecisionRecord, recorded_family,
+    CaptureRecord, EdgeObligationRecord, EvaluatedRouteFact, PublishAttempt, RouteDecisionMatch,
+    RouteDecisionRecord, RouteValueSelector, recorded_family,
 };
 use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
 use giwri_store::{
@@ -866,6 +867,60 @@ fn awaken_with_arguments(
         &mut choose,
         2,
     )
+}
+
+#[test]
+fn an_invocation_enum_routes_to_one_declared_branch_from_its_recorded_value() {
+    const RITUAL: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"invocation-route\"\nentries = [\"choose\"]\n\n",
+        "[ritual.argument.channel]\nkind = \"json\"\n",
+        "shape = { type = \"enum\", values = [\"left\", \"right\"] }\ndefault = \"left\"\n\n",
+        "[ritual.summon.choose]\ncommand = [\"sh\", \"-c\", \"printf '\\\"choice\\\"' > out/choice.json\"]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.choice = { path = \"/out/choice.json\", kind = \"json\", shape = { type = \"enum\", values = [\"choice\"] } }\n",
+        "route = [",
+        " { when = { disposition = \"resolved\", value = \"invocation.channel\", eq = \"left\" }, to = [\"left\"] },",
+        " { when = { disposition = \"resolved\", value = \"invocation.channel\", eq = \"right\" }, to = [\"right\"] },",
+        "]\n\n",
+        "[ritual.summon.left]\ncommand = [\"true\"]\n",
+        "input = [{ from = \"choose.choice\", target = \"/in/choice.json\", access = \"read\" }]\n\n",
+        "[ritual.summon.right]\ncommand = [\"true\"]\n",
+        "input = [{ from = \"choose.choice\", target = \"/in/choice.json\", access = \"read\" }]\n",
+    );
+    let project = project();
+    let (payload, sound) =
+        awaken_with_arguments(&project, RITUAL, &["channel=\"right\"".to_owned()])
+            .expect("the invocation value routes successfully");
+
+    assert!(sound, "{payload:?}");
+    assert_eq!(disposition_of(&payload, "left"), "skipped");
+    assert_eq!(disposition_of(&payload, "right"), "resolved");
+    let decisions: Vec<_> = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    )
+    .into_iter()
+    .filter(|decision| decision.route_site().as_str() == "choose")
+    .collect();
+    let [decision] = decisions.as_slice() else {
+        panic!("one source Activation has one durable route decision: {decisions:?}");
+    };
+    assert!(matches!(
+        decision.matching(),
+        RouteDecisionMatch::Rules(matching) if matching.len() == 1
+    ));
+    assert_eq!(
+        decision.requested_targets(),
+        &[giwri_grammar::Name::new("right").unwrap()]
+    );
+    assert!(decision.evaluated_facts().iter().any(|fact| matches!(
+        fact,
+        EvaluatedRouteFact::Value(RouteValueSelector::Invocation { argument, .. })
+            if argument.as_str() == "channel"
+    )));
 }
 
 #[test]
