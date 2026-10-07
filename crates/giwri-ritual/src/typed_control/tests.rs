@@ -178,6 +178,22 @@ fn approved_control_shape_derives_route_edges_and_the_carry_back_edge() {
 }
 
 #[test]
+fn invocation_value_routes_and_file_stdin_sources_have_static_contracts() {
+    let document = BOUNDED_ROUTE
+        .replace(
+            "policy.resolved = [\"summarize\", \"check\"]",
+            "route = [{ when = { disposition = \"resolved\", value = \"invocation.model_tier\", eq = \"high\" }, to = [\"summarize\", \"check\"] }]",
+        )
+        .replace(
+            "[ritual.summon.summarize]\ncommand = [\"true\"]",
+            "[ritual.summon.summarize]\ncommand = [\"true\"]\nstdin = { from = \"review.notes\" }",
+        );
+
+    parse(&document)
+        .expect("invocation values can be tested and immutable file values can feed stdin");
+}
+
+#[test]
 fn route_target_must_match_an_existing_derived_edge() {
     let invalid = BOUNDED_ROUTE.replacen(
         "eq = \"revise\" }, to = [\"fold\"]",
