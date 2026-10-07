@@ -431,6 +431,16 @@ fn visit_budget_and_carry_seed_contract_fail_closed_when_unprovable() {
         GraphErrorKind::InvalidTypedControl { .. }
     ));
 
+    let visit_seed =
+        BOUNDED_ROUTE.replace("first = \"project.capture\"", "first = \"visit.number\"");
+    let error = parse(&visit_seed).expect_err("the first visit has no prior visit value to carry");
+    assert!(
+        error
+            .to_string()
+            .contains("carry.first must be an invocation value or project.capture"),
+        "{error}"
+    );
+
     let invalid_seed =
         BOUNDED_ROUTE.replace("first = \"project.capture\"", "first = \"fold.plan\"");
     let error = parse(&invalid_seed).expect_err("carry.first cannot depend on a later Summon");
