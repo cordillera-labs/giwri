@@ -682,8 +682,6 @@ pub enum UnsupportedExecution {
     /// Standard input uses a typed invocation/visit source rather than the
     /// legacy producer-slot binding.
     TypedStdin(Name),
-    /// Invocation arguments are not yet admitted into effective configuration.
-    InvocationArgument(Name),
 }
 
 /// Checks the selected, already-resolved entry set for semantics the current
@@ -783,9 +781,6 @@ impl fmt::Display for UnsupportedExecution {
             Self::TypedInput(name) => write!(f, "Summon '{name}' uses typed input delivery"),
             Self::TypedStdin(name) => {
                 write!(f, "Summon '{name}' uses a typed standard-input source")
-            }
-            Self::InvocationArgument(name) => {
-                write!(f, "Ritual declares invocation argument '{name}'")
             }
         }
     }

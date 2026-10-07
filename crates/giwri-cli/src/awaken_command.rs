@@ -4605,11 +4605,12 @@ fn run_observed_with_local_config(
         };
         GiwriError::from(ExecError::new("--entry", kind))
     })?;
-    // Resolve every declared JSON argument before the scheduler's typed
-    // semantics refusal and, critically, before opening the content substrate
-    // or taking the admission Capture. This slice records the validated
-    // effective set at root admission, while actual typed delivery remains a
-    // scheduler refusal below.
+    // Resolve and validate every declared JSON argument before opening the
+    // content substrate or taking the admission Capture. Root admission pins
+    // this effective set; the visit-aware decider later binds invocation and
+    // visit sources into each Activation's recorded typed input set. The
+    // scheduler preflight below refuses only typed shapes this execution path
+    // does not yet support, before any durable instance state is admitted.
     let invocation_values = resolve_invocation_arguments(&loaded.graph, argument_selections)?;
     if let Some(unsupported) =
         unsupported_execution_bounded_routed(&loaded.graph, &resolved_entries)
