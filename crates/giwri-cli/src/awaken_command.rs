@@ -468,7 +468,7 @@ struct Engine<'engine, 'ev, S: Sandbox> {
     route_sources: BTreeMap<ActivationId, RouteSourceFacts>,
     /// Finalized decisions inherited from the selected parent branch.
     prior_route_targets: BTreeMap<(Name, ActivationId), BTreeSet<Name>>,
-    obligations_by_edge: BTreeMap<(Name, Name), RecordId>,
+    obligations_by_source_and_target: BTreeMap<(ActivationId, Name), RecordId>,
     /// What each completed boundary Capture Activation observed, by Summon.
     captures: BTreeMap<Name, BoundaryCapture>,
     content: &'engine ContentStore<LocalObjectStore>,
@@ -1151,8 +1151,8 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             },
         )?;
         for obligation in &obligations {
-            self.obligations_by_edge
-                .insert((name.clone(), obligation.target().clone()), obligation.id());
+            self.obligations_by_source_and_target
+                .insert((activation, obligation.target().clone()), obligation.id());
         }
         Ok(evaluation.selected_targets().clone())
     }
@@ -2331,9 +2331,11 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                 .iter()
                 .filter(|edge| edge.activated())
                 .filter_map(|edge| {
-                    self.obligations_by_edge
-                        .get(&(edge.producer().clone(), context.summon().clone()))
-                        .copied()
+                    edge.source_activation().and_then(|source_activation| {
+                        self.obligations_by_source_and_target
+                            .get(&(source_activation, context.summon().clone()))
+                            .copied()
+                    })
                 })
                 .collect(),
         };
@@ -3223,7 +3225,7 @@ fn run_observed_with_local_config(
         activation_visits: BTreeMap::new(),
         route_sources: BTreeMap::new(),
         prior_route_targets: BTreeMap::new(),
-        obligations_by_edge: BTreeMap::new(),
+        obligations_by_source_and_target: BTreeMap::new(),
         captures: BTreeMap::new(),
         content: content.as_ref(),
         registry: &registry,

@@ -12,7 +12,7 @@ use super::{
     open_content_substrate_anchored, payload, resolve_entry_selection, secret_source,
     select_sandbox, traversal_error_to_giwri,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Resumes one verified leaf continuation using only its `GraphInstance` pins
 /// and the branch-scoped records reconstructed from a single registry
@@ -523,36 +523,58 @@ pub(super) fn execute_resumed_branch_with(
     let prior_route_targets = prior_route_targets(&branch).map_err(|error| {
         ExecError::new("resume.route", ExecErrorKind::ExecutionProvenance(error))
     })?;
-    let mut obligations_by_edge = BTreeMap::new();
+    let decisions_by_id: HashMap<_, _> = branch
+        .route_decisions()
+        .iter()
+        .map(|decision| (decision.id(), decision))
+        .collect();
+    let mut obligations_by_source_and_target = BTreeMap::new();
     for obligation in branch.edge_obligations() {
-        if matches!(
-            obligation.origin(),
-            giwri_engine::EdgeObligationOrigin::RouteDecision { .. }
-        ) {
-            let source = obligation.source().ok_or_else(|| {
-                ExecError::new(
-                    "resume.route",
-                    ExecErrorKind::ExecutionProvenance(
-                        "a route-created edge obligation has no source Summon".to_owned(),
-                    ),
-                )
-            })?;
-            if obligations_by_edge
-                .insert(
-                    (source.clone(), obligation.target().clone()),
-                    obligation.id(),
-                )
-                .is_some()
-            {
-                return Err(ExecError::new(
-                    "resume.route",
-                    ExecErrorKind::ExecutionProvenance(
-                        "the selected branch contains competing obligations for one route edge"
-                            .to_owned(),
-                    ),
-                )
-                .into());
-            }
+        let giwri_engine::EdgeObligationOrigin::RouteDecision { decision } = obligation.origin()
+        else {
+            continue;
+        };
+        let source = decisions_by_id.get(&decision).ok_or_else(|| {
+            ExecError::new(
+                "resume.route",
+                ExecErrorKind::ExecutionProvenance(
+                    "a route-created edge obligation has no admitted RouteDecision".to_owned(),
+                ),
+            )
+        })?;
+        let obligation_source = obligation.source().ok_or_else(|| {
+            ExecError::new(
+                "resume.route",
+                ExecErrorKind::ExecutionProvenance(
+                    "a route-created edge obligation has no source Summon".to_owned(),
+                ),
+            )
+        })?;
+        if source.route_site() != obligation_source {
+            return Err(ExecError::new(
+                "resume.route",
+                ExecErrorKind::ExecutionProvenance(
+                    "a route-created edge obligation disagrees with its source RouteDecision"
+                        .to_owned(),
+                ),
+            )
+            .into());
+        }
+        if obligations_by_source_and_target
+            .insert(
+                (source.source_activation(), obligation.target().clone()),
+                obligation.id(),
+            )
+            .is_some()
+        {
+            return Err(ExecError::new(
+                "resume.route",
+                ExecErrorKind::ExecutionProvenance(
+                    "the selected branch contains competing obligations for one source Activation and target"
+                        .to_owned(),
+                ),
+            )
+            .into());
         }
     }
     let launches_payload = launches_a_payload(&loaded.graph, &selected);
@@ -627,7 +649,7 @@ pub(super) fn execute_resumed_branch_with(
             })
             .collect(),
         route_sources: BTreeMap::new(),
-        obligations_by_edge,
+        obligations_by_source_and_target,
         prior_route_targets,
         captures: projection.captures,
         content,
