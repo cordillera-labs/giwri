@@ -1163,6 +1163,7 @@ where
     )?;
     let control = decode_selected_control_records(content, &selected_records)?;
     validate_loop_visit_chain(&control.loop_visits, &control.route_decisions)?;
+    validate_activation_loop_visit_refs(&activation_records, &control.loop_visits)?;
 
     let branch_history = SelectedHistory {
         content,
@@ -1265,6 +1266,31 @@ fn validate_loop_visit_chain(
                 visit.id(),
                 prior.id(),
                 decision.id()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_activation_loop_visit_refs(
+    activations: &[ActivationRecord],
+    visits: &[crate::LoopVisitRecord],
+) -> Result<(), RecoveryFailure> {
+    let visits_by_id: HashMap<_, _> = visits.iter().map(|visit| (visit.id(), visit)).collect();
+    for activation in activations {
+        let Some(visit_id) = activation.loop_visit() else {
+            continue;
+        };
+        let visit = visits_by_id.get(&visit_id).ok_or_else(|| {
+            invalid_branch(format!(
+                "Activation {} references missing LoopVisit {visit_id}",
+                activation.id()
+            ))
+        })?;
+        if visit.continuation() != activation.continuation() {
+            return Err(invalid_branch(format!(
+                "Activation {} and its LoopVisit {visit_id} belong to different continuations",
+                activation.id()
             )));
         }
     }
@@ -1565,7 +1591,7 @@ impl BranchOwnership {
                     owner: Some(owner),
                     activation: Some(activation.activation_id()),
                     legacy_root_owner: false,
-                    joined_record: None,
+                    joined_record: activation.loop_visit(),
                     other_joined_record: None,
                 },
             );

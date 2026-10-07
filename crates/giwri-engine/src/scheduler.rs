@@ -236,6 +236,7 @@ pub struct ActivationContext {
     summon: Name,
     activation: ActivationId,
     origin: ActivationOrigin,
+    loop_visit: Option<RecordId>,
     obligations: Vec<RecordId>,
 }
 
@@ -310,6 +311,19 @@ impl ActivationContext {
     #[must_use]
     pub fn obligations(&self) -> &[RecordId] {
         &self.obligations
+    }
+
+    /// The bounded-cycle visit that scopes this Activation, if any.
+    #[must_use]
+    pub const fn loop_visit(&self) -> Option<RecordId> {
+        self.loop_visit
+    }
+
+    /// Attach the exact durable visit that scopes this Activation.
+    #[must_use]
+    pub fn with_loop_visit(mut self, visit: &crate::LoopVisitRecord) -> Self {
+        self.loop_visit = Some(visit.id());
+        self
     }
 
     /// Attach the exact admitted paths that authorize this Activation.
@@ -888,6 +902,7 @@ fn visit_summon<'graph, D: ActivationDecider>(
         summon: summon.clone(),
         activation,
         origin,
+        loop_visit: None,
         obligations: Vec::new(),
     };
     decider.visit(&context).map_err(TraversalError::Decision)?;

@@ -1510,6 +1510,7 @@ pub struct ActivationRecord {
     continuation: RecordId,
     summon: Name,
     origin: ActivationOrigin,
+    loop_visit: Option<RecordId>,
     obligations: Vec<RecordId>,
     observed_at: Option<ObservationTimestamp>,
 }
@@ -1554,6 +1555,7 @@ impl ActivationRecord {
             continuation,
             summon: context.summon().clone(),
             origin: context.origin().clone(),
+            loop_visit: context.loop_visit(),
             obligations: context.obligations().to_vec(),
             observed_at: Some(observed_at),
         }
@@ -1594,6 +1596,12 @@ impl ActivationRecord {
         &self.origin
     }
 
+    /// The bounded-cycle visit that scopes this Activation, if any.
+    #[must_use]
+    pub const fn loop_visit(&self) -> Option<RecordId> {
+        self.loop_visit
+    }
+
     /// The admitted path obligations claimed by this Activation.
     #[must_use]
     pub fn obligations(&self) -> &[RecordId] {
@@ -1618,6 +1626,9 @@ impl ActivationRecord {
             member("origin", origin_value(&self.origin)),
             member("summon", CanonicalJson::string(self.summon.as_str())),
         ];
+        if let Some(visit) = self.loop_visit {
+            members.push(member("visit", CanonicalJson::string(visit.to_string())));
+        }
         if !self.obligations.is_empty() {
             members.push(member(
                 "obligations",
@@ -1661,11 +1672,16 @@ impl ActivationRecord {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             validate_obligations(&obligations)?;
+            let loop_visit = reader
+                .optional_text("visit")?
+                .map(|value| parse_reference(value, "visit", RecordKind::LoopVisit))
+                .transpose()?;
             Ok(Self {
                 id,
                 continuation,
                 summon,
                 origin,
+                loop_visit,
                 obligations,
                 observed_at,
             })
@@ -3317,6 +3333,43 @@ mod tests {
             )])),
         );
         assert!(ActivationRecord::decode(&malformed).is_err());
+    }
+
+    #[test]
+    fn an_activation_round_trips_its_bounded_cycle_visit_scope() {
+        let graph = graph_instance(GraphInstanceSource::ExternalLocalPath(PathBuf::from(
+            "/fixture/ritual.toml",
+        )));
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            graph.id(),
+        )
+        .unwrap();
+        let visit = crate::LoopVisitRecord::first(
+            record_id(RecordKind::LoopVisit),
+            &graph,
+            &continuation,
+            Name::new("review").unwrap(),
+            3,
+            vec![crate::LoopCarryValueReference::new(
+                Name::new("plan").unwrap(),
+                graph.admission_tree(),
+                crate::LoopCarryOrigin::first(crate::LoopCarryValueOrigin::ProjectCapture {
+                    graph_instance: graph.id(),
+                    capture: graph.admission_capture(),
+                }),
+            )],
+        )
+        .unwrap();
+        let context = one_context().with_loop_visit(&visit);
+        let activation = ActivationRecord::new(
+            &context,
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap(),
+        );
+        let decoded = ActivationRecord::decode(&activation.to_canonical_bytes()).unwrap();
+
+        assert_eq!(decoded, activation);
+        assert_eq!(decoded.loop_visit(), Some(visit.id()));
     }
 
     #[test]
