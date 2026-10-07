@@ -163,16 +163,16 @@ pub struct PreviousLoopVisit {
 /// Causal identity of one cycle visit, independent of its UUID and timestamp.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LoopVisitKey {
-    continuation: RecordId,
+    scope_continuation: RecordId,
     cycle_entry: Name,
     ordinal: u32,
 }
 
 impl LoopVisitKey {
-    /// The continuation that owns the visit.
+    /// The first continuation in this cycle lineage, retained across resume.
     #[must_use]
-    pub const fn continuation(&self) -> RecordId {
-        self.continuation
+    pub const fn scope_continuation(&self) -> RecordId {
+        self.scope_continuation
     }
 
     /// The statically inferred bounded-cycle entry.
@@ -181,7 +181,7 @@ impl LoopVisitKey {
         &self.cycle_entry
     }
 
-    /// The one-based visit ordinal within that continuation.
+    /// The one-based visit ordinal within that stable cycle scope.
     #[must_use]
     pub const fn ordinal(&self) -> u32 {
         self.ordinal
@@ -206,7 +206,10 @@ impl PreviousLoopVisit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoopVisitRecord {
     id: RecordId,
+    /// Continuation that admitted this particular visit.
     continuation: RecordId,
+    /// The first continuation in this cycle lineage; stable across resume.
+    scope_continuation: RecordId,
     cycle_entry: Name,
     ordinal: u32,
     previous: Option<PreviousLoopVisit>,
@@ -288,6 +291,7 @@ impl LoopVisitRecord {
         Ok(Self {
             id,
             continuation: continuation.id(),
+            scope_continuation: continuation.id(),
             cycle_entry,
             ordinal: 1,
             previous: None,
@@ -335,7 +339,59 @@ impl LoopVisitRecord {
         carries: Vec<LoopCarryValueReference>,
         observed_at: ObservationTimestamp,
     ) -> Result<Self, RecordDecodeError> {
+        Self::next_on_continuation_at(
+            id,
+            previous,
+            previous.continuation,
+            back_edge_decision,
+            carries,
+            observed_at,
+        )
+    }
+
+    /// Creates the next visit under a resumed child continuation while keeping
+    /// the original cycle scope, budget, and carry lineage.
+    ///
+    /// The caller supplies the new owning continuation. Recovery proves that
+    /// it descends from the prior visit's owner in the selected immutable
+    /// continuation lineage; a constructor cannot infer ancestry from the two
+    /// identities alone.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid visit budget, wrong record families, or carries not
+    /// sourced from the immediately prior visit.
+    pub fn next_on_continuation(
+        id: RecordId,
+        continuation: &ExecutionContinuationRecord,
+        previous: &Self,
+        back_edge_decision: RecordId,
+        carries: Vec<LoopCarryValueReference>,
+    ) -> Result<Self, RecordDecodeError> {
+        Self::next_on_continuation_at(
+            id,
+            previous,
+            continuation.id(),
+            back_edge_decision,
+            carries,
+            current_timestamp(),
+        )
+    }
+
+    fn next_on_continuation_at(
+        id: RecordId,
+        previous: &Self,
+        continuation: RecordId,
+        back_edge_decision: RecordId,
+        carries: Vec<LoopCarryValueReference>,
+        observed_at: ObservationTimestamp,
+    ) -> Result<Self, RecordDecodeError> {
         validate_record_kind(id, RecordKind::LoopVisit, "id")?;
+        validate_record_kind(
+            continuation,
+            RecordKind::ExecutionContinuation,
+            "continuation",
+        )?;
         validate_record_kind(
             back_edge_decision,
             RecordKind::RouteDecision,
@@ -357,7 +413,8 @@ impl LoopVisitRecord {
         validate_carries(&carries, ordinal, previous.budget, Some(previous_ref))?;
         Ok(Self {
             id,
-            continuation: previous.continuation,
+            continuation,
+            scope_continuation: previous.scope_continuation,
             cycle_entry: previous.cycle_entry.clone(),
             ordinal,
             previous: Some(previous_ref),
@@ -377,6 +434,12 @@ impl LoopVisitRecord {
     #[must_use]
     pub const fn continuation(&self) -> RecordId {
         self.continuation
+    }
+
+    /// The stable first continuation that identifies this cycle's scope.
+    #[must_use]
+    pub const fn scope_continuation(&self) -> RecordId {
+        self.scope_continuation
     }
 
     /// The statically identified cycle entry Summon.
@@ -419,7 +482,7 @@ impl LoopVisitRecord {
     #[must_use]
     pub fn causal_key(&self) -> LoopVisitKey {
         LoopVisitKey {
-            continuation: self.continuation,
+            scope_continuation: self.scope_continuation,
             cycle_entry: self.cycle_entry.clone(),
             ordinal: self.ordinal,
         }
@@ -445,6 +508,10 @@ impl LoopVisitRecord {
             member(
                 "continuation",
                 CanonicalJson::string(self.continuation.to_string()),
+            ),
+            member(
+                "scope_continuation",
+                CanonicalJson::string(self.scope_continuation.to_string()),
             ),
             member(
                 "cycle_entry",
@@ -476,6 +543,11 @@ impl LoopVisitRecord {
             let id = record_identity(reader, RecordKind::LoopVisit)?;
             let continuation =
                 typed_reference(reader, "continuation", RecordKind::ExecutionContinuation)?;
+            let scope_continuation = typed_reference(
+                reader,
+                "scope_continuation",
+                RecordKind::ExecutionContinuation,
+            )?;
             let cycle_entry = reader.named("cycle_entry", |value| value.parse::<Name>().ok())?;
             let ordinal = read_u32(reader, "ordinal")?;
             let budget = read_u32(reader, "budget")?;
@@ -492,6 +564,7 @@ impl LoopVisitRecord {
             Ok(Self {
                 id,
                 continuation,
+                scope_continuation,
                 cycle_entry,
                 ordinal,
                 previous,
@@ -502,6 +575,12 @@ impl LoopVisitRecord {
         })?;
         validate_budget(record.budget)?;
         validate_ordinal(record.ordinal, record.budget, record.previous)?;
+        if record.ordinal == 1 && record.scope_continuation != record.continuation {
+            return Err(BodyReader::wrong_shape(
+                "scope_continuation",
+                "the owning continuation on ordinal one",
+            ));
+        }
         validate_carries(
             &record.carries,
             record.ordinal,

@@ -315,9 +315,89 @@ impl RouteDecisionRecord {
         admitted_targets: Vec<Name>,
         observed_at: ObservationTimestamp,
     ) -> Result<Self, RecordDecodeError> {
+        Self::new_in_continuation_at(
+            id,
+            source.continuation(),
+            source,
+            fate,
+            visit,
+            cohort,
+            waking_result,
+            evaluated_facts,
+            matching,
+            requested_targets,
+            admitted_targets,
+            observed_at,
+        )
+    }
+
+    /// Creates a decision in the current continuation from an Activation
+    /// admitted on this continuation or one of its ancestors.
+    ///
+    /// The selected branch verifier proves the ancestry relationship from the
+    /// immutable continuation records; this constructor verifies the exact
+    /// source Activation, fate, and visit reference without inferring ancestry
+    /// from record identity or timestamps.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid record families, a fate or visit unrelated to the
+    /// source Activation, malformed route facts, and inconsistent target sets.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_in_continuation(
+        id: RecordId,
+        continuation: RecordId,
+        source: &ActivationRecord,
+        fate: &ActivationFate,
+        visit: Option<&LoopVisitRecord>,
+        cohort: Option<RecordId>,
+        waking_result: Option<RecordId>,
+        evaluated_facts: Vec<EvaluatedRouteFact>,
+        matching: RouteDecisionMatch,
+        requested_targets: Vec<Name>,
+        admitted_targets: Vec<Name>,
+    ) -> Result<Self, RecordDecodeError> {
+        Self::new_in_continuation_at(
+            id,
+            continuation,
+            source,
+            fate,
+            visit,
+            cohort,
+            waking_result,
+            evaluated_facts,
+            matching,
+            requested_targets,
+            admitted_targets,
+            current_timestamp(),
+        )
+    }
+
+    /// Creates a decision in an explicit continuation with caller-captured
+    /// chronology.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid record families, a fate or visit unrelated to the
+    /// source Activation, malformed route facts, and inconsistent target sets.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_in_continuation_at(
+        id: RecordId,
+        continuation: RecordId,
+        source: &ActivationRecord,
+        fate: &ActivationFate,
+        visit: Option<&LoopVisitRecord>,
+        cohort: Option<RecordId>,
+        waking_result: Option<RecordId>,
+        evaluated_facts: Vec<EvaluatedRouteFact>,
+        matching: RouteDecisionMatch,
+        requested_targets: Vec<Name>,
+        admitted_targets: Vec<Name>,
+        observed_at: ObservationTimestamp,
+    ) -> Result<Self, RecordDecodeError> {
         let record = Self {
             id,
-            continuation: source.continuation(),
+            continuation,
             source_activation: source.activation_id(),
             route_site: source.summon().clone(),
             terminal_fate: fate.id(),
@@ -682,7 +762,6 @@ impl RouteDecisionRecord {
 
         if let Some((source, fate, visit)) = source_and_fate {
             if source.id().kind() != RecordKind::Activation
-                || source.continuation() != self.continuation
                 || source.activation_id() != self.source_activation
                 || source.summon() != &self.route_site
                 || fate.activation() != self.source_activation
@@ -698,7 +777,7 @@ impl RouteDecisionRecord {
                     record.authority().invocation(),
                     giwri_domain::InvocationCause::Boundary { continuation, activation }
                         if giwri_domain::ExecutionContinuationId::from_uuid(
-                            self.continuation.as_uuid(),
+                            source.continuation().as_uuid(),
                         ) == Ok(*continuation)
                             && *activation == self.source_activation
                 );
@@ -709,9 +788,7 @@ impl RouteDecisionRecord {
                     ));
                 }
             }
-            if visit.map(LoopVisitRecord::id) != self.visit
-                || visit.is_some_and(|visit| visit.continuation() != self.continuation)
-            {
+            if visit.map(LoopVisitRecord::id) != self.visit || source.loop_visit() != self.visit {
                 return Err(BodyReader::wrong_shape(
                     "visit",
                     "the exact visit scope in this Activation's continuation",

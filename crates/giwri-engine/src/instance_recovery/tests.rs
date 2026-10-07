@@ -2048,6 +2048,183 @@ fn branch_recovery_refuses_competing_loop_visit_claims_for_one_ordinal() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "this conformance case admits and recovers a complete resumed loop lineage with typed carry evidence"
+)]
+fn branch_recovery_preserves_loop_scope_and_carry_lineage_across_resume() {
+    let fixture = BranchFixture::new();
+    let (graph_id, root_id) = fixture.graph_and_root();
+    let graph_admission = fixture
+        .registry
+        .enumerate(Some(RecordKind::GraphInstance))
+        .unwrap()
+        .into_iter()
+        .find(|record| record.id() == graph_id)
+        .unwrap();
+    let graph = crate::GraphInstanceRecord::decode(
+        &fixture.content.load(&graph_admission.digest()).unwrap(),
+    )
+    .unwrap();
+    let root_admission = fixture
+        .registry
+        .enumerate(Some(RecordKind::ExecutionContinuation))
+        .unwrap()
+        .into_iter()
+        .find(|record| record.id() == root_id)
+        .unwrap();
+    let root = ExecutionContinuationRecord::decode(
+        &fixture.content.load(&root_admission.digest()).unwrap(),
+    )
+    .unwrap();
+    let first = crate::LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        &graph,
+        &root,
+        Name::new("review").unwrap(),
+        4,
+        vec![crate::LoopCarryValueReference::new(
+            Name::new("plan").unwrap(),
+            graph.admission_tree(),
+            crate::LoopCarryOrigin::first(crate::LoopCarryValueOrigin::ProjectCapture {
+                graph_instance: graph.id(),
+                capture: graph.admission_capture(),
+            }),
+        )],
+    )
+    .unwrap();
+    fixture.admit(
+        first.id(),
+        crate::LoopVisitRecord::DOMAIN,
+        &first.to_canonical_bytes(),
+    );
+
+    let source_id = RecordId::generate(RecordKind::Activation);
+    let source = crate::ActivationRecord::decode(&crate::record_encoding::body(vec![
+        crate::record_encoding::member("id", CanonicalJson::string(source_id.to_string())),
+        crate::record_encoding::member("continuation", CanonicalJson::string(root_id.to_string())),
+        crate::record_encoding::member("summon", CanonicalJson::string("review")),
+        crate::record_encoding::member(
+            "origin",
+            CanonicalJson::object_of_distinct_members(vec![
+                crate::record_encoding::member("kind", CanonicalJson::string("entry")),
+                crate::record_encoding::member("selected", CanonicalJson::boolean(true)),
+                crate::record_encoding::member("selection", CanonicalJson::string("explicit")),
+            ]),
+        ),
+        crate::record_encoding::member("visit", CanonicalJson::string(first.id().to_string())),
+    ]))
+    .unwrap();
+    fixture.admit(
+        source.id(),
+        crate::ActivationRecord::DOMAIN,
+        &source.to_canonical_bytes(),
+    );
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        source.activation_id(),
+        Disposition::ExecutionFailed,
+    );
+    fixture.admit(
+        disposition.id(),
+        TerminalDisposition::DOMAIN,
+        &disposition.to_canonical_bytes(),
+    );
+    let child_id = fixture.child(
+        graph_id,
+        root_id,
+        vec![first.id(), source.id(), disposition.id()],
+    );
+    let child_admission = fixture
+        .registry
+        .enumerate(Some(RecordKind::ExecutionContinuation))
+        .unwrap()
+        .into_iter()
+        .find(|record| record.id() == child_id)
+        .unwrap();
+    let child = ExecutionContinuationRecord::decode(
+        &fixture.content.load(&child_admission.digest()).unwrap(),
+    )
+    .unwrap();
+    let fate = crate::exec_records::ActivationFate::Terminal(disposition);
+    let rule = RouteRule {
+        when: RouteWhen::Otherwise,
+        targets: std::collections::BTreeSet::from([Name::new("review").unwrap()]),
+    };
+    let identity = CanonicalRouteRuleIdentity::from_rule_identity(
+        &normalized_route_rule_identity(&rule).unwrap(),
+    )
+    .unwrap();
+    let decision = RouteDecisionRecord::new_in_continuation(
+        RecordId::generate(RecordKind::RouteDecision),
+        child_id,
+        &source,
+        &fate,
+        Some(&first),
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::Fallback(identity),
+        vec![Name::new("review").unwrap()],
+        vec![Name::new("review").unwrap()],
+    )
+    .unwrap();
+    let obligation = EdgeObligationRecord::new(
+        RecordId::generate(RecordKind::EdgeObligation),
+        &child,
+        EdgeObligationOrigin::RouteDecision {
+            decision: decision.id(),
+        },
+        Some(Name::new("review").unwrap()),
+        Name::new("review").unwrap(),
+        Some(first.id()),
+        None,
+        vec![],
+    )
+    .unwrap();
+    record_route_admission(
+        &fixture.content,
+        &fixture.registry,
+        &decision,
+        std::slice::from_ref(&obligation),
+    )
+    .unwrap();
+    let next = crate::LoopVisitRecord::next_on_continuation(
+        RecordId::generate(RecordKind::LoopVisit),
+        &child,
+        &first,
+        decision.id(),
+        vec![crate::LoopCarryValueReference::new(
+            Name::new("plan").unwrap(),
+            ContentDigest::compute(DigestDomain::JsonValue, b"reviewed plan"),
+            crate::LoopCarryOrigin::next(crate::LoopCarryValueOrigin::ActivationResolution {
+                resolution: RecordId::generate(RecordKind::ActivationResolution),
+                slot: Name::new("plan").unwrap(),
+                visit: first.id(),
+            }),
+        )],
+    )
+    .unwrap();
+    fixture.admit(
+        next.id(),
+        crate::LoopVisitRecord::DOMAIN,
+        &next.to_canonical_bytes(),
+    );
+
+    let recovered = fixture.recover(child_id).unwrap();
+    assert_eq!(recovered.loop_visits(), &[first.clone(), next.clone()]);
+    assert_eq!(next.ordinal(), first.ordinal() + 1);
+    assert_eq!(next.scope_continuation(), root_id);
+    assert_eq!(next.continuation(), child_id);
+    assert_eq!(next.previous().unwrap().visit(), first.id());
+    assert!(matches!(
+        next.carries()[0].origin().source(),
+        crate::LoopCarryValueOrigin::ActivationResolution { slot, visit, .. }
+            if slot.as_str() == "plan" && *visit == first.id()
+    ));
+}
+
+#[test]
 fn branch_recovery_refuses_undecodable_execution_segment_families() {
     let cases = [
         (RecordKind::InputConflict, DigestDomain::InputConflict),

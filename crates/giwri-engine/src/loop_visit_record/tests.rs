@@ -80,7 +80,7 @@ fn first_visit_has_a_closed_canonical_v1_encoding() {
     let record = first_visit();
     let digest = record.carries()[0].value();
     let expected = format!(
-        r#"{{"budget":4,"carries":[{{"name":"plan","origin":{{"source":{{"capture":"capture:01890f3e-7c00-7000-8000-000000000014","graph_instance":"graph_instance:01890f3e-7c00-7000-8000-000000000001","kind":"project_capture"}},"stage":"first"}},"value":"{digest}"}}],"continuation":"execution_continuation:01890f3e-7c00-7000-8000-000000000002","cycle_entry":"review","id":"loop_visit:01890f3e-7c00-7000-8000-000000000003","observed_at":{{"clock":"unknown","utc_ms":1759500000123}},"ordinal":1,"schema":1}}"#
+        r#"{{"budget":4,"carries":[{{"name":"plan","origin":{{"source":{{"capture":"capture:01890f3e-7c00-7000-8000-000000000014","graph_instance":"graph_instance:01890f3e-7c00-7000-8000-000000000001","kind":"project_capture"}},"stage":"first"}},"value":"{digest}"}}],"continuation":"execution_continuation:01890f3e-7c00-7000-8000-000000000002","cycle_entry":"review","id":"loop_visit:01890f3e-7c00-7000-8000-000000000003","observed_at":{{"clock":"unknown","utc_ms":1759500000123}},"ordinal":1,"schema":1,"scope_continuation":"execution_continuation:01890f3e-7c00-7000-8000-000000000002"}}"#
     );
     assert_eq!(record.to_canonical_bytes(), expected.as_bytes());
     assert_eq!(
@@ -141,6 +141,49 @@ fn next_visit_names_the_immediate_prior_visit_and_back_edge_decision() {
     assert_eq!(
         next.previous().unwrap().back_edge_decision(),
         record_id(RecordKind::RouteDecision, "06")
+    );
+    assert_eq!(
+        LoopVisitRecord::decode(&next.to_canonical_bytes()).unwrap(),
+        next
+    );
+}
+
+#[test]
+fn resumed_visit_keeps_the_cycle_scope_and_increments_the_same_budget() {
+    let previous = first_visit();
+    let graph = graph_instance();
+    let child = ExecutionContinuationRecord::child(
+        record_id(RecordKind::ExecutionContinuation, "15"),
+        graph.id(),
+        previous.continuation(),
+        vec![],
+    )
+    .unwrap();
+    let carry = LoopCarryValueReference::new(
+        Name::new("plan").unwrap(),
+        ContentDigest::compute(DigestDomain::Tree, b"resumed visit plan"),
+        LoopCarryOrigin::next(LoopCarryValueOrigin::ActivationResolution {
+            resolution: record_id(RecordKind::ActivationResolution, "16"),
+            slot: Name::new("plan").unwrap(),
+            visit: previous.id(),
+        }),
+    );
+    let next = LoopVisitRecord::next_on_continuation(
+        record_id(RecordKind::LoopVisit, "17"),
+        &child,
+        &previous,
+        record_id(RecordKind::RouteDecision, "18"),
+        vec![carry],
+    )
+    .unwrap();
+
+    assert_eq!(next.continuation(), child.id());
+    assert_eq!(next.scope_continuation(), previous.scope_continuation());
+    assert_eq!(next.ordinal(), previous.ordinal() + 1);
+    assert_eq!(next.budget(), previous.budget());
+    assert_eq!(
+        next.causal_key().scope_continuation(),
+        previous.continuation()
     );
     assert_eq!(
         LoopVisitRecord::decode(&next.to_canonical_bytes()).unwrap(),

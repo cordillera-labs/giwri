@@ -1118,8 +1118,9 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         })?;
         let mut route_facts: Vec<_> = prepared.evaluated_facts.into_iter().collect();
         route_facts.sort();
-        let decision = RouteDecisionRecord::new(
+        let decision = RouteDecisionRecord::new_in_continuation(
             RecordId::generate(RecordKind::RouteDecision),
+            self.continuation_record.id(),
             source,
             &route_source.fate,
             visit,

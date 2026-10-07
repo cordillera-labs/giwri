@@ -635,8 +635,8 @@ impl BranchRecovery {
         };
         if let Some(rival) = matching.next() {
             return Err(invalid_branch(format!(
-                "LoopVisit key for continuation {}, cycle entry '{}' at ordinal {} has competing claims {} and {}",
-                key.continuation(),
+                "LoopVisit key for scope continuation {}, cycle entry '{}' at ordinal {} has competing claims {} and {}",
+                key.scope_continuation(),
                 key.cycle_entry(),
                 key.ordinal(),
                 first.id(),
@@ -1162,8 +1162,18 @@ where
         ActivationRecord::id,
     )?;
     let control = decode_selected_control_records(content, &selected_records)?;
-    validate_loop_visit_chain(&control.loop_visits, &control.route_decisions)?;
-    validate_activation_loop_visit_refs(&activation_records, &control.loop_visits)?;
+    validate_loop_visit_chain(
+        &control.loop_visits,
+        &control.route_decisions,
+        &continuations,
+    )?;
+    validate_activation_loop_visit_refs(&activation_records, &control.loop_visits, &continuations)?;
+    validate_route_decision_lineage(
+        &activation_records,
+        &control.loop_visits,
+        &control.route_decisions,
+        &continuations,
+    )?;
 
     let branch_history = SelectedHistory {
         content,
@@ -1198,6 +1208,7 @@ where
 fn validate_loop_visit_chain(
     visits: &[crate::LoopVisitRecord],
     decisions: &[crate::RouteDecisionRecord],
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
 ) -> Result<(), RecoveryFailure> {
     let mut visits_by_id = HashMap::with_capacity(visits.len());
     let mut visits_by_key = HashMap::with_capacity(visits.len());
@@ -1210,8 +1221,8 @@ fn validate_loop_visit_chain(
         }
         if let Some(rival) = visits_by_key.insert(visit.causal_key(), visit) {
             return Err(invalid_branch(format!(
-                "LoopVisit causal key for continuation {}, cycle entry '{}' at ordinal {} has competing claims {} and {}",
-                visit.continuation(),
+                "LoopVisit causal key for scope continuation {}, cycle entry '{}' at ordinal {} has competing claims {} and {}",
+                visit.scope_continuation(),
                 visit.cycle_entry(),
                 visit.ordinal(),
                 rival.id(),
@@ -1252,11 +1263,21 @@ fn validate_loop_visit_chain(
                 ))
             })?;
         let expected_ordinal = prior.ordinal().checked_add(1);
-        if prior.continuation() != visit.continuation()
+        if prior.scope_continuation() != visit.scope_continuation()
             || prior.cycle_entry() != visit.cycle_entry()
             || prior.budget() != visit.budget()
             || expected_ordinal != Some(visit.ordinal())
             || decision.continuation() != visit.continuation()
+            || !continuation_descends_from(
+                visit.continuation(),
+                prior.continuation(),
+                continuations,
+            )
+            || !continuation_descends_from(
+                visit.continuation(),
+                visit.scope_continuation(),
+                continuations,
+            )
             || decision.visit() != Some(prior.id())
             || !decision.requested_targets().contains(visit.cycle_entry())
             || !decision.admitted_targets().contains(visit.cycle_entry())
@@ -1275,6 +1296,7 @@ fn validate_loop_visit_chain(
 fn validate_activation_loop_visit_refs(
     activations: &[ActivationRecord],
     visits: &[crate::LoopVisitRecord],
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
 ) -> Result<(), RecoveryFailure> {
     let visits_by_id: HashMap<_, _> = visits.iter().map(|visit| (visit.id(), visit)).collect();
     for activation in activations {
@@ -1287,7 +1309,11 @@ fn validate_activation_loop_visit_refs(
                 activation.id()
             ))
         })?;
-        if visit.continuation() != activation.continuation() {
+        if !continuation_descends_from(
+            activation.continuation(),
+            visit.continuation(),
+            continuations,
+        ) {
             return Err(invalid_branch(format!(
                 "Activation {} and its LoopVisit {visit_id} belong to different continuations",
                 activation.id()
@@ -1295,6 +1321,80 @@ fn validate_activation_loop_visit_refs(
         }
     }
     Ok(())
+}
+
+fn validate_route_decision_lineage(
+    activations: &[ActivationRecord],
+    visits: &[crate::LoopVisitRecord],
+    decisions: &[crate::RouteDecisionRecord],
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+) -> Result<(), RecoveryFailure> {
+    let activations_by_id: HashMap<_, _> = activations
+        .iter()
+        .map(|activation| (activation.activation_id(), activation))
+        .collect();
+    let visits_by_id: HashMap<_, _> = visits.iter().map(|visit| (visit.id(), visit)).collect();
+    for decision in decisions {
+        let source = activations_by_id
+            .get(&decision.source_activation())
+            .ok_or_else(|| {
+                invalid_branch(format!(
+                    "RouteDecision {} references missing source Activation {}",
+                    decision.id(),
+                    decision.source_activation()
+                ))
+            })?;
+        if source.summon() != decision.route_site()
+            || source.loop_visit() != decision.visit()
+            || !continuation_descends_from(
+                decision.continuation(),
+                source.continuation(),
+                continuations,
+            )
+        {
+            return Err(invalid_branch(format!(
+                "RouteDecision {} does not follow its source Activation in the continuation lineage",
+                decision.id()
+            )));
+        }
+        if let Some(visit_id) = decision.visit() {
+            let visit = visits_by_id.get(&visit_id).ok_or_else(|| {
+                invalid_branch(format!(
+                    "RouteDecision {} references missing LoopVisit {visit_id}",
+                    decision.id()
+                ))
+            })?;
+            if !continuation_descends_from(
+                decision.continuation(),
+                visit.continuation(),
+                continuations,
+            ) {
+                return Err(invalid_branch(format!(
+                    "RouteDecision {} is outside LoopVisit {}'s continuation lineage",
+                    decision.id(),
+                    visit.id()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn continuation_descends_from(
+    descendant: RecordId,
+    ancestor: RecordId,
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+) -> bool {
+    let mut current = Some(descendant);
+    while let Some(id) = current {
+        if id == ancestor {
+            return true;
+        }
+        current = continuations
+            .get(&id)
+            .and_then(ExecutionContinuationRecord::parent);
+    }
+    false
 }
 
 fn read_branch_pins<P>(
