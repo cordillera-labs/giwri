@@ -266,6 +266,45 @@ fn legacy_policy_fanout_at_the_decision_safety_ceiling_is_admitted() {
     assert_eq!(graph.edges().len(), 256);
 }
 
+fn typed_route_with_fanout(target_count: usize) -> String {
+    use std::fmt::Write as _;
+
+    let mut ritual = String::from(
+        "giwri_schema = \"0.5.1\"\n\n[ritual]\nname = \"wide-route\"\nentries = [\"source\"]\ndefault-runtime = \"offline\"\n\n[ritual.runtime.offline]\n\n[ritual.summon.source]\ncommand = [\"true\"]\nroute = [{ when = \"otherwise\", to = [\n",
+    );
+    for index in 0..target_count {
+        let _ = writeln!(ritual, "  \"sink-{index}\",");
+    }
+    ritual.push_str("] } ]\n");
+    for index in 0..target_count {
+        let _ = write!(
+            ritual,
+            "\n[ritual.summon.sink-{index}]\ncommand = [\"true\"]\nafter = [\"source\"]\n"
+        );
+    }
+    ritual
+}
+
+#[test]
+fn typed_route_fanout_cannot_exceed_the_decision_safety_ceiling() {
+    let ritual = typed_route_with_fanout(257);
+
+    let error = parse(&ritual).expect_err("typed routes use the scheduler fan-out bound");
+    assert!(matches!(
+        error.kind(),
+        GraphErrorKind::InvalidTypedControl { reason }
+            if reason.contains("at most 256 distinct successor edges")
+    ));
+}
+
+#[test]
+fn typed_route_fanout_at_the_decision_safety_ceiling_is_admitted() {
+    let ritual = typed_route_with_fanout(256);
+
+    let graph = parse(&ritual).expect("the typed-route safety ceiling is inclusive");
+    assert_eq!(graph.edges().len(), 256);
+}
+
 #[test]
 fn one_typed_route_target_set_proves_a_structured_join() {
     let graph = parse(STRUCTURED_JOIN_ROUTE).expect("one decision selects both join branches");
