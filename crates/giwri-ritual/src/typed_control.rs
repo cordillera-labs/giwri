@@ -13,6 +13,7 @@ use giwri_grammar::{
 use std::collections::{BTreeMap, BTreeSet};
 
 type Result<T> = std::result::Result<T, GraphError>;
+const MAX_SUCCESSORS_PER_DECISION: usize = 256;
 
 /// Infers the one bounded recurrence admitted by the first slice.
 pub(super) fn infer_recurrence(
@@ -114,6 +115,17 @@ pub(super) fn check_route_edges(ritual: &Ritual, edges: &[DerivedEdge]) -> Resul
         .map(|edge| (edge.producer.clone(), edge.consumer.clone()))
         .collect::<BTreeSet<_>>();
     for (source, summon) in &ritual.summons {
+        if let Some(policy) = &summon.policy {
+            for (disposition, successors) in &policy.successors {
+                let distinct_successors = successors.iter().collect::<BTreeSet<_>>();
+                if distinct_successors.len() > MAX_SUCCESSORS_PER_DECISION {
+                    return Err(typed_control_error(
+                        format!("ritual.summon.{source}.policy.{}", disposition.key()),
+                        "a route decision may select at most 256 distinct successor edges",
+                    ));
+                }
+            }
+        }
         let Some(route) = &summon.route else {
             continue;
         };
@@ -122,10 +134,10 @@ pub(super) fn check_route_edges(ritual: &Ritual, edges: &[DerivedEdge]) -> Resul
             .iter()
             .flat_map(|rule| rule.targets.iter().cloned())
             .collect::<BTreeSet<_>>();
-        if targets.len() > 256 {
+        if targets.len() > MAX_SUCCESSORS_PER_DECISION {
             return Err(typed_control_error(
                 format!("ritual.summon.{source}.route"),
-                "a route may select at most 256 distinct successor edges",
+                "a route decision may select at most 256 distinct successor edges",
             ));
         }
         for target in targets {

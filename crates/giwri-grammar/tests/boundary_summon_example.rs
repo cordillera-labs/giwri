@@ -51,7 +51,11 @@ fn causal_boundary_example_pins_the_admission_reobserve_vigil_publish_shape() {
     let Some(BoundarySummon::Publish(boundary)) = publish.boundary.as_ref() else {
         panic!("the final sink must remain an engine-side Publish Summon")
     };
-    assert_eq!(boundary.from.to_string(), "build-report.report");
+    assert_eq!(
+        boundary.from.to_string(),
+        "vigil-report.report",
+        "the gate passes through the artifact so publication follows the completed join"
+    );
     assert_eq!(boundary.destination.to_authored(), "published/report.txt");
     assert_eq!(publish.after, vec![name("vigil-report")]);
     assert!(

@@ -17,8 +17,142 @@ use giwri_store::{
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use tempfile::TempDir;
+
+#[test]
+fn awakening_execution_policy_enforces_local_worker_limits() {
+    assert_eq!(AwakeningExecutionPolicy::default().max_in_flight(), 2);
+    assert_eq!(AwakeningExecutionPolicy::new(1).unwrap().max_in_flight(), 1);
+    assert_eq!(
+        AwakeningExecutionPolicy::new(64).unwrap().max_in_flight(),
+        64
+    );
+    assert!(AwakeningExecutionPolicy::new(0).is_err());
+    assert!(AwakeningExecutionPolicy::new(65).is_err());
+}
+
+#[test]
+fn awaken_runs_independent_entries_concurrently_under_the_worker_cap() {
+    let project = project();
+    let alpha_started = project.path().join("alpha-started");
+    let beta_started = project.path().join("beta-started");
+    let wait_for = |mine: &Path, other: &Path| {
+        format!(
+            "touch '{}'\nfor attempt in $(seq 1 300); do\n  \
+             if test -e '{}'; then exit 0; fi\n  sleep 0.01\ndone\nexit 1",
+            mine.display(),
+            other.display()
+        )
+    };
+    let script_line = |name: &str, script: String| {
+        format!(
+            "[ritual.summon.{name}]\ncommand = [\"sh\", \"-c\", {}]\n",
+            toml::Value::String(script)
+        )
+    };
+    let ritual_text = format!(
+        concat!(
+            "giwri_schema = \"0.5.1\"\n",
+            "[ritual]\nname = \"parallel-entries\"\nentries = [\"alpha\", \"beta\"]\n",
+            "default-runtime = \"local\"\n\n",
+            "[ritual.runtime.local]\ncapabilities = []\n\n",
+            "{}\n{}"
+        ),
+        script_line("alpha", wait_for(&alpha_started, &beta_started)),
+        script_line("beta", wait_for(&beta_started, &alpha_started)),
+    );
+    let ritual = write_ritual(project.path(), &ritual_text);
+    let result = run_anchored_with_arguments_and_policy(
+        &held(project.path()),
+        &ritual,
+        &["alpha".to_owned(), "beta".to_owned()],
+        &BTreeMap::new(),
+        true,
+        &[],
+        AwakeningExecutionPolicy::new(2).unwrap(),
+        None,
+        &mut Vec::new(),
+    )
+    .expect("both independently selected Awakenings reach the barrier together");
+
+    assert!(
+        result.1,
+        "both barrier participants must resolve successfully"
+    );
+    assert!(alpha_started.is_file());
+    assert!(beta_started.is_file());
+
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) = open_content_substrate(project.path(), &observation).unwrap();
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
+    let continuations = registry
+        .enumerate(Some(RecordKind::ExecutionContinuation))
+        .unwrap();
+    let [continuation] = continuations.as_slice() else {
+        panic!("the fresh execution has one root continuation");
+    };
+    let continuation =
+        ExecutionContinuationRecord::decode(&content.load(&continuation.digest()).unwrap())
+            .unwrap();
+    assert_eq!(continuation.max_in_flight(), Some(2));
+}
+
+#[test]
+fn bounded_worker_map_overlaps_up_to_limit_and_preserves_input_order() {
+    let inputs = [0, 1, 2, 3];
+    let active = AtomicUsize::new(0);
+    let peak = AtomicUsize::new(0);
+    let pair_barrier = Barrier::new(2);
+
+    let outputs = bounded_parallel_map(&inputs, 2, |input| {
+        let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+        peak.fetch_max(now, Ordering::SeqCst);
+        pair_barrier.wait();
+        active.fetch_sub(1, Ordering::SeqCst);
+        input * 10
+    })
+    .expect("workers return without panicking");
+
+    assert_eq!(outputs, [0, 10, 20, 30]);
+    assert_eq!(peak.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn bounded_worker_map_honors_single_worker_cap() {
+    let inputs = [0, 1, 2, 3, 4];
+    let active = AtomicUsize::new(0);
+    let peak = AtomicUsize::new(0);
+
+    let outputs = bounded_parallel_map(&inputs, 1, |input| {
+        let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+        peak.fetch_max(now, Ordering::SeqCst);
+        active.fetch_sub(1, Ordering::SeqCst);
+        input + 1
+    })
+    .expect("workers return without panicking");
+
+    assert_eq!(outputs, [1, 2, 3, 4, 5]);
+    assert_eq!(peak.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn bounded_worker_map_reports_panics_after_joining_every_worker() {
+    let inputs = [0, 1, 2];
+    let finished = AtomicUsize::new(0);
+    let result = bounded_parallel_map(&inputs, 3, |input| {
+        assert_ne!(*input, 1, "worker panic fixture");
+        finished.fetch_add(1, Ordering::SeqCst);
+    });
+
+    assert!(result.is_err());
+    assert_eq!(finished.load(Ordering::SeqCst), 2);
+}
 
 #[test]
 fn invocation_arguments_resolve_defaults_and_build_the_v2_configuration() {
@@ -247,6 +381,7 @@ fn invocation_typed_env_and_canonical_json_file_reach_a_real_payload() {
         &search,
         crate::history_association::AssociationRequest::Unlinked,
         &mut choose,
+        2,
     )
     .expect("the invocation-typed payload runs");
     assert!(sound);
@@ -331,6 +466,7 @@ fn a_real_payload_resolves_a_shape_checked_json_output_slot() {
         &search,
         crate::history_association::AssociationRequest::Unlinked,
         &mut choose,
+        2,
     )
     .expect("the shape-valid JSON output is resolved");
     assert!(sound);
@@ -784,6 +920,7 @@ fn an_unreadable_machine_config_stops_awaken_before_loading_the_ritual() {
         &search,
         crate::history_association::AssociationRequest::Unlinked,
         &mut super::unlinked_association_answer,
+        2,
     )
     .expect_err("an explicitly named but absent machine config is a refusal");
 
@@ -820,7 +957,7 @@ fn a_linear_ritual_resolves_every_summon_unsandboxed() {
             .iter()
             .all(|visit| visit.disposition == "resolved")
     );
-    assert!(render_summary(&payload).starts_with("awakened: 2/2"));
+    assert!(render_summary(&payload).starts_with("ritual succeeded: 1 successes out of 1"));
 }
 
 /// A producer whose declared value the consumer reads on its standard
@@ -1248,11 +1385,12 @@ fn a_conflict_record_that_never_becomes_durable_is_a_located_infrastructure_erro
     // crossings. `a` and `b` each then cross six times (their Activation,
     // resolved input set, the bootstrap Runtime's `RuntimeResolution`
     // and `RuntimeResolutionResult` (R3), their Waking, then their
-    // terminal group); `consume`'s Activation is crossing fifteen and its
-    // conflict record is crossing sixteen, which this observer aborts.
+    // terminal group), and their two policy decisions; `consume`'s Activation
+    // is crossing seventeen and its conflict record is crossing eighteen,
+    // which this observer aborts.
     let observer = Arc::new(StopAtNthTransaction::new(
         RegistryFailPoint::BeforeFinalizationBarrier,
-        16,
+        18,
     ));
     let error = run_observed(
         &held(project.path()),
@@ -1337,10 +1475,11 @@ fn resolve_inputs_failing_inside_a_real_run_is_a_located_infrastructure_error() 
         .join("store")
         .join("objects");
     // Capture + graph root (2), then two complete producer Activations
-    // (6 transactions each), then the consumer's Activation (15).
+    // (6 transactions each) and their two policy decisions, then the
+    // consumer's Activation (17).
     let observer = Arc::new(LockObjectsAfterTransaction {
         objects_directory: objects_directory.clone(),
-        remaining: AtomicU32::new(15),
+        remaining: AtomicU32::new(17),
     });
 
     let error = run_observed(
@@ -1625,6 +1764,13 @@ fn a_failing_command_is_reported_as_a_terminal_disposition_not_an_error() {
         run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap();
     assert!(!sound);
     assert_eq!(payload.visits[0].disposition, "execution_failed");
+    let outcome = payload
+        .outcome
+        .as_ref()
+        .expect("authoritative outcome projection");
+    assert_eq!(outcome.successes, 0);
+    assert_eq!(outcome.failures, 1);
+    assert_eq!(outcome.success_fraction.as_deref(), Some("0/1"));
     assert!(render_summary(&payload).contains("not resolved"));
 }
 
@@ -3080,6 +3226,9 @@ fn resume_preflight_refuses_reachable_evidence_and_collection_inputs() {
         &std::collections::BTreeSet::from([Name::new("build").unwrap()]),
         &BTreeMap::new(),
         &BTreeMap::new(),
+        &[],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
         &BTreeMap::new(),
         true,
     )
@@ -3105,6 +3254,9 @@ fn resume_preflight_refuses_reachable_evidence_and_collection_inputs() {
         &std::collections::BTreeSet::from([Name::new("list").unwrap()]),
         &BTreeMap::new(),
         &BTreeMap::new(),
+        &[],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
         &BTreeMap::new(),
         true,
     )
@@ -3115,6 +3267,9 @@ fn resume_preflight_refuses_reachable_evidence_and_collection_inputs() {
     preflight_resume(
         &collection_graph,
         &std::collections::BTreeSet::from([Name::new("list").unwrap()]),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &[],
         &BTreeMap::new(),
         &BTreeMap::new(),
         &BTreeMap::new(),
@@ -3195,13 +3350,18 @@ fn resume_preflight_refuses_a_retry_that_could_rewrite_an_admitted_route() {
             )
         })
         .collect();
-    let last_reported =
-        BTreeMap::from([(Name::new("build").unwrap(), Disposition::ExecutionFailed)]);
+    let last_reported = BTreeMap::from([(
+        prior[&Name::new("build").unwrap()].activation(),
+        Disposition::ExecutionFailed,
+    )]);
 
     let error = preflight_resume(
         &graph,
         &std::collections::BTreeSet::new(),
         &prior,
+        &BTreeMap::new(),
+        &[],
+        &BTreeMap::new(),
         &last_reported,
         &BTreeMap::new(),
         true,
@@ -3261,14 +3421,19 @@ fn resume_preflight_ignores_skip_only_policy_routes_for_eligible_retries() {
             )
         })
         .collect();
-    let last_reported =
-        BTreeMap::from([(Name::new("build").unwrap(), Disposition::ExecutionFailed)]);
+    let last_reported = BTreeMap::from([(
+        prior[&Name::new("build").unwrap()].activation(),
+        Disposition::ExecutionFailed,
+    )]);
 
     assert!(
         preflight_resume(
             &graph,
             &std::collections::BTreeSet::new(),
             &prior,
+            &BTreeMap::new(),
+            &[],
+            &BTreeMap::new(),
             &last_reported,
             &BTreeMap::new(),
             true,
@@ -3326,6 +3491,9 @@ fn no_work_does_not_refuse_an_ineligible_activation_for_a_possible_future_route(
             &graph,
             &std::collections::BTreeSet::new(),
             &prior,
+            &BTreeMap::new(),
+            &[],
+            &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
             true,

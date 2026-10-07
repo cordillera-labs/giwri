@@ -38,6 +38,7 @@
 //! `ambiguous_retry` policy the Waking itself recorded, and never as a
 //! failure, a timeout, or an attempt that did not run.
 
+use crate::awaken_command::{GraphInstanceOutcomeReport, LeafOutcomeReport};
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::publish_transition::PublishTransition;
@@ -48,11 +49,15 @@ use giwri_domain::{
 use giwri_domain::{assurance_keyword, principal_kind_keyword, selection_source_keyword};
 use giwri_engine::{
     ActivationOrigin, ActivationRecord, ActivationResolutionFacts, BoundaryFailure, CaptureRecord,
-    ExecutionContinuationRecord, ExecutionFrontier, GraphInstanceRecord, GraphInstanceSource,
-    InputConflictFact, InvocationValuesRecord, ProjectAnchor, ProviderFacts, PublishAttempt,
-    RealizationIdentity, RecordedSlot, ResolutionOutcome, ResolvedInput, ResolvedInputSet,
-    ReuseDecision, RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition,
-    Waking, WakingResultEvidence, relation_keyword,
+    EdgeBindingDestination, EdgeBindingSourceReference, EdgeObligationOrigin, EdgeObligationRecord,
+    EvaluatedRouteFact, ExecutionContinuationRecord, ExecutionFrontier, GraphInstanceRecord,
+    GraphInstanceSource, InputConflictFact, InvocationValuesRecord, JoinDecisionRecord,
+    LoopCarryStage, LoopCarryValueOrigin, LoopVisitRecord, ProjectAnchor, ProviderFacts,
+    PublishAttempt, RealizationIdentity, RecordedSlot, ResolutionOutcome, ResolvedInput,
+    ResolvedInputSet, ReuseDecision, RouteDecisionMatch, RouteDecisionRecord, RouteValueSelector,
+    RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition,
+    TerminalOccurrenceCause, TerminalOccurrencePath, TerminalOccurrenceRecord, Waking,
+    WakingResultEvidence, relation_keyword,
 };
 use giwri_history::{HistoryClosure, HistoryIdentity, RitualRevisionId};
 use giwri_ritual::ProducerKind;
@@ -571,6 +576,121 @@ pub struct WhyActivationProvenance {
     pub selection: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub incoming_edges: Vec<WhyActivationEdge>,
+    /// The exact admitted path identities that authorized this Activation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub obligations: Vec<WhyActivationObligation>,
+    /// The AND-join decision that admitted this Activation, if it was joined.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join_decision: Option<String>,
+    /// Bounded-cycle visit and carry lineage for a repeated Activation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loop_visit: Option<WhyLoopVisit>,
+    /// Back-edge requests that were refused at this Activation's visit ceiling.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exhaustions: Vec<WhyRouteExhaustion>,
+}
+
+/// One durable edge claim, with the route decision that admitted it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyActivationObligation {
+    pub record: String,
+    pub source: Option<String>,
+    pub target: String,
+    pub visit: Option<String>,
+    pub cohort: Option<String>,
+    pub bindings: Vec<WhyObligationBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_decision: Option<WhyRouteDecision>,
+}
+
+/// One exact source-to-destination binding fixed by an edge obligation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyObligationBinding {
+    pub destination: String,
+    pub source: String,
+}
+
+/// The immutable scheduler decision behind an admitted route edge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyRouteDecision {
+    pub record: String,
+    pub route_site: String,
+    pub terminal_fate: String,
+    pub matching: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disposition: Option<String>,
+    pub matched_rules: Vec<serde_json::Value>,
+    pub evaluated_facts: Vec<WhyEvaluatedRouteFact>,
+    pub requested_targets: Vec<String>,
+    pub admitted_targets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waking_result: Option<String>,
+}
+
+/// A typed selector consulted by one `RouteDecision`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyEvaluatedRouteFact {
+    pub kind: String,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selector: Option<String>,
+}
+
+/// The cycle visit that scoped a repeated Activation, including carry origins.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyLoopVisit {
+    pub record: String,
+    pub scope_continuation: String,
+    pub cycle_entry: String,
+    pub ordinal: u32,
+    pub budget: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_visit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back_edge_decision: Option<String>,
+    pub carries: Vec<WhyLoopCarry>,
+}
+
+/// A durable back-edge request that could not be admitted under its visit cap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyRouteExhaustion {
+    pub terminal_occurrence: String,
+    pub route_decision: String,
+    pub route_site: String,
+    pub requested_target: String,
+    pub cycle_entry: String,
+    pub visit: u32,
+    pub max_visits: u32,
+}
+
+/// One immutable carry value and the first/next fact that supplied it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyLoopCarry {
+    pub name: String,
+    pub value: String,
+    pub stage: String,
+    pub origin: WhyLoopCarryOrigin,
+}
+
+/// The closed source family behind a carried value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WhyLoopCarryOrigin {
+    ProjectCapture {
+        graph_instance: String,
+        capture: String,
+    },
+    InvocationArgument {
+        invocation_values: String,
+        argument: String,
+    },
+    ActivationResolution {
+        resolution: String,
+        slot: String,
+        visit: String,
+    },
 }
 
 /// One declared predecessor in the scheduler's recorded AND-join.
@@ -660,6 +780,10 @@ pub struct WhyInvocationArgument {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhyGraphInstanceContinuation {
     pub continuation: String,
+    /// Local Awakening concurrency cap governing this continuation, absent
+    /// only for histories recorded before execution-policy persistence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_in_flight: Option<u8>,
     /// Advisory wall-clock observation; causal order is expressed by `parent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_at_utc_ms: Option<i64>,
@@ -917,6 +1041,11 @@ pub struct Recorded {
     invocation_values: Vec<InvocationValuesRecord>,
     continuations: Vec<ExecutionContinuationRecord>,
     activations: Vec<ActivationRecord>,
+    loop_visits: Vec<LoopVisitRecord>,
+    edge_obligations: Vec<EdgeObligationRecord>,
+    route_decisions: Vec<RouteDecisionRecord>,
+    join_decisions: Vec<JoinDecisionRecord>,
+    terminal_occurrences: Vec<TerminalOccurrenceRecord>,
     snapshot: Vec<RegisteredRecord>,
     frontier: ExecutionFrontier,
     definition_history: HistoryClosure,
@@ -1080,6 +1209,16 @@ impl Recorded {
             ExecutionContinuationRecord::decode,
         )?;
         let activations = reads.family(RecordKind::Activation, ActivationRecord::decode)?;
+        let loop_visits = reads.family(RecordKind::LoopVisit, LoopVisitRecord::decode)?;
+        let edge_obligations =
+            reads.family(RecordKind::EdgeObligation, EdgeObligationRecord::decode)?;
+        let route_decisions =
+            reads.family(RecordKind::RouteDecision, RouteDecisionRecord::decode)?;
+        let join_decisions = reads.family(RecordKind::JoinDecision, JoinDecisionRecord::decode)?;
+        let terminal_occurrences = reads.family(
+            RecordKind::TerminalOccurrence,
+            TerminalOccurrenceRecord::decode,
+        )?;
         let definition_history = giwri_history::load_history(reads.content, &registry)
             .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
         Ok(Self {
@@ -1101,6 +1240,11 @@ impl Recorded {
             invocation_values,
             continuations,
             activations,
+            loop_visits,
+            edge_obligations,
+            route_decisions,
+            join_decisions,
+            terminal_occurrences,
             snapshot,
             frontier,
             definition_history,
@@ -2009,6 +2153,363 @@ fn activation_provenance(
         selected,
         selection,
         incoming_edges,
+        obligations: activation
+            .obligations()
+            .iter()
+            .map(|id| why_activation_obligation(recorded, *id))
+            .collect::<Result<_, _>>()?,
+        join_decision: recorded.join_decisions.iter().find_map(|decision| {
+            matches!(
+                decision.outcome(),
+                giwri_engine::JoinDecisionOutcome::Eligible { activation: joined }
+                    if *joined == activation.activation_id()
+            )
+            .then(|| decision.id().to_string())
+        }),
+        loop_visit: activation
+            .loop_visit()
+            .map(|id| why_loop_visit(recorded, id))
+            .transpose()?,
+        exhaustions: why_route_exhaustions(recorded, activation.activation_id())?,
+    })
+}
+
+fn why_activation_obligation(
+    recorded: &Recorded,
+    id: RecordId,
+) -> Result<WhyActivationObligation, GiwriError> {
+    let obligation = recorded
+        .edge_obligations
+        .iter()
+        .find(|obligation| obligation.id() == id)
+        .ok_or_else(|| {
+            corrupt_provenance("why.activation", "Activation names no EdgeObligation")
+        })?;
+    let route_decision = match obligation.origin() {
+        EdgeObligationOrigin::InitialEntry { .. } => None,
+        EdgeObligationOrigin::RouteDecision { decision } => {
+            let decision = recorded
+                .route_decisions
+                .iter()
+                .find(|candidate| candidate.id() == decision)
+                .ok_or_else(|| {
+                    corrupt_provenance("why.activation", "EdgeObligation names no RouteDecision")
+                })?;
+            Some(why_route_decision(decision)?)
+        }
+    };
+    Ok(WhyActivationObligation {
+        record: obligation.id().to_string(),
+        source: obligation.source().map(|source| source.as_str().to_owned()),
+        target: obligation.target().as_str().to_owned(),
+        visit: obligation.visit().map(|visit| visit.to_string()),
+        cohort: obligation.cohort().map(|cohort| cohort.to_string()),
+        bindings: obligation
+            .bindings()
+            .iter()
+            .map(|binding| WhyObligationBinding {
+                destination: match binding.destination() {
+                    EdgeBindingDestination::View { target, access } => {
+                        format!("{} {target}", access.keyword())
+                    }
+                    EdgeBindingDestination::Environment(name) => {
+                        format!("environment {name}")
+                    }
+                    EdgeBindingDestination::Stdin => "stdin".to_owned(),
+                },
+                source: match binding.source() {
+                    EdgeBindingSourceReference::InvocationArgument {
+                        invocation_values,
+                        argument,
+                    } => format!("invocation argument {argument} ({invocation_values})"),
+                    EdgeBindingSourceReference::VisitValue { visit, value } => {
+                        format!("visit {visit} value {value:?}")
+                    }
+                    EdgeBindingSourceReference::ActivationResolution { resolution, slot } => {
+                        format!("resolution {resolution} slot {slot}")
+                    }
+                    EdgeBindingSourceReference::Capture { capture } => {
+                        format!("Capture {capture}")
+                    }
+                    EdgeBindingSourceReference::Evidence {
+                        waking_result,
+                        slot,
+                    } => format!("WakingResult {waking_result} evidence slot {slot}"),
+                },
+            })
+            .collect(),
+        route_decision,
+    })
+}
+
+fn why_route_decision(decision: &RouteDecisionRecord) -> Result<WhyRouteDecision, GiwriError> {
+    let (matching, disposition, matched_rules) = match decision.matching() {
+        RouteDecisionMatch::Rules(rules) => ("rules", None, decode_rule_identities(rules)?),
+        RouteDecisionMatch::Fallback(rule) => ("fallback", None, decode_rule_identities([rule])?),
+        RouteDecisionMatch::NoMatch => ("no_match", None, Vec::new()),
+        RouteDecisionMatch::PolicyDisposition {
+            disposition,
+            targets: _,
+        } => (
+            "policy_disposition",
+            Some(disposition.key().to_owned()),
+            Vec::new(),
+        ),
+    };
+    Ok(WhyRouteDecision {
+        record: decision.id().to_string(),
+        route_site: decision.route_site().as_str().to_owned(),
+        terminal_fate: decision.terminal_fate().to_string(),
+        matching: matching.to_owned(),
+        disposition,
+        matched_rules,
+        evaluated_facts: decision
+            .evaluated_facts()
+            .iter()
+            .map(why_evaluated_route_fact)
+            .collect(),
+        requested_targets: decision
+            .requested_targets()
+            .iter()
+            .map(|name| name.as_str().to_owned())
+            .collect(),
+        admitted_targets: decision
+            .admitted_targets()
+            .iter()
+            .map(|name| name.as_str().to_owned())
+            .collect(),
+        waking_result: decision.waking_result().map(|id| id.to_string()),
+    })
+}
+
+fn why_route_exhaustions(
+    recorded: &Recorded,
+    source: ActivationId,
+) -> Result<Vec<WhyRouteExhaustion>, GiwriError> {
+    let mut source_decision_keys = std::collections::HashSet::new();
+    for decision in recorded
+        .route_decisions
+        .iter()
+        .filter(|decision| decision.source_activation() == source)
+    {
+        if !source_decision_keys.insert(decision.causal_key()) {
+            return Err(corrupt_provenance(
+                "why.activation",
+                "source Activation has competing RouteDecision claims for one causal key",
+            ));
+        }
+    }
+    recorded
+        .terminal_occurrences
+        .iter()
+        .filter_map(|occurrence| {
+            let TerminalOccurrenceCause::ExhaustedRoute { decision } = occurrence.cause() else {
+                return None;
+            };
+            Some((occurrence, decision))
+        })
+        .filter_map(|(occurrence, decision_id)| {
+            let decision = recorded
+                .route_decisions
+                .iter()
+                .find(|decision| decision.id() == decision_id);
+            match decision {
+                Some(decision) if decision.source_activation() == source => {
+                    Some(Ok((occurrence, decision)))
+                }
+                Some(_) => None,
+                None => Some(Err(corrupt_provenance(
+                    "why.activation",
+                    "exhaustion occurrence names no RouteDecision",
+                ))),
+            }
+        })
+        .map(|result| {
+            let (occurrence, decision) = result?;
+            let requested_target = match occurrence.path() {
+                TerminalOccurrencePath::RequestedEdge {
+                    decision: path_decision,
+                    target,
+                } if *path_decision == decision.id() => target,
+                _ => {
+                    return Err(corrupt_provenance(
+                        "why.activation",
+                        "exhaustion occurrence has no matching requested back edge",
+                    ));
+                }
+            };
+            let visit_id = occurrence.visit().ok_or_else(|| {
+                corrupt_provenance("why.activation", "exhaustion occurrence has no LoopVisit")
+            })?;
+            let visit = recorded
+                .loop_visits
+                .iter()
+                .find(|visit| visit.id() == visit_id)
+                .ok_or_else(|| {
+                    corrupt_provenance("why.activation", "exhaustion occurrence names no LoopVisit")
+                })?;
+            if decision.visit() != Some(visit_id)
+                || requested_target != visit.cycle_entry()
+                || occurrence.category() != giwri_engine::TerminalOccurrenceCategory::Exhausted
+            {
+                return Err(corrupt_provenance(
+                    "why.activation",
+                    "exhaustion occurrence disagrees with its RouteDecision or visit ceiling",
+                ));
+            }
+            Ok(WhyRouteExhaustion {
+                terminal_occurrence: occurrence.id().to_string(),
+                route_decision: decision.id().to_string(),
+                route_site: decision.route_site().as_str().to_owned(),
+                requested_target: requested_target.as_str().to_owned(),
+                cycle_entry: visit.cycle_entry().as_str().to_owned(),
+                visit: visit.ordinal(),
+                max_visits: visit.budget(),
+            })
+        })
+        .collect()
+}
+
+fn decode_rule_identities<'a>(
+    identities: impl IntoIterator<Item = &'a giwri_engine::CanonicalRouteRuleIdentity>,
+) -> Result<Vec<serde_json::Value>, GiwriError> {
+    identities
+        .into_iter()
+        .map(|identity| {
+            serde_json::from_slice(identity.as_bytes()).map_err(|_| {
+                corrupt_provenance(
+                    "why.activation",
+                    "RouteDecision has an invalid rule identity",
+                )
+            })
+        })
+        .collect()
+}
+
+fn why_evaluated_route_fact(fact: &EvaluatedRouteFact) -> WhyEvaluatedRouteFact {
+    match fact {
+        EvaluatedRouteFact::Disposition { fate } => WhyEvaluatedRouteFact {
+            kind: "disposition".to_owned(),
+            source: fate.to_string(),
+            member: None,
+            selector: None,
+        },
+        EvaluatedRouteFact::TerminalDetail { source, member } => WhyEvaluatedRouteFact {
+            kind: "terminal_detail".to_owned(),
+            source: source.to_string(),
+            member: member.map(|member| format!("{member:?}")),
+            selector: None,
+        },
+        EvaluatedRouteFact::Attempt { waking_result } => WhyEvaluatedRouteFact {
+            kind: "attempt".to_owned(),
+            source: waking_result.to_string(),
+            member: None,
+            selector: None,
+        },
+        EvaluatedRouteFact::Value(selector) => {
+            let (kind, source, selector) = match selector {
+                RouteValueSelector::Invocation {
+                    invocation_values,
+                    argument,
+                    fields,
+                } => (
+                    "invocation_value",
+                    invocation_values.to_string(),
+                    format!("{argument}{}", display_fields(fields)),
+                ),
+                RouteValueSelector::Visit {
+                    visit,
+                    value,
+                    fields,
+                } => (
+                    "visit_value",
+                    visit.to_string(),
+                    format!("{value:?}{}", display_fields(fields)),
+                ),
+                RouteValueSelector::Resolution {
+                    resolution,
+                    slot,
+                    fields,
+                } => (
+                    "resolution_value",
+                    resolution.to_string(),
+                    format!("{slot}{}", display_fields(fields)),
+                ),
+            };
+            WhyEvaluatedRouteFact {
+                kind: kind.to_owned(),
+                source,
+                member: None,
+                selector: Some(selector),
+            }
+        }
+    }
+}
+
+fn display_fields(fields: &[giwri_grammar::Name]) -> String {
+    fields.iter().fold(String::new(), |mut path, field| {
+        path.push('.');
+        path.push_str(field.as_str());
+        path
+    })
+}
+
+fn why_loop_visit(recorded: &Recorded, id: RecordId) -> Result<WhyLoopVisit, GiwriError> {
+    let visit = recorded
+        .loop_visits
+        .iter()
+        .find(|visit| visit.id() == id)
+        .ok_or_else(|| corrupt_provenance("why.activation", "Activation names no LoopVisit"))?;
+    let previous = visit.previous();
+    Ok(WhyLoopVisit {
+        record: visit.id().to_string(),
+        scope_continuation: visit.scope_continuation().to_string(),
+        cycle_entry: visit.cycle_entry().as_str().to_owned(),
+        ordinal: visit.ordinal(),
+        budget: visit.budget(),
+        previous_visit: previous.map(|previous| previous.visit().to_string()),
+        back_edge_decision: previous.map(|previous| previous.back_edge_decision().to_string()),
+        carries: visit
+            .carries()
+            .iter()
+            .map(|carry| {
+                let origin = match carry.origin().source() {
+                    LoopCarryValueOrigin::ProjectCapture {
+                        graph_instance,
+                        capture,
+                    } => WhyLoopCarryOrigin::ProjectCapture {
+                        graph_instance: graph_instance.to_string(),
+                        capture: capture.to_string(),
+                    },
+                    LoopCarryValueOrigin::InvocationArgument {
+                        invocation_values,
+                        argument,
+                    } => WhyLoopCarryOrigin::InvocationArgument {
+                        invocation_values: invocation_values.to_string(),
+                        argument: argument.as_str().to_owned(),
+                    },
+                    LoopCarryValueOrigin::ActivationResolution {
+                        resolution,
+                        slot,
+                        visit,
+                    } => WhyLoopCarryOrigin::ActivationResolution {
+                        resolution: resolution.to_string(),
+                        slot: slot.as_str().to_owned(),
+                        visit: visit.to_string(),
+                    },
+                };
+                WhyLoopCarry {
+                    name: carry.name().as_str().to_owned(),
+                    value: carry.value().to_string(),
+                    stage: match carry.origin().stage() {
+                        LoopCarryStage::First => "first",
+                        LoopCarryStage::Next => "next",
+                    }
+                    .to_owned(),
+                    origin,
+                }
+            })
+            .collect(),
     })
 }
 
@@ -2101,6 +2602,37 @@ pub fn explain_graph_instance(
     })
 }
 
+/// Reconstructs the typed outcome of a complete `GraphInstance`, keeping each
+/// selected leaf continuation as a separate branch in the report.
+pub fn explain_graph_instance_outcome(
+    recorded: &Recorded,
+    value: &str,
+) -> Result<GraphInstanceOutcomeReport, GiwriError> {
+    let location = "report.graph-instance";
+    let (id, instance) = resolve_graph_instance(recorded, value, location)?;
+    validate_revision_association(recorded, instance, location)?;
+    let _ = graph_instance_links(recorded, id, instance, location)?;
+    let branches = giwri_engine::reconstruct_branches_from_snapshot(
+        recorded.content.as_ref(),
+        &recorded.snapshot,
+        id,
+        &Promised::nothing(),
+    )
+    .map_err(|error| unreadable(location, &error))?;
+    let leaf_outcomes = branches
+        .iter()
+        .map(|branch| LeafOutcomeReport {
+            leaf_continuation: continuation_record_id(branch.continuation()).to_string(),
+            outcome: crate::awaken_command::OutcomeReport::from_branch(branch),
+        })
+        .collect();
+    Ok(GraphInstanceOutcomeReport {
+        graph_instance: id.to_string(),
+        outcome: crate::awaken_command::OutcomeReport::from_branches(&branches),
+        branches: leaf_outcomes,
+    })
+}
+
 fn graph_instance_continuations(
     recorded: &Recorded,
     id: RecordId,
@@ -2120,6 +2652,7 @@ fn graph_instance_continuations(
         .filter(|record| record.graph_instance() == id)
         .map(|record| WhyGraphInstanceContinuation {
             continuation: record.id().to_string(),
+            max_in_flight: record.max_in_flight(),
             observed_at_utc_ms: record.observed_at().map(ObservationTimestamp::utc_ms),
             clock_quality: record
                 .observed_at()
@@ -3222,6 +3755,10 @@ fn render_activation_attempts(lines: &mut Vec<String>, attempts: &[WhyAttempt]) 
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one activation explanation keeps entry, edge, route, and recurrence provenance together"
+)]
 fn render_activation_provenance(provenance: &WhyActivationProvenance, lines: &mut Vec<String>) {
     lines.push(format!(
         "  belongs to GraphInstance {} through continuation {}",
@@ -3260,6 +3797,91 @@ fn render_activation_provenance(provenance: &WhyActivationProvenance, lines: &mu
             ));
         }
     }
+    if let Some(visit) = &provenance.loop_visit {
+        lines.push(format!(
+            "  bounded cycle '{}' visit {} of {} (LoopVisit {})",
+            visit.cycle_entry, visit.ordinal, visit.budget, visit.record
+        ));
+        if let (Some(previous), Some(decision)) = (
+            visit.previous_visit.as_deref(),
+            visit.back_edge_decision.as_deref(),
+        ) {
+            lines.push(format!(
+                "    follows visit {previous}, admitted by back-edge RouteDecision {decision}"
+            ));
+        }
+        for carry in &visit.carries {
+            lines.push(format!(
+                "    carry '{}' = {} from {} source {:?}",
+                carry.name, carry.value, carry.stage, carry.origin
+            ));
+        }
+    }
+    for obligation in &provenance.obligations {
+        lines.push(format!(
+            "  EdgeObligation {} admits {} -> {}{}",
+            obligation.record,
+            obligation.source.as_deref().unwrap_or("entry"),
+            obligation.target,
+            obligation
+                .visit
+                .as_deref()
+                .map_or_else(String::new, |visit| { format!(" in visit {visit}") })
+        ));
+        for binding in &obligation.bindings {
+            lines.push(format!(
+                "    binds {} from {}",
+                binding.destination, binding.source
+            ));
+        }
+        if let Some(decision) = &obligation.route_decision {
+            lines.push(format!(
+                "    RouteDecision {} at '{}' matched {}{}",
+                decision.record,
+                decision.route_site,
+                decision.matching,
+                decision
+                    .disposition
+                    .as_deref()
+                    .map_or_else(String::new, |value| format!(" ({value})"))
+            ));
+            for rule in &decision.matched_rules {
+                lines.push(format!("      matched rule {rule}"));
+            }
+            for fact in &decision.evaluated_facts {
+                lines.push(format!(
+                    "      evaluated {} from {}{}{}",
+                    fact.kind,
+                    fact.source,
+                    fact.member
+                        .as_deref()
+                        .map_or_else(String::new, |member| format!(" member {member}")),
+                    fact.selector
+                        .as_deref()
+                        .map_or_else(String::new, |selector| format!(" selector {selector}"))
+                ));
+            }
+            lines.push(format!(
+                "      requested [{}], admitted [{}]",
+                decision.requested_targets.join(", "),
+                decision.admitted_targets.join(", ")
+            ));
+        }
+    }
+    if let Some(decision) = &provenance.join_decision {
+        lines.push(format!("  admitted by AND-join decision {decision}"));
+    }
+    for exhaustion in &provenance.exhaustions {
+        lines.push(format!(
+            "  bounded-cycle exhaustion: RouteDecision {} at '{}' requested back edge to '{}' on visit {} of {}; no next Activation or Waking was admitted (TerminalOccurrence {})",
+            exhaustion.route_decision,
+            exhaustion.route_site,
+            exhaustion.requested_target,
+            exhaustion.visit,
+            exhaustion.max_visits,
+            exhaustion.terminal_occurrence
+        ));
+    }
 }
 
 /// Renders a `GraphInstance` and its immutable Activation origins.
@@ -3282,6 +3904,11 @@ pub fn render_graph_instance(answer: &WhyGraphInstance) -> String {
             ) {
                 lines.push(format!(
                     "      observed at {utc_ms} ms UTC ({quality}; advisory, not causal order)"
+                ));
+            }
+            if let Some(max_in_flight) = continuation.max_in_flight {
+                lines.push(format!(
+                    "      worker cap: {max_in_flight} Awakening(s) in flight"
                 ));
             }
             if let Some(frontier) = &continuation.frontier {
@@ -3519,11 +4146,11 @@ pub(crate) fn run_anchored(
     id: &str,
 ) -> Result<String, GiwriError> {
     let recorded = Recorded::read(question.location(), anchored)?;
-    // One envelope, five answers. Every arm renders successfully the same way —
+    // One envelope, six answers. Every arm renders successfully the same way —
     // the caller's `--json` choice, no warnings, one typed answer, one renderer
     // for the human line — and only the answer and the renderer differ. Stating
-    // the envelope once per arm made that shared policy five things to keep in
-    // step, and a sixth the moment a question is added; stating it once makes
+    // the envelope once per arm made that shared policy six things to keep in
+    // step, and a seventh the moment a question is added; stating it once makes
     // each arm responsible for exactly what is its own.
     Ok(match question {
         RecordedQuestion::Waking => answered(json, explain_waking(&recorded, id)?, render_waking),
@@ -3551,13 +4178,27 @@ pub(crate) fn run_anchored(
     })
 }
 
+pub(crate) fn run_report_anchored(
+    json: bool,
+    anchored: &ProjectAnchor,
+    graph_instance: &str,
+) -> Result<String, GiwriError> {
+    let recorded = Recorded::read("report.graph-instance", anchored)?;
+    let answer = explain_graph_instance_outcome(&recorded, graph_instance)?;
+    Ok(answered(
+        json,
+        answer,
+        crate::awaken_command::render_graph_instance_outcome,
+    ))
+}
+
 /// One recorded answer in this surface's success envelope.
 ///
 /// Generic over the answer rather than written out per question, because the
 /// envelope is the same policy every time — the caller's `--json` choice, no
 /// warnings, one typed answer, one renderer for the human line — and only the
-/// answer and the renderer differ. Stated per arm it was five copies of that
-/// policy to keep in step, and a sixth the moment a question is added.
+/// answer and the renderer differ. Stated per arm it was six copies of that
+/// policy to keep in step, and a seventh the moment a question is added.
 fn answered<T: serde::Serialize>(
     json: bool,
     answer: T,
@@ -6197,6 +6838,160 @@ mod tests {
         );
     }
 
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one real bounded-cycle execution verifies both repeated-visit lineage and the exact exhausted back-edge explanation"
+    )]
+    fn a_repeated_activation_explains_its_obligation_route_and_carry_lineage() {
+        const BOUNDED: &str = concat!(
+            "giwri_schema = \"0.5.1\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+            "name = \"why-bounded\"\nentries = [\"review\"]\n\n",
+            "[ritual.argument.rounds]\nkind = \"json\"\n",
+            "shape = { type = \"integer\", min = 1, max = 2 }\ndefault = 2\n\n",
+            "[ritual.summon.review]\ncommand = [\"true\"]\n",
+            "max_visits = { from = \"invocation.rounds\" }\n",
+            "carry.plan = { kind = \"tree\", first = \"project.capture\", next = \"fold.plan\" }\n",
+            "input = [{ from = \"visit.plan\", target = \"/in/plan\", access = \"read\" }]\n",
+            "policy.resolved = [\"check\"]\n\n",
+            "[ritual.summon.check]\ncommand = [\"true\"]\n",
+            "policy.resolved = [\"fold\"]\n\n",
+            "[ritual.summon.fold]\ncommand = [\"sh\", \"-c\", \"mkdir -p out/plan && echo next > out/plan/plan.txt && printf '{\\\"again\\\":true}' > out/assessment.json\"]\n",
+            "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+            "slots.plan = { path = \"/out/plan\", kind = \"tree\" }\n",
+            "slots.assessment = { path = \"/out/assessment.json\", kind = \"json\", shape = { type = \"object\", fields = { again = { type = \"boolean\" } } } }\n",
+            "input = [{ from = \"visit.plan\", target = \"/in/plan\", access = \"read\" }]\n",
+            "route = [{ when = { output = \"assessment.again\", eq = true }, to = [\"review\"] }]\n",
+        );
+        let (root, ritual) = project(BOUNDED);
+        let _ = awaken(root.path(), &ritual, &[]);
+        let recorded = reopen(root.path());
+
+        let first_check = recorded
+            .activations
+            .iter()
+            .find(|activation| activation.summon().as_str() == "check")
+            .expect("the resolved review policy admits its check successor");
+        let policy_explanation =
+            explain_activation(&recorded, &first_check.activation_id().to_string())
+                .expect("the admitted successor explains its legacy policy decision");
+        let policy_route = policy_explanation
+            .provenance
+            .as_ref()
+            .and_then(|provenance| {
+                provenance
+                    .obligations
+                    .iter()
+                    .find_map(|obligation| obligation.route_decision.as_ref())
+            })
+            .expect("the entry obligation retains its source RouteDecision");
+        assert_eq!(policy_route.route_site, "review");
+        assert_eq!(policy_route.matching, "policy_disposition");
+        assert_eq!(policy_route.disposition.as_deref(), Some("resolved"));
+        assert_eq!(policy_route.requested_targets, ["check"]);
+        assert_eq!(policy_route.admitted_targets, ["check"]);
+        let policy_rendered = render_activation(&policy_explanation);
+        assert!(policy_rendered.contains("matched policy_disposition (resolved)"));
+        assert!(policy_rendered.contains("requested [check], admitted [check]"));
+
+        let second_visit = recorded
+            .loop_visits
+            .iter()
+            .find(|visit| visit.cycle_entry().as_str() == "review" && visit.ordinal() == 2)
+            .expect("visit two is recorded");
+        let activation = recorded
+            .activations
+            .iter()
+            .find(|activation| {
+                activation.summon().as_str() == "review"
+                    && activation.loop_visit() == Some(second_visit.id())
+            })
+            .expect("the repeated entry Activation names visit two");
+
+        let answer = explain_activation(&recorded, &activation.activation_id().to_string())
+            .expect("the recorded route and visit lineage explain the Activation");
+        let provenance = answer
+            .provenance
+            .as_ref()
+            .expect("run provenance is present");
+        let visit = provenance
+            .loop_visit
+            .as_ref()
+            .expect("cycle visit is present");
+        assert_eq!(visit.ordinal, 2);
+        assert_eq!(visit.budget, 2);
+        assert!(visit.previous_visit.is_some());
+        assert!(visit.back_edge_decision.is_some());
+        let previous_visit = visit.previous_visit.as_ref().unwrap();
+        assert!(visit.carries.iter().any(|carry| {
+            carry.name == "plan"
+                && carry.stage == "next"
+                && matches!(
+                    &carry.origin,
+                    WhyLoopCarryOrigin::ActivationResolution {
+                        slot,
+                        visit: source_visit,
+                        ..
+                    } if slot == "plan" && source_visit == previous_visit
+                )
+        }));
+        let edge = provenance
+            .obligations
+            .iter()
+            .find(|obligation| obligation.target == "review")
+            .expect("the repeated Activation owns its admitted back-edge obligation");
+        let route = edge
+            .route_decision
+            .as_ref()
+            .expect("the obligation names the route that admitted it");
+        assert_eq!(route.route_site, "fold");
+        assert_eq!(route.matching, "rules");
+        assert_eq!(route.matched_rules.len(), 1);
+        assert!(route.evaluated_facts.iter().any(|fact| {
+            fact.kind == "resolution_value" && fact.selector.as_deref() == Some("assessment.again")
+        }));
+
+        let rendered = render_activation(&answer);
+        assert!(
+            rendered.contains("bounded cycle 'review' visit 2 of 2"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("back-edge RouteDecision"), "{rendered}");
+        assert!(rendered.contains("carry 'plan'"), "{rendered}");
+        assert!(rendered.contains("RouteDecision"), "{rendered}");
+        assert!(rendered.contains("matched rule"), "{rendered}");
+        assert!(rendered.contains("selector assessment.again"), "{rendered}");
+
+        let exhausted_source = recorded
+            .activations
+            .iter()
+            .find(|activation| {
+                activation.summon().as_str() == "fold"
+                    && activation.loop_visit() == Some(second_visit.id())
+            })
+            .expect("the final visit's fold Activation requests another visit");
+        let exhaustion =
+            explain_activation(&recorded, &exhausted_source.activation_id().to_string())
+                .expect("the terminal request is explained from its durable facts");
+        let provenance = exhaustion.provenance.as_ref().unwrap();
+        assert_eq!(provenance.exhaustions.len(), 1);
+        assert_eq!(provenance.exhaustions[0].route_site, "fold");
+        assert_eq!(provenance.exhaustions[0].requested_target, "review");
+        assert_eq!(provenance.exhaustions[0].cycle_entry, "review");
+        assert_eq!(provenance.exhaustions[0].visit, 2);
+        assert_eq!(provenance.exhaustions[0].max_visits, 2);
+        let rendered = render_activation(&exhaustion);
+        assert!(
+            rendered.contains("requested back edge to 'review' on visit 2 of 2"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("no next Activation or Waking was admitted"),
+            "{rendered}"
+        );
+    }
+
     /// An Activation resolved by exact substitution reports the row, the
     /// decision, and where its values came from — and reports no attempt,
     /// because there was none.
@@ -7231,6 +8026,23 @@ mod tests {
         drop(content);
 
         let graph_instance = graph_instance.to_string();
+        let report = run_report_anchored(true, &held(root.path()), &graph_instance).unwrap();
+        let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+        assert_eq!(report["payload"]["branches"].as_array().unwrap().len(), 2);
+        assert_eq!(report["payload"]["outcome"]["successes"], 1);
+        assert_eq!(
+            report["payload"]["branches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|branch| branch["outcome"]["successes"].as_u64().unwrap())
+                .sum::<u64>(),
+            2,
+            "each leaf reports its composed lineage, while the instance total deduplicates the shared terminal occurrence"
+        );
+        let human = run_report_anchored(false, &held(root.path()), &graph_instance).unwrap();
+        assert!(human.contains("ritual succeeded: 1 successes out of 1 terminal occurrence"));
+        assert_eq!(human.matches("branch succeeded:").count(), 2);
         let rendered = run(
             true,
             root.path(),
@@ -7738,7 +8550,10 @@ mod tests {
     #[test]
     fn activation_provenance_explains_unselected_roots_and_skipped_and_joins() {
         let (root, ritual) = project(CONTRADICTS);
-        assert!(awaken(root.path(), &ritual, &["a"]));
+        assert!(
+            !awaken(root.path(), &ritual, &["a"]),
+            "the selected path has a terminal input conflict"
+        );
         let recorded = reopen(root.path());
         let unselected = recorded
             .activations
@@ -7941,6 +8756,10 @@ mod tests {
                 selected: Some(false),
                 selection: None,
                 incoming_edges: Vec::new(),
+                obligations: Vec::new(),
+                join_decision: None,
+                loop_visit: None,
+                exhaustions: Vec::new(),
             },
         };
         let skipped_join = WhyGraphInstanceActivation {
@@ -7963,6 +8782,10 @@ mod tests {
                     source_activation: None,
                     activated: false,
                 }],
+                obligations: Vec::new(),
+                join_decision: None,
+                loop_visit: None,
+                exhaustions: Vec::new(),
             },
         };
         let rendered = render_graph_instance(&answer(vec![skipped_entry, skipped_join]));
@@ -7977,6 +8800,7 @@ mod tests {
         siblings.continuations = vec![
             WhyGraphInstanceContinuation {
                 continuation: "root".to_owned(),
+                max_in_flight: Some(2),
                 observed_at_utc_ms: Some(1_724_700_000_002),
                 clock_quality: Some("unknown".to_owned()),
                 parent: None,
@@ -7984,6 +8808,7 @@ mod tests {
             },
             WhyGraphInstanceContinuation {
                 continuation: "left".to_owned(),
+                max_in_flight: None,
                 observed_at_utc_ms: None,
                 clock_quality: None,
                 parent: Some("root".to_owned()),
@@ -7991,6 +8816,7 @@ mod tests {
             },
             WhyGraphInstanceContinuation {
                 continuation: "right".to_owned(),
+                max_in_flight: None,
                 observed_at_utc_ms: None,
                 clock_quality: None,
                 parent: Some("root".to_owned()),
@@ -8002,6 +8828,7 @@ mod tests {
             rendered
                 .contains("observed at 1724700000002 ms UTC (unknown; advisory, not causal order)")
         );
+        assert!(rendered.contains("worker cap: 2 Awakening(s) in flight"));
         siblings.branches = vec![
             WhyGraphInstanceBranch {
                 leaf: "left".to_owned(),

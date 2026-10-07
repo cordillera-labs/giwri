@@ -1,6 +1,6 @@
 # Bounded recurrence: first control-flow design proposal
 
-**Status:** Historical design rationale, 2026-10-02. Its explicit region syntax was superseded by the owner-approved inline-Summon syntax in [bounded-recurrence-v1-contract.md](bounded-recurrence-v1-contract.md). That contract is the authoritative proposal; neither document is an implemented/published schema.
+**Status:** Historical design rationale, 2026-10-02. Its explicit region syntax was superseded by the owner-approved inline-Summon syntax in [bounded-recurrence-v1-contract.md](bounded-recurrence-v1-contract.md). The v1 contract is authoritative; its syntax and core runtime are implemented on the current working branch but are not publicly released.
 **Scope:** The smallest general bounded loop that can eventually host the plan-review process and an evaluator-driven revision workflow, using the extended slot/input-binding model proposed in `typed-value-flow-design.md`.
 **Sequencing:** Design and implement this narrow control slice ahead of mapped fan-out if the owner retains the current priority. The roadmap currently places general M5 control after M4; this proposal does not silently change that roadmap.
 
@@ -8,7 +8,7 @@
 
 The plan-review workflow needs repeated review of *new immutable plan states*. One round reviews a plan, finalizes a review record, assesses convergence, and either completes or folds the findings into a new plan for another round. A repeated physical attempt at the same review is not that loop: the next review has new inputs and a new semantic Activation. The loop must stop on an explicit result or a hard budget, and an exhausted budget cannot mean approval.
 
-The existing engine has useful pieces but no such traversal. `ValidatedRitual` rejects dependency cycles, and `scheduler::traverse` orders a graph once and visits each ordinary Summon once. Its policy routes on terminal disposition; the richer predicate over a typed result envelope is reserved. `ExecutionContinuation`, `Activation`, resolution, and attempt records already distinguish continuation, semantic work, and physical work. A recurrence design must preserve those distinctions rather than turn the current artifact graph into a cyclic dependency graph.
+At drafting time, the engine had useful pieces but no such traversal: `ValidatedRitual` rejected dependency cycles, and `scheduler::traverse` ordered a graph once and visited each ordinary Summon once. Its policy routed on terminal disposition; predicates over a typed result envelope were still reserved. `ExecutionContinuation`, `Activation`, resolution, and attempt records already distinguished continuation, semantic work, and physical work. The accepted recurrence design preserves those distinctions rather than turning the artifact graph into a cyclic dependency graph.
 
 ## Earlier structured-region model (authoring superseded)
 

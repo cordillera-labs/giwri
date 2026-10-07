@@ -1847,6 +1847,81 @@ impl BranchFixture {
 }
 
 #[test]
+fn branch_recovery_accessors_expose_the_selected_lineage_without_reenumeration() {
+    let fixture = BranchFixture::new();
+    let (graph_instance, root) = fixture.graph_and_root();
+    let activation = fixture.activation(root);
+    let recovered = fixture.recover(root).expect("the pinned root recovers");
+
+    assert_eq!(recovered.graph_instance(), graph_instance);
+    assert_eq!(recovered.graph_instance_record().id(), graph_instance);
+    assert_eq!(recovered.root_continuation_record().id(), root);
+    assert_eq!(
+        recovered.admission_capture_record().id(),
+        recovered.graph_instance_record().admission_capture()
+    );
+    assert!(recovered.invocation_values_record().is_none());
+    assert_eq!(recovered.continuation(), execution_continuation_id(root));
+    assert_eq!(recovered.segments().len(), 1);
+    assert_eq!(
+        recovered.segments()[0].continuation(),
+        execution_continuation_id(root)
+    );
+    assert!(recovered.segments()[0].record_ids().contains(&activation));
+    assert!(recovered.contains(activation));
+    assert!(
+        recovered
+            .selected_records()
+            .iter()
+            .any(|record| record.id() == activation)
+    );
+    assert_eq!(recovered.activation_records().len(), 1);
+    assert_eq!(recovered.activation_records()[0].id(), activation);
+    assert!(recovered.loop_visits().is_empty());
+    assert!(recovered.route_decisions().is_empty());
+    assert!(recovered.edge_obligations().is_empty());
+    assert!(recovered.join_decisions().is_empty());
+    assert!(recovered.terminal_occurrences().is_empty());
+    assert_eq!(recovered.unclaimed_edge_obligations().count(), 0);
+    assert!(matches!(
+        recovered
+            .frontier()
+            .of(ActivationId::from_uuid(activation.as_uuid()).unwrap()),
+        FrontierState::NoAttemptAuthorized
+    ));
+
+    let visit = crate::LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        recovered.graph_instance_record(),
+        recovered.root_continuation_record(),
+        Name::new("review").unwrap(),
+        1,
+        Vec::new(),
+    )
+    .unwrap();
+    let key = visit.causal_key();
+    assert!(recovered.loop_visit_for(&key).unwrap().is_none());
+
+    let mut competing = recovered.clone();
+    competing.loop_visits.extend([
+        visit,
+        crate::LoopVisitRecord::first(
+            RecordId::generate(RecordKind::LoopVisit),
+            competing.graph_instance_record(),
+            competing.root_continuation_record(),
+            Name::new("review").unwrap(),
+            1,
+            Vec::new(),
+        )
+        .unwrap(),
+    ]);
+    assert!(matches!(
+        competing.loop_visit_for(&key),
+        Err(RecoveryFailure::InvalidBranch { .. })
+    ));
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "this recovery conformance case admits real typed control records, reopens the lineage, and checks replay-ready projections end to end"
@@ -1979,11 +2054,26 @@ fn branch_recovery_rehydrates_route_decisions_and_pending_successor_paths() {
         RouteDecisionRecord::DOMAIN,
         &rival.to_canonical_bytes(),
     );
-    let divergent = fixture.recover(root).unwrap();
+    let divergent = fixture
+        .recover(root)
+        .expect_err("a union containing rival causal route claims is divergent");
     assert!(matches!(
-        divergent.route_decision_for(&decision.causal_key()),
-        Err(RecoveryFailure::InvalidBranch { .. })
+        divergent,
+        RecoveryFailure::InvalidBranch { ref detail }
+            if detail.contains("competing claims")
+                && detail.contains(&decision.id().to_string())
+                && detail.contains(&rival.id().to_string())
     ));
+    let mut reverse_fact_order = recovered.clone();
+    reverse_fact_order.route_decisions.push(rival.clone());
+    reverse_fact_order.route_decisions.reverse();
+    assert!(
+        matches!(
+            reverse_fact_order.route_decision_for(&decision.causal_key()),
+            Err(RecoveryFailure::InvalidBranch { .. })
+        ),
+        "reversing the observed facts cannot turn a rival claim into a winner"
+    );
 }
 
 #[test]

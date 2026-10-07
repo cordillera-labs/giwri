@@ -147,6 +147,7 @@ mod tests {
     #[test]
     fn carry_refuses_non_output_next_and_shape_on_tree() {
         for text in [
+            "kind = 'opaque'\nfirst = 'project.capture'\nnext = 'fold.plan'",
             "kind = 'tree'\nfirst = 'project.capture'\nnext = 'visit.plan'",
             "kind = 'tree'\nshape = { type = 'boolean' }\nfirst = 'project.capture'\nnext = 'fold.plan'",
             "kind = 'json'\nfirst = 'project.capture'\nnext = 'invocation.plan'",

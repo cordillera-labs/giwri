@@ -190,6 +190,13 @@ pub enum RouteDecisionMatch {
     Fallback(CanonicalRouteRuleIdentity),
     /// No ordinary rule or fallback selected an edge.
     NoMatch,
+    /// A legacy disposition policy was normalized to one durable scheduler
+    /// decision. `targets` are the policy's exact output for `disposition`,
+    /// rather than a synthetic authored rule identity.
+    PolicyDisposition {
+        disposition: Disposition,
+        targets: Vec<Name>,
+    },
 }
 
 /// The causal key used to detect a second claim for the same route site.
@@ -252,7 +259,7 @@ impl RouteDecisionRecord {
     /// The digest domain for canonical `RouteDecision` bodies.
     pub const DOMAIN: DigestDomain = DigestDomain::RouteDecision;
     /// This family's closed canonical body schema.
-    pub const SCHEMA: i32 = 1;
+    pub const SCHEMA: i32 = 2;
 
     /// Creates a route decision from one settled Activation and its fate.
     ///
@@ -512,7 +519,7 @@ impl RouteDecisionRecord {
         std::iter::empty::<ContentDigest>()
     }
 
-    /// The one closed canonical V1 body for this route decision.
+    /// The one closed canonical V2 body for this route decision.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
         let mut members = vec![
@@ -557,7 +564,7 @@ impl RouteDecisionRecord {
         body_with_schema(Self::SCHEMA, members)
     }
 
-    /// Decodes one complete, canonical, closed `RouteDecision` V1 body.
+    /// Decodes one complete, canonical, closed `RouteDecision` V2 body.
     ///
     /// # Errors
     ///
@@ -617,7 +624,7 @@ impl RouteDecisionRecord {
         if record.to_canonical_bytes() != bytes {
             return Err(BodyReader::wrong_shape(
                 "route_decision",
-                "canonical V1 bytes",
+                "canonical V2 bytes",
             ));
         }
         Ok(record)
@@ -625,7 +632,7 @@ impl RouteDecisionRecord {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "one closed RouteDecision V1 validator checks interdependent cross-field invariants"
+        reason = "one closed RouteDecision V2 validator checks interdependent cross-field invariants"
     )]
     fn validate(
         &self,
@@ -794,6 +801,14 @@ impl RouteDecisionRecord {
                     "the exact visit scope in this Activation's continuation",
                 ));
             }
+            if let RouteDecisionMatch::PolicyDisposition { disposition, .. } = &self.matching
+                && *disposition != fate.disposition()
+            {
+                return Err(BodyReader::wrong_shape(
+                    "matching.disposition",
+                    "the exact disposition of this Activation's terminal fate",
+                ));
+            }
         }
         Ok(())
     }
@@ -844,6 +859,9 @@ fn validate_matching(matching: &RouteDecisionMatch) -> Result<(), RecordDecodeEr
             }
         }
         RouteDecisionMatch::NoMatch => {}
+        RouteDecisionMatch::PolicyDisposition { targets, .. } => {
+            validate_names(targets, "matching.targets")?;
+        }
     }
     Ok(())
 }
@@ -853,6 +871,7 @@ fn matching_targets(matching: &RouteDecisionMatch) -> Result<Vec<Name>, RecordDe
         RouteDecisionMatch::Rules(rules) => rules.iter().collect::<Vec<_>>(),
         RouteDecisionMatch::Fallback(rule) => vec![rule],
         RouteDecisionMatch::NoMatch => return Ok(Vec::new()),
+        RouteDecisionMatch::PolicyDisposition { targets, .. } => return Ok(targets.clone()),
     };
     let mut targets = BTreeSet::new();
     for identity in identities {
@@ -1328,6 +1347,14 @@ fn matching_value(matching: &RouteDecisionMatch) -> CanonicalJson {
             "kind",
             CanonicalJson::string("no_match"),
         )]),
+        RouteDecisionMatch::PolicyDisposition {
+            disposition,
+            targets,
+        } => CanonicalJson::object_of_distinct_members(vec![
+            member("kind", CanonicalJson::string("policy_disposition")),
+            member("disposition", CanonicalJson::string(disposition.key())),
+            member("targets", names_value(targets)),
+        ]),
     }
 }
 
@@ -1344,6 +1371,17 @@ fn decode_matching(reader: &BodyReader<'_>) -> Result<RouteDecisionMatch, Record
             CanonicalRouteRuleIdentity::from_value(reader.required_member("rule")?)?,
         )),
         "no_match" => Ok(RouteDecisionMatch::NoMatch),
+        "policy_disposition" => {
+            let value = reader.text("disposition")?;
+            let disposition = Disposition::from_key(value).ok_or_else(|| {
+                BodyReader::wrong_shape("matching.disposition", "a registered terminal disposition")
+            })?;
+            let targets = decode_names(reader, "targets")?;
+            Ok(RouteDecisionMatch::PolicyDisposition {
+                disposition,
+                targets,
+            })
+        }
         value => Err(RecordDecodeError::UnreadableValue {
             member: "matching.kind".to_owned(),
             value: value.to_owned(),
@@ -1540,18 +1578,16 @@ fn optional_typed_reference(
     member: &str,
     expected: RecordKind,
 ) -> Result<Option<RecordId>, RecordDecodeError> {
-    reader
-        .optional_text(member)?
-        .map(|text| {
-            text.parse::<RecordId>()
-                .ok()
-                .filter(|id| id.kind() == expected)
-                .ok_or_else(|| RecordDecodeError::UnreadableValue {
-                    member: member.to_owned(),
-                    value: text.to_owned(),
-                })
-        })
-        .transpose()
+    let Some(text) = reader.optional_text(member)? else {
+        return Ok(None);
+    };
+    match text.parse::<RecordId>() {
+        Ok(id) if id.kind() == expected => Ok(Some(id)),
+        _ => Err(RecordDecodeError::UnreadableValue {
+            member: member.to_owned(),
+            value: text.to_owned(),
+        }),
+    }
 }
 
 fn validate_record_kind(

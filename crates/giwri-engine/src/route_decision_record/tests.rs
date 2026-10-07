@@ -120,6 +120,15 @@ fn normalized_rule(when: RouteWhen) -> CanonicalRouteRuleIdentity {
         .unwrap()
 }
 
+fn object(fields: &[(&str, CanonicalJson)]) -> CanonicalJson {
+    CanonicalJson::object_of_distinct_members(
+        fields
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), value.clone()))
+            .collect(),
+    )
+}
+
 struct AbortMidTransaction;
 
 impl DurabilityObserver for AbortMidTransaction {
@@ -153,7 +162,7 @@ fn fixture() -> RouteDecisionRecord {
 }
 
 #[test]
-fn route_decision_has_a_closed_canonical_v1_encoding() {
+fn route_decision_has_a_closed_canonical_v2_encoding() {
     let record = fixture();
     assert_eq!(
         RouteDecisionRecord::decode(&record.to_canonical_bytes()).unwrap(),
@@ -283,6 +292,81 @@ fn route_decision_rejects_mismatched_fates_typed_refs_and_sets() {
 }
 
 #[test]
+fn route_decision_validator_rejects_incoherent_typed_facts_and_scopes() {
+    let base = fixture();
+
+    let mut invalid = base.clone();
+    invalid.terminal_fate = record_id(RecordKind::InvocationValues);
+    assert!(invalid.validate(None).is_err());
+
+    let mut invalid = base.clone();
+    invalid.visit = Some(record_id(RecordKind::InvocationValues));
+    assert!(invalid.validate(None).is_err());
+
+    let mut invalid = base.clone();
+    invalid.cohort = Some(invalid.id);
+    assert!(invalid.validate(None).is_err());
+
+    let mut invalid = base.clone();
+    invalid.waking_result = Some(record_id(RecordKind::InvocationValues));
+    assert!(invalid.validate(None).is_err());
+
+    let mut invalid = base.clone();
+    invalid
+        .evaluated_facts
+        .push(invalid.evaluated_facts[0].clone());
+    assert!(invalid.validate(None).is_err());
+
+    let mut invalid = base.clone();
+    invalid.evaluated_facts = vec![EvaluatedRouteFact::Disposition {
+        fate: record_id(RecordKind::TerminalDisposition),
+    }];
+    assert!(invalid.validate(None).is_err());
+
+    let mut invalid = base.clone();
+    invalid.evaluated_facts = vec![EvaluatedRouteFact::TerminalDetail {
+        source: record_id(RecordKind::InvocationValues),
+        member: None,
+    }];
+    assert!(invalid.validate(None).is_err());
+
+    let mut invalid = base.clone();
+    invalid.evaluated_facts = vec![EvaluatedRouteFact::Attempt {
+        waking_result: record_id(RecordKind::WakingResult),
+    }];
+    assert!(invalid.validate(None).is_err());
+
+    let mut invalid = base.clone();
+    invalid.evaluated_facts = vec![EvaluatedRouteFact::Value(RouteValueSelector::Invocation {
+        invocation_values: record_id(RecordKind::ActivationResolution),
+        argument: Name::new("tier").unwrap(),
+        fields: vec![],
+    })];
+    assert!(invalid.validate(None).is_err());
+
+    let mut invalid = base.clone();
+    invalid.visit = Some(record_id(RecordKind::LoopVisit));
+    invalid.evaluated_facts = vec![EvaluatedRouteFact::Value(RouteValueSelector::Visit {
+        visit: record_id(RecordKind::LoopVisit),
+        value: VisitValueSelector::Number,
+        fields: vec![],
+    })];
+    assert!(invalid.validate(None).is_err());
+
+    let mut invalid = base.clone();
+    invalid.evaluated_facts = vec![EvaluatedRouteFact::Value(RouteValueSelector::Resolution {
+        resolution: record_id(RecordKind::InvocationValues),
+        slot: Name::new("result").unwrap(),
+        fields: vec![],
+    })];
+    assert!(invalid.validate(None).is_err());
+
+    let mut invalid = base.clone();
+    invalid.admitted_targets = vec![Name::new("not-requested").unwrap()];
+    assert!(invalid.validate(None).is_err());
+}
+
+#[test]
 fn route_decision_decoder_rejects_tampering_and_unknown_members() {
     let record = fixture();
     let value = CanonicalJson::parse(&record.to_canonical_bytes()).unwrap();
@@ -328,6 +412,73 @@ fn route_decision_decoder_rejects_tampering_and_unknown_members() {
     matching_member.1 = matching;
     let invalid_rule = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
     assert!(RouteDecisionRecord::decode(&invalid_rule).is_err());
+
+    let mut members = value.members().unwrap().to_vec();
+    let invalid_fact = object(&[
+        ("kind", CanonicalJson::string("terminal_detail")),
+        (
+            "source",
+            CanonicalJson::string(record_id(RecordKind::WakingResult).to_string()),
+        ),
+        ("member", CanonicalJson::string("unregistered")),
+    ]);
+    let evaluated_facts = members
+        .iter_mut()
+        .find(|(name, _)| name == "evaluated_facts")
+        .unwrap();
+    evaluated_facts.1 = CanonicalJson::array([invalid_fact]);
+    let invalid_member = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+    assert!(matches!(
+        RouteDecisionRecord::decode(&invalid_member),
+        Err(RecordDecodeError::UnreadableValue { member, .. })
+            if member == "evaluated_facts.member"
+    ));
+}
+
+#[test]
+fn policy_disposition_decoder_rejects_unknown_values_and_noncanonical_targets() {
+    let encoded = fixture().to_canonical_bytes();
+    let cases = [
+        object(&[
+            ("kind", CanonicalJson::string("policy_disposition")),
+            ("disposition", CanonicalJson::string("unknown")),
+            (
+                "targets",
+                CanonicalJson::array([CanonicalJson::string("report")]),
+            ),
+        ]),
+        object(&[
+            ("kind", CanonicalJson::string("policy_disposition")),
+            ("disposition", CanonicalJson::string("resolved")),
+            ("targets", CanonicalJson::array([CanonicalJson::string("")])),
+        ]),
+        object(&[
+            ("kind", CanonicalJson::string("policy_disposition")),
+            ("disposition", CanonicalJson::string("resolved")),
+            (
+                "targets",
+                CanonicalJson::array([
+                    CanonicalJson::string("zebra"),
+                    CanonicalJson::string("alpha"),
+                ]),
+            ),
+        ]),
+    ];
+
+    for matching in cases {
+        let root = CanonicalJson::parse(&encoded).unwrap();
+        let mut members = root.members().unwrap().to_vec();
+        members
+            .iter_mut()
+            .find(|(name, _)| name == "matching")
+            .expect("the canonical body has a matching member")
+            .1 = matching.clone();
+        let tampered = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+        assert!(
+            RouteDecisionRecord::decode(&tampered).is_err(),
+            "accepted malformed policy match: {matching:?}"
+        );
+    }
 }
 
 #[test]
@@ -341,6 +492,66 @@ fn route_match_records_distinguish_empty_match_from_fallback_and_no_match() {
         RouteDecisionMatch::Rules(vec![ordinary_rule("report")]),
         fallback
     );
+}
+
+#[test]
+fn policy_disposition_match_round_trips_without_fabricating_a_route_rule() {
+    let continuation = continuation();
+    let source = activation(continuation.id(), "review");
+    let fate = resolved_fate(&source);
+    let targets = vec![Name::new("check").unwrap(), Name::new("summarize").unwrap()];
+    let record = RouteDecisionRecord::new(
+        record_id(RecordKind::RouteDecision),
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::PolicyDisposition {
+            disposition: Disposition::Resolved,
+            targets: targets.clone(),
+        },
+        targets.clone(),
+        targets,
+    )
+    .unwrap();
+
+    let decoded = RouteDecisionRecord::decode(&record.to_canonical_bytes()).unwrap();
+
+    assert_eq!(decoded, record);
+    assert!(matches!(
+        decoded.matching(),
+        RouteDecisionMatch::PolicyDisposition {
+            disposition: Disposition::Resolved,
+            targets
+        } if targets == decoded.requested_targets()
+    ));
+}
+
+#[test]
+fn policy_disposition_must_match_the_activation_fate() {
+    let continuation = continuation();
+    let source = activation(continuation.id(), "review");
+    let fate = resolved_fate(&source);
+
+    let result = RouteDecisionRecord::new(
+        record_id(RecordKind::RouteDecision),
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::PolicyDisposition {
+            disposition: Disposition::ExecutionFailed,
+            targets: Vec::new(),
+        },
+        Vec::new(),
+        Vec::new(),
+    );
+
+    assert!(result.is_err());
 }
 
 #[test]
@@ -437,6 +648,226 @@ fn normalized_rule_codec_covers_every_closed_predicate_family() {
 }
 
 #[test]
+fn route_comparison_codec_rejects_malformed_and_nonscalar_operands() {
+    let object_value = object(&[("nested", CanonicalJson::boolean(true))]);
+    let cases = [
+        object(&[
+            ("operator", CanonicalJson::string("eq")),
+            ("value", object_value.clone()),
+        ]),
+        object(&[
+            ("operator", CanonicalJson::string("in")),
+            ("values", CanonicalJson::array([])),
+        ]),
+        object(&[
+            ("operator", CanonicalJson::string("in")),
+            (
+                "values",
+                CanonicalJson::array([
+                    CanonicalJson::string("same"),
+                    CanonicalJson::string("same"),
+                ]),
+            ),
+        ]),
+        object(&[
+            ("operator", CanonicalJson::string("in")),
+            ("values", CanonicalJson::array([object_value])),
+        ]),
+        object(&[
+            ("operator", CanonicalJson::string("lt")),
+            ("threshold", CanonicalJson::number(1.5).unwrap()),
+        ]),
+        object(&[("operator", CanonicalJson::string("approx"))]),
+    ];
+    for comparison in cases {
+        assert!(validate_comparison(&comparison, "comparison").is_err());
+    }
+}
+
+#[test]
+fn detail_and_attempt_predicate_codecs_accept_registered_shapes_and_refuse_drift() {
+    let nonzero = object(&[
+        (
+            "code",
+            CanonicalJson::string(DetailCode::NonzeroExit.keyword()),
+        ),
+        ("exit_code", CanonicalJson::number(3.0).unwrap()),
+    ]);
+    assert_eq!(
+        validate_detail_predicate(&nonzero, "detail").unwrap(),
+        DetailCode::NonzeroExit
+    );
+    let slot = object(&[
+        (
+            "code",
+            CanonicalJson::string(DetailCode::SlotMissing.keyword()),
+        ),
+        ("slot", CanonicalJson::string("report")),
+    ]);
+    assert_eq!(
+        validate_detail_predicate(&slot, "detail").unwrap(),
+        DetailCode::SlotMissing
+    );
+    let absent = object(&[("code", CanonicalJson::string(DetailCode::Timeout.keyword()))]);
+    assert_eq!(
+        validate_detail_predicate(&absent, "detail").unwrap(),
+        DetailCode::Timeout
+    );
+    let invalid_detail = object(&[
+        (
+            "code",
+            CanonicalJson::string(DetailCode::NonzeroExit.keyword()),
+        ),
+        ("exit_code", CanonicalJson::string("three")),
+    ]);
+    assert!(validate_detail_predicate(&invalid_detail, "detail").is_err());
+
+    for attempt in [
+        object(&[
+            ("kind", CanonicalJson::string("exited")),
+            ("code", CanonicalJson::number(3.0).unwrap()),
+        ]),
+        object(&[
+            ("kind", CanonicalJson::string("signalled")),
+            ("signal", CanonicalJson::number(9.0).unwrap()),
+        ]),
+        object(&[("kind", CanonicalJson::string("timed_out"))]),
+    ] {
+        assert!(validate_attempt_predicate(&attempt, "attempt").is_ok());
+    }
+    assert!(
+        validate_attempt_predicate(
+            &object(&[("kind", CanonicalJson::string("mystery"))]),
+            "attempt"
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn prelaunch_predicate_codec_accepts_typed_subcategories_and_refuses_incompatible_details() {
+    let unavailable = object(&[
+        ("kind", CanonicalJson::string("never_launched")),
+        ("category", CanonicalJson::string("sandbox_unavailable")),
+        (
+            "reason",
+            CanonicalJson::string(UnavailableReason::ALL[0].keyword()),
+        ),
+    ]);
+    assert!(validate_attempt_predicate(&unavailable, "attempt").is_ok());
+
+    let setup_step = SetupStep::ALL[0];
+    let setup = object(&[
+        ("kind", CanonicalJson::string("never_launched")),
+        ("category", CanonicalJson::string("sandbox_setup_failed")),
+        ("stage", CanonicalJson::string(setup_step.stage().keyword())),
+        ("step", CanonicalJson::string(setup_step.keyword())),
+    ]);
+    assert!(validate_prelaunch_predicate(&setup, "attempt").is_ok());
+
+    let secret = object(&[
+        ("kind", CanonicalJson::string("never_launched")),
+        ("category", CanonicalJson::string("secret_unresolved")),
+        (
+            "reason",
+            CanonicalJson::string(SecretUnavailable::ALL[0].keyword()),
+        ),
+    ]);
+    assert!(validate_prelaunch_predicate(&secret, "attempt").is_ok());
+
+    let incompatible_step = SetupStep::ALL
+        .into_iter()
+        .find(|step| {
+            step.stage() != SetupStage::NamespaceCreation
+                && !matches!(step, SetupStep::ProtocolDecode | SetupStep::DeathSignal)
+        })
+        .expect("the setup vocabulary has a non-namespace step");
+    let incompatible_setup = object(&[
+        ("kind", CanonicalJson::string("never_launched")),
+        ("category", CanonicalJson::string("sandbox_setup_failed")),
+        ("stage", CanonicalJson::string("namespace-creation")),
+        ("step", CanonicalJson::string(incompatible_step.keyword())),
+    ]);
+    assert!(validate_prelaunch_predicate(&incompatible_setup, "attempt").is_err());
+
+    let unknown_category = object(&[
+        ("kind", CanonicalJson::string("never_launched")),
+        ("category", CanonicalJson::string("unknown")),
+    ]);
+    assert!(validate_prelaunch_predicate(&unknown_category, "attempt").is_err());
+}
+
+#[test]
+fn prelaunch_predicate_codec_allows_category_only_and_partial_setup_matches() {
+    for category in [
+        "sandbox_unavailable",
+        "sandbox_refused",
+        "sandbox_spawn_failed",
+        "sandbox_setup_failed",
+        "capture_unenforceable",
+        "secret_unresolved",
+    ] {
+        let category_only = object(&[
+            ("kind", CanonicalJson::string("never_launched")),
+            ("category", CanonicalJson::string(category)),
+        ]);
+        assert!(validate_prelaunch_predicate(&category_only, "attempt").is_ok());
+    }
+
+    let step = SetupStep::ALL[0];
+    let stage_only = object(&[
+        ("kind", CanonicalJson::string("never_launched")),
+        ("category", CanonicalJson::string("sandbox_setup_failed")),
+        ("stage", CanonicalJson::string(step.stage().keyword())),
+    ]);
+    let step_only = object(&[
+        ("kind", CanonicalJson::string("never_launched")),
+        ("category", CanonicalJson::string("sandbox_setup_failed")),
+        ("step", CanonicalJson::string(step.keyword())),
+    ]);
+    let dual_stage = object(&[
+        ("kind", CanonicalJson::string("never_launched")),
+        ("category", CanonicalJson::string("sandbox_setup_failed")),
+        ("stage", CanonicalJson::string(SetupStage::ALL[0].keyword())),
+        (
+            "step",
+            CanonicalJson::string(SetupStep::ProtocolDecode.keyword()),
+        ),
+    ]);
+    for predicate in [stage_only, step_only, dual_stage] {
+        assert!(validate_prelaunch_predicate(&predicate, "attempt").is_ok());
+    }
+}
+
+#[test]
+fn prelaunch_predicate_codec_refuses_unknown_subtype_values() {
+    for invalid in [
+        object(&[
+            ("kind", CanonicalJson::string("never_launched")),
+            ("category", CanonicalJson::string("sandbox_unavailable")),
+            ("reason", CanonicalJson::string("unknown")),
+        ]),
+        object(&[
+            ("kind", CanonicalJson::string("never_launched")),
+            ("category", CanonicalJson::string("secret_unresolved")),
+            ("reason", CanonicalJson::string("unknown")),
+        ]),
+        object(&[
+            ("kind", CanonicalJson::string("never_launched")),
+            ("category", CanonicalJson::string("sandbox_setup_failed")),
+            ("stage", CanonicalJson::string("unknown")),
+        ]),
+        object(&[
+            ("kind", CanonicalJson::string("never_launched")),
+            ("category", CanonicalJson::string("sandbox_setup_failed")),
+            ("step", CanonicalJson::string("unknown")),
+        ]),
+    ] {
+        assert!(validate_prelaunch_predicate(&invalid, "attempt").is_err());
+    }
+}
+
+#[test]
 fn route_fact_codec_round_trips_all_typed_selector_variants() {
     let continuation = continuation();
     let source = activation(continuation.id(), "decide");
@@ -529,6 +960,10 @@ fn route_record_and_rule_identity_accessors_preserve_the_decision_key() {
     assert_eq!(record.source_activation(), key.source_activation());
     assert_eq!(record.route_site(), key.route_site());
     assert_eq!(record.visit(), key.visit());
+    assert_eq!(key.continuation(), record.continuation());
+    assert_eq!(key.source_activation(), record.source_activation());
+    assert_eq!(key.route_site(), record.route_site());
+    assert_eq!(key.visit(), record.visit());
     assert_eq!(
         record.terminal_fate().kind(),
         RecordKind::ActivationResolution
@@ -539,6 +974,7 @@ fn route_record_and_rule_identity_accessors_preserve_the_decision_key() {
     assert!(matches!(record.matching(), RouteDecisionMatch::Rules(_)));
     assert_eq!(record.requested_targets(), record.admitted_targets());
     assert_eq!(record.observed_at().utc_ms(), 1_759_500_000_123);
+    assert_eq!(record.content_references().count(), 0);
 
     let ordinary = ordinary_rule("report");
     assert!(!ordinary.is_otherwise().unwrap());
@@ -584,6 +1020,56 @@ fn route_record_and_rule_identity_accessors_preserve_the_decision_key() {
     };
     assert_eq!(fact.partial_cmp(&fact), Some(Ordering::Equal));
     assert_eq!(fact.cmp(&fact), Ordering::Equal);
+}
+
+#[test]
+fn route_record_convenience_constructors_and_detail_keyword_mapping_are_exercised() {
+    let continuation = continuation();
+    let source = activation(continuation.id(), "decide");
+    let fate = resolved_fate(&source);
+    let make = |id| {
+        RouteDecisionRecord::new(
+            id,
+            &source,
+            &fate,
+            None,
+            None,
+            None,
+            vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+            RouteDecisionMatch::NoMatch,
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap()
+    };
+
+    let current = make(record_id(RecordKind::RouteDecision));
+    assert!(current.observed_at().utc_ms() > 0);
+    let explicit = RouteDecisionRecord::new_at(
+        record_id(RecordKind::RouteDecision),
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::NoMatch,
+        Vec::new(),
+        Vec::new(),
+        ObservationTimestamp::new(1_759_500_000_321, giwri_domain::ClockQuality::Unknown),
+    )
+    .unwrap();
+    assert_eq!(explicit.observed_at().utc_ms(), 1_759_500_000_321);
+
+    for (member, keyword) in [
+        (RouteDetailEvidenceMember::ExitCode, "exit_code"),
+        (RouteDetailEvidenceMember::Signal, "signal"),
+        (RouteDetailEvidenceMember::Slot, "slot"),
+    ] {
+        assert_eq!(member.keyword(), keyword);
+        assert_eq!(RouteDetailEvidenceMember::from_keyword(keyword), Some(member));
+    }
+    assert_eq!(RouteDetailEvidenceMember::from_keyword("unknown"), None);
 }
 
 #[test]

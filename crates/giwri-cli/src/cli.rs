@@ -37,7 +37,7 @@ pub struct Cli {
     /// `giwri.toml` project configuration file, parsed and validated when
     /// given (V1 static analysis of a Ritual document does not otherwise
     /// depend on it). For `status`, `ritual`, `awaken`, `capture`, `publish`,
-    /// `reclaim`, `store stats`, and the recorded-history `why` questions: the
+    /// `reclaim`, `store stats`, `report`, and the recorded-history `why` questions: the
     /// initialized project root the
     /// engine substrate is rooted under for `resume`, `status`, `awaken`, and
     /// the other project-state commands. Given, it must itself be initialized
@@ -117,6 +117,10 @@ pub enum Command {
         /// envelope `--json` alone would print.
         #[arg(long)]
         events: bool,
+        /// Maximum number of independent Awakenings the local scheduler may
+        /// execute at once (1–64; default 2).
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=64), default_value_t = 2)]
+        max_in_flight: u8,
         /// Run every Waking without kernel-enforced isolation, under the
         /// weak, unsandboxed bootstrap Runtime realization. The default is
         /// the real sandbox; this is an explicit, recorded fallback.
@@ -158,11 +162,23 @@ pub enum Command {
         /// execution fact, ending with the terminal result envelope.
         #[arg(long)]
         events: bool,
+        /// Maximum number of independent Awakenings the local scheduler may
+        /// execute at once (1–64; default 2).
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=64), default_value_t = 2)]
+        max_in_flight: u8,
         /// Resolve one declared payload-secret requirement from the named
         /// variable of the invocation environment: `<reference>=<VARIABLE>`.
         /// Repeatable, one per declared requirement.
         #[arg(long = "secret", value_name = "REF=VAR")]
         secret: Vec<String>,
+    },
+    /// Report the recorded outcome of one complete `GraphInstance`.
+    ///
+    /// Each selected leaf continuation is reported separately; terminal
+    /// occurrences shared by sibling histories are counted only once.
+    Report {
+        /// The typed `GraphInstance` record id to report.
+        graph_instance: String,
     },
     /// Release engine-held provider realization content the recorded history
     /// says nothing is standing on any more. Durable records are never
@@ -548,6 +564,7 @@ mod tests {
             ),
             Command::Awaken { .. } => "awaken".to_owned(),
             Command::Resume { .. } => "resume".to_owned(),
+            Command::Report { .. } => "report".to_owned(),
             Command::Capture => "capture".to_owned(),
             Command::Publish { .. } => "publish".to_owned(),
             Command::Reclaim {
@@ -931,12 +948,61 @@ mod tests {
                 entry: vec!["a".to_owned(), "b".to_owned()],
                 argument: Vec::new(),
                 events: false,
+                max_in_flight: 2,
                 unsandboxed: true,
                 secret: Vec::new(),
                 history_revision: None,
                 unlinked: false,
             }
         );
+    }
+
+    #[test]
+    fn awaken_worker_limit_defaults_to_two_and_is_bounded() {
+        let default = Cli::try_parse_from(["giwri", "awaken", "r.toml"]).unwrap();
+        assert!(matches!(
+            default.command,
+            Command::Awaken {
+                max_in_flight: 2,
+                ..
+            }
+        ));
+
+        let explicit =
+            Cli::try_parse_from(["giwri", "awaken", "r.toml", "--max-in-flight", "8"]).unwrap();
+        assert!(matches!(
+            explicit.command,
+            Command::Awaken {
+                max_in_flight: 8,
+                ..
+            }
+        ));
+
+        for invalid in ["0", "65"] {
+            assert!(
+                Cli::try_parse_from(["giwri", "awaken", "r.toml", "--max-in-flight", invalid,])
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn resume_accepts_an_explicit_worker_limit() {
+        let cli = Cli::try_parse_from([
+            "giwri",
+            "resume",
+            "execution_continuation:01920000-0000-7000-8000-000000000001",
+            "--max-in-flight",
+            "7",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Resume {
+                max_in_flight: 7,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -952,6 +1018,7 @@ mod tests {
                 entry: Vec::new(),
                 argument: Vec::new(),
                 events: false,
+                max_in_flight: 2,
                 unsandboxed: false,
                 secret: Vec::new(),
                 history_revision: Some(revision.to_owned()),
@@ -1003,6 +1070,7 @@ mod tests {
                 entry: Vec::new(),
                 argument: Vec::new(),
                 events: false,
+                max_in_flight: 2,
                 unsandboxed: false,
                 secret: vec![
                     "agent-api=OPENAI_API_KEY".to_owned(),
@@ -1048,6 +1116,7 @@ mod tests {
                 entry: Vec::new(),
                 argument: Vec::new(),
                 events: true,
+                max_in_flight: 2,
                 unsandboxed: false,
                 secret: Vec::new(),
                 history_revision: None,
@@ -1073,10 +1142,28 @@ mod tests {
                 continuation: "execution_continuation:01920000-0000-7000-8000-000000000001"
                     .to_owned(),
                 events: true,
+                max_in_flight: 2,
                 secret: vec!["agent-api=OPENAI_API_KEY".to_owned()],
             }
         );
         assert_eq!(shape(&cli.command), "resume");
+    }
+
+    #[test]
+    fn report_parses_a_graph_instance_identity() {
+        let cli = Cli::try_parse_from([
+            "giwri",
+            "report",
+            "graph_instance:01920000-0000-7000-8000-000000000001",
+        ])
+        .unwrap();
+        assert_eq!(shape(&cli.command), "report");
+        assert_eq!(
+            cli.command,
+            Command::Report {
+                graph_instance: "graph_instance:01920000-0000-7000-8000-000000000001".to_owned(),
+            }
+        );
     }
 
     #[test]

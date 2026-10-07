@@ -435,8 +435,9 @@ pub use provenance::{
     ActivationRecord, EffectiveArgumentReference, EffectiveConfigurationSnapshot,
     ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource,
     admit_execution_continuation, admit_execution_root, admit_execution_root_with_invocation,
-    record_activation, record_loop_visit, record_obligation_activation, record_route_admission,
-    record_route_admission_with_next_visit, source_path_spelling,
+    record_activation, record_join_activation, record_loop_visit, record_obligation_activation,
+    record_route_admission, record_route_admission_with_next_visit,
+    record_route_admission_with_outcome, record_skipped_join_activation, source_path_spelling,
 };
 
 pub use record_encoding::RecordDecodeError;
@@ -496,10 +497,11 @@ pub use projection::{
     relation_keyword,
 };
 pub use scheduler::{
-    ActivationContext, ActivationDecider, ActivationEdgeOrigin, ActivationOrigin,
-    EntrySelectionError, EntrySelectionSource, ResumedActivation, Traversal, TraversalError,
-    UnsupportedExecution, Visit, reachable_from, resolve_entry_selection, traverse,
-    traverse_resuming, traverse_routed, traverse_routed_resuming, unsupported_execution,
+    ActivationContext, ActivationDecider, ActivationEdgeOrigin, ActivationOrigin, DecisionDispatch,
+    EntrySelectionError, EntrySelectionSource, ResumedActivation, RouteTargetSelection, Traversal,
+    TraversalError, UnsupportedExecution, Visit, reachable_from, resolve_entry_selection, traverse,
+    traverse_bounded_routed, traverse_bounded_routed_resuming, traverse_resuming, traverse_routed,
+    traverse_routed_resuming, unsupported_execution, unsupported_execution_bounded_routed,
     unsupported_execution_routed,
 };
 pub use secret_placement::{

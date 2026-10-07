@@ -32,7 +32,7 @@ pub enum JoinPathClosure {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JoinBranchEvidence {
     /// The expected producer resolved and supplied the edge into the join.
-    Satisfied { resolution: RecordId },
+    Satisfied { fate: RecordId },
     /// The path ended without supplying the expected edge.
     Closed { cause: JoinPathClosure },
     /// The path is stranded because a required sibling branch closed.
@@ -55,13 +55,13 @@ impl JoinRequiredBranch {
         fork_obligation: RecordId,
         expected_source: Name,
         join_obligation: RecordId,
-        resolution: RecordId,
+        fate: RecordId,
     ) -> Self {
         Self {
             fork_obligation,
             expected_source,
             join_obligation: Some(join_obligation),
-            evidence: JoinBranchEvidence::Satisfied { resolution },
+            evidence: JoinBranchEvidence::Satisfied { fate },
         }
     }
 
@@ -183,7 +183,7 @@ impl JoinDecisionRecord {
     /// Digest domain for canonical `JoinDecision` bodies.
     pub const DOMAIN: DigestDomain = DigestDomain::JoinDecision;
     /// Closed family body schema.
-    pub const SCHEMA: i32 = 1;
+    pub const SCHEMA: i32 = 2;
 
     /// Creates a join decision with the current observation timestamp.
     ///
@@ -327,7 +327,7 @@ impl JoinDecisionRecord {
         body_with_schema(Self::SCHEMA, members)
     }
 
-    /// Decodes a canonical, closed `JoinDecision` V1 body.
+    /// Decodes a canonical, closed `JoinDecision` V2 body.
     ///
     /// # Errors
     ///
@@ -493,20 +493,18 @@ fn validate_branch(branch: &JoinRequiredBranch) -> Result<(), RecordDecodeError>
             RecordKind::EdgeObligation,
             "required_branches.join_obligation",
         )?;
-        if obligation == branch.fork_obligation {
-            return Err(BodyReader::wrong_shape(
-                "required_branches.join_obligation",
-                "a later admitted join edge distinct from its fork obligation",
-            ));
-        }
     }
     match branch.evidence {
-        JoinBranchEvidence::Satisfied { resolution } => {
-            validate_reference(
-                resolution,
-                RecordKind::ActivationResolution,
-                "required_branches.evidence.resolution",
-            )?;
+        JoinBranchEvidence::Satisfied { fate } => {
+            if !matches!(
+                fate.kind(),
+                RecordKind::ActivationResolution | RecordKind::Capture
+            ) {
+                return Err(BodyReader::wrong_shape(
+                    "required_branches.evidence.fate",
+                    "the producer's ActivationResolution or boundary Capture fate",
+                ));
+            }
             if branch.join_obligation.is_none() {
                 return Err(BodyReader::wrong_shape(
                     "required_branches.join_obligation",
@@ -591,19 +589,16 @@ fn optional_typed_reference(
     field: &str,
     kind: RecordKind,
 ) -> Result<Option<RecordId>, RecordDecodeError> {
-    reader
-        .optional_text(field)?
-        .map(|value| {
-            value
-                .parse::<RecordId>()
-                .ok()
-                .filter(|id| id.kind() == kind)
-                .ok_or_else(|| RecordDecodeError::UnreadableValue {
-                    member: field.to_owned(),
-                    value: value.to_owned(),
-                })
-        })
-        .transpose()
+    let Some(value) = reader.optional_text(field)? else {
+        return Ok(None);
+    };
+    match value.parse::<RecordId>() {
+        Ok(id) if id.kind() == kind => Ok(Some(id)),
+        _ => Err(RecordDecodeError::UnreadableValue {
+            member: field.to_owned(),
+            value: value.to_owned(),
+        }),
+    }
 }
 
 fn branch_value(branch: &JoinRequiredBranch) -> CanonicalJson {
@@ -636,9 +631,9 @@ fn decode_branch(reader: &BodyReader<'_>) -> Result<JoinRequiredBranch, RecordDe
 
 fn evidence_value(evidence: JoinBranchEvidence) -> CanonicalJson {
     let members = match evidence {
-        JoinBranchEvidence::Satisfied { resolution } => vec![
+        JoinBranchEvidence::Satisfied { fate } => vec![
             member("kind", CanonicalJson::string("satisfied")),
-            member("resolution", id_value(resolution)),
+            member("fate", id_value(fate)),
         ],
         JoinBranchEvidence::Closed { cause } => {
             let (kind, record_member, record) = match cause {
@@ -668,9 +663,17 @@ fn evidence_value(evidence: JoinBranchEvidence) -> CanonicalJson {
 
 fn decode_evidence(reader: &BodyReader<'_>) -> Result<JoinBranchEvidence, RecordDecodeError> {
     match reader.text("kind")? {
-        "satisfied" => Ok(JoinBranchEvidence::Satisfied {
-            resolution: typed_reference(reader, "resolution", RecordKind::ActivationResolution)?,
-        }),
+        "satisfied" => {
+            let fate = reader.named("fate", |text| {
+                text.parse::<RecordId>().ok().filter(|id| {
+                    matches!(
+                        id.kind(),
+                        RecordKind::ActivationResolution | RecordKind::Capture
+                    )
+                })
+            })?;
+            Ok(JoinBranchEvidence::Satisfied { fate })
+        }
         "closed" => {
             let cause_kind = reader.text("cause")?;
             let cause = match cause_kind {

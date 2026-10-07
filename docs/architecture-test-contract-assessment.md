@@ -242,32 +242,41 @@ reference, and a rename that orphans an entry here is a documentation defect.
 - **Environment:** Linux.
 - **Challenge:** identity-collision negatives in `crates/giwri-domain/src/observation.rs`
   (`independent_generation_never_collides`).
-- **Gap:** revenance itself is unimplemented — no recurrence construct exists in
-  the authored surface or the executor — so "retry is not revenance" is proven
-  only from the retry side. Freeze fixture 11 depends on it.
-- **Status:** executable-partial.
-- **Cadence:** every PR for the retry half; the revenance half is an open gap, not a cadence question.
+- **Additional evidence:** `crates/giwri-cli/tests/boundary_summon_execution.rs` —
+  `the_real_binary_runs_bounded_fanout_join_carry_and_terminal_accounting`;
+  `crates/giwri-engine/src/scheduler/tests.rs` and
+  `crates/giwri-engine/src/instance_recovery/tests.rs` cover visit admission,
+  exhaustion, and recurrence lineage across resume.
+- **Gap:** bounded recurrence is no longer absent. The composed map-inside-cycle
+  case in freeze fixture 11 remains blocked on mapped expansion, not recurrence.
+- **Status:** executable-conforming for retry/recurrence separation; composed
+  mapped recurrence remains open.
+- **Cadence:** every PR for the implemented recurrence and retry contracts; the
+  mapped composition is pending expansion.
 
 ### 5.7 Exact reuse is substitution, not retry
 
 - **Owner:** `control-execution-semantics.md` (reuse planning);
   `state-transition-and-dataflow-semantics.md`.
-- **Evidence:** `crates/giwri-engine/src/activation.rs` —
-  `reuse_planning_is_reached_and_always_misses`;
+- **Evidence:** `crates/giwri-engine/src/waking.rs` —
+  `an_eligible_source_resolves_the_activation_without_any_attempt`;
+  `crates/giwri-engine/src/reuse_lookup.rs` — eligibility and exact-value
+  projection tests;
   `crates/giwri-grammar/src/ritual/tests.rs` —
   `an_explicit_never_reuse_is_preserved_rather_than_collapsed`,
   `a_capture_summon_has_no_authored_way_to_reuse_an_earlier_observation`.
 - **Class:** behavioral execution fixture (negative) + authored-surface conformance.
-- **Layer:** proxy. The reuse *lookup* is reached on every Activation and is
-  wired to miss; nothing yet substitutes a prior result.
+- **Layer:** direct for exact lookup and substitution; composed collection
+  fixtures remain absent while mapped expansion has no executor path.
 - **Environment:** Linux.
-- **Challenge:** the always-misses test is itself the guard that the call site
-  has not been removed.
-- **Gap:** the whole claim. No fixture demonstrates that an exact reuse produces
-  a substitution record distinct from a retry record, because no substitution
-  exists to record. Freeze fixtures 8, 9, and 10 depend on it.
-- **Status:** representable; open-gap on execution.
-- **Cadence:** not applicable until implemented.
+- **Challenge:** preserve the distinction between substitution and physical
+  retry: an exact hit records a `ReuseDecision` and resolves without a `Waking`.
+- **Gap:** the standalone exact-hit behavior is implemented and tested. Freeze
+  fixtures 8–10 still need per-fixture reconciliation; their collection/map
+  compositions remain blocked where they require mapped expansion.
+- **Status:** executable for exact substitution; composed map fixtures pending.
+- **Cadence:** every PR for exact lookup/substitution; map composition follows
+  mapped expansion.
 
 ### 5.8 Preserve-before-Record
 
@@ -612,10 +621,10 @@ alone; nothing here rewrites it.
 | 5 | partial mapped contract failure | `control-execution-semantics.md` | **missing** — the single-Summon half is satisfied by `crates/giwri-engine/src/waking.rs`'s `a_failed_producer_leaves_its_consumer_skipped_with_no_waking_of_its_own`; the mapped half depends on 1 |
 | 6 | map + interruption + resume | `control-execution-semantics.md` | **missing** — the unmapped half is satisfied by `crates/giwri-engine/src/instance_recovery.rs`'s `every_execution_failpoint_leaves_a_frontier_that_agrees_with_the_executor` |
 | 7 | expansion crash matrix around collection and membership record | `control-execution-semantics.md`, `gather-population-record-encoding.md` | **missing** — depends on 1 |
-| 8 | deterministic collection producer exact reuse | `control-execution-semantics.md` | **missing** — no substitution exists (5.7) |
-| 9 | stochastic collection producer fresh rerun | `control-execution-semantics.md` | **missing** — depends on 8 |
-| 10 | mixed per-item child reuse | `control-execution-semantics.md` | **missing** — depends on 1 and 8 |
-| 11 | map inside bounded recurrence | `control-execution-semantics.md` | **missing** — recurrence is unimplemented and unauthored (5.6) |
+| 8 | deterministic collection producer exact reuse | `control-execution-semantics.md` | **partly satisfied** — exact substitution without a physical attempt is covered by `waking.rs::an_eligible_source_resolves_the_activation_without_any_attempt`; collection composition needs mapped execution |
+| 9 | stochastic collection producer fresh rerun | `control-execution-semantics.md` | **missing** — the fresh mapped population case depends on expansion; exact reuse itself is available |
+| 10 | mixed per-item child reuse | `control-execution-semantics.md` | **missing** — per-item selection and membership depend on mapped expansion; exact reuse itself is available |
+| 11 | map inside bounded recurrence | `control-execution-semantics.md` | **missing** — bounded recurrence is covered; its mapped composition depends on expansion |
 | 12 | ambiguous external effect with automatic retry forbidden | `effect-ambiguity-and-retry-semantics.md` | **satisfied under another name** — `crates/giwri-engine/src/instance_recovery.rs`'s `ar_02_an_effectful_ambiguous_attempt_defaults_to_unsafe_and_blocks_replay` and `ar_04_an_explicit_unsafe_override_blocks_replay_without_any_effects` |
 | 13 | explicit idempotency key permitting effect retry | `effect-ambiguity-and-retry-semantics.md` | **premise superseded in part** — the authored surface has no idempotency key; the same permission is expressed by an explicit `safe` declaration, proven by `ar_03_an_explicit_safe_override_authorizes_replay_and_is_recorded`. The keyed form remains a later authored-surface question rather than an unmet obligation of the current surface |
 | 14 | activation publication crash after CAS durability but before authoritative metadata record | `crash-and-power-loss-durability-contract.md` | **satisfied under another name** — `crates/giwri-store/tests/process_death.rs`'s `a_group_killed_after_its_barrier_survives_and_a_retry_converges` and `crates/giwri-store/src/crash_conformance.rs`'s `every_named_boundary_leaves_a_state_the_contract_permits`; the device tier stays open (5.8) |
@@ -623,9 +632,10 @@ alone; nothing here rewrites it.
 | 16 | divergent continuation from the same unfinished graph frontier | `execution-identity-and-environment.md`, `decentralized-project-state.md` | **satisfied under another name** — `crates/giwri-engine/src/instance_recovery.rs`'s `concurrent_resumes_of_one_frontier_create_sibling_continuations` |
 | 17 | copied observation identity versus independent comparable execution | `execution-identity-and-environment.md` | **partly satisfied** — `crates/giwri-domain/src/observation.rs`'s `copied_observations_retain_identity_exactly` and `crates/giwri-store/src/record_registry.rs`'s `identical_bodies_never_merge_two_independently_created_observations` own the identity half; the comparison half has no executable form (5.13) |
 
-Eleven of the seventeen are blocked on mapped expansion, reuse substitution, or
-recurrence — three unimplemented constructs, not three untested ones. Recording
-that concentration is more useful than seventeen separate open items.
+The original blocker count is stale: exact reuse and bounded recurrence now
+have runtime implementations and direct tests. Mapped expansion remains absent,
+so map-dependent fixtures still need work; each must be reclassified against
+the current implementation rather than carried forward as one combined gap.
 
 ### 6.2 Post-freeze obligations
 
@@ -917,8 +927,8 @@ The audit and gap-closing sequence is tracked in
 [`../agent-plans/2026-09-03-architecture-test-contract-plan.md`](../agent-plans/2026-09-03-architecture-test-contract-plan.md).
 
 What remains after this audit is implementation, not inventory: mapped
-expansion, reuse substitution, and recurrence unblock eleven of the seventeen
-freeze fixtures between them; the device-durability and cgroup tiers need
+expansion is the remaining graph construct needed by the mapped Reference
+Ritual fixtures; the device-durability and cgroup tiers need
 environments the project does not yet have; backlog items 18, 19, 23, and 24
 have named owners; items 25 through 29 are the external oracles, and all but
 26's probe pinning and 28's stress-ng wait on the sandbox freeze. Section 5 is the maintained index — an entry that stops

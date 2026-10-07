@@ -1,7 +1,17 @@
 use super::*;
+use crate::{
+    ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource, LoopVisitRecord,
+    RouteTargetSelection,
+};
+use giwri_domain::{ClockQuality, ContentDigest, DigestDomain, ObservationTimestamp};
 use giwri_grammar::RitualDocument;
 use giwri_ritual::EdgeBinding;
 use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
 
 fn name(value: &str) -> Name {
     Name::new(value).expect("a canonical producer name")
@@ -22,6 +32,682 @@ fn graph(body: &str) -> ValidatedRitual {
             .ritual,
     )
     .expect("the graph validates")
+}
+
+#[test]
+fn bounded_visit_order_keeps_the_back_edge_out_of_the_body_order_and_scopes_exits() {
+    let ritual = graph(
+        r#"
+[ritual]
+name = "bounded"
+entries = ["review"]
+default-runtime = "offline"
+
+[ritual.runtime.offline]
+
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 2
+
+[ritual.summon.review]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+policy.resolved = ["check"]
+
+[ritual.summon.check]
+command = ["true"]
+policy.resolved = ["review", "report"]
+
+[ritual.summon.report]
+command = ["true"]
+"#,
+    );
+    let selected = BTreeSet::from([name("review")]);
+    let reached = routed_reach(&ritual, selected.iter().collect());
+    let visitable: BTreeSet<_> = ritual
+        .summons()
+        .iter()
+        .filter(|summon| !ritual.templates().contains(*summon))
+        .collect();
+
+    let (once, repeated) = bounded_visit_orders::<String>(&ritual, &reached, &visitable).unwrap();
+
+    assert!(once.is_empty());
+    assert_eq!(
+        repeated.into_iter().map(Name::as_str).collect::<Vec<_>>(),
+        ["review", "check", "report"]
+    );
+}
+
+fn first_cycle_visit() -> LoopVisitRecord {
+    let instance = GraphInstanceRecord::new(
+        RecordId::generate(RecordKind::GraphInstance),
+        ContentDigest::compute(DigestDomain::DefinitionText, b"bounded ritual"),
+        ContentDigest::compute(DigestDomain::NormalizedDefinition, b"bounded ritual"),
+        None,
+        None,
+        ContentDigest::compute(DigestDomain::ElaboratedGraph, b"bounded graph"),
+        ContentDigest::compute(DigestDomain::EffectiveConfiguration, b"configuration"),
+        RecordId::generate(RecordKind::Capture),
+        ContentDigest::compute(DigestDomain::Tree, b"admission tree"),
+        GraphInstanceSource::ExternalLocalPath(PathBuf::from("/outside/ritual.toml")),
+        ObservationTimestamp::new(1_759_500_000_001, ClockQuality::Unknown),
+        "test",
+        "0.1",
+        None,
+    )
+    .unwrap();
+    let continuation = ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        instance.id(),
+    )
+    .unwrap();
+    LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        &instance,
+        &continuation,
+        name("review"),
+        2,
+        Vec::new(),
+    )
+    .unwrap()
+}
+
+#[derive(Default)]
+struct BoundedCycleDecider {
+    first: Option<LoopVisitRecord>,
+    resumed: BTreeMap<(Name, [u8; 16]), ResumedActivation>,
+    recorded_next_visit: Option<LoopVisitRecord>,
+    contexts: Vec<ActivationContext>,
+}
+
+impl ActivationDecider for BoundedCycleDecider {
+    type Error = String;
+
+    fn supports_bounded_cycles(&self) -> bool {
+        true
+    }
+
+    fn supports_bounded_cycle_resume(&self) -> bool {
+        true
+    }
+
+    fn first_loop_visit(&mut self, _entry: &Name) -> Result<Option<LoopVisitRecord>, Self::Error> {
+        Ok(self.first.clone())
+    }
+
+    fn resumed_activation_in_visit(
+        &mut self,
+        summon: &Name,
+        visit: &LoopVisitRecord,
+    ) -> Option<ResumedActivation> {
+        self.resumed
+            .get(&(summon.clone(), *visit.id().as_uuid().as_bytes()))
+            .cloned()
+    }
+
+    fn visit(&mut self, context: &ActivationContext) -> Result<(), Self::Error> {
+        self.contexts.push(context.clone());
+        Ok(())
+    }
+
+    fn decide(
+        &mut self,
+        _summon: &Name,
+        _activation: ActivationId,
+    ) -> Result<Disposition, Self::Error> {
+        Ok(Disposition::Resolved)
+    }
+
+    fn policy_targets_in_visit(
+        &mut self,
+        summon: &Name,
+        _activation: ActivationId,
+        _disposition: Disposition,
+        targets: BTreeSet<Name>,
+        visit: &LoopVisitRecord,
+    ) -> Result<Option<RouteTargetSelection>, Self::Error> {
+        if summon.as_str() != "check" {
+            return Ok(Some(RouteTargetSelection::without_next_visit(targets)));
+        }
+        if visit.ordinal() == 1 {
+            let targets = BTreeSet::from([name("review"), name("report")]);
+            let next = if let Some(next) = &self.recorded_next_visit {
+                next.clone()
+            } else {
+                let next = LoopVisitRecord::next(
+                    RecordId::generate(RecordKind::LoopVisit),
+                    visit,
+                    RecordId::generate(RecordKind::RouteDecision),
+                    Vec::new(),
+                )
+                .map_err(|error| error.to_string())?;
+                self.recorded_next_visit = Some(next.clone());
+                next
+            };
+            Ok(Some(RouteTargetSelection::with_next_visit(targets, next)))
+        } else {
+            Ok(Some(RouteTargetSelection::without_next_visit(
+                BTreeSet::from([name("report")]),
+            )))
+        }
+    }
+
+    fn skip(&mut self, _summon: &Name, _activation: ActivationId) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct OverlapGate {
+    report_started: AtomicBool,
+    second_check_started: AtomicBool,
+    second_check_finished: AtomicBool,
+    overlapped: AtomicBool,
+}
+
+struct EventedBoundedDecider {
+    inner: BoundedCycleDecider,
+    sender: Sender<(Name, ActivationId, Disposition)>,
+    receiver: Receiver<(Name, ActivationId, Disposition)>,
+    gate: Arc<OverlapGate>,
+    duplicate_completion: bool,
+}
+
+impl EventedBoundedDecider {
+    fn new(first: LoopVisitRecord) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        Self {
+            inner: BoundedCycleDecider {
+                first: Some(first),
+                ..BoundedCycleDecider::default()
+            },
+            sender,
+            receiver,
+            gate: Arc::new(OverlapGate::default()),
+            duplicate_completion: false,
+        }
+    }
+
+    fn with_duplicate_completion(first: LoopVisitRecord) -> Self {
+        let mut decider = Self::new(first);
+        decider.duplicate_completion = true;
+        decider
+    }
+}
+
+impl ActivationDecider for EventedBoundedDecider {
+    type Error = String;
+
+    fn supports_bounded_cycles(&self) -> bool {
+        true
+    }
+
+    fn supports_bounded_cycle_resume(&self) -> bool {
+        true
+    }
+
+    fn first_loop_visit(&mut self, entry: &Name) -> Result<Option<LoopVisitRecord>, Self::Error> {
+        self.inner.first_loop_visit(entry)
+    }
+
+    fn resumed_activation_in_visit(
+        &mut self,
+        summon: &Name,
+        visit: &LoopVisitRecord,
+    ) -> Option<ResumedActivation> {
+        self.inner.resumed_activation_in_visit(summon, visit)
+    }
+
+    fn visit(&mut self, context: &ActivationContext) -> Result<(), Self::Error> {
+        self.inner.visit(context)
+    }
+
+    fn decide(
+        &mut self,
+        summon: &Name,
+        activation: ActivationId,
+    ) -> Result<Disposition, Self::Error> {
+        self.inner.decide(summon, activation)
+    }
+
+    fn dispatch<'scope>(
+        &mut self,
+        scope: &'scope std::thread::Scope<'scope, '_>,
+        summon: &Name,
+        activation: ActivationId,
+    ) -> Result<DecisionDispatch, Self::Error>
+    where
+        Self: 'scope,
+    {
+        let disposition = self.inner.decide(summon, activation)?;
+        let visit_ordinal = self
+            .inner
+            .contexts
+            .iter()
+            .rev()
+            .find(|context| context.activation() == activation)
+            .and_then(ActivationContext::loop_visit)
+            .map(LoopVisitRecord::ordinal);
+        let report_from_first_visit = summon.as_str() == "report" && visit_ordinal == Some(1);
+        let check_from_second_visit = summon.as_str() == "check" && visit_ordinal == Some(2);
+        if !report_from_first_visit && !check_from_second_visit {
+            return Ok(DecisionDispatch::Settled(disposition));
+        }
+
+        let gate = Arc::clone(&self.gate);
+        let sender = self.sender.clone();
+        let duplicate_completion = self.duplicate_completion;
+        let summon = summon.clone();
+        scope.spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            if report_from_first_visit {
+                gate.report_started.store(true, Ordering::SeqCst);
+                while !gate.second_check_started.load(Ordering::SeqCst) && Instant::now() < deadline
+                {
+                    std::thread::yield_now();
+                }
+                if gate.second_check_started.load(Ordering::SeqCst)
+                    && !gate.second_check_finished.load(Ordering::SeqCst)
+                {
+                    gate.overlapped.store(true, Ordering::SeqCst);
+                }
+            } else {
+                gate.second_check_started.store(true, Ordering::SeqCst);
+                while !gate.report_started.load(Ordering::SeqCst) && Instant::now() < deadline {
+                    std::thread::yield_now();
+                }
+                if gate.report_started.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                gate.second_check_finished.store(true, Ordering::SeqCst);
+            }
+            let completion = (summon, activation, disposition);
+            let _ = sender.send(completion.clone());
+            if duplicate_completion {
+                let _ = sender.send(completion);
+            }
+        });
+        Ok(DecisionDispatch::Pending)
+    }
+
+    fn receive_completion(
+        &mut self,
+    ) -> Result<Option<(Name, ActivationId, Disposition)>, Self::Error> {
+        self.receiver
+            .recv_timeout(Duration::from_secs(4))
+            .map(Some)
+            .map_err(|error| format!("test worker completion was not received: {error}"))
+    }
+
+    fn max_in_flight(&self) -> usize {
+        2
+    }
+
+    fn policy_targets_in_visit(
+        &mut self,
+        summon: &Name,
+        activation: ActivationId,
+        disposition: Disposition,
+        targets: BTreeSet<Name>,
+        visit: &LoopVisitRecord,
+    ) -> Result<Option<RouteTargetSelection>, Self::Error> {
+        self.inner
+            .policy_targets_in_visit(summon, activation, disposition, targets, visit)
+    }
+
+    fn skip(&mut self, summon: &Name, activation: ActivationId) -> Result<(), Self::Error> {
+        self.inner.skip(summon, activation)
+    }
+}
+
+#[test]
+fn bounded_traversal_repeats_the_scoped_body_and_keeps_exit_visits_in_each_iteration() {
+    let ritual = graph(
+        r#"
+[ritual]
+name = "bounded"
+entries = ["review"]
+default-runtime = "offline"
+
+[ritual.runtime.offline]
+
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 2
+
+[ritual.summon.review]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+policy.resolved = ["check"]
+
+[ritual.summon.check]
+command = ["true"]
+policy.resolved = ["review", "report"]
+
+[ritual.summon.report]
+command = ["true"]
+"#,
+    );
+    let mut decider = BoundedCycleDecider {
+        first: Some(first_cycle_visit()),
+        ..BoundedCycleDecider::default()
+    };
+
+    let traversal = traverse_bounded_routed(&ritual, &BTreeSet::new(), &mut decider).unwrap();
+
+    assert_eq!(traversal.visits().len(), 6);
+    let entry_visits: Vec<_> = traversal
+        .visits()
+        .iter()
+        .filter(|visit| visit.summon().as_str() == "review")
+        .collect();
+    assert_eq!(entry_visits.len(), 2);
+    assert_ne!(entry_visits[0].loop_visit(), entry_visits[1].loop_visit());
+    let report_visits: Vec<_> = traversal
+        .visits()
+        .iter()
+        .filter(|visit| visit.summon().as_str() == "report")
+        .collect();
+    assert_eq!(report_visits.len(), 2);
+    assert_ne!(report_visits[0].loop_visit(), report_visits[1].loop_visit());
+    for report in &report_visits {
+        assert!(
+            entry_visits
+                .iter()
+                .any(|entry| entry.loop_visit() == report.loop_visit()),
+            "each report retains the exact cycle visit whose path admitted it"
+        );
+    }
+    let check_visits: Vec<_> = traversal
+        .visits()
+        .iter()
+        .filter(|visit| visit.summon().as_str() == "check")
+        .collect();
+    assert_eq!(check_visits.len(), 2);
+    for check in check_visits {
+        assert!(
+            entry_visits
+                .iter()
+                .any(|entry| entry.loop_visit() == check.loop_visit())
+        );
+    }
+    let second_origin = decider
+        .contexts
+        .iter()
+        .find(|context| {
+            context.summon().as_str() == "review" && context.loop_visit().unwrap().ordinal() == 2
+        })
+        .unwrap()
+        .origin();
+    assert!(matches!(
+        second_origin,
+        ActivationOrigin::IncomingEdges(edges)
+            if edges.iter().any(|edge| edge.producer().as_str() == "check"
+                && edge.activated()
+                && edge.source_activation().is_some())
+    ));
+}
+
+#[test]
+fn a_side_branch_remains_in_flight_while_the_recurrent_visit_advances() {
+    let ritual = graph(
+        r#"
+[ritual]
+name = "bounded-overlap"
+entries = ["review"]
+default-runtime = "offline"
+
+[ritual.runtime.offline]
+
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 2
+
+[ritual.summon.review]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+policy.resolved = ["check"]
+
+[ritual.summon.check]
+command = ["true"]
+policy.resolved = ["review", "report"]
+
+[ritual.summon.report]
+command = ["true"]
+"#,
+    );
+    let mut decider = EventedBoundedDecider::new(first_cycle_visit());
+
+    let traversal = traverse_bounded_routed(&ritual, &BTreeSet::new(), &mut decider).unwrap();
+
+    assert_eq!(traversal.visits().len(), 6);
+    assert!(
+        decider.gate.overlapped.load(Ordering::SeqCst),
+        "the first-visit report was still pending when the second-visit check ran"
+    );
+}
+
+#[test]
+fn a_duplicate_late_worker_completion_is_rejected_not_applied_twice() {
+    let ritual = graph(
+        r#"
+[ritual]
+name = "bounded-duplicate-completion"
+entries = ["review"]
+default-runtime = "offline"
+
+[ritual.runtime.offline]
+
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 2
+
+[ritual.summon.review]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+policy.resolved = ["check"]
+
+[ritual.summon.check]
+command = ["true"]
+policy.resolved = ["review", "report"]
+
+[ritual.summon.report]
+command = ["true"]
+"#,
+    );
+    let mut decider = EventedBoundedDecider::with_duplicate_completion(first_cycle_visit());
+
+    let error = traverse_bounded_routed(&ritual, &BTreeSet::new(), &mut decider)
+        .expect_err("the second notification cannot claim a completion twice");
+
+    assert!(matches!(
+        error,
+        TraversalError::UnexpectedDecisionCompletion(_)
+    ));
+}
+
+#[test]
+fn bounded_routed_resume_preserves_first_visit_identity_and_admitted_next_visit() {
+    let ritual = graph(
+        r#"
+[ritual]
+name = "bounded"
+entries = ["review"]
+default-runtime = "offline"
+
+[ritual.runtime.offline]
+
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 2
+
+[ritual.summon.review]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+policy.resolved = ["check"]
+
+[ritual.summon.check]
+command = ["true"]
+policy.resolved = ["review", "report"]
+
+[ritual.summon.report]
+command = ["true"]
+"#,
+    );
+    let first = first_cycle_visit();
+    let mut initial = BoundedCycleDecider {
+        first: Some(first.clone()),
+        ..BoundedCycleDecider::default()
+    };
+    let original = traverse_bounded_routed(&ritual, &BTreeSet::new(), &mut initial).unwrap();
+    let next = initial
+        .recorded_next_visit
+        .clone()
+        .expect("the first visit durably admits its successor visit");
+    let first_activation_ids: BTreeSet<_> = original
+        .visits()
+        .iter()
+        .filter(|visit| visit.loop_visit() == Some(first.id()))
+        .map(super::Visit::activation)
+        .collect();
+    let resumed: BTreeMap<_, _> = initial
+        .contexts
+        .iter()
+        .filter(|context| context.loop_visit() == Some(&first))
+        .map(|context| {
+            (
+                (context.summon().clone(), *first.id().as_uuid().as_bytes()),
+                ResumedActivation::new(
+                    context.activation(),
+                    context.origin().clone(),
+                    Some(Disposition::Resolved),
+                ),
+            )
+        })
+        .collect();
+    assert_eq!(
+        resumed.len(),
+        3,
+        "each settled first-visit Activation is scoped"
+    );
+
+    let mut continuation = BoundedCycleDecider {
+        first: Some(first.clone()),
+        resumed,
+        recorded_next_visit: Some(next.clone()),
+        ..BoundedCycleDecider::default()
+    };
+    let replayed = traverse_bounded_routed_resuming(
+        &ritual,
+        &BTreeSet::new(),
+        &BTreeMap::new(),
+        &mut continuation,
+    )
+    .expect("resume accepts the persisted visit lineage and target set");
+
+    let replayed_first: BTreeSet<_> = replayed
+        .visits()
+        .iter()
+        .filter(|visit| visit.loop_visit() == Some(first.id()))
+        .map(super::Visit::activation)
+        .collect();
+    assert_eq!(replayed_first, first_activation_ids);
+    assert!(replayed.visits().iter().any(|visit| {
+        visit.summon() == &name("review") && visit.loop_visit() == Some(next.id())
+    }));
+    assert_eq!(
+        continuation
+            .recorded_next_visit
+            .as_ref()
+            .map(LoopVisitRecord::id),
+        Some(next.id()),
+        "replay reuses the already-admitted next LoopVisit instead of minting another"
+    );
+}
+
+#[test]
+fn bounded_routed_resume_refuses_unknown_prior_and_missing_cycle_authority() {
+    let ritual = graph(
+        r#"
+[ritual]
+name = "bounded"
+entries = ["review"]
+default-runtime = "offline"
+
+[ritual.runtime.offline]
+
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 2
+
+[ritual.summon.review]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+policy.resolved = ["check"]
+
+[ritual.summon.check]
+command = ["true"]
+policy.resolved = ["review", "report"]
+
+[ritual.summon.report]
+command = ["true"]
+"#,
+    );
+
+    let unknown = BTreeMap::from([(
+        name("not_a_summon"),
+        ResumedActivation::new(
+            ActivationId::generate(),
+            ActivationOrigin::Entry {
+                selected: true,
+                selection: EntrySelectionSource::AutomaticSoleEntry,
+            },
+            Some(Disposition::Resolved),
+        ),
+    )]);
+    assert_eq!(
+        traverse_bounded_routed_resuming(
+            &ritual,
+            &BTreeSet::new(),
+            &unknown,
+            &mut BoundedCycleDecider::default(),
+        )
+        .unwrap_err(),
+        TraversalError::UnknownPriorActivation(name("not_a_summon"))
+    );
+
+    let missing_visit = traverse_bounded_routed_resuming(
+        &ritual,
+        &BTreeSet::new(),
+        &BTreeMap::new(),
+        &mut BoundedCycleDecider::default(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        missing_visit,
+        TraversalError::LoopVisitUnavailable(name("review")),
+        "resume requires the recorded first visit that anchors its cycle lineage"
+    );
+
+    let unsupported = traverse_bounded_routed_resuming(
+        &ritual,
+        &BTreeSet::new(),
+        &BTreeMap::new(),
+        &mut Tabulated::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        unsupported,
+        TraversalError::UnsupportedExecution(UnsupportedExecution::BoundedCycle(entry))
+            if entry == name("review")
+    ));
 }
 
 /// Which of a decider's two answers refuses.
@@ -283,6 +969,33 @@ fn unsupported_execution_semantics_are_refused_before_any_decider_hook() {
             Some(expected.clone()),
             "preflight identifies {label}"
         );
+        match &expected {
+            UnsupportedExecution::Route(_) => {
+                assert_eq!(
+                    unsupported_execution_routed(&ritual, &BTreeSet::from([name("build")])),
+                    None,
+                    "the routed scheduler accepts the acyclic route"
+                );
+                assert_eq!(
+                    unsupported_execution_bounded_routed(&ritual, &BTreeSet::from([name("build")])),
+                    None,
+                    "the bounded routed scheduler accepts an acyclic route"
+                );
+            }
+            UnsupportedExecution::BoundedCycle(_) => {
+                assert_eq!(
+                    unsupported_execution_routed(&ritual, &BTreeSet::from([name("build")])),
+                    Some(expected.clone()),
+                    "the acyclic router refuses bounded recurrence"
+                );
+                assert_eq!(
+                    unsupported_execution_bounded_routed(&ritual, &BTreeSet::from([name("build")])),
+                    None,
+                    "the bounded routed scheduler accepts the bounded cycle"
+                );
+            }
+            _ => unreachable!("the fixture cases name only route and cycle refusals"),
+        }
         assert!(matches!(
             traverse(&ritual, &BTreeSet::from([name("build")]), &mut decider),
             Err(TraversalError::UnsupportedExecution(actual)) if actual == expected
@@ -377,6 +1090,32 @@ fn an_unknown_pending_outcome_does_not_guess_successor_routing() {
         traversal.disposition(&name("diagnose")),
         Some(Disposition::Skipped)
     );
+}
+
+#[test]
+fn synchronous_deciders_use_the_settled_dispatch_fallback() {
+    struct Synchronous;
+
+    impl ActivationDecider for Synchronous {
+        type Error = std::convert::Infallible;
+
+        fn decide(&mut self, _: &Name, _: ActivationId) -> Result<Disposition, Self::Error> {
+            Ok(Disposition::Resolved)
+        }
+
+        fn skip(&mut self, _: &Name, _: ActivationId) -> Result<(), Self::Error> {
+            Ok(())
+        }
+    }
+
+    std::thread::scope(|scope| {
+        let mut decider = Synchronous;
+        assert_eq!(
+            decider.dispatch(scope, &name("build"), ActivationId::generate()),
+            Ok(DecisionDispatch::Settled(Disposition::Resolved))
+        );
+        assert_eq!(decider.receive_completion(), Ok(None));
+    });
 }
 
 #[test]
@@ -710,6 +1449,8 @@ fn activation_edge_state_is_isolated_by_loop_visit_identity() {
         EntrySelectionSource::AutomaticSoleEntry,
         &state,
         scope_one,
+        None,
+        false,
     );
     let second = activation_origin(
         &ritual,
@@ -719,6 +1460,8 @@ fn activation_edge_state_is_isolated_by_loop_visit_identity() {
         EntrySelectionSource::AutomaticSoleEntry,
         &state,
         scope_two,
+        None,
+        false,
     );
 
     let first_edge = &incoming_edges(&first).unwrap()[0];

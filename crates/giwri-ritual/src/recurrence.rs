@@ -248,6 +248,28 @@ mod tests {
     }
 
     #[test]
+    fn an_acyclic_graph_rejects_an_unused_cycle_annotation() {
+        let entry = Name::new("a").unwrap();
+        assert_eq!(
+            infer_bounded_cycle(&names(&["a", "b"]), &edges(&[("a", "b")]), Some(&entry)),
+            Err(RecurrenceError::BoundOutsideCycle)
+        );
+    }
+
+    #[test]
+    fn unknown_edge_endpoints_are_rejected_on_either_side() {
+        let nodes = names(&["a"]);
+        assert_eq!(
+            infer_bounded_cycle(&nodes, &edges(&[("missing", "a")]), None),
+            Err(RecurrenceError::UnknownEdgeEndpoint)
+        );
+        assert_eq!(
+            infer_bounded_cycle(&nodes, &edges(&[("a", "missing")]), None),
+            Err(RecurrenceError::UnknownEdgeEndpoint)
+        );
+    }
+
+    #[test]
     fn cycle_without_ceiling_is_refused() {
         assert_eq!(
             infer_bounded_cycle(&names(&["a", "b"]), &edges(&[("a", "b"), ("b", "a")]), None),

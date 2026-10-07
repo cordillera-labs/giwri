@@ -9,8 +9,8 @@ use super::{
     MaterializationCache, Name, Path, ProjectAnchor, ProjectConfig, RecordId, RecordKind,
     ResumeReport, SandboxKind, SlotKind, Unsandboxed, ValidatedRitual, Write,
     capture_config_with_pinned_grant, graph_instance_admission_error, is_sound, launches_a_payload,
-    open_content_substrate_anchored, payload, resolve_entry_selection, secret_source,
-    select_sandbox, traversal_error_to_giwri,
+    open_content_substrate_anchored, outcome_report, payload, resolve_entry_selection,
+    secret_source, select_sandbox, traversal_error_to_giwri,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -18,23 +18,26 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// and the branch-scoped records reconstructed from a single registry
 /// snapshot. The current project root is reopened and verified, but its live
 /// Capture grant never replaces the grant recorded at instance admission.
-pub(super) fn run_resume_anchored_impl(
+pub(super) fn run_resume_anchored_impl_with_policy(
     anchored: &ProjectAnchor,
     continuation: ExecutionContinuationId,
     secret: &[String],
+    max_in_flight: usize,
     events_out: Option<&mut dyn Write>,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
-    run_resume_anchored_impl_with_observation(
+    run_resume_anchored_impl_with_observation_and_policy(
         anchored,
         continuation,
         secret,
         events_out,
         warnings,
         DurabilityObservation::unobserved(),
+        max_in_flight,
     )
 }
 
+#[cfg(test)]
 pub(super) fn run_resume_anchored_impl_with_observation(
     anchored: &ProjectAnchor,
     continuation: ExecutionContinuationId,
@@ -42,6 +45,26 @@ pub(super) fn run_resume_anchored_impl_with_observation(
     events_out: Option<&mut dyn Write>,
     warnings: &mut Vec<MachineWarning>,
     observation: DurabilityObservation,
+) -> Result<(AwakenPayload, bool), GiwriError> {
+    run_resume_anchored_impl_with_observation_and_policy(
+        anchored,
+        continuation,
+        secret,
+        events_out,
+        warnings,
+        observation,
+        1,
+    )
+}
+
+pub(super) fn run_resume_anchored_impl_with_observation_and_policy(
+    anchored: &ProjectAnchor,
+    continuation: ExecutionContinuationId,
+    secret: &[String],
+    events_out: Option<&mut dyn Write>,
+    warnings: &mut Vec<MachineWarning>,
+    observation: DurabilityObservation,
+    max_in_flight: usize,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     let project_root = anchored.path();
     let current_config = crate::project_resolution::read_anchored_project(anchored)?;
@@ -80,6 +103,7 @@ pub(super) fn run_resume_anchored_impl_with_observation(
             registry: &registry,
             parent,
             secrets: &secrets,
+            max_in_flight,
         },
         prepared,
         events_out,
@@ -108,6 +132,7 @@ pub(super) struct ResumeEnvironment<'a> {
     pub(super) registry: &'a DurableRecordRegistry,
     pub(super) parent: RecordId,
     pub(super) secrets: &'a giwri_engine::InvocationSecretSource,
+    pub(super) max_in_flight: usize,
 }
 
 pub(super) fn prepare_resume(
@@ -293,26 +318,13 @@ fn load_pinned_invocation(
             None,
         ));
     };
-    let records = branch
-        .selected_records()
-        .iter()
-        .filter(|record| record.kind() == RecordKind::InvocationValues)
-        .map(|registered| {
-            let bytes = branch_record_body(content, branch, registered.id())?;
-            giwri_engine::InvocationValuesRecord::decode(&bytes).map_err(|error| {
-                format!(
-                    "cannot decode InvocationValues {}: {error}",
-                    registered.id()
-                )
-            })
-        })
-        .filter(|record| match record {
-            Ok(record) => record.graph_instance() == branch.graph_instance(),
-            Err(_) => true,
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| graph_instance_admission_error(project_root, error))?;
-    if records.is_empty() && arguments.is_empty() {
+    let Some(record) = branch.invocation_values_record() else {
+        if !arguments.is_empty() {
+            return Err(graph_instance_admission_error(
+                project_root,
+                "the selected GraphInstance has no validated root InvocationValues fact".to_owned(),
+            ));
+        }
         // Pre-typed-input histories can carry the V2 empty-argument
         // configuration shape without an InvocationValues observation.  They
         // cannot possibly deliver an invocation value, so retain readability.
@@ -320,13 +332,6 @@ fn load_pinned_invocation(
             giwri_engine::InvocationValues::from_pinned(&BTreeMap::new(), &BTreeMap::new())
                 .expect("an empty legacy invocation set is valid"),
             None,
-        ));
-    }
-    let [record] = records.as_slice() else {
-        return Err(graph_instance_admission_error(
-            project_root,
-            "the selected lineage must contain exactly one InvocationValues fact for its GraphInstance"
-                .to_owned(),
         ));
     };
     if !record.matches_configuration(effective) {
@@ -418,6 +423,9 @@ pub(super) fn project_resumable_branch(
         graph,
         selected,
         &prior.activations,
+        &prior.scoped_activations,
+        &prior.loop_visits,
+        &prior.next_loop_visits,
         &prior.last_reported_dispositions,
         &prior.route_targets,
         true,
@@ -430,8 +438,17 @@ pub(super) fn project_resumable_branch(
         // collection inputs into new work.
         return Ok((ResumeProjection::default(), false));
     }
-    let projection = project_branch_state(content, branch, graph, prior.activations)
+    let mut projection = project_branch_state(content, branch, graph, prior.activations)
         .map_err(|error| graph_instance_admission_error(project_root, error))?;
+    projection.scoped_activations = prior.scoped_activations;
+    projection.prior_activations.extend(
+        projection
+            .scoped_activations
+            .values()
+            .map(giwri_engine::ResumedActivation::activation),
+    );
+    projection.loop_visits = prior.loop_visits;
+    projection.next_loop_visits = prior.next_loop_visits;
     Ok((projection, has_work))
 }
 
@@ -463,6 +480,7 @@ pub(super) fn resume_no_work(prepared: &PreparedResume, parent: RecordId) -> (Aw
             .collect(),
         sandbox: prepared.sandbox_kind.keyword().to_owned(),
         visits: Vec::new(),
+        outcome: Some(outcome_report(&prepared.branch)),
         resume: Some(ResumeReport {
             parent: parent.to_string(),
             child: None,
@@ -507,6 +525,7 @@ pub(super) fn execute_resumed_branch_with(
         registry,
         parent,
         secrets,
+        max_in_flight,
     } = environment;
     let PreparedResume {
         branch,
@@ -529,6 +548,8 @@ pub(super) fn execute_resumed_branch_with(
         .map(|decision| (decision.id(), decision))
         .collect();
     let mut obligations_by_source_and_target = BTreeMap::new();
+    let mut obligation_cohorts = HashMap::new();
+    let mut obligation_fork_roots = HashMap::new();
     for obligation in branch.edge_obligations() {
         let giwri_engine::EdgeObligationOrigin::RouteDecision { decision } = obligation.origin()
         else {
@@ -576,6 +597,77 @@ pub(super) fn execute_resumed_branch_with(
             )
             .into());
         }
+        obligation_cohorts.insert(obligation.id(), obligation.cohort());
+    }
+    let activation_records: HashMap<_, _> = branch
+        .activation_records()
+        .iter()
+        .map(|record| (record.activation_id(), record))
+        .collect();
+    // Rebuild path-token ancestry from immutable causal links. A multi-target
+    // RouteDecision creates one root token per admitted branch; later
+    // single-target decisions preserve that root. A join with distinct roots
+    // deliberately ends the old cohort's branch identity.
+    for obligation in branch.edge_obligations() {
+        let giwri_engine::EdgeObligationOrigin::RouteDecision { decision } = obligation.origin()
+        else {
+            continue;
+        };
+        if decisions_by_id
+            .get(&decision)
+            .is_some_and(|decision| decision.admitted_targets().len() > 1)
+        {
+            obligation_fork_roots.insert(obligation.id(), Some(obligation.id()));
+        }
+    }
+    let mut unresolved: Vec<_> = branch
+        .edge_obligations()
+        .iter()
+        .filter(|obligation| !obligation_fork_roots.contains_key(&obligation.id()))
+        .collect();
+    loop {
+        let prior_len = unresolved.len();
+        unresolved.retain(|obligation| {
+            let giwri_engine::EdgeObligationOrigin::RouteDecision { decision } =
+                obligation.origin()
+            else {
+                return true;
+            };
+            let Some(source) = decisions_by_id.get(&decision) else {
+                return true;
+            };
+            let Some(activation) = activation_records.get(&source.source_activation()) else {
+                return true;
+            };
+            let roots: Option<Vec<_>> = activation
+                .obligations()
+                .iter()
+                .map(|id| obligation_fork_roots.get(id).copied())
+                .collect();
+            let Some(roots) = roots else {
+                return true;
+            };
+            let root = roots
+                .first()
+                .copied()
+                .filter(|first| roots.iter().all(|candidate| candidate == first))
+                .flatten();
+            obligation_fork_roots.insert(obligation.id(), root);
+            false
+        });
+        if unresolved.is_empty() || unresolved.len() == prior_len {
+            break;
+        }
+    }
+    if let Some(obligation) = unresolved.first() {
+        return Err(ExecError::new(
+            "resume.route",
+            ExecErrorKind::ExecutionProvenance(format!(
+                "route obligation {} has no reconstructable fork-path identity",
+                obligation.id()
+            )),
+        )
+        .into());
     }
     let launches_payload = launches_a_payload(&loaded.graph, &selected);
     let executor_instance = ExecutorInstanceId::generate();
@@ -610,7 +702,11 @@ pub(super) fn execute_resumed_branch_with(
             .last()
             .map_or_else(Vec::new, |segment| segment.record_ids().to_vec()),
     )
-    .expect("validated branch identities and its sorted direct segment form a valid child cut");
+    .expect("validated branch identities and its sorted direct segment form a valid child cut")
+    .with_max_in_flight(
+        u8::try_from(max_in_flight).expect("the public execution policy validates its worker cap"),
+    )
+    .expect("the public execution policy validates its worker cap");
     giwri_engine::admit_execution_continuation(content, registry, &child)
         .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
     let child_id = ExecutionContinuationId::from_uuid(child_id.as_uuid())
@@ -622,9 +718,10 @@ pub(super) fn execute_resumed_branch_with(
         tree: admission_capture.tree(),
         warnings: Vec::new(),
     };
+    let (completion_sender, completion_receiver) = std::sync::mpsc::channel();
     let mut engine = Engine {
         graph: &loaded.graph,
-        executor,
+        executor: std::sync::Arc::new(executor),
         continuation: child_id,
         continuation_record: &child,
         invocation_values: &invocation_values,
@@ -635,7 +732,31 @@ pub(super) fn execute_resumed_branch_with(
         prior_inputs: projection.prior_inputs,
         retry_coordinates: projection.retry_coordinates,
         resolutions: projection.resolutions,
-        activation_records: BTreeMap::new(),
+        activation_resolutions: projection.activation_resolutions,
+        activation_by_summon_scope: branch
+            .activation_records()
+            .iter()
+            .map(|activation| {
+                (
+                    (
+                        activation.summon().clone(),
+                        activation
+                            .loop_visit()
+                            .map(|visit| *visit.as_uuid().as_bytes()),
+                    ),
+                    activation.activation_id(),
+                )
+            })
+            .collect(),
+        scoped_prior_activations: projection.scoped_activations,
+        recorded_loop_visits: projection.loop_visits,
+        prior_next_loop_visits: projection.next_loop_visits,
+        activation_records: branch
+            .activation_records()
+            .iter()
+            .cloned()
+            .map(|activation| (activation.activation_id(), activation))
+            .collect(),
         activation_visits: branch
             .activation_records()
             .iter()
@@ -649,8 +770,17 @@ pub(super) fn execute_resumed_branch_with(
                 })
             })
             .collect(),
+        activation_fork_roots: HashMap::new(),
         route_sources: BTreeMap::new(),
+        route_decisions_by_activation: branch
+            .route_decisions()
+            .iter()
+            .cloned()
+            .map(|decision| (decision.source_activation(), decision))
+            .collect(),
         obligations_by_source_and_target,
+        obligation_cohorts,
+        obligation_fork_roots,
         prior_route_targets,
         captures: projection.captures,
         content,
@@ -662,15 +792,28 @@ pub(super) fn execute_resumed_branch_with(
         executor_instance,
         admission,
         events: events_out,
+        max_in_flight,
+        completion_sender,
+        completion_receiver,
+        pending_workers: 0,
         diagnostics: BTreeMap::new(),
         boundaries: BTreeMap::new(),
     };
-    let traversal = giwri_engine::traverse_routed_resuming(
-        &loaded.graph,
-        &selected,
-        &projection.prior,
-        &mut engine,
-    )
+    let traversal = if loaded.graph.cycle().is_some() {
+        giwri_engine::traverse_bounded_routed_resuming(
+            &loaded.graph,
+            &selected,
+            &projection.prior,
+            &mut engine,
+        )
+    } else {
+        giwri_engine::traverse_routed_resuming(
+            &loaded.graph,
+            &selected,
+            &projection.prior,
+            &mut engine,
+        )
+    }
     .map_err(traversal_error_to_giwri)?;
     let mut result = payload(
         &effective
@@ -683,6 +826,14 @@ pub(super) fn execute_resumed_branch_with(
         &engine.diagnostics,
         &engine.boundaries,
     );
+    let recovered = giwri_engine::reconstruct_branch(
+        content,
+        registry,
+        child_id,
+        &giwri_store::Promised::nothing(),
+    )
+    .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
+    result.outcome = Some(outcome_report(&recovered));
     result.resume = Some(ResumeReport {
         parent: parent.to_string(),
         child: Some(continuation_record_id(child_id).to_string()),
@@ -742,6 +893,10 @@ pub(super) struct ResumeProjection {
     pub(super) prior_inputs: BTreeMap<ActivationId, giwri_engine::ResolvedInputSet>,
     pub(super) retry_coordinates: BTreeMap<ActivationId, giwri_engine::AttemptCoordinates>,
     pub(super) resolutions: BTreeMap<Name, ActivationResolution>,
+    pub(super) activation_resolutions: BTreeMap<ActivationId, ActivationResolution>,
+    pub(super) scoped_activations: BTreeMap<(Name, [u8; 16]), giwri_engine::ResumedActivation>,
+    pub(super) loop_visits: Vec<giwri_engine::LoopVisitRecord>,
+    pub(super) next_loop_visits: BTreeMap<ActivationId, giwri_engine::LoopVisitRecord>,
     pub(super) captures: BTreeMap<Name, BoundaryCapture>,
 }
 
@@ -810,7 +965,10 @@ pub(super) fn project_branch_state(
 /// not guess which successors its policy authorized.
 pub(super) struct PriorBranchActivations {
     activations: BTreeMap<Name, giwri_engine::ResumedActivation>,
-    last_reported_dispositions: BTreeMap<Name, Disposition>,
+    scoped_activations: BTreeMap<(Name, [u8; 16]), giwri_engine::ResumedActivation>,
+    loop_visits: Vec<giwri_engine::LoopVisitRecord>,
+    next_loop_visits: BTreeMap<ActivationId, giwri_engine::LoopVisitRecord>,
+    last_reported_dispositions: BTreeMap<ActivationId, Disposition>,
     route_targets: BTreeMap<(Name, ActivationId), BTreeSet<Name>>,
 }
 
@@ -834,6 +992,10 @@ fn prior_route_targets(
     Ok(targets)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one branch snapshot is validated and projected into scheduler facts as a single recovery boundary"
+)]
 pub(super) fn prior_branch_activations(
     content: &ContentStore<LocalObjectStore>,
     branch: &giwri_engine::BranchRecovery,
@@ -879,6 +1041,7 @@ pub(super) fn prior_branch_activations(
     }
 
     let mut prior_activations = BTreeMap::new();
+    let mut scoped_activations = BTreeMap::new();
     let mut last_reported_dispositions = BTreeMap::new();
     for record in branch.activation_records() {
         let activation = record.activation_id();
@@ -907,26 +1070,45 @@ pub(super) fn prior_branch_activations(
             _ => None,
         };
         if let Some(disposition) = last_reported {
-            last_reported_dispositions.insert(summon.clone(), disposition);
+            last_reported_dispositions.insert(activation, disposition);
         }
-        if prior_activations
-            .insert(
-                summon.clone(),
-                giwri_engine::ResumedActivation::new(
-                    activation,
-                    record.origin().clone(),
-                    disposition,
-                ),
-            )
-            .is_some()
-        {
+        let resumed =
+            giwri_engine::ResumedActivation::new(activation, record.origin().clone(), disposition);
+        if let Some(visit) = record.loop_visit() {
+            let key = (summon.clone(), *visit.as_uuid().as_bytes());
+            if scoped_activations.insert(key, resumed).is_some() {
+                return Err(format!(
+                    "the selected branch has multiple Activations for Summon '{summon}' in LoopVisit {visit}"
+                ));
+            }
+        } else if prior_activations.insert(summon.clone(), resumed).is_some() {
             return Err(format!(
-                "the selected branch has multiple Activations for Summon '{summon}'"
+                "the selected branch has multiple Activations for Summon '{summon}' outside a LoopVisit"
             ));
+        }
+    }
+    let route_decisions: HashMap<_, _> = branch
+        .route_decisions()
+        .iter()
+        .map(|decision| (decision.id(), decision))
+        .collect();
+    let mut next_loop_visits = BTreeMap::new();
+    for visit in branch.loop_visits() {
+        if let Some(previous) = visit.previous()
+            && let Some(decision) = route_decisions.get(&previous.back_edge_decision())
+            && let Some(prior) = branch
+                .activation_records()
+                .iter()
+                .find(|activation| activation.activation_id() == decision.source_activation())
+        {
+            next_loop_visits.insert(prior.activation_id(), visit.clone());
         }
     }
     Ok(PriorBranchActivations {
         activations: prior_activations,
+        scoped_activations,
+        loop_visits: branch.loop_visits().to_vec(),
+        next_loop_visits,
         last_reported_dispositions,
         route_targets: prior_route_targets(branch)?,
     })
@@ -1129,10 +1311,14 @@ pub(super) fn restore_resolution_state(
             facts.id()
         ));
     }
-    projection.resolutions.insert(
-        summon_name.clone(),
-        restore_activation_resolution(context.content, context.graph, summon_name, *facts, bytes)?,
-    );
+    let resolution =
+        restore_activation_resolution(context.content, context.graph, summon_name, *facts, bytes)?;
+    projection
+        .resolutions
+        .insert(summon_name.clone(), resolution.clone());
+    projection
+        .activation_resolutions
+        .insert(activation, resolution);
     Ok(())
 }
 
@@ -1469,27 +1655,68 @@ pub(super) struct ResumePreflight<'a> {
     has_work: bool,
     graph: &'a ValidatedRitual,
     prior: &'a BTreeMap<Name, giwri_engine::ResumedActivation>,
-    last_reported_dispositions: BTreeMap<Name, Disposition>,
+    scoped_prior: &'a BTreeMap<(Name, [u8; 16]), giwri_engine::ResumedActivation>,
+    loop_visits: &'a [giwri_engine::LoopVisitRecord],
+    next_loop_visits: &'a BTreeMap<ActivationId, giwri_engine::LoopVisitRecord>,
+    last_reported_dispositions: BTreeMap<ActivationId, Disposition>,
     prior_route_targets: &'a BTreeMap<(Name, ActivationId), BTreeSet<Name>>,
     routing_after_decision: Option<(Name, ActivationId, Option<Disposition>)>,
 }
 
+impl ResumePreflight<'_> {
+    fn is_prior_activation(&self, activation: ActivationId) -> bool {
+        self.prior
+            .values()
+            .chain(self.scoped_prior.values())
+            .any(|prior| prior.activation() == activation)
+    }
+}
+
 impl ActivationDecider for ResumePreflight<'_> {
     type Error = String;
+
+    fn supports_bounded_cycles(&self) -> bool {
+        true
+    }
+
+    fn supports_bounded_cycle_resume(&self) -> bool {
+        true
+    }
+
+    fn first_loop_visit(
+        &mut self,
+        entry: &Name,
+    ) -> Result<Option<giwri_engine::LoopVisitRecord>, Self::Error> {
+        Ok(self
+            .loop_visits
+            .iter()
+            .find(|visit| visit.cycle_entry() == entry && visit.ordinal() == 1)
+            .cloned())
+    }
+
+    fn resumed_activation_in_visit(
+        &mut self,
+        summon: &Name,
+        visit: &giwri_engine::LoopVisitRecord,
+    ) -> Option<giwri_engine::ResumedActivation> {
+        self.scoped_prior
+            .get(&(summon.clone(), *visit.id().as_uuid().as_bytes()))
+            .cloned()
+    }
 
     fn decide(
         &mut self,
         summon: &Name,
         activation: ActivationId,
     ) -> Result<Disposition, Self::Error> {
-        if self.last_reported_dispositions.contains_key(summon) {
+        if self.last_reported_dispositions.contains_key(&activation) {
             refuse_unresolved_route_rewrites(self.graph, self.prior, summon, activation)?;
         }
         self.has_work = true;
         self.routing_after_decision = Some((
             summon.clone(),
             activation,
-            self.last_reported_dispositions.get(summon).copied(),
+            self.last_reported_dispositions.get(&activation).copied(),
         ));
         Ok(Disposition::ExecutionFailed)
     }
@@ -1517,15 +1744,70 @@ impl ActivationDecider for ResumePreflight<'_> {
         activation: ActivationId,
         _disposition: Disposition,
     ) -> Result<Option<BTreeSet<Name>>, Self::Error> {
-        self.prior_route_targets
+        match self
+            .prior_route_targets
             .get(&(summon.clone(), activation))
             .cloned()
-            .map(Some)
+        {
+            Some(targets) => Ok(Some(targets)),
+            None if !self.is_prior_activation(activation) => Ok(Some(BTreeSet::new())),
+            None => Err(format!(
+                "settled routed Activation {activation} at '{summon}' has no selected RouteDecision"
+            )),
+        }
+    }
+
+    fn route_targets_in_visit(
+        &mut self,
+        summon: &Name,
+        activation: ActivationId,
+        _disposition: Disposition,
+        _visit: &giwri_engine::LoopVisitRecord,
+    ) -> Result<Option<giwri_engine::RouteTargetSelection>, Self::Error> {
+        let targets = self
+            .prior_route_targets
+            .get(&(summon.clone(), activation))
+            .cloned()
+            .or_else(|| (!self.is_prior_activation(activation)).then(BTreeSet::new))
             .ok_or_else(|| {
                 format!(
                     "settled routed Activation {activation} at '{summon}' has no selected RouteDecision"
                 )
-            })
+            })?;
+        let selection = match self.next_loop_visits.get(&activation) {
+            Some(next) => {
+                giwri_engine::RouteTargetSelection::with_next_visit(targets, next.clone())
+            }
+            None => giwri_engine::RouteTargetSelection::without_next_visit(targets),
+        };
+        Ok(Some(selection))
+    }
+
+    fn policy_targets_in_visit(
+        &mut self,
+        summon: &Name,
+        activation: ActivationId,
+        _disposition: Disposition,
+        targets: BTreeSet<Name>,
+        _visit: &giwri_engine::LoopVisitRecord,
+    ) -> Result<Option<giwri_engine::RouteTargetSelection>, Self::Error> {
+        let targets = self
+            .prior_route_targets
+            .get(&(summon.clone(), activation))
+            .cloned()
+            .or_else(|| (!self.is_prior_activation(activation)).then_some(targets))
+            .ok_or_else(|| {
+                format!(
+                    "settled policy Activation {activation} at '{summon}' has no selected RouteDecision"
+                )
+            })?;
+        let selection = match self.next_loop_visits.get(&activation) {
+            Some(next) => {
+                giwri_engine::RouteTargetSelection::with_next_visit(targets, next.clone())
+            }
+            None => giwri_engine::RouteTargetSelection::without_next_visit(targets),
+        };
+        Ok(Some(selection))
     }
 
     fn skip(&mut self, _: &Name, _: ActivationId) -> Result<(), Self::Error> {
@@ -1533,11 +1815,18 @@ impl ActivationDecider for ResumePreflight<'_> {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "preflight consumes the explicit projection of branch facts without hiding ownership in mutable state"
+)]
 pub(super) fn preflight_resume(
     graph: &ValidatedRitual,
     selected: &std::collections::BTreeSet<Name>,
     prior: &BTreeMap<Name, giwri_engine::ResumedActivation>,
-    last_reported_dispositions: &BTreeMap<Name, Disposition>,
+    scoped_prior: &BTreeMap<(Name, [u8; 16]), giwri_engine::ResumedActivation>,
+    loop_visits: &[giwri_engine::LoopVisitRecord],
+    next_loop_visits: &BTreeMap<ActivationId, giwri_engine::LoopVisitRecord>,
+    last_reported_dispositions: &BTreeMap<ActivationId, Disposition>,
     prior_route_targets: &BTreeMap<(Name, ActivationId), BTreeSet<Name>>,
     check_shapes: bool,
 ) -> Result<bool, String> {
@@ -1545,12 +1834,23 @@ pub(super) fn preflight_resume(
         has_work: false,
         graph,
         prior,
+        scoped_prior,
+        loop_visits,
+        next_loop_visits,
         last_reported_dispositions: last_reported_dispositions.clone(),
         prior_route_targets,
         routing_after_decision: None,
     };
-    let _traversal = giwri_engine::traverse_routed_resuming(graph, selected, prior, &mut preflight)
-        .map_err(|error| error.to_string())?;
+    let cycle_not_started = graph.cycle().is_some() && loop_visits.is_empty();
+    if cycle_not_started {
+        preflight.has_work = true;
+    } else if graph.cycle().is_some() {
+        giwri_engine::traverse_bounded_routed_resuming(graph, selected, prior, &mut preflight)
+            .map_err(|error| error.to_string())?;
+    } else {
+        giwri_engine::traverse_routed_resuming(graph, selected, prior, &mut preflight)
+            .map_err(|error| error.to_string())?;
+    }
     if check_shapes && preflight.has_work {
         let reached = giwri_engine::reachable_from(graph, selected);
         for name in reached {
@@ -1753,6 +2053,9 @@ mod tests {
             has_work: false,
             graph: &graph,
             prior: &prior,
+            scoped_prior: &BTreeMap::new(),
+            loop_visits: &[],
+            next_loop_visits: &BTreeMap::new(),
             last_reported_dispositions: BTreeMap::new(),
             prior_route_targets: &prior_route_targets,
             routing_after_decision: Some((pending, activation, None)),

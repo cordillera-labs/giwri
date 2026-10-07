@@ -55,15 +55,18 @@ use giwri_engine::{
     EdgeBindingReference, EdgeObligationOrigin, EdgeObligationRecord,
     EffectiveConfigurationSnapshot, EvaluatedRouteFact, ExecutionContinuationRecord,
     ExecutionFailure, Executor, GraphInstanceRecord, GraphInstanceSource, ImmutableValue,
-    InvocationValues, InvocationValuesRecord, LoopCarryOrigin, LoopCarryValueOrigin,
-    LoopCarryValueReference, LoopVisitRecord, MaterializationCache, MaterializationSource,
-    PredecessorValue, ProjectAnchor, PublishFailure, Resolution, ResolvedStdin,
-    RouteDecisionRecord, RouteDetailEvidenceMember, RouteFactInputs, RouteValueSelector,
-    RoutedInput, SuccessfulJsonOutput, TerminalClassification, TerminalDisposition, TraversalError,
-    ViewSpec, WakingResultRoutingFacts, evaluate_route, record_activation,
-    record_boundary_terminal, record_input_conflict, record_loop_visit, record_resolved_inputs,
-    record_route_admission, record_terminal_disposition, resolve_entry_selection, resolve_inputs,
-    safe_publish_disposition, traverse_routed, unsupported_execution_routed,
+    InvocationValues, InvocationValuesRecord, JoinDecisionOutcome, JoinDecisionRecord,
+    JoinRequiredBranch, LoopCarryOrigin, LoopCarryValueOrigin, LoopCarryValueReference,
+    LoopVisitRecord, MaterializationCache, MaterializationSource, PredecessorValue, ProjectAnchor,
+    PublishFailure, Resolution, ResolvedStdin, RouteDecisionMatch, RouteDecisionRecord,
+    RouteDetailEvidenceMember, RouteFactInputs, RouteTargetSelection, RouteValueSelector,
+    RoutedInput, SuccessfulJsonOutput, TerminalClassification, TerminalDisposition,
+    TerminalOccurrenceCategory, TerminalOccurrenceCause, TerminalOccurrencePath,
+    TerminalOccurrenceRecord, TraversalError, ViewSpec, WakingResultRoutingFacts, evaluate_route,
+    record_activation, record_boundary_terminal, record_input_conflict, record_loop_visit,
+    record_resolved_inputs, record_route_admission_with_outcome, record_terminal_disposition,
+    resolve_entry_selection, resolve_inputs, safe_publish_disposition, traverse_bounded_routed,
+    traverse_routed, unsupported_execution_bounded_routed,
 };
 use giwri_grammar::{
     BoundarySummon, CapturePattern, CaptureSummon, ClassifiedTest, Disposition, Name,
@@ -80,9 +83,10 @@ use giwri_store::{
     ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore,
     PhysicalObjectStore, StoreResult,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::Path;
+use std::sync::mpsc::{Receiver, Sender};
 
 #[cfg(test)]
 use giwri_engine::traverse;
@@ -94,8 +98,11 @@ mod resume;
 pub use report::AwakenVisit;
 #[cfg(test)]
 use report::disposition_keyword;
-pub use report::{AwakenPayload, ResumeReport};
-use report::{EventFact, is_sound, payload, summary_line, write_event};
+pub(crate) use report::render_graph_instance_outcome;
+pub use report::{AwakenPayload, GraphInstanceOutcomeReport, LeafOutcomeReport, ResumeReport};
+#[allow(unused_imports)]
+pub use report::{CycleProgress, OutcomeFrontier, OutcomeReport};
+use report::{EventFact, is_sound, outcome_report, payload, summary_line, write_event};
 #[cfg(test)]
 use resume::{
     BranchResumeFacts, ResumeProjection, ResumeProjectionContext, branch_record_body,
@@ -103,6 +110,7 @@ use resume::{
     restore_frontier_state, run_resume_anchored_impl_with_observation,
 };
 
+#[cfg(test)]
 pub(crate) fn run_resume_anchored(
     anchored: &ProjectAnchor,
     continuation: ExecutionContinuationId,
@@ -110,7 +118,49 @@ pub(crate) fn run_resume_anchored(
     events_out: Option<&mut dyn Write>,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
-    resume::run_resume_anchored_impl(anchored, continuation, secret, events_out, warnings)
+    run_resume_anchored_with_pool(anchored, continuation, secret, 2, events_out, warnings)
+}
+
+/// Resumes a branch using an explicit local worker limit.
+///
+/// # Errors
+///
+/// Returns the same reconstruction, admission, and execution failures as the
+/// `resume` command.
+pub fn run_resume_anchored_with_policy(
+    anchored: &ProjectAnchor,
+    continuation: ExecutionContinuationId,
+    secret: &[String],
+    policy: AwakeningExecutionPolicy,
+    events_out: Option<&mut dyn Write>,
+    warnings: &mut Vec<MachineWarning>,
+) -> Result<(AwakenPayload, bool), GiwriError> {
+    run_resume_anchored_with_pool(
+        anchored,
+        continuation,
+        secret,
+        policy.max_in_flight(),
+        events_out,
+        warnings,
+    )
+}
+
+pub(crate) fn run_resume_anchored_with_pool(
+    anchored: &ProjectAnchor,
+    continuation: ExecutionContinuationId,
+    secret: &[String],
+    max_in_flight: usize,
+    events_out: Option<&mut dyn Write>,
+    warnings: &mut Vec<MachineWarning>,
+) -> Result<(AwakenPayload, bool), GiwriError> {
+    resume::run_resume_anchored_impl_with_policy(
+        anchored,
+        continuation,
+        secret,
+        max_in_flight,
+        events_out,
+        warnings,
+    )
 }
 
 /// Turns a helper that could not be named into this CLI's located refusal.
@@ -447,7 +497,7 @@ struct BoundaryCapture {
 /// [`ActivationDecider`] over a validated graph.
 struct Engine<'engine, 'ev, S: Sandbox> {
     graph: &'engine ValidatedRitual,
-    executor: Executor<'engine, LocalObjectStore, DurableRecordRegistry, S>,
+    executor: std::sync::Arc<Executor<'engine, LocalObjectStore, DurableRecordRegistry, S>>,
     continuation: ExecutionContinuationId,
     continuation_record: &'engine ExecutionContinuationRecord,
     invocation_values: &'engine InvocationValues,
@@ -464,13 +514,27 @@ struct Engine<'engine, 'ev, S: Sandbox> {
     /// Retry coordinates immediately following the latest branch-local
     /// Waking, when the unresolved Activation has a retryable attempt.
     retry_coordinates: BTreeMap<ActivationId, giwri_engine::AttemptCoordinates>,
+    /// Legacy name projection retained for acyclic resume/report composition.
     resolutions: BTreeMap<Name, ActivationResolution>,
+    /// Authoritative fresh output values, keyed by the Activation that
+    /// produced them so repeated Summons cannot borrow another visit's data.
+    activation_resolutions: BTreeMap<ActivationId, ActivationResolution>,
+    activation_by_summon_scope: BTreeMap<(Name, Option<[u8; 16]>), ActivationId>,
+    scoped_prior_activations: BTreeMap<(Name, [u8; 16]), giwri_engine::ResumedActivation>,
+    recorded_loop_visits: Vec<LoopVisitRecord>,
+    prior_next_loop_visits: BTreeMap<ActivationId, LoopVisitRecord>,
     activation_records: BTreeMap<ActivationId, ActivationRecord>,
     activation_visits: BTreeMap<ActivationId, giwri_engine::LoopVisitRecord>,
+    activation_fork_roots: HashMap<ActivationId, Option<RecordId>>,
     route_sources: BTreeMap<ActivationId, RouteSourceFacts>,
     /// Finalized decisions inherited from the selected parent branch.
     prior_route_targets: BTreeMap<(Name, ActivationId), BTreeSet<Name>>,
+    route_decisions_by_activation: BTreeMap<ActivationId, RouteDecisionRecord>,
     obligations_by_source_and_target: BTreeMap<(ActivationId, Name), RecordId>,
+    obligation_cohorts: HashMap<RecordId, Option<RecordId>>,
+    /// The fork-created obligation that identifies this branch, even as
+    /// single-edge decisions replace the immediate obligation along its path.
+    obligation_fork_roots: HashMap<RecordId, Option<RecordId>>,
     /// What each completed boundary Capture Activation observed, by Summon.
     captures: BTreeMap<Name, BoundaryCapture>,
     content: &'engine ContentStore<LocalObjectStore>,
@@ -508,6 +572,11 @@ struct Engine<'engine, 'ev, S: Sandbox> {
     /// The instance-initial project state, pinned once at admission.
     admission: AdmissionCapture,
     events: Option<&'ev mut dyn Write>,
+    /// Bound on physical Awakening operations in one coordinator batch.
+    max_in_flight: usize,
+    completion_sender: Sender<WorkerCompletion>,
+    completion_receiver: Receiver<WorkerCompletion>,
+    pending_workers: usize,
     /// The live never-launched reason per Summon, kept for the operator
     /// report. See [`AwakenVisit::diagnostic`] — annotation, never authority.
     diagnostics: BTreeMap<Name, String>,
@@ -649,6 +718,50 @@ struct Decided {
     boundary: Option<BoundaryProgress>,
 }
 
+struct WorkerCompletion {
+    summon: Name,
+    activation: ActivationId,
+    outcome: Result<giwri_engine::ActivationOutcome, ExecError>,
+}
+
+enum PreparedDecision {
+    Immediate(Decided),
+    Execute {
+        name: Name,
+        activation: ActivationId,
+        plan: Box<ActivationPlan>,
+    },
+}
+
+fn bounded_parallel_map<T, O, F>(items: &[T], limit: usize, map: F) -> Result<Vec<O>, ()>
+where
+    T: Sync,
+    O: Send,
+    F: Fn(&T) -> O + Sync,
+{
+    let limit = limit.clamp(1, 64);
+    let mut outputs = Vec::with_capacity(items.len());
+    for chunk in items.chunks(limit) {
+        let batch = std::thread::scope(|scope| {
+            let handles = chunk
+                .iter()
+                .map(|item| scope.spawn(|| map(item)))
+                .collect::<Vec<_>>();
+            let mut outputs = Vec::with_capacity(handles.len());
+            let mut panicked = false;
+            for handle in handles {
+                match handle.join() {
+                    Ok(output) => outputs.push(output),
+                    Err(_) => panicked = true,
+                }
+            }
+            if panicked { Err(()) } else { Ok(outputs) }
+        })?;
+        outputs.extend(batch);
+    }
+    Ok(outputs)
+}
+
 /// One immutable value a declared slot reference resolved to.
 #[derive(Debug)]
 struct Supplied {
@@ -744,6 +857,43 @@ fn semantic_visit_route_value<P: PhysicalObjectStore>(
 }
 
 impl<S: Sandbox> Engine<'_, '_, S> {
+    fn activation_scope_key(&self, activation: ActivationId) -> Option<[u8; 16]> {
+        self.activation_visits
+            .get(&activation)
+            .map(|visit| *visit.id().as_uuid().as_bytes())
+    }
+
+    fn resolution_for_source(
+        &self,
+        producer: &Name,
+        scope: Option<[u8; 16]>,
+    ) -> Option<&ActivationResolution> {
+        let exact = self
+            .activation_by_summon_scope
+            .get(&(producer.clone(), scope));
+        if let Some(activation) = exact {
+            return self.activation_resolutions.get(activation).or_else(|| {
+                self.prior_activations
+                    .contains(activation)
+                    .then(|| self.resolutions.get(producer))
+                    .flatten()
+            });
+        }
+        if scope.is_some()
+            && let Some(activation) = self
+                .activation_by_summon_scope
+                .get(&(producer.clone(), None))
+        {
+            return self.activation_resolutions.get(activation).or_else(|| {
+                self.prior_activations
+                    .contains(activation)
+                    .then(|| self.resolutions.get(producer))
+                    .flatten()
+            });
+        }
+        None
+    }
+
     fn first_loop_budget(&self, entry: &Name) -> Result<u32, ExecError> {
         let summon = self
             .graph
@@ -930,7 +1080,10 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                                     }
                                 }
                                 SemanticValueSource::Resolution(reference) => {
-                                    let resolution = self.resolutions.get(&reference.producer).ok_or_else(|| {
+                                    let resolution = self.resolution_for_source(
+                                        &reference.producer,
+                                        visit.map(|visit| *visit.id().as_uuid().as_bytes()),
+                                    ).ok_or_else(|| {
                                         ExecError::new(
                                             "ritual.route",
                                             ExecErrorKind::UnsupportedExecution(format!(
@@ -1068,14 +1221,567 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         Ok(Some(SuccessfulJsonOutput::new(slots)))
     }
 
+    fn activation_cohort(
+        &self,
+        summon: &Name,
+        activation: ActivationId,
+    ) -> Result<Option<RecordId>, ExecError> {
+        // A join consumes the distinct branch tokens it required. Its
+        // successor must not continue carrying the cohort that has now been
+        // closed, even though all incoming obligations name that same cohort.
+        if self.activation_fork_root(summon, activation)?.is_none() {
+            return Ok(None);
+        }
+        let record = self.activation_records.get(&activation).ok_or_else(|| {
+            ExecError::new(
+                format!("ritual.summon.{summon}"),
+                ExecErrorKind::ExecutionProvenance(
+                    "the Activation has no retained record for its incoming path scope".to_owned(),
+                ),
+            )
+        })?;
+        let mut cohort = None;
+        let mut saw_obligation = false;
+        for obligation in record.obligations() {
+            let current = self.obligation_cohorts.get(obligation).ok_or_else(|| {
+                ExecError::new(
+                    format!("ritual.summon.{summon}"),
+                    ExecErrorKind::ExecutionProvenance(format!(
+                        "incoming EdgeObligation {obligation} has no recorded cohort projection"
+                    )),
+                )
+            })?;
+            if saw_obligation && cohort != *current {
+                return Err(ExecError::new(
+                    format!("ritual.summon.{summon}"),
+                    ExecErrorKind::ExecutionProvenance(
+                        "incoming path obligations disagree about their fork cohort".to_owned(),
+                    ),
+                ));
+            }
+            cohort = *current;
+            saw_obligation = true;
+        }
+        Ok(cohort)
+    }
+
+    fn activation_fork_root(
+        &self,
+        summon: &Name,
+        activation: ActivationId,
+    ) -> Result<Option<RecordId>, ExecError> {
+        if let Some(root) = self.activation_fork_roots.get(&activation) {
+            return Ok(*root);
+        }
+        let record = self.activation_records.get(&activation).ok_or_else(|| {
+            ExecError::new(
+                format!("ritual.summon.{summon}"),
+                ExecErrorKind::ExecutionProvenance(
+                    "the Activation has no retained record for its incoming path identity"
+                        .to_owned(),
+                ),
+            )
+        })?;
+        let mut root = None;
+        let mut saw_obligation = false;
+        for obligation in record.obligations() {
+            let current = self.obligation_fork_roots.get(obligation).ok_or_else(|| {
+                ExecError::new(
+                    format!("ritual.summon.{summon}"),
+                    ExecErrorKind::ExecutionProvenance(format!(
+                        "incoming EdgeObligation {obligation} has no recorded fork-path projection"
+                    )),
+                )
+            })?;
+            if saw_obligation && root != *current {
+                // A structured join consumes all branch tokens. Its outgoing
+                // path is no longer a member of the fork it just joined.
+                return Ok(None);
+            }
+            root = *current;
+            saw_obligation = true;
+        }
+        Ok(root)
+    }
+
+    fn project_activation_fork_root(
+        &self,
+        context: &giwri_engine::ActivationContext,
+    ) -> Option<RecordId> {
+        let giwri_engine::ActivationOrigin::IncomingEdges(edges) = context.origin() else {
+            return None;
+        };
+        let mut roots = Vec::with_capacity(edges.len());
+        for edge in edges {
+            let Some(source) = edge.source_activation() else {
+                roots.push(None);
+                continue;
+            };
+            let root = if edge.activated() {
+                self.obligations_by_source_and_target
+                    .get(&(source, context.summon().clone()))
+                    .and_then(|obligation| self.obligation_fork_roots.get(obligation))
+                    .copied()
+                    .flatten()
+            } else {
+                self.activation_fork_roots.get(&source).copied().flatten()
+            };
+            roots.push(root);
+        }
+        let first = roots.first().copied().flatten()?;
+        roots
+            .iter()
+            .all(|root| *root == Some(first))
+            .then_some(first)
+    }
+
+    fn eligible_join_decision(
+        &self,
+        context: &giwri_engine::ActivationContext,
+        activation: &ActivationRecord,
+    ) -> Result<Option<JoinDecisionRecord>, ExecError> {
+        let giwri_engine::ActivationOrigin::IncomingEdges(edges) = context.origin() else {
+            return Ok(None);
+        };
+        if edges.len() < 2 || edges.iter().any(|edge| !edge.activated()) {
+            return Ok(None);
+        }
+        let present_obligations = edges
+            .iter()
+            .filter(|edge| {
+                edge.source_activation().is_some_and(|source_activation| {
+                    self.obligations_by_source_and_target
+                        .contains_key(&(source_activation, context.summon().clone()))
+                })
+            })
+            .count();
+        if present_obligations == 0 {
+            // Legacy acyclic policy traversal does not create path
+            // obligations. It is not an obligation-backed structured fork,
+            // and therefore has no JoinDecision in this protocol.
+            return Ok(None);
+        }
+        if present_obligations != edges.len() {
+            return Err(ExecError::new(
+                format!("ritual.summon.{}", context.summon()),
+                ExecErrorKind::ExecutionProvenance(
+                    "an eligible structured join has a partial admitted obligation set".to_owned(),
+                ),
+            ));
+        }
+        let join_obligations: Vec<_> = edges
+            .iter()
+            .filter_map(|edge| {
+                edge.source_activation().and_then(|source_activation| {
+                    self.obligations_by_source_and_target
+                        .get(&(source_activation, context.summon().clone()))
+                        .copied()
+                })
+            })
+            .collect();
+        let cohorts: Vec<_> = join_obligations
+            .iter()
+            .map(|obligation| self.obligation_cohorts.get(obligation).copied().flatten())
+            .collect();
+        if cohorts.iter().all(Option::is_none) {
+            // Multiple predecessors alone are not a structured fork. The
+            // durable join protocol applies only when one route decision
+            // explicitly opened a common cohort.
+            return Ok(None);
+        }
+        if cohorts.iter().any(Option::is_none)
+            || cohorts
+                .iter()
+                .flatten()
+                .any(|cohort| Some(*cohort) != cohorts.first().copied().flatten())
+        {
+            return Err(ExecError::new(
+                format!("ritual.summon.{}", context.summon()),
+                ExecErrorKind::ExecutionProvenance(
+                    "an eligible structured join has inconsistent fork cohorts".to_owned(),
+                ),
+            ));
+        }
+
+        let scope = context
+            .loop_visit()
+            .map(|visit| *visit.id().as_uuid().as_bytes());
+        let mut cohort = None;
+        let mut branches = Vec::with_capacity(edges.len());
+        for edge in edges {
+            let (branch_cohort, branch) = self.eligible_join_branch(context, edge, scope)?;
+            if cohort.is_some_and(|cohort| cohort != branch_cohort) {
+                return Err(ExecError::new(
+                    format!("ritual.summon.{}", context.summon()),
+                    ExecErrorKind::ExecutionProvenance(
+                        "eligible join edges belong to different fork cohorts".to_owned(),
+                    ),
+                ));
+            }
+            cohort = Some(branch_cohort);
+            branches.push(branch);
+        }
+        branches.sort_by_key(|branch| branch.fork_obligation().to_string());
+        let cohort = cohort.expect("an eligible join has at least two incoming edges");
+        let decision = JoinDecisionRecord::new(
+            RecordId::generate(RecordKind::JoinDecision),
+            self.continuation_record,
+            context.summon().clone(),
+            cohort,
+            context.loop_visit().map(LoopVisitRecord::id),
+            branches,
+            JoinDecisionOutcome::Eligible {
+                activation: activation.activation_id(),
+            },
+        )
+        .map_err(|error| {
+            ExecError::new(
+                format!("ritual.summon.{}", context.summon()),
+                ExecErrorKind::ExecutionProvenance(error.to_string()),
+            )
+        })?;
+        Ok(Some(decision))
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the skipped-join record and its blocked-path closures are one causal projection"
+    )]
+    fn skipped_join_decision(
+        &self,
+        context: &giwri_engine::ActivationContext,
+    ) -> Result<Option<(JoinDecisionRecord, Vec<TerminalOccurrenceRecord>)>, ExecError> {
+        let giwri_engine::ActivationOrigin::IncomingEdges(edges) = context.origin() else {
+            return Ok(None);
+        };
+        if edges.len() < 2
+            || edges
+                .iter()
+                .all(giwri_engine::ActivationEdgeOrigin::activated)
+        {
+            return Ok(None);
+        }
+        let location = format!("ritual.summon.{}", context.summon());
+        let mut projections = Vec::with_capacity(edges.len());
+        let mut cohort = None;
+        for edge in edges {
+            let source_activation = edge.source_activation().ok_or_else(|| {
+                ExecError::new(
+                    &location,
+                    ExecErrorKind::ExecutionProvenance(
+                        "a structured join edge has no source Activation".to_owned(),
+                    ),
+                )
+            })?;
+            let root = self
+                .activation_fork_roots
+                .get(&source_activation)
+                .copied()
+                .flatten();
+            let Some(root) = root else {
+                if projections.is_empty()
+                    && edges.iter().all(|candidate| {
+                        candidate.source_activation().is_some_and(|activation| {
+                            self.activation_fork_roots
+                                .get(&activation)
+                                .is_none_or(Option::is_none)
+                        })
+                    })
+                {
+                    return Ok(None);
+                }
+                return Err(ExecError::new(
+                    &location,
+                    ExecErrorKind::ExecutionProvenance(
+                        "a skipped structured join has a branch without a fork path token"
+                            .to_owned(),
+                    ),
+                ));
+            };
+            let branch_cohort = self
+                .obligation_cohorts
+                .get(&root)
+                .copied()
+                .flatten()
+                .ok_or_else(|| {
+                    ExecError::new(
+                        &location,
+                        ExecErrorKind::ExecutionProvenance(
+                            "a skipped join branch root has no fork cohort".to_owned(),
+                        ),
+                    )
+                })?;
+            if cohort.is_some_and(|cohort| cohort != branch_cohort) {
+                return Err(ExecError::new(
+                    &location,
+                    ExecErrorKind::ExecutionProvenance(
+                        "a skipped join combines different fork cohorts".to_owned(),
+                    ),
+                ));
+            }
+            cohort = Some(branch_cohort);
+            let join_obligation = if edge.activated() {
+                let obligation = self
+                    .obligations_by_source_and_target
+                    .get(&(source_activation, context.summon().clone()))
+                    .copied()
+                    .ok_or_else(|| {
+                        ExecError::new(
+                            &location,
+                            ExecErrorKind::ExecutionProvenance(
+                                "an activated join edge has no admitted EdgeObligation".to_owned(),
+                            ),
+                        )
+                    })?;
+                if self
+                    .obligation_fork_roots
+                    .get(&obligation)
+                    .copied()
+                    .flatten()
+                    != Some(root)
+                {
+                    return Err(ExecError::new(
+                        &location,
+                        ExecErrorKind::ExecutionProvenance(
+                            "a join-edge obligation does not preserve its fork path token"
+                                .to_owned(),
+                        ),
+                    ));
+                }
+                Some(obligation)
+            } else {
+                None
+            };
+            let closure = if edge.activated() {
+                None
+            } else {
+                Some(self.join_branch_closure(
+                    &location,
+                    edge.producer(),
+                    source_activation,
+                    context.summon(),
+                )?)
+            };
+            projections.push((root, edge.producer().clone(), join_obligation, closure));
+        }
+        let Some(closed_root) = projections
+            .iter()
+            .find_map(|(root, _, _, closure)| closure.map(|_| *root))
+        else {
+            return Ok(None);
+        };
+        let mut branches = Vec::with_capacity(projections.len());
+        let mut blocked_paths = Vec::new();
+        let mut occurrences = Vec::new();
+        let decision_id = RecordId::generate(RecordKind::JoinDecision);
+        for (root, expected_source, join_obligation, closure) in projections {
+            if let Some(cause) = closure {
+                branches.push(JoinRequiredBranch::closed(
+                    root,
+                    expected_source,
+                    None,
+                    cause,
+                ));
+            } else if let Some(join_obligation) = join_obligation {
+                branches.push(JoinRequiredBranch::blocked(
+                    root,
+                    expected_source,
+                    Some(join_obligation),
+                    closed_root,
+                ));
+                blocked_paths.push(root);
+                occurrences.push(
+                    TerminalOccurrenceRecord::new(
+                        RecordId::generate(RecordKind::TerminalOccurrence),
+                        self.continuation_record,
+                        TerminalOccurrencePath::Obligation {
+                            obligation: join_obligation,
+                        },
+                        TerminalOccurrenceCause::BlockedJoin {
+                            decision: decision_id,
+                            blocked_path: join_obligation,
+                        },
+                        context.loop_visit().map(LoopVisitRecord::id),
+                        cohort,
+                        TerminalOccurrenceCategory::Blocked,
+                    )
+                    .map_err(|error| {
+                        ExecError::new(
+                            &location,
+                            ExecErrorKind::ExecutionProvenance(error.to_string()),
+                        )
+                    })?,
+                );
+            } else {
+                return Err(ExecError::new(
+                    &location,
+                    ExecErrorKind::ExecutionProvenance(
+                        "a join branch is neither closed nor carrying an admitted edge".to_owned(),
+                    ),
+                ));
+            }
+        }
+        blocked_paths.sort_by_key(ToString::to_string);
+        branches.sort_by_key(|branch| branch.fork_obligation().to_string());
+        let decision = JoinDecisionRecord::new(
+            decision_id,
+            self.continuation_record,
+            context.summon().clone(),
+            cohort.expect("a structured skipped join has branch cohorts"),
+            context.loop_visit().map(LoopVisitRecord::id),
+            branches,
+            JoinDecisionOutcome::Skipped { blocked_paths },
+        )
+        .map_err(|error| {
+            ExecError::new(
+                &location,
+                ExecErrorKind::ExecutionProvenance(error.to_string()),
+            )
+        })?;
+        Ok(Some((decision, occurrences)))
+    }
+
+    fn join_branch_closure(
+        &self,
+        location: &str,
+        producer: &Name,
+        activation: ActivationId,
+        join: &Name,
+    ) -> Result<giwri_engine::JoinPathClosure, ExecError> {
+        if let Some(decision) = self.route_decisions_by_activation.get(&activation) {
+            if decision.route_site() != producer || decision.admitted_targets().contains(join) {
+                return Err(ExecError::new(
+                    location,
+                    ExecErrorKind::ExecutionProvenance(
+                        "the closing RouteDecision contradicts the inactive join edge".to_owned(),
+                    ),
+                ));
+            }
+            return Ok(giwri_engine::JoinPathClosure::RouteDecision {
+                decision: decision.id(),
+            });
+        }
+        if let Some(RouteSourceFacts {
+            fate: ActivationFate::Terminal(disposition),
+            ..
+        }) = self.route_sources.get(&activation)
+        {
+            return Ok(giwri_engine::JoinPathClosure::TerminalDisposition {
+                disposition: disposition.id(),
+            });
+        }
+        Err(ExecError::new(
+            location,
+            ExecErrorKind::ExecutionProvenance(
+                "an inactive structured join edge has no causal closure fact".to_owned(),
+            ),
+        ))
+    }
+
+    fn eligible_join_branch(
+        &self,
+        context: &giwri_engine::ActivationContext,
+        edge: &giwri_engine::ActivationEdgeOrigin,
+        scope: Option<[u8; 16]>,
+    ) -> Result<(RecordId, JoinRequiredBranch), ExecError> {
+        let location = format!("ritual.summon.{}", context.summon());
+        let source_activation = edge.source_activation().ok_or_else(|| {
+            ExecError::new(
+                &location,
+                ExecErrorKind::ExecutionProvenance(
+                    "an eligible join edge has no source Activation".to_owned(),
+                ),
+            )
+        })?;
+        let join_obligation = self
+            .obligations_by_source_and_target
+            .get(&(source_activation, context.summon().clone()))
+            .copied()
+            .ok_or_else(|| {
+                ExecError::new(
+                    &location,
+                    ExecErrorKind::ExecutionProvenance(
+                        "an eligible join edge has no admitted EdgeObligation".to_owned(),
+                    ),
+                )
+            })?;
+        let branch_cohort = self
+            .obligation_cohorts
+            .get(&join_obligation)
+            .copied()
+            .flatten()
+            .ok_or_else(|| {
+                ExecError::new(
+                    &location,
+                    ExecErrorKind::ExecutionProvenance(
+                        "an eligible join edge has no fork cohort".to_owned(),
+                    ),
+                )
+            })?;
+        let fork_obligation = self
+            .obligation_fork_roots
+            .get(&join_obligation)
+            .copied()
+            .flatten()
+            .ok_or_else(|| {
+                ExecError::new(
+                    &location,
+                    ExecErrorKind::ExecutionProvenance(
+                        "an eligible join edge has no originating fork obligation".to_owned(),
+                    ),
+                )
+            })?;
+        let fate = self
+            .route_decisions_by_activation
+            .get(&source_activation)
+            .map(RouteDecisionRecord::terminal_fate)
+            .or_else(|| {
+                self.activation_resolutions
+                    .get(&source_activation)
+                    .or_else(|| self.resolution_for_source(edge.producer(), scope))
+                    .map(ActivationResolution::id)
+            })
+            .filter(|fate| {
+                matches!(
+                    fate.kind(),
+                    RecordKind::ActivationResolution | RecordKind::Capture
+                )
+            })
+            .ok_or_else(|| {
+                ExecError::new(
+                    &location,
+                    ExecErrorKind::ExecutionProvenance(format!(
+                        "resolved join producer '{}' has no retained ActivationResolution or Capture fate",
+                        edge.producer()
+                    )),
+                )
+            })?;
+        Ok((
+            branch_cohort,
+            JoinRequiredBranch::satisfied(
+                fork_obligation,
+                edge.producer().clone(),
+                join_obligation,
+                fate,
+            ),
+        ))
+    }
+
     fn route_edge_obligations(
         &self,
         source_name: &Name,
+        source_activation: ActivationId,
         targets: &[Name],
         decision: RecordId,
         visit: Option<RecordId>,
+        inherited_cohort: Option<RecordId>,
     ) -> Result<Vec<EdgeObligationRecord>, ExecError> {
         let mut obligations = Vec::new();
+        let cohort = if targets.len() > 1 {
+            Some(decision)
+        } else {
+            inherited_cohort
+        };
         for target in targets {
             let edge = self
                 .graph
@@ -1103,14 +1809,21 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                             ),
                         )
                     })?;
-                bindings.push(self.route_one_input(target, input).and_then(|input| {
-                    input.edge_binding_reference().map_err(|error| {
-                        ExecError::new(
-                            format!("ritual.summon.{target}"),
-                            ExecErrorKind::ExecutionProvenance(error.to_string()),
-                        )
-                    })
-                })?);
+                bindings.push(
+                    self.route_one_input(
+                        target,
+                        input,
+                        self.activation_scope_key(source_activation),
+                    )
+                    .and_then(|input| {
+                        input.edge_binding_reference().map_err(|error| {
+                            ExecError::new(
+                                format!("ritual.summon.{target}"),
+                                ExecErrorKind::ExecutionProvenance(error.to_string()),
+                            )
+                        })
+                    })?,
+                );
             }
             obligations.push(
                 EdgeObligationRecord::new(
@@ -1120,7 +1833,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     Some(source_name.clone()),
                     target.clone(),
                     visit,
-                    (targets.len() > 1).then_some(decision),
+                    cohort,
                     bindings,
                 )
                 .map_err(|error| {
@@ -1163,8 +1876,10 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 .get(argument)
                 .map(|value| value.canonical_bytes().to_vec()),
             SemanticValueSource::Resolution(reference) => self
-                .resolutions
-                .get(&reference.producer)
+                .resolution_for_source(
+                    &reference.producer,
+                    visit.map(|visit| *visit.id().as_uuid().as_bytes()),
+                )
                 .and_then(|resolution| resolution.value(&reference.slot))
                 .map(|digest| self.content.load(&digest))
                 .transpose()
@@ -1197,7 +1912,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         name: &Name,
         activation: ActivationId,
         route_source: &RouteSourceFacts,
-    ) -> Result<BTreeSet<Name>, ExecError> {
+    ) -> Result<RouteTargetSelection, ExecError> {
         let policy = self
             .graph
             .policy(name)
@@ -1223,8 +1938,6 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 ExecErrorKind::UnsupportedExecution(error.to_string()),
             )
         })?;
-        let requested: Vec<_> = evaluation.selected_targets().iter().cloned().collect();
-        let admitted = requested.clone();
         let waking_result = prepared
             .uses_waking_result
             .then(|| {
@@ -1242,6 +1955,74 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 ),
             ));
         }
+        let mut route_facts: Vec<_> = prepared.evaluated_facts.into_iter().collect();
+        route_facts.sort();
+        self.admit_route_selection(
+            name,
+            activation,
+            route_source,
+            matching,
+            evaluation.selected_targets(),
+            route_facts,
+            waking_result,
+        )
+    }
+
+    fn policy_targets_for(
+        &mut self,
+        name: &Name,
+        activation: ActivationId,
+        disposition: Disposition,
+        targets: &BTreeSet<Name>,
+        route_source: &RouteSourceFacts,
+    ) -> Result<RouteTargetSelection, ExecError> {
+        let matching = RouteDecisionMatch::PolicyDisposition {
+            disposition,
+            targets: targets.iter().cloned().collect(),
+        };
+        self.admit_route_selection(
+            name,
+            activation,
+            route_source,
+            matching,
+            targets,
+            Vec::new(),
+            None,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one admission barrier receives the complete evaluated decision"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "this is the one route admission barrier that preserves decision, obligations, recurrence, and exhaustion together"
+    )]
+    fn admit_route_selection(
+        &mut self,
+        name: &Name,
+        activation: ActivationId,
+        route_source: &RouteSourceFacts,
+        matching: RouteDecisionMatch,
+        requested_set: &BTreeSet<Name>,
+        route_facts: Vec<EvaluatedRouteFact>,
+        waking_result: Option<RecordId>,
+    ) -> Result<RouteTargetSelection, ExecError> {
+        let visit = self.activation_visits.get(&activation);
+        let cycle = self.graph.cycle();
+        let back_edge_requested = cycle.is_some_and(|cycle| {
+            cycle.back_edge.0 == *name && requested_set.contains(&cycle.entry)
+        });
+        let at_ceiling =
+            back_edge_requested && visit.is_some_and(|visit| visit.ordinal() >= visit.budget());
+        let mut admitted_set = requested_set.clone();
+        if at_ceiling {
+            let entry = &cycle.expect("back edge requires a cycle").entry;
+            admitted_set.remove(entry);
+        }
+        let requested: Vec<_> = requested_set.iter().cloned().collect();
+        let admitted: Vec<_> = admitted_set.iter().cloned().collect();
         let source = self.activation_records.get(&activation).ok_or_else(|| {
             ExecError::new(
                 format!("ritual.summon.{name}"),
@@ -1250,15 +2031,14 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 ),
             )
         })?;
-        let mut route_facts: Vec<_> = prepared.evaluated_facts.into_iter().collect();
-        route_facts.sort();
+        let inherited_cohort = self.activation_cohort(name, activation)?;
         let decision = RouteDecisionRecord::new_in_continuation(
             RecordId::generate(RecordKind::RouteDecision),
             self.continuation_record.id(),
             source,
             &route_source.fate,
             visit,
-            None,
+            inherited_cohort,
             waking_result,
             route_facts,
             matching,
@@ -1271,25 +2051,184 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 ExecErrorKind::ExecutionProvenance(error.to_string()),
             )
         })?;
+        let next_visit = if back_edge_requested && !at_ceiling {
+            let prior = visit.ok_or_else(|| {
+                ExecError::new(
+                    format!("ritual.summon.{name}"),
+                    ExecErrorKind::ExecutionProvenance(
+                        "a recurrent back edge has no source LoopVisit".to_owned(),
+                    ),
+                )
+            })?;
+            let carries =
+                self.next_loop_carries(&cycle.expect("back edge requires a cycle").entry, prior)?;
+            Some(
+                LoopVisitRecord::next_on_continuation(
+                    RecordId::generate(RecordKind::LoopVisit),
+                    self.continuation_record,
+                    prior,
+                    decision.id(),
+                    carries,
+                )
+                .map_err(|error| {
+                    ExecError::new(
+                        format!("ritual.summon.{name}"),
+                        ExecErrorKind::ExecutionProvenance(error.to_string()),
+                    )
+                })?,
+            )
+        } else {
+            None
+        };
+        let terminal_occurrence = if at_ceiling {
+            let visit_record = visit.expect("ceiling check requires a visit");
+            Some(
+                TerminalOccurrenceRecord::new(
+                    RecordId::generate(RecordKind::TerminalOccurrence),
+                    self.continuation_record,
+                    TerminalOccurrencePath::RequestedEdge {
+                        decision: decision.id(),
+                        target: cycle.expect("back-edge request has a cycle").entry.clone(),
+                    },
+                    TerminalOccurrenceCause::ExhaustedRoute {
+                        decision: decision.id(),
+                    },
+                    Some(visit_record.id()),
+                    None,
+                    TerminalOccurrenceCategory::Exhausted,
+                )
+                .map_err(|error| {
+                    ExecError::new(
+                        format!("ritual.summon.{name}"),
+                        ExecErrorKind::ExecutionProvenance(error.to_string()),
+                    )
+                })?,
+            )
+        } else if requested_set.is_empty() && route_source.disposition != Disposition::Skipped {
+            Some(
+                TerminalOccurrenceRecord::new(
+                    RecordId::generate(RecordKind::TerminalOccurrence),
+                    self.continuation_record,
+                    TerminalOccurrencePath::ClosedRoute {
+                        decision: decision.id(),
+                    },
+                    TerminalOccurrenceCause::ClosedRoute {
+                        decision: decision.id(),
+                    },
+                    visit.map(giwri_engine::LoopVisitRecord::id),
+                    None,
+                    if route_source.disposition == Disposition::Resolved {
+                        TerminalOccurrenceCategory::Success
+                    } else {
+                        TerminalOccurrenceCategory::Failure
+                    },
+                )
+                .map_err(|error| {
+                    ExecError::new(
+                        format!("ritual.summon.{name}"),
+                        ExecErrorKind::ExecutionProvenance(error.to_string()),
+                    )
+                })?,
+            )
+        } else {
+            None
+        };
         let obligations = self.route_edge_obligations(
             name,
+            activation,
             &admitted,
             decision.id(),
             visit.map(giwri_engine::LoopVisitRecord::id),
+            inherited_cohort,
         )?;
-        record_route_admission(self.content, self.registry, &decision, &obligations).map_err(
-            |error| {
-                ExecError::new(
-                    format!("ritual.summon.{name}"),
-                    ExecErrorKind::ExecutionProvenance(error.to_string()),
-                )
-            },
-        )?;
+        record_route_admission_with_outcome(
+            self.content,
+            self.registry,
+            &decision,
+            &obligations,
+            next_visit
+                .as_ref()
+                .map(|next| (visit.expect("next visit has a prior"), next)),
+            terminal_occurrence.as_ref(),
+        )
+        .map_err(|error| {
+            ExecError::new(
+                format!("ritual.summon.{name}"),
+                ExecErrorKind::ExecutionProvenance(error.to_string()),
+            )
+        })?;
+        self.route_decisions_by_activation
+            .insert(activation, decision.clone());
         for obligation in &obligations {
             self.obligations_by_source_and_target
                 .insert((activation, obligation.target().clone()), obligation.id());
+            self.obligation_cohorts
+                .insert(obligation.id(), obligation.cohort());
+            self.obligation_fork_roots.insert(
+                obligation.id(),
+                if admitted.len() > 1 {
+                    Some(obligation.id())
+                } else {
+                    self.activation_fork_root(name, activation)?
+                },
+            );
         }
-        Ok(evaluation.selected_targets().clone())
+        Ok(match next_visit {
+            Some(next) => RouteTargetSelection::with_next_visit(admitted_set, next),
+            None => RouteTargetSelection::without_next_visit(admitted_set),
+        })
+    }
+
+    fn next_loop_carries(
+        &self,
+        entry: &Name,
+        prior: &LoopVisitRecord,
+    ) -> Result<Vec<giwri_engine::LoopCarryValueReference>, ExecError> {
+        let summon = &self.graph.ritual().summons[entry];
+        let mut carries = Vec::with_capacity(summon.carry.len());
+        for (name, declaration) in &summon.carry {
+            let SemanticValueSource::Resolution(reference) = &declaration.next else {
+                return Err(ExecError::new(
+                    format!("ritual.summon.{entry}.carry.{name}"),
+                    ExecErrorKind::UnsupportedExecution(
+                        "the next carry source is not a resolved slot".to_owned(),
+                    ),
+                ));
+            };
+            let resolution = self
+                .resolution_for_source(&reference.producer, Some(*prior.id().as_uuid().as_bytes()))
+                .ok_or_else(|| {
+                    ExecError::new(
+                        format!("ritual.summon.{entry}.carry.{name}"),
+                        ExecErrorKind::InputResolution(
+                            "the prior visit's carry output has no resolved Activation".to_owned(),
+                        ),
+                    )
+                })?;
+            let value = resolution
+                .slots()
+                .iter()
+                .find(|slot| slot.slot() == &reference.slot)
+                .map(giwri_engine::SlotCandidate::value)
+                .ok_or_else(|| {
+                    ExecError::new(
+                        format!("ritual.summon.{entry}.carry.{name}"),
+                        ExecErrorKind::InputResolution(
+                            "the prior visit's carry output slot is unresolved".to_owned(),
+                        ),
+                    )
+                })?;
+            carries.push(LoopCarryValueReference::new(
+                name.clone(),
+                value,
+                LoopCarryOrigin::next(LoopCarryValueOrigin::ActivationResolution {
+                    resolution: resolution.id(),
+                    slot: reference.slot.clone(),
+                    visit: prior.id(),
+                }),
+            ));
+        }
+        Ok(carries)
     }
 
     /// The authority context this engine performs one boundary Activation's
@@ -1315,13 +2254,14 @@ impl<S: Sandbox> Engine<'_, '_, S> {
     /// `edit` binding at the same node; this never pre-merges them.
     fn routed_inputs(
         &self,
+        activation: ActivationId,
         name: &Name,
         summon: &giwri_grammar::Summon,
     ) -> Result<Vec<RoutedInput>, ExecError> {
         summon
             .inputs
             .iter()
-            .map(|input| self.route_one_input(name, input))
+            .map(|input| self.route_one_input(name, input, self.activation_scope_key(activation)))
             .collect()
     }
 
@@ -1336,24 +2276,14 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         let record = visit.id();
         let max_visits = i64::from(giwri_engine::MAX_LOOP_VISITS);
         match visit_source {
-            VisitValue::Number => giwri_engine::VerifiedTypedValue::json(
-                source.clone(),
-                record,
-                CanonicalJson::saturating_integer(i128::from(visit.ordinal())),
-                JsonShape::Integer {
-                    min: 1,
-                    max: max_visits,
-                },
-            ),
-            VisitValue::MaxVisits => giwri_engine::VerifiedTypedValue::json(
-                source.clone(),
-                record,
-                CanonicalJson::saturating_integer(i128::from(visit.budget())),
-                JsonShape::Integer {
-                    min: 1,
-                    max: max_visits,
-                },
-            ),
+            VisitValue::Number | VisitValue::MaxVisits => {
+                let integer = match visit_source {
+                    VisitValue::Number => i128::from(visit.ordinal()),
+                    VisitValue::MaxVisits => i128::from(visit.budget()),
+                    VisitValue::Carry(_) => unreachable!("matched visit scalar"),
+                };
+                self.verified_visit_integer_value(source, record, integer, max_visits)
+            }
             VisitValue::Carry(carry_name) => {
                 let carry = self
                     .graph
@@ -1431,6 +2361,31 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 }
             }
         }
+    }
+
+    fn verified_visit_integer_value(
+        &self,
+        source: &giwri_grammar::ValueSource,
+        record: RecordId,
+        integer: i128,
+        max_visits: i64,
+    ) -> Result<giwri_engine::VerifiedTypedValue, giwri_engine::TypedInputDeliveryError> {
+        let value = CanonicalJson::saturating_integer(integer);
+        self.content
+            .preserve(
+                giwri_domain::DigestDomain::JsonValue,
+                &value.to_canonical_bytes(),
+            )
+            .map_err(giwri_engine::TypedInputDeliveryError::Storage)?;
+        giwri_engine::VerifiedTypedValue::json(
+            source.clone(),
+            record,
+            value,
+            giwri_grammar::JsonShape::Integer {
+                min: 1,
+                max: max_visits,
+            },
+        )
     }
 
     #[expect(
@@ -1598,13 +2553,15 @@ impl<S: Sandbox> Engine<'_, '_, S> {
     /// in what it does with the value, not in how it finds one.
     fn routed_stdin(
         &self,
+        activation: ActivationId,
         name: &Name,
         summon: &giwri_grammar::Summon,
     ) -> Result<Option<ResolvedStdin>, ExecError> {
         let Some(reference) = &summon.stdin else {
             return Ok(None);
         };
-        let supplied = self.produced_value(name, reference)?;
+        let supplied =
+            self.produced_value(name, reference, self.activation_scope_key(activation))?;
         let supply = PredecessorValue::new(
             supplied.source,
             supplied.provenance,
@@ -1625,6 +2582,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         &self,
         name: &Name,
         input: &giwri_grammar::InputEntry,
+        scope: Option<[u8; 16]>,
     ) -> Result<RoutedInput, ExecError> {
         if input.source.is_evidence() {
             return Err(ExecError::new(
@@ -1637,7 +2595,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         }
 
         let reference = input.source.slot_ref();
-        let supplied = self.produced_value(name, reference)?;
+        let supplied = self.produced_value(name, reference, scope)?;
         let binding = giwri_ritual::EdgeBinding {
             slot: reference.slot.clone(),
             source: supplied.source,
@@ -1673,7 +2631,12 @@ impl<S: Sandbox> Engine<'_, '_, S> {
     /// `resolved`, and this decider records a producer's value the moment its
     /// Activation reaches it. Each names which upstream guarantee stands
     /// behind it.
-    fn produced_value(&self, consumer: &Name, reference: &SlotRef) -> Result<Supplied, ExecError> {
+    fn produced_value(
+        &self,
+        consumer: &Name,
+        reference: &SlotRef,
+        scope: Option<[u8; 16]>,
+    ) -> Result<Supplied, ExecError> {
         let location = format!("ritual.summon.{consumer}");
         let producer = &reference.producer;
         let slot = &reference.slot;
@@ -1745,8 +2708,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         // a resolution exists only where the producer resolved, and routing is
         // free to activate this consumer where it did not.
         let resolution = self
-            .resolutions
-            .get(producer)
+            .resolution_for_source(producer, scope)
             .ok_or_else(|| unavailable(&location, producer, slot, "did not resolve"))?;
         let digest = resolution.value(slot).expect(
             "a Resolved disposition's classification already proved every declared slot has a \
@@ -1822,11 +2784,11 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         clippy::too_many_lines,
         reason = "one Activation decision must keep its durable input and Waking sequence together"
     )]
-    fn decide_inner(
+    fn prepare_inner(
         &mut self,
         name: &Name,
         activation: ActivationId,
-    ) -> Result<Decided, ExecError> {
+    ) -> Result<PreparedDecision, ExecError> {
         // `traverse` builds its visitation order from this same graph's own
         // `summons()` (minus expansion templates), so every name it ever
         // hands `decide` already names a declared Summon.
@@ -1842,14 +2804,16 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         // so reaching either would be asking a question the graph forbade.
         if let Some(boundary) = summon.boundary() {
             let boundary = boundary.clone();
-            return self.decide_boundary(name, activation, &boundary);
+            return self
+                .decide_boundary(name, activation, &boundary)
+                .map(PreparedDecision::Immediate);
         }
 
         let resolved_set = if let Some(prior) = self.prior_inputs.get(&activation) {
             prior.clone()
         } else {
-            let routed = self.routed_inputs(name, summon)?;
-            let stdin = self.routed_stdin(name, summon)?;
+            let routed = self.routed_inputs(activation, name, summon)?;
+            let stdin = self.routed_stdin(activation, name, summon)?;
             let resolution = resolve_inputs(self.content, activation, &routed, stdin)
                 .map_err(|error| map_input_resolution_error(name, &error))?;
             match resolution {
@@ -1889,11 +2853,11 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                             input_conflict: Some(fact.id()),
                         },
                     );
-                    return Ok(Decided {
+                    return Ok(PreparedDecision::Immediate(Decided {
                         disposition: Disposition::InputConflicted,
                         waking: None,
                         boundary: None,
-                    });
+                    }));
                 }
             }
         };
@@ -2032,11 +2996,42 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             None => plan,
         };
 
-        let outcome = self
-            .executor
-            .execute(&plan, runtime)
-            .map_err(|error| map_execution_failure(name, &error))?;
+        Ok(PreparedDecision::Execute {
+            name: name.clone(),
+            activation,
+            plan: Box::new(plan),
+        })
+    }
 
+    fn decide_inner(
+        &mut self,
+        name: &Name,
+        activation: ActivationId,
+    ) -> Result<Decided, ExecError> {
+        match self.prepare_inner(name, activation)? {
+            PreparedDecision::Immediate(decided) => Ok(decided),
+            PreparedDecision::Execute {
+                name,
+                activation,
+                plan,
+            } => {
+                let runtime = giwri_ritual::effective_runtime(self.graph, &name)
+                    .expect("every declared Summon resolves to one Runtime");
+                let outcome = self
+                    .executor
+                    .execute(&plan, runtime)
+                    .map_err(|error| map_execution_failure(&name, &error))?;
+                self.settle_execution(&name, activation, &outcome)
+            }
+        }
+    }
+
+    fn settle_execution(
+        &mut self,
+        name: &Name,
+        activation: ActivationId,
+        outcome: &giwri_engine::ActivationOutcome,
+    ) -> Result<Decided, ExecError> {
         // Asked rather than destructured: an Activation resolved by exact
         // substitution has no attempt, and every question below has one
         // truthful answer for both outcomes. A substituted Activation's values
@@ -2050,6 +3045,8 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         }
         if let Some(resolution) = outcome.resolution() {
             self.resolutions.insert(name.clone(), resolution.clone());
+            self.activation_resolutions
+                .insert(activation, resolution.clone());
         }
         let route_source = match &outcome {
             giwri_engine::ActivationOutcome::Attempted(attempt) => {
@@ -2091,6 +3088,32 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             waking: outcome.waking(),
             boundary: None,
         })
+    }
+
+    fn write_decided_event(
+        &mut self,
+        summon: &Name,
+        activation: ActivationId,
+        decided: &Decided,
+    ) -> Result<(), ExecError> {
+        if let Some(out) = self.events.as_deref_mut() {
+            write_event(
+                out,
+                &EventFact {
+                    kind: if decided.boundary.is_some() {
+                        "boundary_terminal"
+                    } else {
+                        "waking_terminal"
+                    },
+                    summon: summon.as_str().to_owned(),
+                    activation,
+                    disposition: decided.disposition,
+                    waking: decided.waking,
+                    boundary: decided.boundary,
+                },
+            )?;
+        }
+        Ok(())
     }
 
     /// Executes one engine-side boundary Activation: a mutable/immutable
@@ -2311,14 +3334,15 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         // failed, was abandoned, or was skipped. So the missing value becomes
         // the ordinary recorded boundary failure every other refusal here
         // becomes, with nothing established, because nothing was.
-        let source = match self.produced_value(name, &publish.from) {
-            Ok(supplied) => supplied.value,
-            Err(error) => {
-                let reason = error.to_string();
-                self.diagnostics.insert(name.clone(), reason.clone());
-                return Crossed::execution_failed(aimed, reason);
-            }
-        };
+        let source =
+            match self.produced_value(name, &publish.from, self.activation_scope_key(activation)) {
+                Ok(supplied) => supplied.value,
+                Err(error) => {
+                    let reason = error.to_string();
+                    self.diagnostics.insert(name.clone(), reason.clone());
+                    return Crossed::execution_failed(aimed, reason);
+                }
+            };
 
         // The destination is *project-relative*: the authored path names a place
         // inside the project this invocation is holding. Composing it from the
@@ -2455,11 +3479,55 @@ fn publish_failure_reason(failure: &PublishFailure) -> String {
 impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
     type Error = ExecError;
 
+    fn supports_bounded_cycles(&self) -> bool {
+        true
+    }
+
+    fn supports_bounded_cycle_resume(&self) -> bool {
+        true
+    }
+
     fn first_loop_visit(&mut self, entry: &Name) -> Result<Option<LoopVisitRecord>, Self::Error> {
+        if let Some(first) = self
+            .recorded_loop_visits
+            .iter()
+            .find(|visit| visit.cycle_entry() == entry && visit.ordinal() == 1)
+        {
+            return Ok(Some(first.clone()));
+        }
         self.admit_first_loop_visit(entry).map(Some)
     }
 
+    fn resumed_activation_in_visit(
+        &mut self,
+        summon: &Name,
+        visit: &LoopVisitRecord,
+    ) -> Option<giwri_engine::ResumedActivation> {
+        self.scoped_prior_activations
+            .get(&(summon.clone(), *visit.id().as_uuid().as_bytes()))
+            .cloned()
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the Activation claim and optional join decision share one atomic admission boundary"
+    )]
     fn visit(&mut self, context: &giwri_engine::ActivationContext) -> Result<(), Self::Error> {
+        let scope = context
+            .loop_visit()
+            .map(|visit| *visit.id().as_uuid().as_bytes());
+        if self
+            .activation_by_summon_scope
+            .insert((context.summon().clone(), scope), context.activation())
+            .is_some_and(|prior| prior != context.activation())
+        {
+            return Err(ExecError::new(
+                context.summon().to_string(),
+                ExecErrorKind::ExecutionProvenance(
+                    "one Summon and LoopVisit scope were assigned competing Activations".to_owned(),
+                ),
+            ));
+        }
         if let Some(visit) = context.loop_visit()
             && self
                 .activation_visits
@@ -2470,6 +3538,19 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                 context.summon().to_string(),
                 ExecErrorKind::ExecutionProvenance(
                     "one Activation was assigned competing LoopVisit scopes".to_owned(),
+                ),
+            ));
+        }
+        let fork_root = self.project_activation_fork_root(context);
+        if self
+            .activation_fork_roots
+            .insert(context.activation(), fork_root)
+            .is_some_and(|prior| prior != fork_root)
+        {
+            return Err(ExecError::new(
+                context.summon().to_string(),
+                ExecErrorKind::ExecutionProvenance(
+                    "one Activation was assigned competing fork-path identities".to_owned(),
                 ),
             ));
         }
@@ -2504,7 +3585,23 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                 })?
         };
         let record = ActivationRecord::new(&context, self.continuation);
-        let admitted = if record.obligations().is_empty() {
+        let join_decision = self.eligible_join_decision(&context, &record)?;
+        let skipped_join = if join_decision.is_none() {
+            self.skipped_join_decision(&context)?
+        } else {
+            None
+        };
+        let admitted = if let Some(decision) = join_decision.as_ref() {
+            giwri_engine::record_join_activation(self.content, self.registry, &record, decision)
+        } else if let Some((decision, occurrences)) = skipped_join.as_ref() {
+            giwri_engine::record_skipped_join_activation(
+                self.content,
+                self.registry,
+                &record,
+                decision,
+                occurrences,
+            )
+        } else if record.obligations().is_empty() {
             record_activation(self.content, self.registry, &record)
         } else {
             giwri_engine::record_obligation_activation(self.content, self.registry, &record)
@@ -2546,6 +3643,78 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
             return Ok(None);
         };
         self.route_targets_for(summon, activation, &route_source)
+            .map(|selection| Some(selection.targets().clone()))
+    }
+
+    fn route_targets_in_visit(
+        &mut self,
+        summon: &Name,
+        activation: ActivationId,
+        _disposition: Disposition,
+        _visit: &LoopVisitRecord,
+    ) -> Result<Option<RouteTargetSelection>, Self::Error> {
+        let Some(route_source) = self.route_sources.get(&activation).cloned() else {
+            let Some(targets) = self
+                .prior_route_targets
+                .get(&(summon.clone(), activation))
+                .cloned()
+            else {
+                return Ok(None);
+            };
+            let selection = match self.prior_next_loop_visits.get(&activation) {
+                Some(next) => RouteTargetSelection::with_next_visit(targets, next.clone()),
+                None => RouteTargetSelection::without_next_visit(targets),
+            };
+            return Ok(Some(selection));
+        };
+        self.route_targets_for(summon, activation, &route_source)
+            .map(Some)
+    }
+
+    fn policy_targets_in_visit(
+        &mut self,
+        summon: &Name,
+        activation: ActivationId,
+        disposition: Disposition,
+        targets: BTreeSet<Name>,
+        _visit: &LoopVisitRecord,
+    ) -> Result<Option<RouteTargetSelection>, Self::Error> {
+        let Some(route_source) = self.route_sources.get(&activation).cloned() else {
+            let Some(targets) = self
+                .prior_route_targets
+                .get(&(summon.clone(), activation))
+                .cloned()
+            else {
+                return Ok(None);
+            };
+            let selection = match self.prior_next_loop_visits.get(&activation) {
+                Some(next) => RouteTargetSelection::with_next_visit(targets, next.clone()),
+                None => RouteTargetSelection::without_next_visit(targets),
+            };
+            return Ok(Some(selection));
+        };
+        self.policy_targets_for(summon, activation, disposition, &targets, &route_source)
+            .map(Some)
+    }
+
+    fn policy_targets(
+        &mut self,
+        summon: &Name,
+        activation: ActivationId,
+        disposition: Disposition,
+        targets: BTreeSet<Name>,
+    ) -> Result<Option<RouteTargetSelection>, Self::Error> {
+        let Some(route_source) = self.route_sources.get(&activation).cloned() else {
+            let Some(targets) = self
+                .prior_route_targets
+                .get(&(summon.clone(), activation))
+                .cloned()
+            else {
+                return Ok(None);
+            };
+            return Ok(Some(RouteTargetSelection::without_next_visit(targets)));
+        };
+        self.policy_targets_for(summon, activation, disposition, &targets, &route_source)
             .map(Some)
     }
 
@@ -2555,63 +3724,200 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         activation: ActivationId,
     ) -> Result<Disposition, Self::Error> {
         let decided = self.decide_inner(summon, activation)?;
-        if let Some(out) = self.events.as_deref_mut() {
-            write_event(
-                out,
-                &EventFact {
-                    // A boundary Activation reports under its own kind because
-                    // it is not a Waking terminal: there is no attempt behind
-                    // it, and a consumer that read it as one would be told an
-                    // attempt id was merely absent rather than impossible.
-                    kind: if decided.boundary.is_some() {
-                        "boundary_terminal"
-                    } else {
-                        "waking_terminal"
-                    },
-                    summon: summon.as_str().to_owned(),
-                    activation,
-                    disposition: decided.disposition,
-                    waking: decided.waking,
-                    boundary: decided.boundary,
-                },
-            )?;
-        }
+        self.write_decided_event(summon, activation, &decided)?;
         Ok(decided.disposition)
     }
 
+    fn decide_batch(
+        &mut self,
+        activations: &[(Name, ActivationId)],
+    ) -> Result<Vec<Disposition>, Self::Error> {
+        let mut decided = std::iter::repeat_with(|| None)
+            .take(activations.len())
+            .collect::<Vec<Option<Decided>>>();
+        let mut executable = Vec::new();
+
+        // Admission, input resolution, and every mutable coordinator map stay
+        // serialized. Only the prepared physical executor calls are sent to
+        // worker threads.
+        for (index, (name, activation)) in activations.iter().enumerate() {
+            match self.prepare_inner(name, *activation)? {
+                PreparedDecision::Immediate(result) => decided[index] = Some(result),
+                PreparedDecision::Execute {
+                    name,
+                    activation,
+                    plan,
+                } => {
+                    let runtime = giwri_ritual::effective_runtime(self.graph, &name)
+                        .expect("every declared Summon resolves to one Runtime");
+                    executable.push((index, name, activation, plan, runtime));
+                }
+            }
+        }
+
+        let limit = self.max_in_flight.clamp(1, 64);
+        let executor = &self.executor;
+        let outcomes = bounded_parallel_map(
+            &executable,
+            limit,
+            |(index, name, activation, plan, runtime)| {
+                (
+                    *index,
+                    name.clone(),
+                    *activation,
+                    executor.execute(plan, *runtime),
+                )
+            },
+        )
+        .map_err(|()| {
+            ExecError::new(
+                "scheduler",
+                ExecErrorKind::ExecutionProvenance(
+                    "an Awakening worker panicked before returning its outcome".to_owned(),
+                ),
+            )
+        })?;
+        for (index, name, activation, outcome) in outcomes {
+            let outcome = outcome.map_err(|error| map_execution_failure(&name, &error))?;
+            decided[index] = Some(self.settle_execution(&name, activation, &outcome)?);
+        }
+
+        let mut dispositions = Vec::with_capacity(activations.len());
+        for ((name, activation), result) in activations.iter().zip(decided) {
+            let result = result.expect("every Activation receives one batch outcome");
+            self.write_decided_event(name, *activation, &result)?;
+            dispositions.push(result.disposition);
+        }
+        Ok(dispositions)
+    }
+
+    fn dispatch<'scope>(
+        &mut self,
+        scope: &'scope std::thread::Scope<'scope, '_>,
+        summon: &Name,
+        activation: ActivationId,
+    ) -> Result<giwri_engine::DecisionDispatch, Self::Error>
+    where
+        Self: 'scope,
+    {
+        match self.prepare_inner(summon, activation)? {
+            PreparedDecision::Immediate(decided) => {
+                self.write_decided_event(summon, activation, &decided)?;
+                Ok(giwri_engine::DecisionDispatch::Settled(decided.disposition))
+            }
+            PreparedDecision::Execute {
+                name,
+                activation,
+                plan,
+            } => {
+                let runtime = giwri_ritual::effective_runtime(self.graph, &name)
+                    .expect("every declared Summon resolves to one Runtime");
+                let executor = std::sync::Arc::clone(&self.executor);
+                let sender = self.completion_sender.clone();
+                scope.spawn(move || {
+                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        executor.execute(&plan, runtime)
+                    }))
+                    .map_err(|_| {
+                        ExecError::new(
+                            "scheduler",
+                            ExecErrorKind::ExecutionProvenance(
+                                "an Awakening worker panicked before returning its outcome"
+                                    .to_owned(),
+                            ),
+                        )
+                    })
+                    .and_then(|result| {
+                        result.map_err(|error| map_execution_failure(&name, &error))
+                    });
+                    let _ = sender.send(WorkerCompletion {
+                        summon: name,
+                        activation,
+                        outcome,
+                    });
+                });
+                self.pending_workers += 1;
+                Ok(giwri_engine::DecisionDispatch::Pending)
+            }
+        }
+    }
+
+    fn receive_completion(
+        &mut self,
+    ) -> Result<Option<(Name, ActivationId, Disposition)>, Self::Error> {
+        if self.pending_workers == 0 {
+            return Ok(None);
+        }
+        let WorkerCompletion {
+            summon,
+            activation,
+            outcome,
+        } = self.completion_receiver.recv().map_err(|error| {
+            ExecError::new(
+                "scheduler",
+                ExecErrorKind::ExecutionProvenance(format!(
+                    "the worker completion channel closed unexpectedly: {error}"
+                )),
+            )
+        })?;
+        self.pending_workers -= 1;
+        let outcome = outcome?;
+        let decided = self.settle_execution(&summon, activation, &outcome)?;
+        self.write_decided_event(&summon, activation, &decided)?;
+        Ok(Some((summon, activation, decided.disposition)))
+    }
+
+    fn max_in_flight(&self) -> usize {
+        self.max_in_flight
+    }
+
     fn skip(&mut self, summon: &Name, activation: ActivationId) -> Result<(), Self::Error> {
-        if self
+        let belongs_to_authored_route = self
             .graph
             .policy(summon)
-            .is_some_and(|policy| policy.route().is_some())
-        {
-            let disposition = TerminalDisposition::new(
-                RecordId::generate(RecordKind::TerminalDisposition),
-                activation,
-                Disposition::Skipped,
-            )
-            .in_continuation(self.continuation);
-            record_terminal_disposition(self.content, self.registry, &disposition).map_err(
-                |error| {
-                    ExecError::new(
-                        format!("ritual.summon.{summon}"),
-                        ExecErrorKind::ExecutionProvenance(error.to_string()),
-                    )
-                },
-            )?;
-            self.route_sources.insert(
-                activation,
-                RouteSourceFacts {
-                    fate: ActivationFate::Terminal(disposition),
-                    disposition: Disposition::Skipped,
-                    classification: Some(TerminalClassification::detailed(
-                        DispositionDetail::upstream_not_activated(),
-                    )),
-                    waking_result: None,
-                    input_conflict: None,
-                },
-            );
+            .is_some_and(|policy| policy.route().is_some());
+        if !belongs_to_authored_route && self.activation_fork_root(summon, activation)?.is_none() {
+            if let Some(out) = self.events.as_deref_mut() {
+                write_event(
+                    out,
+                    &EventFact {
+                        kind: "activation_skipped",
+                        summon: summon.as_str().to_owned(),
+                        activation,
+                        disposition: Disposition::Skipped,
+                        waking: None,
+                        boundary: None,
+                    },
+                )?;
+            }
+            return Ok(());
         }
+        let disposition = TerminalDisposition::new(
+            RecordId::generate(RecordKind::TerminalDisposition),
+            activation,
+            Disposition::Skipped,
+        )
+        .in_continuation(self.continuation);
+        record_terminal_disposition(self.content, self.registry, &disposition).map_err(
+            |error| {
+                ExecError::new(
+                    format!("ritual.summon.{summon}"),
+                    ExecErrorKind::ExecutionProvenance(error.to_string()),
+                )
+            },
+        )?;
+        self.route_sources.insert(
+            activation,
+            RouteSourceFacts {
+                fate: ActivationFate::Terminal(disposition),
+                disposition: Disposition::Skipped,
+                classification: Some(TerminalClassification::detailed(
+                    DispositionDetail::upstream_not_activated(),
+                )),
+                waking_result: None,
+                input_conflict: None,
+            },
+        );
         if let Some(out) = self.events.as_deref_mut() {
             write_event(
                 out,
@@ -2706,6 +4012,8 @@ fn traversal_error_to_giwri(error: TraversalError<ExecError>) -> GiwriError {
             ExecErrorKind::UnsupportedExecution(unsupported.to_string()),
         ),
         route @ (TraversalError::RouteDecisionUnavailable(_)
+        | TraversalError::LoopVisitUnavailable(_)
+        | TraversalError::DecisionCountMismatch { .. }
         | TraversalError::InvalidRouteTargets { .. }) => ExecError::new(
             "ritual",
             ExecErrorKind::UnsupportedExecution(route.to_string()),
@@ -2727,6 +4035,11 @@ fn traversal_error_to_giwri(error: TraversalError<ExecError>) -> GiwriError {
             ExecErrorKind::GraphInstanceAdmission(resume.to_string()),
         ),
         TraversalError::Decision(error) => error,
+        failure @ (TraversalError::DecisionCompletionUnavailable
+        | TraversalError::UnexpectedDecisionCompletion(_)) => ExecError::new(
+            "scheduler",
+            ExecErrorKind::ExecutionProvenance(failure.to_string()),
+        ),
     };
     GiwriError::from(exec_error)
 }
@@ -2833,6 +4146,7 @@ fn unlinked_association_answer(
 
 /// Production entry point carrying an explicit or interactive `RitualRevision`
 /// association decision into the pre-Capture admission stage.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_anchored_with_association(
     anchored: &ProjectAnchor,
@@ -2841,6 +4155,37 @@ pub(crate) fn run_anchored_with_association(
     arguments: &[String],
     unsandboxed: bool,
     secret: &[String],
+    request: crate::history_association::AssociationRequest,
+    choose: &mut dyn FnMut(
+        &crate::history_association::AssociationQuestion,
+    ) -> Result<crate::history_association::AssociationAnswer, String>,
+    events_out: Option<&mut dyn Write>,
+    warnings: &mut Vec<MachineWarning>,
+) -> Result<(AwakenPayload, bool), GiwriError> {
+    run_anchored_with_association_and_pool(
+        anchored,
+        ritual_path,
+        entry,
+        arguments,
+        unsandboxed,
+        secret,
+        2,
+        request,
+        choose,
+        events_out,
+        warnings,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_anchored_with_association_and_pool(
+    anchored: &ProjectAnchor,
+    ritual_path: &Path,
+    entry: &[String],
+    arguments: &[String],
+    unsandboxed: bool,
+    secret: &[String],
+    max_in_flight: usize,
     request: crate::history_association::AssociationRequest,
     choose: &mut dyn FnMut(
         &crate::history_association::AssociationQuestion,
@@ -2863,6 +4208,7 @@ pub(crate) fn run_anchored_with_association(
         &search,
         request,
         choose,
+        max_in_flight,
     )
 }
 
@@ -2872,8 +4218,8 @@ pub(crate) fn run_anchored_with_association(
 /// history, just as `--unlinked` does on the command line.
 ///
 /// Values are parsed and resolved against the pinned Ritual declarations
-/// before Capture or durable writes. Typed delivery can still be refused by
-/// the sequential scheduler after that validation.
+/// before Capture or durable writes. Independent prepared Awakenings use the
+/// default local concurrency policy of two workers.
 ///
 /// # Errors
 ///
@@ -2890,6 +4236,74 @@ pub fn run_anchored_with_arguments(
     events_out: Option<&mut dyn Write>,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
+    run_anchored_with_arguments_and_policy(
+        anchored,
+        ritual_path,
+        entry,
+        arguments,
+        unsandboxed,
+        secret,
+        AwakeningExecutionPolicy::default(),
+        events_out,
+        warnings,
+    )
+}
+
+/// Local execution policy for one Awakening invocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AwakeningExecutionPolicy {
+    max_in_flight: usize,
+}
+
+impl AwakeningExecutionPolicy {
+    /// Builds a policy with a bounded local worker count.
+    ///
+    /// # Errors
+    ///
+    /// Returns a located error unless `max_in_flight` is between 1 and 64.
+    pub fn new(max_in_flight: usize) -> Result<Self, GiwriError> {
+        if !(1..=64).contains(&max_in_flight) {
+            return Err(GiwriError::from(ExecError::new(
+                "max_in_flight",
+                ExecErrorKind::InvocationArgument(
+                    "the local Awakening limit must be between 1 and 64".to_owned(),
+                ),
+            )));
+        }
+        Ok(Self { max_in_flight })
+    }
+
+    /// The maximum number of simultaneous local Awakenings.
+    #[must_use]
+    pub const fn max_in_flight(self) -> usize {
+        self.max_in_flight
+    }
+}
+
+impl Default for AwakeningExecutionPolicy {
+    fn default() -> Self {
+        Self { max_in_flight: 2 }
+    }
+}
+
+/// Public library entry point with an explicit bounded local-worker policy.
+///
+/// # Errors
+///
+/// Returns the same execution and admission failures as
+/// [`run_anchored_with_arguments`].
+#[allow(clippy::too_many_arguments)]
+pub fn run_anchored_with_arguments_and_policy(
+    anchored: &ProjectAnchor,
+    ritual_path: &Path,
+    entry: &[String],
+    arguments: &BTreeMap<Name, CanonicalJson>,
+    unsandboxed: bool,
+    secret: &[String],
+    policy: AwakeningExecutionPolicy,
+    events_out: Option<&mut dyn Write>,
+    warnings: &mut Vec<MachineWarning>,
+) -> Result<(AwakenPayload, bool), GiwriError> {
     let selections = arguments
         .iter()
         .map(|(name, value)| {
@@ -2900,13 +4314,14 @@ pub fn run_anchored_with_arguments(
     let mut choose = |_: &crate::history_association::AssociationQuestion| {
         Ok(crate::history_association::AssociationAnswer::Unlinked)
     };
-    run_anchored_with_association(
+    run_anchored_with_association_and_pool(
         anchored,
         ritual_path,
         entry,
         &selections,
         unsandboxed,
         secret,
+        policy.max_in_flight(),
         crate::history_association::AssociationRequest::Unlinked,
         &mut choose,
         events_out,
@@ -3100,6 +4515,7 @@ fn run_observed(
         &search,
         crate::history_association::AssociationRequest::Unlinked,
         &mut choose,
+        1,
     )
 }
 
@@ -3132,6 +4548,7 @@ fn run_observed_with_local_config(
         crate::history_association::AssociationAnswer,
         String,
     >,
+    max_in_flight: usize,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     // The project configuration is read exactly once, here, and the value is
     // carried to every stage that needs it.
@@ -3194,7 +4611,9 @@ fn run_observed_with_local_config(
     // effective set at root admission, while actual typed delivery remains a
     // scheduler refusal below.
     let invocation_values = resolve_invocation_arguments(&loaded.graph, argument_selections)?;
-    if let Some(unsupported) = unsupported_execution_routed(&loaded.graph, &resolved_entries) {
+    if let Some(unsupported) =
+        unsupported_execution_bounded_routed(&loaded.graph, &resolved_entries)
+    {
         return Err(GiwriError::from(ExecError::new(
             "Ritual",
             ExecErrorKind::UnsupportedExecution(unsupported.to_string()),
@@ -3330,7 +4749,14 @@ fn run_observed_with_local_config(
     );
     let instance = graph_instance_admission_result(ritual_path, instance_result)?;
     let continuation_result =
-        ExecutionContinuationRecord::root(continuation_record_id, instance.id());
+        ExecutionContinuationRecord::root(continuation_record_id, instance.id()).and_then(
+            |continuation| {
+                continuation.with_max_in_flight(
+                    u8::try_from(max_in_flight)
+                        .expect("the public execution policy validates its worker cap"),
+                )
+            },
+        );
     let continuation_record = graph_instance_admission_result(ritual_path, continuation_result)?;
     let invocation_id = RecordId::generate(RecordKind::InvocationValues);
     let invocation = InvocationValuesRecord::new(
@@ -3360,9 +4786,10 @@ fn run_observed_with_local_config(
         }
     }
 
+    let (completion_sender, completion_receiver) = std::sync::mpsc::channel();
     let mut engine = Engine {
         graph: &loaded.graph,
-        executor,
+        executor: std::sync::Arc::new(executor),
         continuation,
         continuation_record: &continuation_record,
         invocation_values: &invocation_values,
@@ -3373,11 +4800,20 @@ fn run_observed_with_local_config(
         prior_inputs: BTreeMap::new(),
         retry_coordinates: BTreeMap::new(),
         resolutions: BTreeMap::new(),
+        activation_resolutions: BTreeMap::new(),
+        activation_by_summon_scope: BTreeMap::new(),
+        scoped_prior_activations: BTreeMap::new(),
+        recorded_loop_visits: Vec::new(),
+        prior_next_loop_visits: BTreeMap::new(),
         activation_records: BTreeMap::new(),
         activation_visits: BTreeMap::new(),
+        activation_fork_roots: HashMap::new(),
         route_sources: BTreeMap::new(),
         prior_route_targets: BTreeMap::new(),
+        route_decisions_by_activation: BTreeMap::new(),
         obligations_by_source_and_target: BTreeMap::new(),
+        obligation_cohorts: HashMap::new(),
+        obligation_fork_roots: HashMap::new(),
         captures: BTreeMap::new(),
         content: content.as_ref(),
         registry: &registry,
@@ -3388,21 +4824,37 @@ fn run_observed_with_local_config(
         executor_instance,
         admission,
         events: events_out,
+        max_in_flight,
+        completion_sender,
+        completion_receiver,
+        pending_workers: 0,
         diagnostics: BTreeMap::new(),
         boundaries: BTreeMap::new(),
     };
 
-    let traversal =
-        traverse_routed(&loaded.graph, &selected, &mut engine).map_err(traversal_error_to_giwri)?;
+    let traversal_result = if loaded.graph.cycle().is_some() {
+        traverse_bounded_routed(&loaded.graph, &selected, &mut engine)
+    } else {
+        traverse_routed(&loaded.graph, &selected, &mut engine)
+    };
+    let traversal = traversal_result.map_err(traversal_error_to_giwri)?;
 
     let entries = effective_entries(&loaded.graph, &selected);
-    let rendered_payload = payload(
+    let mut rendered_payload = payload(
         &entries,
         sandbox_kind,
         &traversal,
         &engine.diagnostics,
         &engine.boundaries,
     );
+    let recovered = giwri_engine::reconstruct_branch(
+        content.as_ref(),
+        &registry,
+        continuation,
+        &giwri_store::Promised::nothing(),
+    )
+    .map_err(|error| graph_instance_admission_error(ritual_path, error.to_string()))?;
+    rendered_payload.outcome = Some(outcome_report(&recovered));
     let sound = is_sound(&rendered_payload);
     // The completed path, stated rather than implied. Every early return above
     // removes the same directory through the same guard.

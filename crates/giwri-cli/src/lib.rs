@@ -105,7 +105,10 @@
 //! not, matching how `clap` reports its own usage errors.
 
 mod awaken_command;
-pub use awaken_command::{AwakenPayload, run_anchored_with_arguments};
+pub use awaken_command::{
+    AwakenPayload, AwakeningExecutionPolicy, run_anchored_with_arguments,
+    run_anchored_with_arguments_and_policy, run_resume_anchored_with_policy,
+};
 mod capture_command;
 mod capture_warning_report;
 mod cli;

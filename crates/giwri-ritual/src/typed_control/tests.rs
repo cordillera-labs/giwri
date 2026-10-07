@@ -193,6 +193,54 @@ fn route_target_must_match_an_existing_derived_edge() {
 }
 
 #[test]
+fn legacy_policy_fanout_cannot_exceed_the_decision_safety_ceiling() {
+    use std::fmt::Write as _;
+
+    let mut ritual = String::from(
+        "giwri_schema = \"0.5.1\"\n\n[ritual]\nname = \"wide-policy\"\nentries = [\"source\"]\ndefault-runtime = \"offline\"\n\n[ritual.runtime.offline]\n\n[ritual.summon.source]\ncommand = [\"true\"]\npolicy.resolved = [\n",
+    );
+    for index in 0..257 {
+        let _ = writeln!(ritual, "  \"sink-{index}\",");
+    }
+    ritual.push_str("]\n");
+    for index in 0..257 {
+        let _ = write!(
+            ritual,
+            "\n[ritual.summon.sink-{index}]\ncommand = [\"true\"]\n"
+        );
+    }
+
+    let error = parse(&ritual).expect_err("legacy policies use the same scheduler fan-out bound");
+    assert!(matches!(
+        error.kind(),
+        GraphErrorKind::InvalidTypedControl { reason }
+            if reason.contains("at most 256 distinct successor edges")
+    ));
+}
+
+#[test]
+fn legacy_policy_fanout_at_the_decision_safety_ceiling_is_admitted() {
+    use std::fmt::Write as _;
+
+    let mut ritual = String::from(
+        "giwri_schema = \"0.5.1\"\n\n[ritual]\nname = \"wide-policy\"\nentries = [\"source\"]\ndefault-runtime = \"offline\"\n\n[ritual.runtime.offline]\n\n[ritual.summon.source]\ncommand = [\"true\"]\npolicy.resolved = [\n",
+    );
+    for index in 0..256 {
+        let _ = writeln!(ritual, "  \"sink-{index}\",");
+    }
+    ritual.push_str("]\n");
+    for index in 0..256 {
+        let _ = write!(
+            ritual,
+            "\n[ritual.summon.sink-{index}]\ncommand = [\"true\"]"
+        );
+    }
+
+    let graph = parse(&ritual).expect("the safety ceiling is inclusive");
+    assert_eq!(graph.edges().len(), 256);
+}
+
+#[test]
 fn one_typed_route_target_set_proves_a_structured_join() {
     let graph = parse(STRUCTURED_JOIN_ROUTE).expect("one decision selects both join branches");
     assert!(
@@ -375,6 +423,13 @@ fn typed_inputs_and_route_predicates_refuse_unprovable_semantic_contracts() {
         ),
         (
             BOUNDED_ROUTE.replace(
+                "slots.notes = { path = \"/out/notes\", kind = \"file\" }",
+                "slots.notes = { path = \"/out/notes\", kind = \"file\" }\nstdin = { from = \"visit.plan\" }",
+            ),
+            "stdin requires a value statically proven to be one immutable file",
+        ),
+        (
+            BOUNDED_ROUTE.replace(
                 "{ from = \"invocation.model_tier\", env = \"MODEL_TIER\" }",
                 "{ from = \"visit.plan\", env = \"MODEL_TIER\" }",
             ),
@@ -405,6 +460,29 @@ fn typed_inputs_and_route_predicates_refuse_unprovable_semantic_contracts() {
             "predicate comparison is incompatible",
         ),
         (
+            BOUNDED_ROUTE.replace("max = 10 }", "max = 101 }"),
+            "max_visits requires an invocation argument constrained to integers from 1 through 100",
+        ),
+        (
+            BOUNDED_ROUTE
+                .replace(
+                    "verdict = { type = \"enum\", values = [\"revise\", \"done\"] }",
+                    "verdict = { type = \"integer\", min = 1, max = 10 }",
+                )
+                .replace(
+                    "output = \"assessment.verdict\", eq = \"revise\"",
+                    "output = \"assessment.verdict\", gt = 10",
+                ),
+            "predicate comparison is incompatible with, or can never match",
+        ),
+        (
+            BOUNDED_ROUTE.replace(
+                "slots.assessment = { path = \"/out/assessment\", kind = \"json\", shape = { type = \"object\", fields = { verdict = { type = \"enum\", values = [\"revise\", \"done\"] } } } }",
+                "slots.assessment = { path = \"/out/assessment\", kind = \"file\" }",
+            ),
+            "output predicates require a JSON slot",
+        ),
+        (
             BOUNDED_ROUTE.replace(
                 "output = \"assessment.verdict\"",
                 "output = \"missing.verdict\"",
@@ -426,4 +504,85 @@ fn typed_inputs_and_route_predicates_refuse_unprovable_semantic_contracts() {
             "expected '{expected}' in {error}"
         );
     }
+}
+
+#[test]
+fn exact_reuse_cannot_supply_the_physical_attempt_for_a_route_predicate() {
+    let document = BOUNDED_ROUTE
+        .replace(
+            "[ritual.summon.decide]\ncommand = [\"true\"]",
+            "[ritual.summon.decide]\ncommand = [\"true\"]\nreuse = \"exact\"",
+        )
+        .replace(
+            "route = [\n  { when = { output = \"assessment.verdict\", eq = \"revise\" }, to = [\"fold\"] },\n  { when = { output = \"assessment.verdict\", eq = \"done\" }, to = [\"report\"] },\n]",
+            "route = [{ when = { disposition = \"execution_failed\", attempt = { kind = \"timed_out\" } }, to = [\"fold\"] }]",
+        );
+    let error =
+        parse(&document).expect_err("an exact substitution has no current WakingResult to inspect");
+    assert!(
+        error
+            .to_string()
+            .contains("no governing Waking attempt for an attempt predicate"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_route_may_not_read_an_upstream_value_it_did_not_bind() {
+    let document = BOUNDED_ROUTE
+        .replace(
+            "slots.summary = { path = \"/out/summary\", kind = \"file\" }",
+            "slots.summary = { path = \"/out/summary\", kind = \"json\", shape = { type = \"boolean\" } }",
+        )
+        .replace(
+            "[ritual.summon.decide]\ncommand = [\"true\"]\ninput = [\n  { from = \"summarize.summary\", target = \"/in/summary\", access = \"read\" },\n  { from = \"check.findings\", target = \"/in/findings\", access = \"read\" },\n]",
+            "[ritual.summon.decide]\ncommand = [\"true\"]\nafter = [\"summarize\"]\ninput = [{ from = \"check.findings\", target = \"/in/findings\", access = \"read\" }]",
+        )
+        .replace(
+            "output = \"assessment.verdict\", eq = \"revise\"",
+            "disposition = \"resolved\", value = \"summarize.summary\", eq = true",
+        );
+    let error = parse(&document).expect_err("the route value must be an input binding");
+    assert!(
+        error
+            .to_string()
+            .contains("must also be bound as an input of 'decide'"),
+        "{error}"
+    );
+}
+
+#[test]
+fn carry_next_must_come_from_the_inferred_back_edge_source() {
+    let document = BOUNDED_ROUTE
+        .replace(
+            "slots.notes = { path = \"/out/notes\", kind = \"file\" }",
+            "slots.notes = { path = \"/out/notes\", kind = \"file\" }\nslots.items = { path = \"/out/items\", kind = \"collection\" }",
+        )
+        .replace("next = \"fold.plan\"", "next = \"results.population\"")
+        .replace(
+            "[ritual.summon.report]",
+            concat!(
+                "[ritual.summon.worker]\n",
+                "command = [\"true\"]\n",
+                "binding = [{ kind = \"create\", path = \"/out\" }]\n",
+                "slots.result = { path = \"/out/result\", kind = \"file\" }\n\n",
+                "[ritual.expansion.items]\n",
+                "template = \"worker\"\n",
+                "collection = \"review.items\"\n",
+                "key = \"id\"\n",
+                "item = { target = \"/in/item\", access = \"read\" }\n\n",
+                "[ritual.gather.results]\n",
+                "expansion = \"items\"\n",
+                "member-slot = \"result\"\n",
+                "slots.population = { kind = \"collection\" }\n\n",
+                "[ritual.summon.report]"
+            ),
+        );
+    let error = parse(&document).expect_err("the carry must follow the inferred back edge");
+    assert!(
+        error
+            .to_string()
+            .contains("carry.next must be supplied by the inferred back-edge source 'fold'"),
+        "{error}"
+    );
 }

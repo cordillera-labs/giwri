@@ -13,6 +13,7 @@ use crate::record_encoding::{
 use giwri_domain::{
     CanonicalJson, ContentDigest, DigestDomain, ObservationTimestamp, RecordId, RecordKind,
 };
+use giwri_grammar::Name;
 
 /// The final class of one realized path leaf.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,21 +50,28 @@ impl TerminalOccurrenceCategory {
 }
 
 /// The path token closed by an occurrence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TerminalOccurrencePath {
     /// One admitted edge path, including a path later stranded at a join.
     Obligation { obligation: RecordId },
     /// The one path produced after a structured join admitted its Activation.
     Joined { decision: RecordId },
+    /// A requested edge deliberately not admitted, such as a back edge at the
+    /// recurrence visit ceiling.
+    RequestedEdge { decision: RecordId, target: Name },
+    /// An empty selected edge set closed the route path.
+    ClosedRoute { decision: RecordId },
 }
 
 impl TerminalOccurrencePath {
     /// Stable idempotence key for the closed leaf.
     #[must_use]
-    pub const fn token(self) -> RecordId {
+    pub const fn token(&self) -> RecordId {
         match self {
-            Self::Obligation { obligation } => obligation,
-            Self::Joined { decision } => decision,
+            Self::Obligation { obligation } => *obligation,
+            Self::Joined { decision }
+            | Self::RequestedEdge { decision, .. }
+            | Self::ClosedRoute { decision } => *decision,
         }
     }
 }
@@ -83,6 +91,8 @@ pub enum TerminalOccurrenceCause {
     },
     /// A route decision requested a back edge beyond the visit ceiling.
     ExhaustedRoute { decision: RecordId },
+    /// A route decision selected no successor and closed this path.
+    ClosedRoute { decision: RecordId },
     /// A skipped join closed this selected path.
     BlockedJoin {
         decision: RecordId,
@@ -91,7 +101,7 @@ pub enum TerminalOccurrenceCause {
 }
 
 /// Causal key for one unique closed leaf in one continuation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TerminalOccurrenceKey {
     continuation: RecordId,
     path: TerminalOccurrencePath,
@@ -100,14 +110,14 @@ pub struct TerminalOccurrenceKey {
 impl TerminalOccurrenceKey {
     /// The continuation that owns this leaf.
     #[must_use]
-    pub const fn continuation(self) -> RecordId {
+    pub fn continuation(&self) -> RecordId {
         self.continuation
     }
 
     /// The closed admitted or joined path.
     #[must_use]
-    pub const fn path(self) -> TerminalOccurrencePath {
-        self.path
+    pub fn path(&self) -> &TerminalOccurrencePath {
+        &self.path
     }
 }
 
@@ -128,7 +138,7 @@ impl TerminalOccurrenceRecord {
     /// Digest domain for canonical `TerminalOccurrence` bodies.
     pub const DOMAIN: DigestDomain = DigestDomain::TerminalOccurrence;
     /// Closed family body schema.
-    pub const SCHEMA: i32 = 1;
+    pub const SCHEMA: i32 = 2;
 
     /// Creates an occurrence at the current observation timestamp.
     ///
@@ -202,8 +212,8 @@ impl TerminalOccurrenceRecord {
 
     /// The exactly one path this occurrence closes.
     #[must_use]
-    pub const fn path(&self) -> TerminalOccurrencePath {
-        self.path
+    pub const fn path(&self) -> &TerminalOccurrencePath {
+        &self.path
     }
 
     /// The authoritative final fact responsible for closure.
@@ -238,10 +248,10 @@ impl TerminalOccurrenceRecord {
 
     /// Causal identity independent of this observation UUID and timestamp.
     #[must_use]
-    pub const fn causal_key(&self) -> TerminalOccurrenceKey {
+    pub fn causal_key(&self) -> TerminalOccurrenceKey {
         TerminalOccurrenceKey {
             continuation: self.continuation,
-            path: self.path,
+            path: self.path.clone(),
         }
     }
 
@@ -251,7 +261,7 @@ impl TerminalOccurrenceRecord {
         std::iter::empty()
     }
 
-    /// The one closed canonical V1 body for this terminal leaf.
+    /// The one closed canonical V2 body for this terminal leaf.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
         let mut members = vec![
@@ -263,7 +273,7 @@ impl TerminalOccurrenceRecord {
             ),
             member("id", CanonicalJson::string(self.id.to_string())),
             member("observed_at", timestamp_value(self.observed_at)),
-            member("path", path_value(self.path)),
+            member("path", path_value(&self.path)),
         ];
         if let Some(visit) = self.visit {
             members.push(member("visit", CanonicalJson::string(visit.to_string())));
@@ -274,7 +284,7 @@ impl TerminalOccurrenceRecord {
         body_with_schema(Self::SCHEMA, members)
     }
 
-    /// Decodes one complete, canonical, closed `TerminalOccurrence` V1 body.
+    /// Decodes one complete, canonical, closed `TerminalOccurrence` V2 body.
     ///
     /// # Errors
     ///
@@ -302,7 +312,7 @@ impl TerminalOccurrenceRecord {
         if record.to_canonical_bytes() != bytes {
             return Err(BodyReader::wrong_shape(
                 "terminal_occurrence",
-                "canonical V1 bytes",
+                "canonical V2 bytes",
             ));
         }
         Ok(record)
@@ -315,7 +325,7 @@ impl TerminalOccurrenceRecord {
             RecordKind::ExecutionContinuation,
             "continuation",
         )?;
-        validate_path(self.path)?;
+        validate_path(&self.path)?;
         validate_cause(self.cause)?;
         if let Some(visit) = self.visit {
             validate_reference(visit, RecordKind::LoopVisit, "visit")?;
@@ -335,6 +345,9 @@ impl TerminalOccurrenceRecord {
                 TerminalOccurrenceCategory::Exhausted,
                 TerminalOccurrenceCause::ExhaustedRoute { .. }
             ) | (
+                TerminalOccurrenceCategory::Success | TerminalOccurrenceCategory::Failure,
+                TerminalOccurrenceCause::ClosedRoute { .. }
+            ) | (
                 TerminalOccurrenceCategory::Blocked,
                 TerminalOccurrenceCause::BlockedJoin { .. }
             )
@@ -345,12 +358,43 @@ impl TerminalOccurrenceRecord {
                 "a category matching its closed terminal cause",
             ));
         }
-        if matches!(self.path, TerminalOccurrencePath::Joined { .. })
+        if matches!(&self.path, TerminalOccurrencePath::Joined { .. })
             && matches!(self.cause, TerminalOccurrenceCause::BlockedJoin { .. })
         {
             return Err(BodyReader::wrong_shape(
                 "path/cause",
                 "an admitted joined path, not a path blocked before joined activation admission",
+            ));
+        }
+        if let (
+            TerminalOccurrencePath::RequestedEdge {
+                decision: path_decision,
+                ..
+            },
+            TerminalOccurrenceCause::ExhaustedRoute {
+                decision: cause_decision,
+            },
+        ) = (&self.path, self.cause)
+            && *path_decision != cause_decision
+        {
+            return Err(BodyReader::wrong_shape(
+                "path.decision",
+                "the RouteDecision that caused this exhausted requested edge",
+            ));
+        }
+        if let (
+            TerminalOccurrencePath::ClosedRoute {
+                decision: path_decision,
+            },
+            TerminalOccurrenceCause::ClosedRoute {
+                decision: cause_decision,
+            },
+        ) = (&self.path, self.cause)
+            && *path_decision != cause_decision
+        {
+            return Err(BodyReader::wrong_shape(
+                "path.decision",
+                "the RouteDecision that closed this empty route path",
             ));
         }
         if let TerminalOccurrenceCause::BlockedJoin { blocked_path, .. } = self.cause
@@ -395,25 +439,26 @@ fn optional_typed_reference(
     member: &str,
     expected: RecordKind,
 ) -> Result<Option<RecordId>, RecordDecodeError> {
-    reader
-        .optional_text(member)?
-        .map(|value| {
-            value
-                .parse::<RecordId>()
-                .ok()
-                .filter(|id| id.kind() == expected)
-                .ok_or_else(|| BodyReader::wrong_shape(member, "a typed record identity"))
-        })
-        .transpose()
+    let Some(value) = reader.optional_text(member)? else {
+        return Ok(None);
+    };
+    match value.parse::<RecordId>() {
+        Ok(id) if id.kind() == expected => Ok(Some(id)),
+        _ => Err(BodyReader::wrong_shape(member, "a typed record identity")),
+    }
 }
 
-fn validate_path(path: TerminalOccurrencePath) -> Result<(), RecordDecodeError> {
+fn validate_path(path: &TerminalOccurrencePath) -> Result<(), RecordDecodeError> {
     match path {
         TerminalOccurrencePath::Obligation { obligation } => {
-            validate_reference(obligation, RecordKind::EdgeObligation, "path.obligation")
+            validate_reference(*obligation, RecordKind::EdgeObligation, "path.obligation")
         }
         TerminalOccurrencePath::Joined { decision } => {
-            validate_reference(decision, RecordKind::JoinDecision, "path.decision")
+            validate_reference(*decision, RecordKind::JoinDecision, "path.decision")
+        }
+        TerminalOccurrencePath::RequestedEdge { decision, .. }
+        | TerminalOccurrencePath::ClosedRoute { decision } => {
+            validate_reference(*decision, RecordKind::RouteDecision, "path.decision")
         }
     }
 }
@@ -442,7 +487,8 @@ fn validate_cause(cause: TerminalOccurrenceCause) -> Result<(), RecordDecodeErro
                 "cause.disposition",
             )
         }
-        TerminalOccurrenceCause::ExhaustedRoute { decision } => {
+        TerminalOccurrenceCause::ExhaustedRoute { decision }
+        | TerminalOccurrenceCause::ClosedRoute { decision } => {
             validate_reference(decision, RecordKind::RouteDecision, "cause.decision")
         }
         TerminalOccurrenceCause::BlockedJoin {
@@ -459,7 +505,7 @@ fn validate_cause(cause: TerminalOccurrenceCause) -> Result<(), RecordDecodeErro
     }
 }
 
-fn path_value(path: TerminalOccurrencePath) -> CanonicalJson {
+fn path_value(path: &TerminalOccurrencePath) -> CanonicalJson {
     match path {
         TerminalOccurrencePath::Obligation { obligation } => {
             CanonicalJson::object_of_distinct_members(vec![
@@ -473,6 +519,19 @@ fn path_value(path: TerminalOccurrencePath) -> CanonicalJson {
                 member("kind", CanonicalJson::string("joined")),
             ])
         }
+        TerminalOccurrencePath::RequestedEdge { decision, target } => {
+            CanonicalJson::object_of_distinct_members(vec![
+                member("decision", CanonicalJson::string(decision.to_string())),
+                member("kind", CanonicalJson::string("requested_edge")),
+                member("target", CanonicalJson::string(target.to_string())),
+            ])
+        }
+        TerminalOccurrencePath::ClosedRoute { decision } => {
+            CanonicalJson::object_of_distinct_members(vec![
+                member("decision", CanonicalJson::string(decision.to_string())),
+                member("kind", CanonicalJson::string("closed_route")),
+            ])
+        }
     }
 }
 
@@ -483,6 +542,16 @@ fn decode_path(reader: &BodyReader<'_>) -> Result<TerminalOccurrencePath, Record
         }),
         "joined" => Ok(TerminalOccurrencePath::Joined {
             decision: typed_reference(reader, "decision", RecordKind::JoinDecision)?,
+        }),
+        "requested_edge" => Ok(TerminalOccurrencePath::RequestedEdge {
+            decision: typed_reference(reader, "decision", RecordKind::RouteDecision)?,
+            target: reader
+                .text("target")?
+                .parse()
+                .map_err(|_| BodyReader::wrong_shape("path.target", "a valid Summon name"))?,
+        }),
+        "closed_route" => Ok(TerminalOccurrencePath::ClosedRoute {
+            decision: typed_reference(reader, "decision", RecordKind::RouteDecision)?,
         }),
         value => Err(RecordDecodeError::UnreadableValue {
             member: "path.kind".to_owned(),
@@ -518,6 +587,12 @@ fn cause_value(cause: TerminalOccurrenceCause) -> CanonicalJson {
                 member("kind", CanonicalJson::string("exhausted_route")),
             ])
         }
+        TerminalOccurrenceCause::ClosedRoute { decision } => {
+            CanonicalJson::object_of_distinct_members(vec![
+                member("decision", CanonicalJson::string(decision.to_string())),
+                member("kind", CanonicalJson::string("closed_route")),
+            ])
+        }
         TerminalOccurrenceCause::BlockedJoin {
             decision,
             blocked_path,
@@ -543,6 +618,9 @@ fn decode_cause(reader: &BodyReader<'_>) -> Result<TerminalOccurrenceCause, Reco
             disposition: typed_reference(reader, "disposition", RecordKind::TerminalDisposition)?,
         }),
         "exhausted_route" => Ok(TerminalOccurrenceCause::ExhaustedRoute {
+            decision: typed_reference(reader, "decision", RecordKind::RouteDecision)?,
+        }),
+        "closed_route" => Ok(TerminalOccurrenceCause::ClosedRoute {
             decision: typed_reference(reader, "decision", RecordKind::RouteDecision)?,
         }),
         "blocked_join" => Ok(TerminalOccurrenceCause::BlockedJoin {
@@ -609,7 +687,7 @@ mod tests {
     }
 
     #[test]
-    fn closed_v1_body_round_trips_and_exposes_its_path_key() {
+    fn closed_v2_body_round_trips_and_exposes_its_path_key() {
         let record = success_fixture();
         assert_eq!(
             TerminalOccurrenceRecord::decode(&record.to_canonical_bytes()).unwrap(),
@@ -642,6 +720,89 @@ mod tests {
             );
         }
         assert_eq!(TerminalOccurrenceCategory::from_keyword("ambiguous"), None);
+    }
+
+    #[test]
+    fn exhausted_requested_edge_round_trips_as_a_route_decision_path() {
+        let decision = record_id(RecordKind::RouteDecision);
+        let record = TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation(),
+            TerminalOccurrencePath::RequestedEdge {
+                decision,
+                target: Name::new("retry").unwrap(),
+            },
+            TerminalOccurrenceCause::ExhaustedRoute { decision },
+            Some(record_id(RecordKind::LoopVisit)),
+            None,
+            TerminalOccurrenceCategory::Exhausted,
+        )
+        .unwrap();
+        assert_eq!(
+            TerminalOccurrenceRecord::decode(&record.to_canonical_bytes()).unwrap(),
+            record
+        );
+        assert_eq!(record.path().token(), decision);
+        assert_eq!(record.category(), TerminalOccurrenceCategory::Exhausted);
+    }
+
+    #[test]
+    fn requested_edge_decoder_rejects_invalid_names_and_wrong_family_cohorts() {
+        let decision = record_id(RecordKind::RouteDecision);
+        let record = TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation(),
+            TerminalOccurrencePath::RequestedEdge {
+                decision,
+                target: Name::new("retry").unwrap(),
+            },
+            TerminalOccurrenceCause::ExhaustedRoute { decision },
+            Some(record_id(RecordKind::LoopVisit)),
+            None,
+            TerminalOccurrenceCategory::Exhausted,
+        )
+        .unwrap();
+        let encoded = record.to_canonical_bytes();
+
+        let root = CanonicalJson::parse(&encoded).unwrap();
+        let mut members = root.members().unwrap().to_vec();
+        let path = members.iter_mut().find(|(name, _)| name == "path").unwrap();
+        let mut path_members = path.1.members().unwrap().to_vec();
+        path_members
+            .iter_mut()
+            .find(|(name, _)| name == "target")
+            .unwrap()
+            .1 = CanonicalJson::string("");
+        path.1 = CanonicalJson::object_of_distinct_members(path_members);
+        let invalid_target = CanonicalJson::object_of_distinct_members(members.clone());
+        assert!(TerminalOccurrenceRecord::decode(&invalid_target.to_canonical_bytes()).is_err());
+
+        members.push(member(
+            "cohort",
+            CanonicalJson::string(record_id(RecordKind::Capture).to_string()),
+        ));
+        let wrong_cohort = CanonicalJson::object_of_distinct_members(members);
+        assert!(TerminalOccurrenceRecord::decode(&wrong_cohort.to_canonical_bytes()).is_err());
+    }
+
+    #[test]
+    fn empty_route_closure_round_trips_as_a_terminal_path() {
+        let decision = record_id(RecordKind::RouteDecision);
+        let record = TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation(),
+            TerminalOccurrencePath::ClosedRoute { decision },
+            TerminalOccurrenceCause::ClosedRoute { decision },
+            None,
+            None,
+            TerminalOccurrenceCategory::Success,
+        )
+        .unwrap();
+        assert_eq!(
+            TerminalOccurrenceRecord::decode(&record.to_canonical_bytes()).unwrap(),
+            record
+        );
+        assert_eq!(record.path().token(), decision);
     }
 
     #[test]

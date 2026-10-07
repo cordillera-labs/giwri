@@ -261,7 +261,10 @@ impl std::error::Error for SecretResolutionFailure {}
 /// selected delivered secret value, never authority to query arbitrary
 /// secrets", and a source that could be asked for an arbitrary reference would
 /// be that authority sitting one call away.
-pub trait SecretSource {
+///
+/// One source may resolve different declared references concurrently when
+/// independent Awakenings are in flight.
+pub trait SecretSource: Sync {
     /// This source's stable class, recorded as non-secret provenance.
     fn class(&self) -> &'static str;
 

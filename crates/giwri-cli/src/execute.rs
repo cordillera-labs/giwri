@@ -150,6 +150,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
             entry,
             argument,
             events,
+            max_in_flight,
             unsandboxed,
             secret,
             history_revision,
@@ -161,6 +162,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                 entry,
                 argument,
                 *events,
+                *max_in_flight,
                 *unsandboxed,
                 secret,
                 history_revision.as_deref(),
@@ -172,9 +174,21 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         Command::Resume {
             continuation,
             events,
+            max_in_flight,
             secret,
         } => {
-            return dispatch_resume(&cli, continuation, *events, secret, out, err);
+            return dispatch_resume(
+                &cli,
+                continuation,
+                *events,
+                *max_in_flight,
+                secret,
+                out,
+                err,
+            );
+        }
+        Command::Report { graph_instance } => {
+            return dispatch_report(&cli, graph_instance, out, err);
         }
         Command::Init { grant_existing } => {
             return dispatch_init(&cli, *grant_existing, out, err);
@@ -295,6 +309,7 @@ fn report_awaken(
     entry: &[String],
     argument: &[String],
     events: bool,
+    max_in_flight: u8,
     unsandboxed: bool,
     secret: &[String],
     association_request: crate::history_association::AssociationRequest,
@@ -321,13 +336,14 @@ fn report_awaken(
     let mut choose = |question: &crate::history_association::AssociationQuestion| {
         prompt_history_association(question, err)
     };
-    let result = crate::awaken_command::run_anchored_with_association(
+    let result = crate::awaken_command::run_anchored_with_association_and_pool(
         anchored,
         path,
         entry,
         argument,
         unsandboxed,
         secret,
+        usize::from(max_in_flight),
         association_request,
         &mut choose,
         events_sink,
@@ -469,6 +485,7 @@ fn dispatch_awaken(
     entry: &[String],
     argument: &[String],
     events: bool,
+    max_in_flight: u8,
     unsandboxed: bool,
     secret: &[String],
     history_revision: Option<&str>,
@@ -509,6 +526,7 @@ fn dispatch_awaken(
         entry,
         argument,
         events,
+        max_in_flight,
         unsandboxed,
         secret,
         association_request,
@@ -524,6 +542,7 @@ fn dispatch_resume(
     cli: &Cli,
     continuation: &str,
     events: bool,
+    max_in_flight: u8,
     secret: &[String],
     out: &mut dyn Write,
     err: &mut dyn Write,
@@ -566,14 +585,34 @@ fn dispatch_resume(
     let render_json = cli.json || events;
     let mut warnings = Vec::new();
     let events_sink: Option<&mut dyn Write> = if events { Some(&mut *out) } else { None };
-    let result = crate::awaken_command::run_resume_anchored(
+    let result = crate::awaken_command::run_resume_anchored_with_pool(
         &anchored,
         continuation,
         secret,
+        usize::from(max_in_flight),
         events_sink,
         &mut warnings,
     );
     render_awaken_result(render_json, result, warnings, out, err)
+}
+
+fn dispatch_report(
+    cli: &Cli,
+    graph_instance: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let anchored = match resolved_project(cli, out, err) {
+        Ok(anchored) => anchored,
+        Err(reported) => return reported,
+    };
+    match crate::why_execution_command::run_report_anchored(cli.json, &anchored, graph_instance) {
+        Ok(rendered) => {
+            let _ = writeln!(out, "{rendered}");
+            ExitCode::from(EXIT_SUCCESS)
+        }
+        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+    }
 }
 
 fn prompt_history_association(
@@ -1978,7 +2017,10 @@ mod tests {
             "--unsandboxed",
             "--unlinked",
         ]);
-        assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
+        assert!(
+            stdout.starts_with("ritual succeeded: 1 successes out of 1"),
+            "{stdout}"
+        );
         assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
@@ -2035,7 +2077,10 @@ mod tests {
             "--unsandboxed",
             "--unlinked",
         ]);
-        assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
+        assert!(
+            stdout.starts_with("ritual succeeded: 1 successes out of 1"),
+            "{stdout}"
+        );
         assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
@@ -2062,8 +2107,25 @@ mod tests {
             .first()
             .expect("the completed run admitted its root");
         let root_id = root.id().to_string();
+        let graph_instance = root.graph_instance().to_string();
         drop(registry);
         drop(content);
+
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "report",
+            &graph_instance,
+        ]);
+        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(envelope["payload"]["graph_instance"], graph_instance);
+        assert_eq!(envelope["payload"]["outcome"]["frontier"], "closed");
+        assert_eq!(envelope["payload"]["outcome"]["successes"], 1);
+        assert_eq!(envelope["payload"]["outcome"]["success_fraction"], "1/1");
+        assert_eq!(stderr, "");
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS));
 
         let (stdout, stderr, status) = run_args_with_status(&[
             "giwri",
@@ -2212,6 +2274,7 @@ mod tests {
             entries: vec!["build".to_owned()],
             sandbox: "linux-namespaces".to_owned(),
             visits: Vec::new(),
+            outcome: None,
             resume: None,
         };
 
@@ -3633,7 +3696,10 @@ mod tests {
             stderr.starts_with("warning: capture.exclude[0]:"),
             "human mode prints the warning ahead of the report: {stderr:?}"
         );
-        assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
+        assert!(
+            stdout.starts_with("ritual succeeded: 1 successes out of 1"),
+            "{stdout}"
+        );
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS)),
@@ -3691,7 +3757,10 @@ mod tests {
             "--unsandboxed",
             "--unlinked",
         ]);
-        assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
+        assert!(
+            stdout.starts_with("ritual succeeded: 1 successes out of 1"),
+            "{stdout}"
+        );
         assert!(stderr.is_empty(), "no narrowing, nothing to warn about");
         assert_eq!(
             format!("{status:?}"),

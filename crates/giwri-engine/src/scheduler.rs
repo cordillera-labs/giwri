@@ -1,4 +1,4 @@
-//! Walking the elaborated graph, one Waking at a time.
+//! Coordinator-owned traversal of the elaborated execution graph.
 //!
 //! `docs/control-execution-semantics.md` settles the three rules this
 //! traversal is:
@@ -23,18 +23,11 @@
 //! about it that they would about any other producer. That is what makes the
 //! propagation fall out rather than be implemented.
 //!
-//! # Sequential, and saying so
-//!
-//! One Activation is decided at a time, in a deterministic order. That is a
-//! correctness choice, not a performance one:
-//!
-//! > Large graph cardinality is distinct from execution concurrency, which is
-//! > controlled separately by compatible Servitors and declared
-//! > resources/capabilities.
-//!
-//! A fan-out of a thousand consumers is a thousand Activations this traversal
-//! visits one after another. Nothing about the traversal would have to change
-//! to run them concurrently; nothing about it pretends to.
+//! Independent ready Activations are decided in batches. The coordinator
+//! admits each Activation, delegates only physical Awakening work to the
+//! decider, and applies returned dispositions and routes itself. A decider may
+//! execute a batch concurrently under its local worker cap; batch member and
+//! worker completion order do not define control flow.
 //!
 //! # Deciding is not running
 //!
@@ -45,10 +38,10 @@
 //! the two; it is not a third place where either rule lives.
 
 use giwri_domain::ActivationId;
-use giwri_domain::RecordId;
+use giwri_domain::{RecordId, RecordKind};
 use giwri_grammar::{Disposition, Name};
 use giwri_ritual::{DerivedEdge, EffectivePolicy, ProducerKind, ValidatedRitual};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 /// Whatever decides what one Activation came to.
@@ -61,6 +54,28 @@ pub trait ActivationDecider {
     /// continuing would mean deciding later Activations against a frontier
     /// GIWRI does not actually know.
     type Error;
+
+    /// Whether this decider can persist the complete bounded-cycle protocol,
+    /// including route decisions, obligations, exhaustion, and visit facts.
+    /// The ordinary routed API refuses recurrence unless this is true.
+    fn supports_bounded_cycles(&self) -> bool {
+        false
+    }
+
+    /// Whether this decider can replay a bounded cycle from its recorded
+    /// first visit and visit-scoped Activation identities.
+    fn supports_bounded_cycle_resume(&self) -> bool {
+        false
+    }
+
+    /// Reuses an Activation already admitted in this exact `LoopVisit` scope.
+    fn resumed_activation_in_visit(
+        &mut self,
+        _summon: &Name,
+        _visit: &crate::LoopVisitRecord,
+    ) -> Option<ResumedActivation> {
+        None
+    }
 
     /// Creates and durably admits ordinal one before the bounded cycle entry
     /// Activation is visited. A decider that does not implement recurrence
@@ -104,6 +119,70 @@ pub trait ActivationDecider {
         summon: &Name,
         activation: ActivationId,
     ) -> Result<Disposition, Self::Error>;
+
+    /// Starts one physical Activation decision without deciding how its
+    /// completion routes. The default implementation is synchronous; a local
+    /// execution decider may enqueue the Awakening on `scope` and report
+    /// `Pending`, allowing the coordinator to route another completed branch
+    /// while this one is still running.
+    ///
+    /// # Errors
+    ///
+    /// Returns a refusal that prevents dispatch or a synchronous decision.
+    fn dispatch<'scope>(
+        &mut self,
+        _scope: &'scope std::thread::Scope<'scope, '_>,
+        summon: &Name,
+        activation: ActivationId,
+    ) -> Result<DecisionDispatch, Self::Error>
+    where
+        Self: 'scope,
+    {
+        self.decide(summon, activation)
+            .map(DecisionDispatch::Settled)
+    }
+
+    /// Waits for one previously dispatched Awakening to settle. The
+    /// coordinator receives the identity and disposition, then alone applies
+    /// routing. Synchronous deciders need no completion queue.
+    ///
+    /// # Errors
+    ///
+    /// Returns a failure to collect or durably settle a worker result.
+    fn receive_completion(
+        &mut self,
+    ) -> Result<Option<(Name, ActivationId, Disposition)>, Self::Error> {
+        Ok(None)
+    }
+
+    /// Decides one topologically independent batch. Implementations may run
+    /// the physical Awakening work concurrently, but must return outcomes in
+    /// the same order and must not create routing decisions from workers.
+    /// The coordinator applies those outcomes and routes them only after this
+    /// method returns.
+    ///
+    /// The default preserves the serial behavior of simple test deciders.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first decision failure; a caller must not continue routing
+    /// against an incomplete batch.
+    fn decide_batch(
+        &mut self,
+        activations: &[(Name, ActivationId)],
+    ) -> Result<Vec<Disposition>, Self::Error> {
+        activations
+            .iter()
+            .map(|(summon, activation)| self.decide(summon, *activation))
+            .collect()
+    }
+
+    /// Maximum number of physical Awakening decisions this decider may run at
+    /// once. One means serial execution. Values are clamped by the caller to
+    /// the supported local safety ceiling.
+    fn max_in_flight(&self) -> usize {
+        1
+    }
 
     /// Replays one already-settled Activation without performing its effect
     /// again. A durable execution decider uses this hook to seed immutable
@@ -157,6 +236,61 @@ pub trait ActivationDecider {
         Ok(None)
     }
 
+    /// Finalizes an authored route within one exact visit. If it admits the
+    /// inferred back edge, `next_loop_visit` must be the visit admitted in the
+    /// same durable transaction as its `RouteDecision` and obligations.
+    ///
+    /// # Errors
+    ///
+    /// Returns the decider's failure while it evaluates or records the route.
+    fn route_targets_in_visit(
+        &mut self,
+        summon: &Name,
+        activation: ActivationId,
+        disposition: Disposition,
+        _visit: &crate::LoopVisitRecord,
+    ) -> Result<Option<RouteTargetSelection>, Self::Error> {
+        self.route_targets(summon, activation, disposition)
+            .map(|targets| targets.map(RouteTargetSelection::without_next_visit))
+    }
+
+    /// Finalizes the selected successors of a legacy disposition policy. A
+    /// durable recurrent scheduler uses this seam to record the policy result
+    /// as a typed `PolicyDisposition` `RouteDecision` rather than keeping the
+    /// decision implicit in the traversal.
+    ///
+    /// # Errors
+    ///
+    /// Returns the decider's failure while it records the policy outcome.
+    fn policy_targets_in_visit(
+        &mut self,
+        _summon: &Name,
+        _activation: ActivationId,
+        _disposition: Disposition,
+        targets: BTreeSet<Name>,
+        _visit: &crate::LoopVisitRecord,
+    ) -> Result<Option<RouteTargetSelection>, Self::Error> {
+        Ok(Some(RouteTargetSelection::without_next_visit(targets)))
+    }
+
+    /// Finalizes a legacy disposition policy as a typed unordered target set
+    /// in an acyclic routed traversal. Durable implementations use this seam
+    /// to record policy outcomes and admit their path obligations just like an
+    /// authored route, while table deciders retain the default behavior.
+    ///
+    /// # Errors
+    ///
+    /// Returns the decider's failure while it records the policy outcome.
+    fn policy_targets(
+        &mut self,
+        _summon: &Name,
+        _activation: ActivationId,
+        _disposition: Disposition,
+        _targets: BTreeSet<Name>,
+    ) -> Result<Option<RouteTargetSelection>, Self::Error> {
+        Ok(None)
+    }
+
     /// Records that `summon`'s Activation is `skipped` because an incoming
     /// Summon-produced dependency was decided as not activated.
     ///
@@ -168,6 +302,57 @@ pub trait ActivationDecider {
     ///
     /// Returns the implementation's own failure, which stops the traversal.
     fn skip(&mut self, summon: &Name, activation: ActivationId) -> Result<(), Self::Error>;
+}
+
+/// Whether an Activation was decided synchronously or is awaiting a worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecisionDispatch {
+    /// The decider already has the outcome; the coordinator must route it.
+    Settled(Disposition),
+    /// Physical Awakening is in flight; the coordinator must later collect it.
+    Pending,
+}
+
+/// The admitted edge set returned by one visit-scoped scheduler decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteTargetSelection {
+    targets: BTreeSet<Name>,
+    next_loop_visit: Option<crate::LoopVisitRecord>,
+}
+
+impl RouteTargetSelection {
+    /// The finalized admitted targets, after any visit-budget cap.
+    #[must_use]
+    pub const fn targets(&self) -> &BTreeSet<Name> {
+        &self.targets
+    }
+
+    /// The next visit atomically admitted with the selected back edge.
+    #[must_use]
+    pub const fn next_loop_visit(&self) -> Option<&crate::LoopVisitRecord> {
+        self.next_loop_visit.as_ref()
+    }
+
+    /// Constructs a target set that does not advance a bounded cycle.
+    #[must_use]
+    pub fn without_next_visit(targets: BTreeSet<Name>) -> Self {
+        Self {
+            targets,
+            next_loop_visit: None,
+        }
+    }
+
+    /// Constructs an admitted back-edge target set and its next visit.
+    #[must_use]
+    pub fn with_next_visit(
+        targets: BTreeSet<Name>,
+        next_loop_visit: crate::LoopVisitRecord,
+    ) -> Self {
+        Self {
+            targets,
+            next_loop_visit: Some(next_loop_visit),
+        }
+    }
 }
 
 /// Whether a root Activation's effective selection came from an explicit
@@ -465,6 +650,17 @@ pub enum TraversalError<E> {
     /// A routed traversal's decider did not provide the source's finalized
     /// route target set.
     RouteDecisionUnavailable(Name),
+    /// A batched decider did not return exactly one disposition per requested
+    /// Activation.
+    DecisionCountMismatch { expected: usize, actual: usize },
+    /// A dispatched Awakening remained pending but the decider had no result
+    /// available when the coordinator attempted to collect one.
+    DecisionCompletionUnavailable,
+    /// A worker completed an Activation the coordinator did not dispatch.
+    UnexpectedDecisionCompletion(ActivationId),
+    /// A selected cycle path did not supply its first visit or the next visit
+    /// atomically admitted with an activated back edge.
+    LoopVisitUnavailable(Name),
     /// A routed traversal's decider selected a target that is not an outgoing
     /// derived edge of the source Summon.
     InvalidRouteTargets {
@@ -473,7 +669,7 @@ pub enum TraversalError<E> {
     },
 }
 
-/// A validated execution feature the sequential V1 traversal cannot honor.
+/// A validated execution feature the selected traversal cannot honor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnsupportedExecution {
     /// Value-sensitive routing requires evaluating recorded slot values.
@@ -500,7 +696,7 @@ pub fn unsupported_execution(
     resolved_entries: &BTreeSet<Name>,
 ) -> Option<UnsupportedExecution> {
     let reached = routed_reach(graph, resolved_entries.iter().collect());
-    unsupported_execution_on_reach(graph, &reached, false)
+    unsupported_execution_on_reach(graph, &reached, false, false)
 }
 
 /// Checks a routed scheduler's selected branch before durable admission.
@@ -514,15 +710,27 @@ pub fn unsupported_execution_routed(
     resolved_entries: &BTreeSet<Name>,
 ) -> Option<UnsupportedExecution> {
     let reached = routed_reach(graph, resolved_entries.iter().collect());
-    unsupported_execution_on_reach(graph, &reached, true)
+    unsupported_execution_on_reach(graph, &reached, true, false)
+}
+
+/// Checks a bounded routed scheduler's selected branch before admission.
+#[must_use]
+pub fn unsupported_execution_bounded_routed(
+    graph: &ValidatedRitual,
+    resolved_entries: &BTreeSet<Name>,
+) -> Option<UnsupportedExecution> {
+    let reached = routed_reach(graph, resolved_entries.iter().collect());
+    unsupported_execution_on_reach(graph, &reached, true, true)
 }
 
 fn unsupported_execution_on_reach(
     graph: &ValidatedRitual,
     reached: &BTreeSet<&Name>,
     routes_supported: bool,
+    bounded_cycles_supported: bool,
 ) -> Option<UnsupportedExecution> {
-    if let Some(cycle) = graph.cycle()
+    if !bounded_cycles_supported
+        && let Some(cycle) = graph.cycle()
         && cycle.members.iter().any(|member| reached.contains(member))
     {
         return Some(UnsupportedExecution::BoundedCycle(cycle.entry.clone()));
@@ -539,22 +747,28 @@ fn unsupported_execution_on_reach(
         {
             return Some(UnsupportedExecution::Route(summon_name.clone()));
         }
-        let invocation_typed_inputs = summon
+        let supported_semantic_typed_inputs = summon
             .typed_inputs
             .iter()
-            .filter(|input| {
-                matches!(
-                    &input.source,
-                    giwri_grammar::InputValueSource::Semantic(
-                        giwri_grammar::ValueSource::Invocation(_)
-                    )
-                )
+            .filter(|input| match &input.source {
+                giwri_grammar::InputValueSource::Semantic(
+                    giwri_grammar::ValueSource::Invocation(_),
+                ) => true,
+                giwri_grammar::InputValueSource::Semantic(giwri_grammar::ValueSource::Visit(_)) => {
+                    bounded_cycles_supported
+                }
+                _ => false,
             })
             .count();
-        if summon.typed_inputs.len() != summon.inputs.len() + invocation_typed_inputs {
+        if summon.typed_inputs.len() != summon.inputs.len() + supported_semantic_typed_inputs {
             return Some(UnsupportedExecution::TypedInput(summon_name.clone()));
         }
-        if summon.typed_stdin.is_some() && summon.stdin.is_none() {
+        let visit_stdin_supported = bounded_cycles_supported
+            && summon
+                .typed_stdin
+                .as_ref()
+                .is_some_and(|input| matches!(input.source, giwri_grammar::ValueSource::Visit(_)));
+        if summon.typed_stdin.is_some() && summon.stdin.is_none() && !visit_stdin_supported {
             return Some(UnsupportedExecution::TypedStdin(summon_name.clone()));
         }
     }
@@ -670,6 +884,22 @@ impl<E: fmt::Display> fmt::Display for TraversalError<E> {
                 f,
                 "the routed traversal has no finalized route decision for Summon '{name}'"
             ),
+            Self::DecisionCountMismatch { expected, actual } => write!(
+                f,
+                "the scheduler requested {expected} Activation outcomes but received {actual}"
+            ),
+            Self::DecisionCompletionUnavailable => write!(
+                f,
+                "the scheduler has pending Awakening work but the decider returned no completion"
+            ),
+            Self::UnexpectedDecisionCompletion(activation) => write!(
+                f,
+                "the scheduler received an outcome for undispatched Activation '{activation}'"
+            ),
+            Self::LoopVisitUnavailable(name) => write!(
+                f,
+                "the bounded cycle at '{name}' has no durably admitted LoopVisit"
+            ),
             Self::InvalidRouteTargets { summon, targets } => write!(
                 f,
                 "the route decision for Summon '{summon}' selected non-successor target(s): {}",
@@ -716,7 +946,7 @@ pub fn traverse<D: ActivationDecider>(
     selected: &BTreeSet<Name>,
     decider: &mut D,
 ) -> Result<Traversal, TraversalError<D::Error>> {
-    traverse_inner(graph, selected, None, false, decider)
+    traverse_inner(graph, selected, None, false, false, None, decider)
 }
 
 /// Walks an acyclic routed graph from `selected`, using the decider's
@@ -735,7 +965,64 @@ pub fn traverse_routed<D: ActivationDecider>(
     selected: &BTreeSet<Name>,
     decider: &mut D,
 ) -> Result<Traversal, TraversalError<D::Error>> {
-    traverse_inner(graph, selected, None, true, decider)
+    traverse_inner(graph, selected, None, true, false, None, decider)
+}
+
+/// Walks a bounded recurrent graph with per-visit control state. The decider
+/// must declare support for the complete durable cycle protocol and provide a
+/// first visit plus an atomically admitted next visit whenever it selects the
+/// inferred back edge.
+///
+/// # Errors
+///
+/// Returns the same selection, graph, route, and decider failures as
+/// [`traverse_routed`], plus a refusal when the decider cannot provide the
+/// required visit records.
+pub fn traverse_bounded_routed<D: ActivationDecider>(
+    graph: &ValidatedRitual,
+    selected: &BTreeSet<Name>,
+    decider: &mut D,
+) -> Result<Traversal, TraversalError<D::Error>> {
+    std::thread::scope(|scope| {
+        traverse_inner(graph, selected, None, true, true, Some(scope), decider)
+    })
+}
+
+/// Replays a bounded recurrent graph from its prior acyclic Activation set
+/// and visit-scoped identities. The decider supplies the original first
+/// `LoopVisit`; each recorded route must replay its admitted next visit.
+///
+/// # Errors
+///
+/// Returns the same selection, ordering, producer, and decider failures as
+/// [`traverse_routed`], plus a refusal for an unknown prior Activation, an
+/// origin/fate mismatch, or bounded-cycle resume when the decider does not
+/// explicitly support it.
+pub fn traverse_bounded_routed_resuming<D: ActivationDecider>(
+    graph: &ValidatedRitual,
+    selected: &BTreeSet<Name>,
+    prior: &BTreeMap<Name, ResumedActivation>,
+    decider: &mut D,
+) -> Result<Traversal, TraversalError<D::Error>> {
+    let visitable: BTreeSet<&Name> = graph
+        .summons()
+        .iter()
+        .filter(|summon| !graph.templates().contains(*summon))
+        .collect();
+    if let Some(name) = prior.keys().find(|name| !visitable.contains(name)) {
+        return Err(TraversalError::UnknownPriorActivation(name.clone()));
+    }
+    std::thread::scope(|scope| {
+        traverse_inner(
+            graph,
+            selected,
+            Some(prior),
+            true,
+            true,
+            Some(scope),
+            decider,
+        )
+    })
 }
 
 /// Replays the pinned graph from recorded Activation identities and fates.
@@ -766,7 +1053,7 @@ pub fn traverse_resuming<D: ActivationDecider>(
     if let Some(name) = prior.keys().find(|name| !visitable.contains(name)) {
         return Err(TraversalError::UnknownPriorActivation(name.clone()));
     }
-    traverse_inner(graph, selected, Some(prior), false, decider)
+    traverse_inner(graph, selected, Some(prior), false, false, None, decider)
 }
 
 /// Replays or extends an acyclic routed graph from its recorded Activation
@@ -792,16 +1079,25 @@ pub fn traverse_routed_resuming<D: ActivationDecider>(
     if let Some(name) = prior.keys().find(|name| !visitable.contains(name)) {
         return Err(TraversalError::UnknownPriorActivation(name.clone()));
     }
-    traverse_inner(graph, selected, Some(prior), true, decider)
+    traverse_inner(graph, selected, Some(prior), true, false, None, decider)
 }
 
-fn traverse_inner<D: ActivationDecider>(
+#[expect(
+    clippy::too_many_lines,
+    reason = "the traversal keeps acyclic and bounded-cycle ordering at one validated admission boundary"
+)]
+fn traverse_inner<'scope, 'env, D>(
     graph: &ValidatedRitual,
     selected: &BTreeSet<Name>,
     prior: Option<&BTreeMap<Name, ResumedActivation>>,
     routes_supported: bool,
+    bounded_cycles_supported: bool,
+    scope: Option<&'scope std::thread::Scope<'scope, 'env>>,
     decider: &mut D,
-) -> Result<Traversal, TraversalError<D::Error>> {
+) -> Result<Traversal, TraversalError<D::Error>>
+where
+    D: ActivationDecider + 'scope,
+{
     let selection_source = if selected.is_empty() {
         EntrySelectionSource::AutomaticSoleEntry
     } else {
@@ -831,7 +1127,12 @@ fn traverse_inner<D: ActivationDecider>(
     // a route cannot be treated as an empty/default policy and a cycle cannot
     // be linearized by the ordinary topological visit order. Refuse the whole
     // selected invocation before `visit` can admit even its entry Activation.
-    if let Some(unsupported) = unsupported_execution_on_reach(graph, &reached, routes_supported) {
+    let bounded_cycles_supported = bounded_cycles_supported
+        && decider.supports_bounded_cycles()
+        && (prior.is_none() || decider.supports_bounded_cycle_resume());
+    if let Some(unsupported) =
+        unsupported_execution_on_reach(graph, &reached, routes_supported, bounded_cycles_supported)
+    {
         return Err(TraversalError::UnsupportedExecution(unsupported));
     }
     for edge in graph.edges() {
@@ -851,25 +1152,126 @@ fn traverse_inner<D: ActivationDecider>(
         .filter(|summon| !graph.templates().contains(*summon))
         .collect();
 
+    if bounded_cycles_supported
+        && let Some(cycle) = graph.cycle()
+        && cycle.members.iter().any(|member| reached.contains(member))
+    {
+        let (once_order, recurrent_order) = bounded_visit_orders(graph, &reached, &visitable)?;
+        let mut state = TraversalState {
+            visits: Vec::with_capacity(once_order.len() + recurrent_order.len()),
+            routes_supported,
+            bounded_cycles_supported: true,
+            route_sites: reached,
+            ..TraversalState::default()
+        };
+        for batch in order_batches_of(&once_order, graph.edges()) {
+            let visits = visit_summons_in_scope(
+                graph,
+                &batch,
+                &selected,
+                selection_source,
+                prior,
+                decider,
+                &mut state,
+                None,
+                None,
+            )?;
+            state.visits.extend(visits);
+        }
+
+        let loop_visit = decider
+            .first_loop_visit(&cycle.entry)
+            .map_err(TraversalError::Decision)?
+            .ok_or_else(|| TraversalError::LoopVisitUnavailable(cycle.entry.clone()))?;
+        if loop_visit.ordinal() != 1
+            || loop_visit.cycle_entry() != &cycle.entry
+            || loop_visit.budget() == 0
+        {
+            return Err(TraversalError::LoopVisitUnavailable(cycle.entry.clone()));
+        }
+        let body_edges: Vec<_> = graph
+            .edges()
+            .iter()
+            .filter(|edge| {
+                !(edge.producer == cycle.back_edge.0 && edge.consumer == cycle.back_edge.1)
+            })
+            .cloned()
+            .collect();
+        let recurrent_batches = order_batches_of(&recurrent_order, &body_edges);
+        if let Some(scope) = scope {
+            traverse_recurrent_evented(
+                scope,
+                graph,
+                &selected,
+                selection_source,
+                prior,
+                &recurrent_batches,
+                loop_visit,
+                decider,
+                &mut state,
+            )?;
+        } else {
+            let mut pending_visits = VecDeque::from([(loop_visit, None, 0)]);
+            while let Some((loop_visit, previous_loop_visit, next_batch)) =
+                pending_visits.pop_front()
+            {
+                if next_batch == recurrent_batches.len() {
+                    continue;
+                }
+                state.next_loop_visit = None;
+                let visits = visit_summons_in_scope(
+                    graph,
+                    &recurrent_batches[next_batch],
+                    &selected,
+                    selection_source,
+                    prior,
+                    decider,
+                    &mut state,
+                    Some(&loop_visit),
+                    previous_loop_visit.as_ref(),
+                )?;
+                state.visits.extend(visits);
+
+                let next_loop_visit = state.next_loop_visit.take();
+                if next_batch + 1 < recurrent_batches.len() {
+                    pending_visits.push_front((
+                        loop_visit.clone(),
+                        previous_loop_visit,
+                        next_batch + 1,
+                    ));
+                }
+                if let Some(next_loop_visit) = next_loop_visit {
+                    pending_visits.push_front((next_loop_visit, Some(loop_visit), 0));
+                }
+            }
+        }
+        return Ok(Traversal {
+            visits: state.visits,
+        });
+    }
+
     let order = order_of(&visitable, graph.edges())?;
 
     let mut state = TraversalState {
         visits: Vec::with_capacity(order.len()),
         routes_supported,
+        bounded_cycles_supported,
         route_sites: reached,
         ..TraversalState::default()
     };
-    for summon in order {
-        let visit = visit_summon(
+    for batch in order_batches_of(&order, graph.edges()) {
+        let visits = visit_summons_in_scope(
             graph,
-            summon,
+            &batch,
             &selected,
             selection_source,
             prior,
             decider,
             &mut state,
+            None,
+            None,
         )?;
-        state.visits.push(visit);
+        state.visits.extend(visits);
     }
     Ok(Traversal {
         visits: state.visits,
@@ -882,6 +1284,8 @@ struct TraversalState<'graph> {
     activation_by_summon: BTreeMap<(Name, LoopScopeKey), ActivationId>,
     visits: Vec<Visit>,
     routes_supported: bool,
+    bounded_cycles_supported: bool,
+    next_loop_visit: Option<crate::LoopVisitRecord>,
     route_sites: BTreeSet<&'graph Name>,
 }
 
@@ -893,29 +1297,490 @@ fn loop_scope_key(visit: Option<&crate::LoopVisitRecord>) -> LoopScopeKey {
     visit.map(|visit| *visit.id().as_uuid().as_bytes())
 }
 
-fn visit_summon<'graph, D: ActivationDecider>(
-    graph: &'graph ValidatedRitual,
+fn order_batches_of<'graph>(
+    order: &[&'graph Name],
+    edges: &[DerivedEdge],
+) -> Vec<Vec<&'graph Name>> {
+    let mut depth_by_summon = BTreeMap::new();
+    let mut batches: BTreeMap<usize, Vec<&'graph Name>> = BTreeMap::new();
+    for summon in order {
+        let depth = edges
+            .iter()
+            .filter(|edge| &edge.consumer == *summon)
+            .filter_map(|edge| depth_by_summon.get(&edge.producer).copied())
+            .max()
+            .map_or(0, |depth| depth + 1);
+        depth_by_summon.insert(*summon, depth);
+        batches.entry(depth).or_default().push(*summon);
+    }
+    batches.into_values().collect()
+}
+
+struct PreparedVisit<'graph> {
     summon: &'graph Name,
+    activation: ActivationId,
+    loop_scope: Option<RecordId>,
+    scope: LoopScopeKey,
+    eligible: bool,
+    resumed: Option<ResumedActivation>,
+    loop_visit: Option<crate::LoopVisitRecord>,
+}
+
+struct RecurrentCursor<'graph> {
+    visit: crate::LoopVisitRecord,
+    previous: Option<crate::LoopVisitRecord>,
+    next_batch: usize,
+    jobs: VecDeque<PreparedVisit<'graph>>,
+    outstanding: usize,
+    queued: bool,
+}
+
+struct PendingRecurrentDecision<'graph> {
+    cursor: CursorKey,
+    visit: PreparedVisit<'graph>,
+}
+
+fn finish_prepared_visit<'graph, D: ActivationDecider>(
+    graph: &'graph ValidatedRitual,
+    visit: &PreparedVisit<'graph>,
+    decision: Option<Disposition>,
+    state: &mut TraversalState<'graph>,
+    decider: &mut D,
+) -> Result<Visit, TraversalError<D::Error>> {
+    let disposition = if visit.eligible {
+        match visit
+            .resumed
+            .as_ref()
+            .and_then(ResumedActivation::disposition)
+        {
+            Some(Disposition::Skipped) => {
+                return Err(TraversalError::ResumeDispositionMismatch(
+                    visit.summon.clone(),
+                ));
+            }
+            Some(disposition) => {
+                decider
+                    .replay(visit.summon, visit.activation, disposition)
+                    .map_err(TraversalError::Decision)?;
+                disposition
+            }
+            None => decision.ok_or(TraversalError::DecisionCountMismatch {
+                expected: 1,
+                actual: 0,
+            })?,
+        }
+    } else {
+        if visit
+            .resumed
+            .as_ref()
+            .and_then(ResumedActivation::disposition)
+            .is_some_and(|disposition| disposition != Disposition::Skipped)
+        {
+            return Err(TraversalError::ResumeDispositionMismatch(
+                visit.summon.clone(),
+            ));
+        }
+        decider
+            .skip(visit.summon, visit.activation)
+            .map_err(TraversalError::Decision)?;
+        Disposition::Skipped
+    };
+
+    route_visit(
+        graph,
+        visit.summon,
+        visit.activation,
+        visit.scope,
+        visit.loop_visit.as_ref(),
+        disposition,
+        state,
+        decider,
+    )?;
+    Ok(Visit {
+        summon: visit.summon.clone(),
+        activation: visit.activation,
+        loop_scope: visit.loop_scope,
+        disposition,
+        attempted: visit.eligible,
+    })
+}
+
+type CursorKey = [u8; 16];
+
+fn cursor_key(visit: &crate::LoopVisitRecord) -> CursorKey {
+    *visit.id().as_uuid().as_bytes()
+}
+
+fn enqueue_loop_cursor(
+    visit: crate::LoopVisitRecord,
+    previous: Option<crate::LoopVisitRecord>,
+    cursors: &mut BTreeMap<CursorKey, RecurrentCursor<'_>>,
+    ready: &mut VecDeque<CursorKey>,
+    known: &mut BTreeSet<CursorKey>,
+    front: bool,
+) {
+    let key = cursor_key(&visit);
+    if !known.insert(key) {
+        return;
+    }
+    cursors.insert(
+        key,
+        RecurrentCursor {
+            visit,
+            previous,
+            next_batch: 0,
+            jobs: VecDeque::new(),
+            outstanding: 0,
+            queued: true,
+        },
+    );
+    if front {
+        ready.push_front(key);
+    } else {
+        ready.push_back(key);
+    }
+}
+
+fn enqueue_admitted_next_visit<'graph>(
+    state: &mut TraversalState<'graph>,
+    current_visit: &crate::LoopVisitRecord,
+    cursors: &mut BTreeMap<CursorKey, RecurrentCursor<'graph>>,
+    ready: &mut VecDeque<CursorKey>,
+    known: &mut BTreeSet<CursorKey>,
+) {
+    if let Some(next) = state.next_loop_visit.take() {
+        enqueue_loop_cursor(
+            next,
+            Some(current_visit.clone()),
+            cursors,
+            ready,
+            known,
+            true,
+        );
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the local event coordinator owns graph topology, current visit lineage, admission state, and outstanding physical work"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one coordinator loop owns ready batches, worker completions, and cycle cursor advancement"
+)]
+fn traverse_recurrent_evented<'scope, 'env, 'graph, D>(
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+    graph: &'graph ValidatedRitual,
+    selected: &BTreeSet<&'graph Name>,
+    selection_source: EntrySelectionSource,
+    prior: Option<&BTreeMap<Name, ResumedActivation>>,
+    recurrent_batches: &[Vec<&'graph Name>],
+    first_visit: crate::LoopVisitRecord,
+    decider: &mut D,
+    state: &mut TraversalState<'graph>,
+) -> Result<(), TraversalError<D::Error>>
+where
+    D: ActivationDecider + 'scope,
+{
+    let mut cursors = BTreeMap::new();
+    let mut ready = VecDeque::new();
+    let mut known = BTreeSet::new();
+    enqueue_loop_cursor(
+        first_visit,
+        None,
+        &mut cursors,
+        &mut ready,
+        &mut known,
+        false,
+    );
+    let mut pending: BTreeMap<ActivationId, PendingRecurrentDecision<'graph>> = BTreeMap::new();
+    let worker_limit = decider.max_in_flight().clamp(1, 64);
+
+    while !ready.is_empty() || !pending.is_empty() {
+        while pending.len() < worker_limit {
+            let Some(key) = ready.pop_front() else {
+                break;
+            };
+            let cursor = cursors
+                .get_mut(&key)
+                .expect("every ready key names a retained recurrent cursor");
+            cursor.queued = false;
+
+            if cursor.jobs.is_empty() {
+                if cursor.next_batch >= recurrent_batches.len() {
+                    cursors.remove(&key);
+                    continue;
+                }
+                let visit = cursor.visit.clone();
+                let previous = cursor.previous.clone();
+                for summon in &recurrent_batches[cursor.next_batch] {
+                    cursor.jobs.push_back(prepare_visit_in_scope(
+                        graph,
+                        summon,
+                        selected,
+                        selection_source,
+                        prior,
+                        decider,
+                        state,
+                        Some(&visit),
+                        previous.as_ref(),
+                    )?);
+                }
+            }
+
+            while pending.len() < worker_limit {
+                let Some(visit) = cursors
+                    .get_mut(&key)
+                    .and_then(|cursor| cursor.jobs.pop_front())
+                else {
+                    break;
+                };
+                let cursor_visit = cursors
+                    .get(&key)
+                    .expect("the current cursor remains live")
+                    .visit
+                    .clone();
+                let settled_prior = visit
+                    .resumed
+                    .as_ref()
+                    .and_then(ResumedActivation::disposition)
+                    .is_some();
+                if visit.eligible && !settled_prior {
+                    match decider
+                        .dispatch(scope, visit.summon, visit.activation)
+                        .map_err(TraversalError::Decision)?
+                    {
+                        DecisionDispatch::Pending => {
+                            let cursor = cursors
+                                .get_mut(&key)
+                                .expect("the current cursor remains live");
+                            cursor.outstanding += 1;
+                            pending.insert(
+                                visit.activation,
+                                PendingRecurrentDecision { cursor: key, visit },
+                            );
+                        }
+                        DecisionDispatch::Settled(disposition) => {
+                            let completed = finish_prepared_visit(
+                                graph,
+                                &visit,
+                                Some(disposition),
+                                state,
+                                decider,
+                            )?;
+                            state.visits.push(completed);
+                            enqueue_admitted_next_visit(
+                                state,
+                                &cursor_visit,
+                                &mut cursors,
+                                &mut ready,
+                                &mut known,
+                            );
+                        }
+                    }
+                } else {
+                    let completed = finish_prepared_visit(graph, &visit, None, state, decider)?;
+                    state.visits.push(completed);
+                    enqueue_admitted_next_visit(
+                        state,
+                        &cursor_visit,
+                        &mut cursors,
+                        &mut ready,
+                        &mut known,
+                    );
+                }
+            }
+
+            let cursor = cursors
+                .get_mut(&key)
+                .expect("the current cursor remains live");
+            if cursor.jobs.is_empty() && cursor.outstanding == 0 {
+                cursor.next_batch += 1;
+            }
+            let ready_again = !cursor.jobs.is_empty()
+                || (cursor.outstanding == 0 && cursor.next_batch < recurrent_batches.len());
+            let finished = cursor.jobs.is_empty()
+                && cursor.outstanding == 0
+                && cursor.next_batch >= recurrent_batches.len();
+            if finished {
+                cursors.remove(&key);
+            } else if ready_again && !cursor.queued {
+                cursor.queued = true;
+                ready.push_back(key);
+            }
+            if pending.len() >= worker_limit {
+                break;
+            }
+        }
+
+        if pending.is_empty() {
+            continue;
+        }
+        let Some((summon, activation, disposition)) = decider
+            .receive_completion()
+            .map_err(TraversalError::Decision)?
+        else {
+            return Err(TraversalError::DecisionCompletionUnavailable);
+        };
+        let Some(pending_visit) = pending.remove(&activation) else {
+            return Err(TraversalError::UnexpectedDecisionCompletion(activation));
+        };
+        if *pending_visit.visit.summon != summon {
+            return Err(TraversalError::UnexpectedDecisionCompletion(activation));
+        }
+        let current_visit = cursors
+            .get(&pending_visit.cursor)
+            .expect("a cursor remains live while one of its decisions is pending")
+            .visit
+            .clone();
+        let completed = finish_prepared_visit(
+            graph,
+            &pending_visit.visit,
+            Some(disposition),
+            state,
+            decider,
+        )?;
+        state.visits.push(completed);
+        enqueue_admitted_next_visit(state, &current_visit, &mut cursors, &mut ready, &mut known);
+
+        let cursor = cursors
+            .get_mut(&pending_visit.cursor)
+            .expect("the current cursor remains live");
+        cursor.outstanding -= 1;
+        if cursor.jobs.is_empty() && cursor.outstanding == 0 {
+            cursor.next_batch += 1;
+        }
+        let ready_again = !cursor.jobs.is_empty()
+            || (cursor.outstanding == 0 && cursor.next_batch < recurrent_batches.len());
+        let finished = cursor.jobs.is_empty()
+            && cursor.outstanding == 0
+            && cursor.next_batch >= recurrent_batches.len();
+        if finished {
+            cursors.remove(&pending_visit.cursor);
+        } else if ready_again && !cursor.queued {
+            cursor.queued = true;
+            ready.push_back(pending_visit.cursor);
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn visit_summons_in_scope<'graph, D: ActivationDecider>(
+    graph: &'graph ValidatedRitual,
+    summons: &[&'graph Name],
     selected: &BTreeSet<&'graph Name>,
     selection_source: EntrySelectionSource,
     prior: Option<&BTreeMap<Name, ResumedActivation>>,
     decider: &mut D,
     state: &mut TraversalState<'graph>,
-) -> Result<Visit, TraversalError<D::Error>> {
-    visit_summon_in_scope(
-        graph,
-        summon,
-        selected,
-        selection_source,
-        prior,
-        decider,
-        state,
-        None,
-    )
+    loop_visit: Option<&crate::LoopVisitRecord>,
+    previous_loop_visit: Option<&crate::LoopVisitRecord>,
+) -> Result<Vec<Visit>, TraversalError<D::Error>> {
+    let mut prepared = Vec::with_capacity(summons.len());
+    for summon in summons {
+        prepared.push(prepare_visit_in_scope(
+            graph,
+            summon,
+            selected,
+            selection_source,
+            prior,
+            decider,
+            state,
+            loop_visit,
+            previous_loop_visit,
+        )?);
+    }
+
+    let batch: Vec<_> = prepared
+        .iter()
+        .filter(|visit| {
+            visit.eligible
+                && visit
+                    .resumed
+                    .as_ref()
+                    .and_then(ResumedActivation::disposition)
+                    .is_none()
+        })
+        .map(|visit| (visit.summon.clone(), visit.activation))
+        .collect();
+    let dispositions = decider
+        .decide_batch(&batch)
+        .map_err(TraversalError::Decision)?;
+    if dispositions.len() != batch.len() {
+        return Err(TraversalError::DecisionCountMismatch {
+            expected: batch.len(),
+            actual: dispositions.len(),
+        });
+    }
+    let mut new_dispositions = batch
+        .iter()
+        .map(|(_, activation)| *activation)
+        .zip(dispositions)
+        .collect::<BTreeMap<_, _>>();
+
+    let mut visits = Vec::with_capacity(prepared.len());
+    for visit in prepared {
+        let disposition = if visit.eligible {
+            match visit
+                .resumed
+                .as_ref()
+                .and_then(ResumedActivation::disposition)
+            {
+                Some(Disposition::Skipped) => {
+                    return Err(TraversalError::ResumeDispositionMismatch(
+                        visit.summon.clone(),
+                    ));
+                }
+                Some(disposition) => {
+                    decider
+                        .replay(visit.summon, visit.activation, disposition)
+                        .map_err(TraversalError::Decision)?;
+                    disposition
+                }
+                None => new_dispositions
+                    .remove(&visit.activation)
+                    .expect("the batch contains every eligible unsettled Activation"),
+            }
+        } else {
+            if visit
+                .resumed
+                .as_ref()
+                .and_then(ResumedActivation::disposition)
+                .is_some_and(|disposition| disposition != Disposition::Skipped)
+            {
+                return Err(TraversalError::ResumeDispositionMismatch(
+                    visit.summon.clone(),
+                ));
+            }
+            decider
+                .skip(visit.summon, visit.activation)
+                .map_err(TraversalError::Decision)?;
+            Disposition::Skipped
+        };
+        route_visit(
+            graph,
+            visit.summon,
+            visit.activation,
+            visit.scope,
+            visit.loop_visit.as_ref(),
+            disposition,
+            state,
+            decider,
+        )?;
+        visits.push(Visit {
+            summon: visit.summon.clone(),
+            activation: visit.activation,
+            loop_scope: visit.loop_scope,
+            disposition,
+            attempted: visit.eligible,
+        });
+    }
+    Ok(visits)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn visit_summon_in_scope<'graph, D: ActivationDecider>(
+fn prepare_visit_in_scope<'graph, D: ActivationDecider>(
     graph: &'graph ValidatedRitual,
     summon: &'graph Name,
     selected: &BTreeSet<&'graph Name>,
@@ -924,7 +1789,8 @@ fn visit_summon_in_scope<'graph, D: ActivationDecider>(
     decider: &mut D,
     state: &mut TraversalState<'graph>,
     loop_visit: Option<&crate::LoopVisitRecord>,
-) -> Result<Visit, TraversalError<D::Error>> {
+    previous_loop_visit: Option<&crate::LoopVisitRecord>,
+) -> Result<PreparedVisit<'graph>, TraversalError<D::Error>> {
     let visit_id = loop_visit.map(crate::LoopVisitRecord::id);
     let scope = loop_scope_key(loop_visit);
     let incoming: Vec<&DerivedEdge> = graph
@@ -932,17 +1798,34 @@ fn visit_summon_in_scope<'graph, D: ActivationDecider>(
         .iter()
         .filter(|edge| &edge.consumer == summon)
         .collect();
+    let first_cycle_entry = loop_visit.is_some_and(|visit| {
+        visit.ordinal() == 1
+            && selected.contains(summon)
+            && graph.cycle().is_some_and(|cycle| cycle.entry == *summon)
+    });
     let eligible = if incoming.is_empty() {
         selected.contains(summon)
     } else {
         incoming.iter().all(|edge| {
-            state
-                .activated
-                .contains(&(&edge.producer, &edge.consumer, scope))
+            let is_back_edge = graph.cycle().is_some_and(|cycle| {
+                edge.producer == cycle.back_edge.0 && edge.consumer == cycle.back_edge.1
+            });
+            (first_cycle_entry && is_back_edge)
+                || state
+                    .activated
+                    .contains(&(&edge.producer, &edge.consumer, scope))
                 || (scope.is_some()
                     && state
                         .activated
                         .contains(&(&edge.producer, &edge.consumer, None)))
+                || (is_back_edge
+                    && previous_loop_visit.is_some_and(|previous| {
+                        state.activated.contains(&(
+                            &edge.producer,
+                            &edge.consumer,
+                            loop_scope_key(Some(previous)),
+                        ))
+                    }))
         })
     };
     let origin = activation_origin(
@@ -953,13 +1836,24 @@ fn visit_summon_in_scope<'graph, D: ActivationDecider>(
         selection_source,
         state,
         scope,
+        previous_loop_visit,
+        first_cycle_entry,
     );
-    let resumed = prior.and_then(|prior| prior.get(summon));
-    if resumed.is_some_and(|prior| prior.origin() != &origin) {
+    let resumed = loop_visit
+        .and_then(|visit| decider.resumed_activation_in_visit(summon, visit))
+        .or_else(|| prior.and_then(|prior| prior.get(summon).cloned()));
+    if resumed
+        .as_ref()
+        .is_some_and(|prior| prior.origin() != &origin)
+    {
         return Err(TraversalError::ResumeOriginMismatch(summon.clone()));
     }
-    let activation = resumed.map_or_else(ActivationId::generate, ResumedActivation::activation);
-    let origin = resumed.map_or(origin, |prior| prior.origin().clone());
+    let activation = resumed
+        .as_ref()
+        .map_or_else(ActivationId::generate, ResumedActivation::activation);
+    let origin = resumed
+        .as_ref()
+        .map_or(origin, |prior| prior.origin().clone());
     let mut context = ActivationContext {
         summon: summon.clone(),
         activation,
@@ -974,56 +1868,180 @@ fn visit_summon_in_scope<'graph, D: ActivationDecider>(
     state
         .activation_by_summon
         .insert((summon.clone(), scope), activation);
-    let disposition = decide_disposition(summon, activation, eligible, resumed, decider)?;
-    if let Some(policy) = graph.policy(summon) {
-        if state.routes_supported && state.route_sites.contains(summon) && policy.route().is_some()
-        {
-            let targets = decider
-                .route_targets(summon, activation, disposition)
-                .map_err(TraversalError::Decision)?
-                .ok_or_else(|| TraversalError::RouteDecisionUnavailable(summon.clone()))?;
-            let successors: BTreeSet<_> = graph
-                .edges()
-                .iter()
-                .filter(|edge| &edge.producer == summon)
-                .map(|edge| edge.consumer.clone())
-                .collect();
-            let invalid: BTreeSet<_> = targets.difference(&successors).cloned().collect();
-            if !invalid.is_empty() {
-                return Err(TraversalError::InvalidRouteTargets {
-                    summon: summon.clone(),
-                    targets: invalid,
-                });
-            }
-            for edge in graph.edges() {
-                if &edge.producer == summon && targets.contains(&edge.consumer) {
-                    state
-                        .activated
-                        .insert((&edge.producer, &edge.consumer, scope));
-                }
-            }
-        } else if let Some(routing_disposition) =
-            decider.disposition_for_routing(summon, activation, disposition)
-        {
-            record_activations(
-                policy,
-                routing_disposition,
-                summon,
-                graph.edges(),
-                &mut state.activated,
-                scope,
-            );
-        }
-    }
-    Ok(Visit {
-        summon: summon.clone(),
+    Ok(PreparedVisit {
+        summon,
         activation,
         loop_scope: visit_id,
-        disposition,
-        attempted: eligible,
+        scope,
+        eligible,
+        resumed,
+        loop_visit: loop_visit.cloned(),
     })
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "routing needs the settled source, visit scope, accumulated path state, and recorder"
+)]
+fn route_visit<'graph, D: ActivationDecider>(
+    graph: &'graph ValidatedRitual,
+    summon: &'graph Name,
+    activation: ActivationId,
+    scope: LoopScopeKey,
+    loop_visit: Option<&crate::LoopVisitRecord>,
+    disposition: Disposition,
+    state: &mut TraversalState<'graph>,
+    decider: &mut D,
+) -> Result<(), TraversalError<D::Error>> {
+    if let Some(policy) = graph.policy(summon) {
+        if state.routes_supported && state.route_sites.contains(summon) && policy.route().is_some()
+        {
+            let selection = if let Some(loop_visit) = loop_visit {
+                decider
+                    .route_targets_in_visit(summon, activation, disposition, loop_visit)
+                    .map_err(TraversalError::Decision)?
+            } else {
+                decider
+                    .route_targets(summon, activation, disposition)
+                    .map(|targets| targets.map(RouteTargetSelection::without_next_visit))
+                    .map_err(TraversalError::Decision)?
+            }
+            .ok_or_else(|| TraversalError::RouteDecisionUnavailable(summon.clone()))?;
+            apply_route_targets(graph, summon, scope, loop_visit, selection, state)?;
+        } else if let Some(routing_disposition) =
+            decider.disposition_for_routing(summon, activation, disposition)
+        {
+            if state.bounded_cycles_supported
+                && let Some(loop_visit) = loop_visit
+            {
+                let targets = policy
+                    .successors(routing_disposition)
+                    .iter()
+                    .cloned()
+                    .collect();
+                let selection = decider
+                    .policy_targets_in_visit(
+                        summon,
+                        activation,
+                        routing_disposition,
+                        targets,
+                        loop_visit,
+                    )
+                    .map_err(TraversalError::Decision)?
+                    .ok_or_else(|| TraversalError::RouteDecisionUnavailable(summon.clone()))?;
+                apply_route_targets(graph, summon, scope, Some(loop_visit), selection, state)?;
+            } else if state.routes_supported {
+                let targets = policy
+                    .successors(routing_disposition)
+                    .iter()
+                    .cloned()
+                    .collect();
+                let selection = decider
+                    .policy_targets(summon, activation, routing_disposition, targets)
+                    .map_err(TraversalError::Decision)?;
+                if let Some(selection) = selection {
+                    apply_route_targets(graph, summon, scope, None, selection, state)?;
+                } else {
+                    record_activations(
+                        policy,
+                        routing_disposition,
+                        summon,
+                        graph.edges(),
+                        &mut state.activated,
+                        scope,
+                    );
+                }
+            } else {
+                record_activations(
+                    policy,
+                    routing_disposition,
+                    summon,
+                    graph.edges(),
+                    &mut state.activated,
+                    scope,
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn apply_route_targets<'graph, E>(
+    graph: &'graph ValidatedRitual,
+    summon: &'graph Name,
+    scope: LoopScopeKey,
+    loop_visit: Option<&crate::LoopVisitRecord>,
+    selection: RouteTargetSelection,
+    state: &mut TraversalState<'graph>,
+) -> Result<(), TraversalError<E>> {
+    let successors: BTreeSet<_> = graph
+        .edges()
+        .iter()
+        .filter(|edge| &edge.producer == summon)
+        .map(|edge| edge.consumer.clone())
+        .collect();
+    let invalid: BTreeSet<_> = selection.targets.difference(&successors).cloned().collect();
+    if !invalid.is_empty() {
+        return Err(TraversalError::InvalidRouteTargets {
+            summon: summon.clone(),
+            targets: invalid,
+        });
+    }
+
+    if let Some(cycle) = graph.cycle() {
+        let is_back_edge_source = summon == &cycle.back_edge.0;
+        let admits_back_edge =
+            is_back_edge_source && selection.targets.contains(&cycle.back_edge.1);
+        match (admits_back_edge, selection.next_loop_visit.as_ref()) {
+            (true, Some(next)) => {
+                let Some(previous) = loop_visit else {
+                    return Err(TraversalError::RouteDecisionUnavailable(summon.clone()));
+                };
+                let follows = next.previous().is_some_and(|link| {
+                    link.visit() == previous.id()
+                        && link.back_edge_decision().kind() == RecordKind::RouteDecision
+                });
+                if next.cycle_entry() != &cycle.entry
+                    || next.scope_continuation() != previous.scope_continuation()
+                    || next.budget() != previous.budget()
+                    || previous.ordinal().checked_add(1) != Some(next.ordinal())
+                    || next.ordinal() > next.budget()
+                    || !follows
+                {
+                    return Err(TraversalError::RouteDecisionUnavailable(summon.clone()));
+                }
+            }
+            (true, None) | (false, Some(_)) => {
+                return Err(TraversalError::RouteDecisionUnavailable(summon.clone()));
+            }
+            (false, None) => {}
+        }
+    } else if selection.next_loop_visit.is_some() {
+        return Err(TraversalError::RouteDecisionUnavailable(summon.clone()));
+    }
+
+    for edge in graph.edges() {
+        if &edge.producer == summon && selection.targets.contains(&edge.consumer) {
+            state
+                .activated
+                .insert((&edge.producer, &edge.consumer, scope));
+        }
+    }
+    if let Some(next) = selection.next_loop_visit
+        && state
+            .next_loop_visit
+            .replace(next.clone())
+            .is_some_and(|previous| previous != next)
+    {
+        return Err(TraversalError::RouteDecisionUnavailable(summon.clone()));
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "activation origin requires graph, scope, selected entry, and prior-visit facts"
+)]
 fn activation_origin<'graph>(
     graph: &'graph ValidatedRitual,
     summon: &Name,
@@ -1032,8 +2050,10 @@ fn activation_origin<'graph>(
     selection_source: EntrySelectionSource,
     state: &TraversalState<'graph>,
     scope: LoopScopeKey,
+    previous_loop_visit: Option<&crate::LoopVisitRecord>,
+    first_cycle_entry: bool,
 ) -> ActivationOrigin {
-    if incoming.is_empty() {
+    if incoming.is_empty() || first_cycle_entry {
         return ActivationOrigin::Entry {
             selected: selected.contains(summon),
             selection: selection_source,
@@ -1053,6 +2073,20 @@ fn activation_origin<'graph>(
                         .activation_by_summon
                         .get(&(edge.producer.clone(), scope))
                         .or_else(|| {
+                            let is_back_edge = graph.cycle().is_some_and(|cycle| {
+                                edge.producer == cycle.back_edge.0
+                                    && edge.consumer == cycle.back_edge.1
+                            });
+                            is_back_edge.then(|| {
+                                previous_loop_visit.and_then(|previous| {
+                                    state.activation_by_summon.get(&(
+                                        edge.producer.clone(),
+                                        loop_scope_key(Some(previous)),
+                                    ))
+                                })
+                            })?
+                        })
+                        .or_else(|| {
                             scope.and_then(|_| {
                                 state
                                     .activation_by_summon
@@ -1063,6 +2097,16 @@ fn activation_origin<'graph>(
                     activated: state
                         .activated
                         .contains(&(&edge.producer, &edge.consumer, scope))
+                        || previous_loop_visit.is_some_and(|previous| {
+                            graph.cycle().is_some_and(|cycle| {
+                                edge.producer == cycle.back_edge.0
+                                    && edge.consumer == cycle.back_edge.1
+                            }) && state.activated.contains(&(
+                                &edge.producer,
+                                &edge.consumer,
+                                loop_scope_key(Some(previous)),
+                            ))
+                        })
                         || (scope.is_some()
                             && state
                                 .activated
@@ -1071,42 +2115,6 @@ fn activation_origin<'graph>(
             })
             .collect(),
     )
-}
-
-fn decide_disposition<D: ActivationDecider>(
-    summon: &Name,
-    activation: ActivationId,
-    eligible: bool,
-    resumed: Option<&ResumedActivation>,
-    decider: &mut D,
-) -> Result<Disposition, TraversalError<D::Error>> {
-    if eligible {
-        match resumed.and_then(ResumedActivation::disposition) {
-            Some(Disposition::Skipped) => {
-                Err(TraversalError::ResumeDispositionMismatch(summon.clone()))
-            }
-            Some(disposition) => {
-                decider
-                    .replay(summon, activation, disposition)
-                    .map_err(TraversalError::Decision)?;
-                Ok(disposition)
-            }
-            None => decider
-                .decide(summon, activation)
-                .map_err(TraversalError::Decision),
-        }
-    } else {
-        if resumed
-            .and_then(ResumedActivation::disposition)
-            .is_some_and(|disposition| disposition != Disposition::Skipped)
-        {
-            return Err(TraversalError::ResumeDispositionMismatch(summon.clone()));
-        }
-        decider
-            .skip(summon, activation)
-            .map_err(TraversalError::Decision)?;
-        Ok(Disposition::Skipped)
-    }
 }
 
 /// Marks every outgoing edge this producer's policy activates for its
@@ -1274,7 +2282,7 @@ fn resolve_selection<'graph, E>(
 /// what lets it be tested against the shape it exists to refuse.
 fn order_of<'graph, E>(
     visitable: &BTreeSet<&'graph Name>,
-    edges: &'graph [DerivedEdge],
+    edges: &[DerivedEdge],
 ) -> Result<Vec<&'graph Name>, TraversalError<E>> {
     let mut pending: BTreeMap<&Name, BTreeSet<&Name>> = visitable
         .iter()
@@ -1306,6 +2314,49 @@ fn order_of<'graph, E>(
         ordered.push(next);
     }
     Ok(ordered)
+}
+
+/// Partitions one selected recurrent graph into its once-only prefix and its
+/// cycle-scoped body plus exit descendants. The inferred back edge is omitted
+/// only from the per-visit artifact order; it remains control connectivity and
+/// is consumed by the scheduler after the source Activation is routed.
+fn bounded_visit_orders<'graph, E>(
+    graph: &'graph ValidatedRitual,
+    reached: &BTreeSet<&'graph Name>,
+    visitable: &BTreeSet<&'graph Name>,
+) -> Result<(Vec<&'graph Name>, Vec<&'graph Name>), TraversalError<E>> {
+    let Some(cycle) = graph.cycle() else {
+        return Ok((order_of(visitable, graph.edges())?, Vec::new()));
+    };
+    let mut scoped: BTreeSet<&Name> = cycle
+        .members
+        .iter()
+        .filter(|member| reached.contains(member))
+        .collect();
+    let mut pending: Vec<&Name> = scoped.iter().copied().collect();
+    while let Some(producer) = pending.pop() {
+        for edge in graph
+            .edges()
+            .iter()
+            .filter(|edge| &edge.producer == producer)
+        {
+            if reached.contains(&edge.consumer) && scoped.insert(&edge.consumer) {
+                pending.push(&edge.consumer);
+            }
+        }
+    }
+
+    let once: BTreeSet<&Name> = visitable.difference(&scoped).copied().collect();
+    let recurrent: BTreeSet<&Name> = visitable.intersection(&scoped).copied().collect();
+    let once_order = order_of(&once, graph.edges())?;
+    let body_edges: Vec<_> = graph
+        .edges()
+        .iter()
+        .filter(|edge| !(edge.producer == cycle.back_edge.0 && edge.consumer == cycle.back_edge.1))
+        .cloned()
+        .collect();
+    let recurrent_order = order_of(&recurrent, &body_edges)?;
+    Ok((once_order, recurrent_order))
 }
 
 #[cfg(test)]

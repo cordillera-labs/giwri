@@ -335,6 +335,47 @@ fn join_decision_decoder_rejects_unknown_members_and_inconsistent_blocked_paths(
     outcome.1 = CanonicalJson::object_of_distinct_members(outcome_members);
     let body = CanonicalJson::object_of_distinct_members(members);
     assert!(JoinDecisionRecord::decode(&body.to_canonical_bytes()).is_err());
+
+    let mut members = parsed_body.members().unwrap().to_vec();
+    let outcome = members
+        .iter_mut()
+        .find(|(name, _)| name == "outcome")
+        .unwrap();
+    let mut outcome_members = outcome.1.members().unwrap().to_vec();
+    let blocked_paths = outcome_members
+        .iter_mut()
+        .find(|(name, _)| name == "blocked_paths")
+        .unwrap();
+    blocked_paths.1 = CanonicalJson::array([
+        CanonicalJson::string(blocked_id.to_string()),
+        CanonicalJson::string(blocked_id.to_string()),
+    ]);
+    outcome.1 = CanonicalJson::object_of_distinct_members(outcome_members);
+    let duplicate = CanonicalJson::object_of_distinct_members(members);
+    assert!(JoinDecisionRecord::decode(&duplicate.to_canonical_bytes()).is_err());
+}
+
+#[test]
+fn join_decision_decoder_rejects_wrong_family_optional_join_obligation() {
+    let record = eligible_fixture();
+    let value = CanonicalJson::parse(&record.to_canonical_bytes()).unwrap();
+    let mut members = value.members().unwrap().to_vec();
+    let branches = members
+        .iter_mut()
+        .find(|(name, _)| name == "required_branches")
+        .unwrap();
+    let mut branch_values = branches.1.items().unwrap().to_vec();
+    let mut branch = branch_values[0].members().unwrap().to_vec();
+    let join_obligation = branch
+        .iter_mut()
+        .find(|(name, _)| name == "join_obligation")
+        .unwrap();
+    join_obligation.1 = CanonicalJson::string(record_id(RecordKind::Capture).to_string());
+    branch_values[0] = CanonicalJson::object_of_distinct_members(branch);
+    branches.1 = CanonicalJson::array(branch_values);
+    let invalid = CanonicalJson::object_of_distinct_members(members);
+
+    assert!(JoinDecisionRecord::decode(&invalid.to_canonical_bytes()).is_err());
 }
 
 #[test]
