@@ -441,6 +441,60 @@ fn visit_budget_and_carry_seed_contract_fail_closed_when_unprovable() {
 }
 
 #[test]
+fn bounded_recurrence_refuses_multiple_visit_budget_annotations() {
+    let document = BOUNDED_ROUTE.replace(
+        "[ritual.summon.summarize]\ncommand = [\"true\"]",
+        "[ritual.summon.summarize]\ncommand = [\"true\"]\nmax_visits = { from = \"invocation.max_rounds\" }",
+    );
+
+    let error = parse(&document).expect_err("the first slice admits only one bounded cycle");
+
+    assert!(matches!(
+        error.kind(),
+        GraphErrorKind::InvalidRecurrence { reason }
+            if reason.contains("exactly one max_visits entry")
+    ));
+}
+
+#[test]
+fn carry_is_restricted_to_the_inferred_cycle_entry() {
+    let document = BOUNDED_ROUTE.replace(
+        "[ritual.summon.summarize]\ncommand = [\"true\"]",
+        concat!(
+            "[ritual.summon.summarize]\ncommand = [\"true\"]\n",
+            "carry.other = { kind = \"tree\", first = \"project.capture\", next = \"project.capture\" }"
+        ),
+    );
+
+    let error = parse(&document).expect_err("only the inferred entry can own carried values");
+
+    assert!(
+        matches!(
+            error.kind(),
+            GraphErrorKind::InvalidRecurrence { reason }
+                if reason.contains("allowed only on the inferred bounded-cycle entry")
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn bounded_cycle_entry_must_be_a_declared_ritual_entry() {
+    let document = BOUNDED_ROUTE.replace("entries = [\"review\"]", "entries = [\"summarize\"]");
+
+    let error = parse(&document).expect_err("the recurrence must have its one approved entry");
+
+    assert!(
+        matches!(
+            error.kind(),
+            GraphErrorKind::InvalidRecurrence { reason }
+                if reason.contains("bounded-cycle entry must be a declared Ritual entry")
+        ),
+        "{error}"
+    );
+}
+
+#[test]
 fn typed_inputs_and_route_predicates_refuse_unprovable_semantic_contracts() {
     let cases = [
         (
