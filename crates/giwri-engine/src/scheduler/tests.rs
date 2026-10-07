@@ -672,6 +672,64 @@ fn routed_traversal_uses_the_finalized_target_set_for_fanout_and_join() {
 }
 
 #[test]
+fn activation_edge_state_is_isolated_by_loop_visit_identity() {
+    let ritual = graph(concat!(
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"scoped\"\nentries = [\"build\"]\n\n",
+        "[ritual.summon.build]\ncommand = [\"build\"]\n",
+        "policy.resolved = [\"check\"]\n\n",
+        "[ritual.summon.check]\ncommand = [\"check\"]\n",
+    ));
+    let edge = ritual
+        .edges()
+        .iter()
+        .find(|edge| edge.producer == name("build") && edge.consumer == name("check"))
+        .unwrap();
+    let incoming = [edge];
+    let selected = BTreeSet::new();
+    let scope_one = Some([1; 16]);
+    let scope_two = Some([2; 16]);
+    let activation_one = ActivationId::generate();
+    let activation_two = ActivationId::generate();
+    let activations = BTreeMap::from([
+        ((name("build"), scope_one), activation_one),
+        ((name("build"), scope_two), activation_two),
+    ]);
+    let activated = BTreeSet::from([(&edge.producer, &edge.consumer, scope_one)]);
+    let state = TraversalState {
+        activation_by_summon: activations,
+        activated,
+        ..TraversalState::default()
+    };
+
+    let first = activation_origin(
+        &ritual,
+        &name("check"),
+        &incoming,
+        &selected,
+        EntrySelectionSource::AutomaticSoleEntry,
+        &state,
+        scope_one,
+    );
+    let second = activation_origin(
+        &ritual,
+        &name("check"),
+        &incoming,
+        &selected,
+        EntrySelectionSource::AutomaticSoleEntry,
+        &state,
+        scope_two,
+    );
+
+    let first_edge = &incoming_edges(&first).unwrap()[0];
+    assert!(first_edge.activated());
+    assert_eq!(first_edge.source_activation(), Some(activation_one));
+    let second_edge = &incoming_edges(&second).unwrap()[0];
+    assert!(!second_edge.activated());
+    assert_eq!(second_edge.source_activation(), Some(activation_two));
+}
+
+#[test]
 fn routed_traversal_refuses_missing_and_non_successor_decisions() {
     let routed = graph(ROUTED_FORK_AND_JOIN);
     let missing = traverse_routed(&routed, &BTreeSet::new(), &mut Tabulated::default());

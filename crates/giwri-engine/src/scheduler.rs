@@ -346,6 +346,7 @@ impl ActivationContext {
 pub struct Visit {
     summon: Name,
     activation: ActivationId,
+    loop_scope: Option<RecordId>,
     disposition: Disposition,
     attempted: bool,
 }
@@ -361,6 +362,12 @@ impl Visit {
     #[must_use]
     pub const fn activation(&self) -> ActivationId {
         self.activation
+    }
+
+    /// The bounded-cycle visit that scopes this Activation, when any.
+    #[must_use]
+    pub const fn loop_visit(&self) -> Option<RecordId> {
+        self.loop_scope
     }
 
     #[must_use]
@@ -855,11 +862,19 @@ fn traverse_inner<D: ActivationDecider>(
 
 #[derive(Default)]
 struct TraversalState<'graph> {
-    activated: BTreeSet<(&'graph Name, &'graph Name)>,
-    activation_by_summon: BTreeMap<Name, ActivationId>,
+    activated: BTreeSet<(&'graph Name, &'graph Name, LoopScopeKey)>,
+    activation_by_summon: BTreeMap<(Name, LoopScopeKey), ActivationId>,
     visits: Vec<Visit>,
     routes_supported: bool,
     route_sites: BTreeSet<&'graph Name>,
+}
+
+/// A B-tree-compatible spelling of the visit identity. `RecordId` is
+/// deliberately not ordered; its UUID bytes are an opaque equality token here.
+type LoopScopeKey = Option<[u8; 16]>;
+
+fn loop_scope_key(visit: Option<&crate::LoopVisitRecord>) -> LoopScopeKey {
+    visit.map(|visit| *visit.id().as_uuid().as_bytes())
 }
 
 fn visit_summon<'graph, D: ActivationDecider>(
@@ -871,6 +886,31 @@ fn visit_summon<'graph, D: ActivationDecider>(
     decider: &mut D,
     state: &mut TraversalState<'graph>,
 ) -> Result<Visit, TraversalError<D::Error>> {
+    visit_summon_in_scope(
+        graph,
+        summon,
+        selected,
+        selection_source,
+        prior,
+        decider,
+        state,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn visit_summon_in_scope<'graph, D: ActivationDecider>(
+    graph: &'graph ValidatedRitual,
+    summon: &'graph Name,
+    selected: &BTreeSet<&'graph Name>,
+    selection_source: EntrySelectionSource,
+    prior: Option<&BTreeMap<Name, ResumedActivation>>,
+    decider: &mut D,
+    state: &mut TraversalState<'graph>,
+    loop_visit: Option<&crate::LoopVisitRecord>,
+) -> Result<Visit, TraversalError<D::Error>> {
+    let visit_id = loop_visit.map(crate::LoopVisitRecord::id);
+    let scope = loop_scope_key(loop_visit);
     let incoming: Vec<&DerivedEdge> = graph
         .edges()
         .iter()
@@ -879,9 +919,15 @@ fn visit_summon<'graph, D: ActivationDecider>(
     let eligible = if incoming.is_empty() {
         selected.contains(summon)
     } else {
-        incoming
-            .iter()
-            .all(|edge| state.activated.contains(&(&edge.producer, &edge.consumer)))
+        incoming.iter().all(|edge| {
+            state
+                .activated
+                .contains(&(&edge.producer, &edge.consumer, scope))
+                || (scope.is_some()
+                    && state
+                        .activated
+                        .contains(&(&edge.producer, &edge.consumer, None)))
+        })
     };
     let origin = activation_origin(
         graph,
@@ -889,8 +935,8 @@ fn visit_summon<'graph, D: ActivationDecider>(
         &incoming,
         selected,
         selection_source,
-        &state.activated,
-        &state.activation_by_summon,
+        state,
+        scope,
     );
     let resumed = prior.and_then(|prior| prior.get(summon));
     if resumed.is_some_and(|prior| prior.origin() != &origin) {
@@ -898,17 +944,20 @@ fn visit_summon<'graph, D: ActivationDecider>(
     }
     let activation = resumed.map_or_else(ActivationId::generate, ResumedActivation::activation);
     let origin = resumed.map_or(origin, |prior| prior.origin().clone());
-    let context = ActivationContext {
+    let mut context = ActivationContext {
         summon: summon.clone(),
         activation,
         origin,
         loop_visit: None,
         obligations: Vec::new(),
     };
+    if let Some(loop_visit) = loop_visit {
+        context = context.with_loop_visit(loop_visit);
+    }
     decider.visit(&context).map_err(TraversalError::Decision)?;
     state
         .activation_by_summon
-        .insert(summon.clone(), activation);
+        .insert((summon.clone(), scope), activation);
     let disposition = decide_disposition(summon, activation, eligible, resumed, decider)?;
     if let Some(policy) = graph.policy(summon) {
         if state.routes_supported && state.route_sites.contains(summon) && policy.route().is_some()
@@ -932,7 +981,9 @@ fn visit_summon<'graph, D: ActivationDecider>(
             }
             for edge in graph.edges() {
                 if &edge.producer == summon && targets.contains(&edge.consumer) {
-                    state.activated.insert((&edge.producer, &edge.consumer));
+                    state
+                        .activated
+                        .insert((&edge.producer, &edge.consumer, scope));
                 }
             }
         } else if let Some(routing_disposition) =
@@ -944,12 +995,14 @@ fn visit_summon<'graph, D: ActivationDecider>(
                 summon,
                 graph.edges(),
                 &mut state.activated,
+                scope,
             );
         }
     }
     Ok(Visit {
         summon: summon.clone(),
         activation,
+        loop_scope: visit_id,
         disposition,
         attempted: eligible,
     })
@@ -961,8 +1014,8 @@ fn activation_origin<'graph>(
     incoming: &[&'graph DerivedEdge],
     selected: &BTreeSet<&'graph Name>,
     selection_source: EntrySelectionSource,
-    activated: &BTreeSet<(&'graph Name, &'graph Name)>,
-    activation_by_summon: &BTreeMap<Name, ActivationId>,
+    state: &TraversalState<'graph>,
+    scope: LoopScopeKey,
 ) -> ActivationOrigin {
     if incoming.is_empty() {
         return ActivationOrigin::Entry {
@@ -980,8 +1033,24 @@ fn activation_origin<'graph>(
                 ActivationEdgeOrigin {
                     producer: edge.producer.clone(),
                     producer_kind,
-                    source_activation: activation_by_summon.get(&edge.producer).copied(),
-                    activated: activated.contains(&(&edge.producer, &edge.consumer)),
+                    source_activation: state
+                        .activation_by_summon
+                        .get(&(edge.producer.clone(), scope))
+                        .or_else(|| {
+                            scope.and_then(|_| {
+                                state
+                                    .activation_by_summon
+                                    .get(&(edge.producer.clone(), None))
+                            })
+                        })
+                        .copied(),
+                    activated: state
+                        .activated
+                        .contains(&(&edge.producer, &edge.consumer, scope))
+                        || (scope.is_some()
+                            && state
+                                .activated
+                                .contains(&(&edge.producer, &edge.consumer, None))),
                 }
             })
             .collect(),
@@ -1031,12 +1100,13 @@ fn record_activations<'graph>(
     disposition: Disposition,
     producer: &'graph Name,
     edges: &'graph [DerivedEdge],
-    activated: &mut BTreeSet<(&'graph Name, &'graph Name)>,
+    activated: &mut BTreeSet<(&'graph Name, &'graph Name, LoopScopeKey)>,
+    scope: LoopScopeKey,
 ) {
     let successors = policy.successors(disposition);
     for edge in edges {
         if &edge.producer == producer && successors.contains(&edge.consumer) {
-            activated.insert((&edge.producer, &edge.consumer));
+            activated.insert((&edge.producer, &edge.consumer, scope));
         }
     }
 }
