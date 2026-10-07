@@ -55,12 +55,13 @@ use giwri_engine::{
     EdgeBindingReference, EdgeObligationOrigin, EdgeObligationRecord,
     EffectiveConfigurationSnapshot, EvaluatedRouteFact, ExecutionContinuationRecord,
     ExecutionFailure, Executor, GraphInstanceRecord, GraphInstanceSource, ImmutableValue,
-    InvocationValues, InvocationValuesRecord, MaterializationCache, MaterializationSource,
+    InvocationValues, InvocationValuesRecord, LoopCarryOrigin, LoopCarryValueOrigin,
+    LoopCarryValueReference, LoopVisitRecord, MaterializationCache, MaterializationSource,
     PredecessorValue, ProjectAnchor, PublishFailure, Resolution, ResolvedStdin,
     RouteDecisionRecord, RouteDetailEvidenceMember, RouteFactInputs, RouteValueSelector,
     RoutedInput, SuccessfulJsonOutput, TerminalClassification, TerminalDisposition, TraversalError,
     ViewSpec, WakingResultRoutingFacts, evaluate_route, record_activation,
-    record_boundary_terminal, record_input_conflict, record_resolved_inputs,
+    record_boundary_terminal, record_input_conflict, record_loop_visit, record_resolved_inputs,
     record_route_admission, record_terminal_disposition, resolve_entry_selection, resolve_inputs,
     safe_publish_disposition, traverse_routed, unsupported_execution_routed,
 };
@@ -452,6 +453,7 @@ struct Engine<'engine, 'ev, S: Sandbox> {
     invocation_values: &'engine InvocationValues,
     invocation_record: Option<&'engine InvocationValuesRecord>,
     graph_instance: RecordId,
+    graph_instance_record: &'engine GraphInstanceRecord,
     /// Original Activation records already admitted on the selected lineage.
     /// They retain their identities/origins but are not re-admitted under the
     /// new child continuation.
@@ -742,6 +744,138 @@ fn semantic_visit_route_value<P: PhysicalObjectStore>(
 }
 
 impl<S: Sandbox> Engine<'_, '_, S> {
+    fn first_loop_budget(&self, entry: &Name) -> Result<u32, ExecError> {
+        let summon = self
+            .graph
+            .ritual()
+            .summons
+            .get(entry)
+            .expect("the inferred cycle entry is a declared Summon");
+        let budget_argument = &summon
+            .max_visits
+            .as_ref()
+            .expect("the inferred cycle entry declares max_visits")
+            .argument;
+        let budget_value = self.invocation_values.get(budget_argument).ok_or_else(|| {
+            ExecError::new(
+                format!("ritual.summon.{entry}.max_visits"),
+                ExecErrorKind::InputResolution(format!(
+                    "the admitted invocation has no value for '{budget_argument}'"
+                )),
+            )
+        })?;
+        let budget_json =
+            CanonicalJson::parse(budget_value.canonical_bytes()).map_err(|error| {
+                ExecError::new(
+                    format!("ritual.summon.{entry}.max_visits"),
+                    ExecErrorKind::ExecutionProvenance(error.to_string()),
+                )
+            })?;
+        budget_json
+            .integral()
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or_else(|| {
+                ExecError::new(
+                    format!("ritual.summon.{entry}.max_visits"),
+                    ExecErrorKind::InputResolution(
+                        "the admitted recurrence budget is not a positive integer".to_owned(),
+                    ),
+                )
+            })
+    }
+
+    fn first_loop_carries(&self, entry: &Name) -> Result<Vec<LoopCarryValueReference>, ExecError> {
+        let summon = self
+            .graph
+            .ritual()
+            .summons
+            .get(entry)
+            .expect("the inferred cycle entry is a declared Summon");
+        let mut carries = Vec::with_capacity(summon.carry.len());
+        for (carry_name, declaration) in &summon.carry {
+            let (value, origin) = match &declaration.first {
+                SemanticValueSource::Invocation(argument) => {
+                    let value = self.invocation_values.get(argument).ok_or_else(|| {
+                        ExecError::new(
+                            format!("ritual.summon.{entry}.carry.{carry_name}"),
+                            ExecErrorKind::InputResolution(format!(
+                                "the admitted invocation has no value for '{argument}'"
+                            )),
+                        )
+                    })?;
+                    let invocation_record = self.invocation_record.ok_or_else(|| {
+                        ExecError::new(
+                            format!("ritual.summon.{entry}.carry.{carry_name}"),
+                            ExecErrorKind::ExecutionProvenance(
+                                "the first carry has no pinned InvocationValues record".to_owned(),
+                            ),
+                        )
+                    })?;
+                    (
+                        value.digest(),
+                        LoopCarryValueOrigin::InvocationArgument {
+                            invocation_values: invocation_record.id(),
+                            argument: argument.clone(),
+                        },
+                    )
+                }
+                SemanticValueSource::Resolution(reference)
+                    if reference.producer.as_str() == "project"
+                        && reference.slot.as_str() == "capture" =>
+                {
+                    (
+                        self.admission.tree,
+                        LoopCarryValueOrigin::ProjectCapture {
+                            graph_instance: self.graph_instance,
+                            capture: self.admission.observation,
+                        },
+                    )
+                }
+                _ => {
+                    return Err(ExecError::new(
+                        format!("ritual.summon.{entry}.carry.{carry_name}"),
+                        ExecErrorKind::UnsupportedExecution(
+                            "the first carry source is not an invocation value or project.capture"
+                                .to_owned(),
+                        ),
+                    ));
+                }
+            };
+            carries.push(LoopCarryValueReference::new(
+                carry_name.clone(),
+                value,
+                LoopCarryOrigin::first(origin),
+            ));
+        }
+        Ok(carries)
+    }
+
+    fn admit_first_loop_visit(&mut self, entry: &Name) -> Result<LoopVisitRecord, ExecError> {
+        let budget = self.first_loop_budget(entry)?;
+        let carries = self.first_loop_carries(entry)?;
+        let visit = LoopVisitRecord::first(
+            RecordId::generate(RecordKind::LoopVisit),
+            self.graph_instance_record,
+            self.continuation_record,
+            entry.clone(),
+            budget,
+            carries,
+        )
+        .map_err(|error| {
+            ExecError::new(
+                format!("ritual.summon.{entry}"),
+                ExecErrorKind::ExecutionProvenance(error.to_string()),
+            )
+        })?;
+        record_loop_visit(self.content, self.registry, &visit).map_err(|error| {
+            ExecError::new(
+                format!("ritual.summon.{entry}"),
+                ExecErrorKind::ExecutionProvenance(error.to_string()),
+            )
+        })?;
+        Ok(visit)
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "this is the complete typed projection from authored route predicates to the immutable selectors that explain their evaluation"
@@ -2321,6 +2455,10 @@ fn publish_failure_reason(failure: &PublishFailure) -> String {
 impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
     type Error = ExecError;
 
+    fn first_loop_visit(&mut self, entry: &Name) -> Result<Option<LoopVisitRecord>, Self::Error> {
+        self.admit_first_loop_visit(entry).map(Some)
+    }
+
     fn visit(&mut self, context: &giwri_engine::ActivationContext) -> Result<(), Self::Error> {
         if let Some(visit) = context.loop_visit()
             && self
@@ -3230,6 +3368,7 @@ fn run_observed_with_local_config(
         invocation_values: &invocation_values,
         invocation_record: Some(&invocation),
         graph_instance: instance.id(),
+        graph_instance_record: &instance,
         prior_activations: std::collections::BTreeSet::new(),
         prior_inputs: BTreeMap::new(),
         retry_coordinates: BTreeMap::new(),

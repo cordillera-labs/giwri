@@ -435,7 +435,7 @@ pub use provenance::{
     ActivationRecord, EffectiveArgumentReference, EffectiveConfigurationSnapshot,
     ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource,
     admit_execution_continuation, admit_execution_root, admit_execution_root_with_invocation,
-    record_activation, record_obligation_activation, record_route_admission,
+    record_activation, record_loop_visit, record_obligation_activation, record_route_admission,
     record_route_admission_with_next_visit, source_path_spelling,
 };
 

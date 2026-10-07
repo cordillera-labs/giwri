@@ -1047,6 +1047,41 @@ where
     transaction.finalize()
 }
 
+/// Preserves and admits the first `LoopVisit` before its cycle-entry
+/// Activation can be admitted.
+///
+/// Later visits are admitted atomically with the `RouteDecision` and all of
+/// its selected `EdgeObligation`s by
+/// [`record_route_admission_with_next_visit`]. The first visit has no such
+/// predecessor decision, so it is its own single-record admission boundary.
+///
+/// # Errors
+///
+/// Returns an error when the record body cannot be preserved or the registry
+/// cannot durably admit it.
+pub fn record_loop_visit<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    visit: &LoopVisitRecord,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    if visit.ordinal() != 1 || visit.previous().is_some() {
+        return Err(StoreError::new(
+            visit.id().to_string(),
+            StoreErrorKind::UnexpectedRegistryEntry(
+                "only the first LoopVisit may be admitted independently".to_owned(),
+            ),
+        ));
+    }
+    let body = content.preserve(LoopVisitRecord::DOMAIN, &visit.to_canonical_bytes())?;
+    let mut transaction = registry.begin()?;
+    transaction.admit(visit.id(), body)?;
+    transaction.finalize()
+}
+
 /// Admits an Activation that claims one or more already-admitted path
 /// obligations. The caller serializes this check-and-admit operation with the
 /// continuation's local writer lock; the registry transaction makes the
@@ -2025,8 +2060,8 @@ fn producer_kind_of_keyword(value: &str) -> Option<ProducerKind> {
 mod tests {
     use super::{
         ActivationRecord, EffectiveConfigurationSnapshot, ExecutionContinuationRecord,
-        GraphInstanceRecord, GraphInstanceSource, RecordDecodeError, is_execution_segment_family,
-        record_obligation_activation,
+        GraphInstanceRecord, GraphInstanceSource, LoopVisitRecord, RecordDecodeError,
+        is_execution_segment_family, record_loop_visit, record_obligation_activation,
     };
     use crate::record_encoding::member;
     use crate::{
@@ -2186,6 +2221,82 @@ mod tests {
         let activation = ActivationRecord::new(&one_context(), continuation_id);
         super::record_activation(&content, &registry, &activation).unwrap();
         assert_eq!(registry.len(), 3);
+    }
+
+    #[test]
+    fn first_loop_visit_is_admitted_before_the_cycle_entry_activation() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(PathBuf::from(
+            "/outside/ritual.toml",
+        )));
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            instance.id(),
+        )
+        .unwrap();
+        let visit = LoopVisitRecord::first(
+            record_id(RecordKind::LoopVisit),
+            &instance,
+            &continuation,
+            Name::new("review").unwrap(),
+            3,
+            Vec::new(),
+        )
+        .unwrap();
+
+        record_loop_visit(&content, &registry, &visit).unwrap();
+
+        assert_eq!(registry.len(), 1);
+        let registered = registry
+            .enumerate(Some(RecordKind::LoopVisit))
+            .unwrap()
+            .into_iter()
+            .find(|record| record.id() == visit.id())
+            .unwrap();
+        assert_eq!(
+            content.load(&registered.digest()).unwrap(),
+            visit.to_canonical_bytes()
+        );
+    }
+
+    #[test]
+    fn a_later_loop_visit_cannot_bypass_its_route_admission() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(PathBuf::from(
+            "/outside/ritual.toml",
+        )));
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            instance.id(),
+        )
+        .unwrap();
+        let first = LoopVisitRecord::first(
+            record_id(RecordKind::LoopVisit),
+            &instance,
+            &continuation,
+            Name::new("review").unwrap(),
+            3,
+            Vec::new(),
+        )
+        .unwrap();
+        let decision = record_id(RecordKind::RouteDecision);
+        let next = LoopVisitRecord::next(
+            record_id(RecordKind::LoopVisit),
+            &first,
+            decision,
+            Vec::new(),
+        )
+        .unwrap();
+
+        let error = record_loop_visit(&content, &registry, &next).unwrap_err();
+
+        assert!(matches!(
+            error.kind(),
+            StoreErrorKind::UnexpectedRegistryEntry(_)
+        ));
+        assert!(registry.is_empty());
     }
 
     #[test]

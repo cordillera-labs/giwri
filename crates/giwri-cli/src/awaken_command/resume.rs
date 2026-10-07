@@ -630,6 +630,7 @@ pub(super) fn execute_resumed_branch_with(
         invocation_values: &invocation_values,
         invocation_record: invocation_record.as_ref(),
         graph_instance: branch.graph_instance(),
+        graph_instance_record: branch.graph_instance_record(),
         prior_activations: projection.prior_activations,
         prior_inputs: projection.prior_inputs,
         retry_coordinates: projection.retry_coordinates,

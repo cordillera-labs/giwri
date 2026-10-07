@@ -62,6 +62,22 @@ pub trait ActivationDecider {
     /// GIWRI does not actually know.
     type Error;
 
+    /// Creates and durably admits ordinal one before the bounded cycle entry
+    /// Activation is visited. A decider that does not implement recurrence
+    /// returns `None`; the visit-aware traversal treats that as an explicit
+    /// refusal before admitting the entry Activation.
+    ///
+    /// # Errors
+    ///
+    /// Returns the implementation's failure to resolve first carries or
+    /// durably admit the visit.
+    fn first_loop_visit(
+        &mut self,
+        _entry: &Name,
+    ) -> Result<Option<crate::LoopVisitRecord>, Self::Error> {
+        Ok(None)
+    }
+
     /// Records the identity and invocation-time origin of every visited
     /// Activation before the traversal asks whether it runs or is skipped.
     ///
