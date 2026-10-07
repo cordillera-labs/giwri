@@ -1190,12 +1190,121 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             .collect()
     }
 
+    fn verified_visit_typed_value(
+        &self,
+        source: &giwri_grammar::ValueSource,
+        visit: &giwri_engine::LoopVisitRecord,
+        visit_source: &giwri_grammar::VisitValue,
+    ) -> Result<giwri_engine::VerifiedTypedValue, giwri_engine::TypedInputDeliveryError> {
+        use giwri_grammar::{JsonShape, SlotKind, VisitValue};
+
+        let record = visit.id();
+        let max_visits = i64::from(giwri_engine::MAX_LOOP_VISITS);
+        match visit_source {
+            VisitValue::Number => giwri_engine::VerifiedTypedValue::json(
+                source.clone(),
+                record,
+                CanonicalJson::saturating_integer(i128::from(visit.ordinal())),
+                JsonShape::Integer {
+                    min: 1,
+                    max: max_visits,
+                },
+            ),
+            VisitValue::MaxVisits => giwri_engine::VerifiedTypedValue::json(
+                source.clone(),
+                record,
+                CanonicalJson::saturating_integer(i128::from(visit.budget())),
+                JsonShape::Integer {
+                    min: 1,
+                    max: max_visits,
+                },
+            ),
+            VisitValue::Carry(carry_name) => {
+                let carry = self
+                    .graph
+                    .ritual()
+                    .summons
+                    .get(visit.cycle_entry())
+                    .and_then(|entry| entry.carry.get(carry_name))
+                    .ok_or_else(|| {
+                        giwri_engine::TypedInputDeliveryError::IncompatibleValueKind {
+                            source: source.clone(),
+                            expected: "a carry declared on the recorded cycle entry",
+                        }
+                    })?;
+                let reference = visit
+                    .carries()
+                    .iter()
+                    .find(|reference| reference.name() == carry_name)
+                    .ok_or_else(|| {
+                        giwri_engine::TypedInputDeliveryError::MissingSource(source.clone())
+                    })?;
+                let digest = reference.value();
+                match carry.kind {
+                    SlotKind::File => {
+                        giwri_engine::VerifiedTypedValue::file(source.clone(), record, digest)
+                    }
+                    SlotKind::Tree => {
+                        giwri_engine::VerifiedTypedValue::tree(source.clone(), record, digest)
+                    }
+                    SlotKind::Collection | SlotKind::Json => {
+                        let expected_domain = if carry.kind == SlotKind::Collection {
+                            giwri_domain::DigestDomain::CollectionValue
+                        } else {
+                            giwri_domain::DigestDomain::JsonValue
+                        };
+                        if digest.domain() != expected_domain {
+                            return Err(
+                                giwri_engine::TypedInputDeliveryError::IncompatibleValueKind {
+                                    source: source.clone(),
+                                    expected: "content in the carry's declared semantic domain",
+                                },
+                            );
+                        }
+                        let bytes = self.content.load(&digest).map_err(|error| {
+                            giwri_engine::TypedInputDeliveryError::Storage(error)
+                        })?;
+                        let value = CanonicalJson::parse(&bytes).map_err(|_| {
+                            giwri_engine::TypedInputDeliveryError::IncompatibleValueKind {
+                                source: source.clone(),
+                                expected: "canonical JSON bytes from the LoopVisit carry",
+                            }
+                        })?;
+                        if value.to_canonical_bytes() != bytes {
+                            return Err(
+                                giwri_engine::TypedInputDeliveryError::IncompatibleValueKind {
+                                    source: source.clone(),
+                                    expected: "canonical JSON bytes from the LoopVisit carry",
+                                },
+                            );
+                        }
+                        if carry.kind == SlotKind::Collection {
+                            giwri_engine::VerifiedTypedValue::collection(
+                                source.clone(),
+                                record,
+                                value,
+                            )
+                        } else {
+                            giwri_engine::VerifiedTypedValue::json(
+                                source.clone(),
+                                record,
+                                value,
+                                carry.shape.clone().unwrap_or(JsonShape::Any),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "typed invocation preflight keeps all validation before durable input admission"
     )]
-    fn prepare_invocation_typed_inputs(
+    fn prepare_typed_inputs_for_activation(
         &self,
+        activation: ActivationId,
         summon_name: &Name,
         summon: &giwri_grammar::Summon,
     ) -> Result<giwri_engine::PreparedTypedInputs, ExecError> {
@@ -1207,81 +1316,103 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     &input.source,
                     giwri_grammar::InputValueSource::Semantic(
                         giwri_grammar::ValueSource::Invocation(_)
+                            | giwri_grammar::ValueSource::Visit(_)
                     )
                 )
             })
             .cloned()
             .collect();
-        if declarations.is_empty() {
+        let typed_stdin = summon.typed_stdin.as_ref().filter(|stdin| {
+            matches!(
+                stdin.source,
+                giwri_grammar::ValueSource::Invocation(_) | giwri_grammar::ValueSource::Visit(_)
+            )
+        });
+        if declarations.is_empty() && typed_stdin.is_none() {
             return Ok(giwri_engine::PreparedTypedInputs::default());
         }
 
-        let mut supplied = Vec::with_capacity(declarations.len());
+        let mut sources = BTreeSet::new();
         for declaration in &declarations {
-            let (source, name) = match &declaration.source {
-                giwri_grammar::InputValueSource::Semantic(
-                    source @ giwri_grammar::ValueSource::Invocation(name),
-                ) => (source.clone(), name),
-                _ => continue,
-            };
-            let effective = self.invocation_values.get(name).ok_or_else(|| {
-                ExecError::new(
-                    format!("ritual.summon.{summon_name}"),
-                    ExecErrorKind::InputResolution(format!(
-                        "no admitted invocation value supplies '{source}'"
-                    )),
-                )
-            })?;
-            let record = self.invocation_record.ok_or_else(|| {
-                ExecError::new(
-                    format!("ritual.summon.{summon_name}"),
-                    ExecErrorKind::InputResolution(
-                        "invocation typed input has no pinned InvocationValues fact".to_owned(),
-                    ),
-                )
-            })?;
-            if record.graph_instance() != self.graph_instance
-                || record
-                    .arguments()
-                    .iter()
-                    .find(|recorded| recorded.name() == name)
-                    .is_none_or(|recorded| recorded.value() != effective.digest())
-            {
-                return Err(ExecError::new(
-                    format!("ritual.summon.{summon_name}"),
-                    ExecErrorKind::InputResolution(format!(
-                        "the pinned InvocationValues fact does not supply '{source}' for this GraphInstance"
-                    )),
-                ));
+            if let giwri_grammar::InputValueSource::Semantic(source) = &declaration.source {
+                sources.insert(source.clone());
             }
-            let value = CanonicalJson::parse(effective.canonical_bytes()).map_err(|error| {
-                ExecError::new(
-                    format!("ritual.summon.{summon_name}"),
-                    ExecErrorKind::InputResolution(format!(
-                        "the pinned invocation value '{source}' is not canonical JSON: {error}"
-                    )),
-                )
-            })?;
-            let authored = self.graph.ritual().arguments.get(name).ok_or_else(|| {
-                ExecError::new(
-                    format!("ritual.summon.{summon_name}"),
-                    ExecErrorKind::InputResolution(format!(
-                        "invocation source '{source}' has no pinned declaration"
-                    )),
-                )
-            })?;
-            let verified = match authored.shape.clone() {
-                Some(shape) => giwri_engine::VerifiedTypedValue::json(
-                    source.clone(),
-                    record.id(),
-                    value,
-                    shape,
-                ),
-                None => giwri_engine::VerifiedTypedValue::opaque_json(
-                    source.clone(),
-                    record.id(),
-                    value,
-                ),
+        }
+        if let Some(stdin) = typed_stdin {
+            sources.insert(stdin.source.clone());
+        }
+        let mut supplied = Vec::with_capacity(sources.len());
+        for source in sources {
+            let verified = match &source {
+                giwri_grammar::ValueSource::Invocation(argument) => {
+                    let effective = self.invocation_values.get(argument).ok_or_else(|| {
+                        ExecError::new(
+                            format!("ritual.summon.{summon_name}"),
+                            ExecErrorKind::InputResolution(format!(
+                                "no admitted invocation value supplies '{source}'"
+                            )),
+                        )
+                    })?;
+                    let record = self.invocation_record.ok_or_else(|| {
+                        ExecError::new(
+                            format!("ritual.summon.{summon_name}"),
+                            ExecErrorKind::InputResolution(
+                                "invocation typed input has no pinned InvocationValues fact"
+                                    .to_owned(),
+                            ),
+                        )
+                    })?;
+                    if record.graph_instance() != self.graph_instance
+                        || record
+                            .arguments()
+                            .iter()
+                            .find(|recorded| recorded.name() == argument)
+                            .is_none_or(|recorded| recorded.value() != effective.digest())
+                    {
+                        return Err(ExecError::new(
+                            format!("ritual.summon.{summon_name}"),
+                            ExecErrorKind::InputResolution(format!(
+                                "the pinned InvocationValues fact does not supply '{source}' for this GraphInstance"
+                            )),
+                        ));
+                    }
+                    let value = CanonicalJson::parse(effective.canonical_bytes()).map_err(|error| {
+                        ExecError::new(
+                            format!("ritual.summon.{summon_name}"),
+                            ExecErrorKind::InputResolution(format!(
+                                "the pinned invocation value '{source}' is not canonical JSON: {error}"
+                            )),
+                        )
+                    })?;
+                    let authored = self.graph.ritual().arguments.get(argument).ok_or_else(|| {
+                        ExecError::new(
+                            format!("ritual.summon.{summon_name}"),
+                            ExecErrorKind::InputResolution(format!(
+                                "invocation source '{source}' has no pinned declaration"
+                            )),
+                        )
+                    })?;
+                    match authored.shape.clone() {
+                        Some(shape) => giwri_engine::VerifiedTypedValue::json(
+                            source.clone(), record.id(), value, shape,
+                        ),
+                        None => giwri_engine::VerifiedTypedValue::opaque_json(
+                            source.clone(), record.id(), value,
+                        ),
+                    }
+                }
+                giwri_grammar::ValueSource::Visit(visit_source) => {
+                    let visit = self.activation_visits.get(&activation).ok_or_else(|| {
+                        ExecError::new(
+                            format!("ritual.summon.{summon_name}"),
+                            ExecErrorKind::InputResolution(format!(
+                                "visit-scoped source '{source}' has no visit for this activation"
+                            )),
+                        )
+                    })?;
+                    self.verified_visit_typed_value(&source, visit, visit_source)
+                }
+                giwri_grammar::ValueSource::Resolution(_) => continue,
             }
             .map_err(|error| {
                 ExecError::new(
@@ -1311,7 +1442,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         giwri_engine::prepare_typed_inputs(
             self.content,
             &declarations,
-            None,
+            typed_stdin,
             &supplied,
             &runtime.definition().env,
             &secret_env,
@@ -1588,7 +1719,8 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 .map_err(|error| map_input_resolution_error(name, &error))?;
             match resolution {
                 Resolution::Coherent(set) => {
-                    let prepared = self.prepare_invocation_typed_inputs(name, summon)?;
+                    let prepared =
+                        self.prepare_typed_inputs_for_activation(activation, name, summon)?;
                     // The Waking about to be authorized names this set, and
                     // §4.1 requires the inputs it names to be durably
                     // reconstructable rather than rediscovered later — so the
@@ -1633,8 +1765,9 @@ impl<S: Sandbox> Engine<'_, '_, S> {
 
         let runtime = giwri_ritual::effective_runtime(self.graph, name)
             .expect("every declared Summon resolves to one Runtime");
-        let expected_typed =
-            Self::sorted_typed_descriptors(&self.prepare_invocation_typed_inputs(name, summon)?);
+        let expected_typed = Self::sorted_typed_descriptors(
+            &self.prepare_typed_inputs_for_activation(activation, name, summon)?,
+        );
         if resolved_set.typed_deliveries() != expected_typed {
             return Err(ExecError::new(
                 format!("ritual.summon.{name}"),
@@ -1645,46 +1778,73 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             ));
         }
         for delivery in resolved_set.typed_deliveries() {
-            let giwri_grammar::ValueSource::Invocation(argument) = delivery.source() else {
-                return Err(ExecError::new(
-                    format!("ritual.summon.{name}"),
-                    ExecErrorKind::InputResolution(
-                        "this execution slice only replays invocation-sourced typed inputs"
-                            .to_owned(),
-                    ),
-                ));
-            };
-            let effective = self.invocation_values.get(argument).ok_or_else(|| {
-                ExecError::new(
-                    format!("ritual.summon.{name}"),
-                    ExecErrorKind::InputResolution(format!(
-                        "the resolved input set names absent invocation source '{argument}'"
-                    )),
-                )
-            })?;
-            let record = self.invocation_record.ok_or_else(|| {
-                ExecError::new(
-                    format!("ritual.summon.{name}"),
-                    ExecErrorKind::InputResolution(
-                        "invocation typed input has no pinned InvocationValues fact".to_owned(),
-                    ),
-                )
-            })?;
-            let recorded = record
-                .arguments()
-                .iter()
-                .find(|recorded| recorded.name() == argument);
-            if record.graph_instance() != self.graph_instance
-                || delivery.record() != record.id()
-                || recorded.is_none_or(|recorded| recorded.value() != effective.digest())
-                || delivery.semantic_content() != effective.digest()
-            {
-                return Err(ExecError::new(
-                    format!("ritual.summon.{name}"),
-                    ExecErrorKind::InputResolution(format!(
-                        "the resolved input set does not match pinned invocation source '{argument}'"
-                    )),
-                ));
+            match delivery.source() {
+                giwri_grammar::ValueSource::Invocation(argument) => {
+                    let effective = self.invocation_values.get(argument).ok_or_else(|| {
+                        ExecError::new(
+                            format!("ritual.summon.{name}"),
+                            ExecErrorKind::InputResolution(format!(
+                                "the resolved input set names absent invocation source '{argument}'"
+                            )),
+                        )
+                    })?;
+                    let record = self.invocation_record.ok_or_else(|| {
+                        ExecError::new(
+                            format!("ritual.summon.{name}"),
+                            ExecErrorKind::InputResolution(
+                                "invocation typed input has no pinned InvocationValues fact"
+                                    .to_owned(),
+                            ),
+                        )
+                    })?;
+                    let recorded = record
+                        .arguments()
+                        .iter()
+                        .find(|recorded| recorded.name() == argument);
+                    if record.graph_instance() != self.graph_instance
+                        || delivery.record() != record.id()
+                        || recorded.is_none_or(|recorded| recorded.value() != effective.digest())
+                        || delivery.semantic_content() != effective.digest()
+                    {
+                        return Err(ExecError::new(
+                            format!("ritual.summon.{name}"),
+                            ExecErrorKind::InputResolution(format!(
+                                "the resolved input set does not match pinned invocation source '{argument}'"
+                            )),
+                        ));
+                    }
+                }
+                giwri_grammar::ValueSource::Visit(_) => {
+                    let visit = self.activation_visits.get(&activation).ok_or_else(|| {
+                        ExecError::new(
+                            format!("ritual.summon.{name}"),
+                            ExecErrorKind::InputResolution(
+                                "visit-sourced typed input has no LoopVisit for this Activation"
+                                    .to_owned(),
+                            ),
+                        )
+                    })?;
+                    if delivery.record() != visit.id()
+                        || visit.continuation() != self.continuation_record.id()
+                    {
+                        return Err(ExecError::new(
+                            format!("ritual.summon.{name}"),
+                            ExecErrorKind::InputResolution(
+                                "the resolved input set does not match this Activation's LoopVisit"
+                                    .to_owned(),
+                            ),
+                        ));
+                    }
+                }
+                giwri_grammar::ValueSource::Resolution(_) => {
+                    return Err(ExecError::new(
+                        format!("ritual.summon.{name}"),
+                        ExecErrorKind::InputResolution(
+                            "resolved-output typed inputs are not materialized by this execution path"
+                                .to_owned(),
+                        ),
+                    ));
+                }
             }
         }
         let typed = giwri_engine::materialize_recorded_typed_inputs(

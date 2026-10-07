@@ -30,6 +30,8 @@ pub enum VerifiedTypedValueKind {
     },
     /// Canonical JSON without a declared shape; file delivery only.
     OpaqueJson(CanonicalJson),
+    /// Canonical JSON array whose identity remains in the collection domain.
+    Collection(CanonicalJson),
     /// Immutable regular file content.
     File(ContentDigest),
     /// Immutable complete tree content.
@@ -72,27 +74,46 @@ impl VerifiedTypedValue {
         })
     }
 
-    /// An opaque invocation JSON value, admissible for file materialization.
+    /// An opaque semantic JSON value, admissible for file materialization.
     ///
     /// # Errors
     ///
-    /// Refuses a provenance record outside the `InvocationValues` family.
+    /// Refuses a provenance record outside the source's authoritative family.
     pub fn opaque_json(
         source: ValueSource,
         provenance: RecordId,
         value: CanonicalJson,
     ) -> Result<Self, TypedInputDeliveryError> {
         check_provenance(&source, provenance)?;
-        if !matches!(source, ValueSource::Invocation(_)) {
+        Ok(Self {
+            source,
+            provenance,
+            kind: VerifiedTypedValueKind::OpaqueJson(value),
+        })
+    }
+
+    /// A collection value retained under the collection semantic domain.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a provenance record outside the source's authoritative family
+    /// or a JSON value that is not an array.
+    pub fn collection(
+        source: ValueSource,
+        provenance: RecordId,
+        value: CanonicalJson,
+    ) -> Result<Self, TypedInputDeliveryError> {
+        check_provenance(&source, provenance)?;
+        if value.items().is_none() {
             return Err(TypedInputDeliveryError::IncompatibleValueKind {
                 source,
-                expected: "an invocation JSON value",
+                expected: "a JSON array collection value",
             });
         }
         Ok(Self {
             source,
             provenance,
-            kind: VerifiedTypedValueKind::OpaqueJson(value),
+            kind: VerifiedTypedValueKind::Collection(value),
         })
     }
 
@@ -288,20 +309,8 @@ impl TypedDeliveryProvenance {
                 member: "provenance".to_owned(),
                 expected: "an InvocationValues record for an invocation source",
             })?;
-            if !matches!(source, ValueSource::Invocation(_)) {
-                return Err(RecordDecodeError::UnexpectedShape {
-                    member: "source".to_owned(),
-                    expected: "an invocation source in this execution slice",
-                });
-            }
             let semantic_content: ContentDigest =
                 reader.named("semantic_content", |text| text.parse().ok())?;
-            if semantic_content.domain() != DigestDomain::JsonValue {
-                return Err(RecordDecodeError::UnexpectedShape {
-                    member: "semantic_content".to_owned(),
-                    expected: "a canonical JSON value digest",
-                });
-            }
             let encoding = reader.named("encoding", TypedDeliveryEncoding::of_keyword)?;
             let target_kind = reader.named("target_kind", |text| Some(text.to_owned()))?;
             let target_text = reader.named("target", |text| Some(text.to_owned()))?;
@@ -328,21 +337,32 @@ impl TypedDeliveryProvenance {
                     });
                 }
             };
-            if matches!(target, TypedDeliveryTarget::Stdin)
-                || !matches!(
-                    (&target, encoding),
-                    (
-                        TypedDeliveryTarget::View(_),
-                        TypedDeliveryEncoding::CanonicalJsonFile
-                    ) | (
-                        TypedDeliveryTarget::Environment(_),
-                        TypedDeliveryEncoding::JsonEnvironmentUtf8
-                    )
-                )
-            {
+            let expected_domain = match encoding {
+                TypedDeliveryEncoding::CanonicalJsonFile
+                | TypedDeliveryEncoding::JsonEnvironmentUtf8 => DigestDomain::JsonValue,
+                TypedDeliveryEncoding::CollectionJsonFile => DigestDomain::CollectionValue,
+                TypedDeliveryEncoding::FileContent | TypedDeliveryEncoding::StdinFile => {
+                    DigestDomain::FileContent
+                }
+                TypedDeliveryEncoding::TreeContent => DigestDomain::Tree,
+            };
+            let valid_target_encoding = matches!(
+                (&target, encoding),
+                (
+                    TypedDeliveryTarget::View(_),
+                    TypedDeliveryEncoding::CanonicalJsonFile
+                        | TypedDeliveryEncoding::CollectionJsonFile
+                        | TypedDeliveryEncoding::FileContent
+                        | TypedDeliveryEncoding::TreeContent
+                ) | (
+                    TypedDeliveryTarget::Environment(_),
+                    TypedDeliveryEncoding::JsonEnvironmentUtf8
+                ) | (TypedDeliveryTarget::Stdin, TypedDeliveryEncoding::StdinFile)
+            );
+            if !valid_target_encoding || semantic_content.domain() != expected_domain {
                 return Err(RecordDecodeError::UnexpectedShape {
                     member: "encoding".to_owned(),
-                    expected: "canonical JSON file or scalar environment delivery",
+                    expected: "an encoding compatible with its target and semantic content domain",
                 });
             }
             Ok(Self {
@@ -361,6 +381,8 @@ impl TypedDeliveryProvenance {
 pub enum TypedDeliveryEncoding {
     /// Canonical JSON bytes staged as file content.
     CanonicalJsonFile,
+    /// Canonical JSON array bytes from an immutable collection value.
+    CollectionJsonFile,
     /// Immutable file content bytes.
     FileContent,
     /// A complete immutable tree.
@@ -375,6 +397,7 @@ impl TypedDeliveryEncoding {
     pub(crate) const fn keyword(self) -> &'static str {
         match self {
             Self::CanonicalJsonFile => "canonical_json_file",
+            Self::CollectionJsonFile => "collection_json_file",
             Self::FileContent => "file_content",
             Self::TreeContent => "tree_content",
             Self::JsonEnvironmentUtf8 => "json_environment_utf8",
@@ -385,6 +408,7 @@ impl TypedDeliveryEncoding {
     pub(crate) fn of_keyword(value: &str) -> Option<Self> {
         Some(match value {
             "canonical_json_file" => Self::CanonicalJsonFile,
+            "collection_json_file" => Self::CollectionJsonFile,
             "file_content" => Self::FileContent,
             "tree_content" => Self::TreeContent,
             "json_environment_utf8" => Self::JsonEnvironmentUtf8,
@@ -445,29 +469,18 @@ pub fn materialize_recorded_typed_inputs<P: PhysicalObjectStore>(
 ) -> Result<PreparedTypedInputs, TypedInputDeliveryError> {
     let mut prepared = PreparedTypedInputs::default();
     for delivery in deliveries {
-        if !matches!(delivery.source, ValueSource::Invocation(_))
-            || delivery.record.kind() != RecordKind::InvocationValues
-        {
-            return Err(TypedInputDeliveryError::WrongProvenance {
-                source: delivery.source.clone(),
-                found: delivery.record.kind(),
-            });
-        }
-        let bytes = content.load(&delivery.semantic_content)?;
-        let json = CanonicalJson::parse(&bytes).map_err(|_| {
-            TypedInputDeliveryError::IncompatibleValueKind {
-                source: delivery.source.clone(),
-                expected: "canonical JSON content",
-            }
-        })?;
-        if json.to_canonical_bytes() != bytes {
-            return Err(TypedInputDeliveryError::IncompatibleValueKind {
-                source: delivery.source.clone(),
-                expected: "canonical JSON content",
-            });
-        }
+        check_provenance(&delivery.source, delivery.record)?;
+        let bytes = match delivery.encoding {
+            TypedDeliveryEncoding::TreeContent => Vec::new(),
+            _ => content.load(&delivery.semantic_content)?,
+        };
+        let json = parse_recorded_json(delivery, &bytes)?;
         match (&delivery.target, delivery.encoding) {
-            (TypedDeliveryTarget::View(target), TypedDeliveryEncoding::CanonicalJsonFile) => {
+            (
+                TypedDeliveryTarget::View(target),
+                TypedDeliveryEncoding::CanonicalJsonFile
+                | TypedDeliveryEncoding::CollectionJsonFile,
+            ) => {
                 let file = content
                     .preserve(DigestDomain::FileContent, &bytes)?
                     .digest();
@@ -480,26 +493,82 @@ pub fn materialize_recorded_typed_inputs<P: PhysicalObjectStore>(
                     },
                 ));
             }
+            (TypedDeliveryTarget::View(target), TypedDeliveryEncoding::FileContent) => {
+                prepared.view_scopes.push(BoundScope::inheriting(
+                    BindingKind::Read,
+                    target.clone(),
+                    MaterializationSource::File {
+                        content: delivery.semantic_content,
+                        executable: false,
+                    },
+                ));
+            }
+            (TypedDeliveryTarget::View(target), TypedDeliveryEncoding::TreeContent) => {
+                prepared.view_scopes.push(BoundScope::inheriting(
+                    BindingKind::Read,
+                    target.clone(),
+                    MaterializationSource::Tree(delivery.semantic_content),
+                ));
+            }
             (
                 TypedDeliveryTarget::Environment(name),
                 TypedDeliveryEncoding::JsonEnvironmentUtf8,
             ) => {
-                let encoded = encode_process_environment_value(&json)
+                let json = json.as_ref().ok_or_else(|| {
+                    TypedInputDeliveryError::IncompatibleValueKind {
+                        source: delivery.source.clone(),
+                        expected: "canonical JSON content for environment delivery",
+                    }
+                })?;
+                let encoded = encode_process_environment_value(json)
                     .map_err(TypedInputDeliveryError::EnvironmentEncoding)?;
                 prepared
                     .environment
                     .insert(name.as_str().to_owned(), encoded);
             }
+            (TypedDeliveryTarget::Stdin, TypedDeliveryEncoding::StdinFile) => {
+                prepared.stdin = Some(delivery.semantic_content);
+            }
             _ => {
                 return Err(TypedInputDeliveryError::IncompatibleValueKind {
                     source: delivery.source.clone(),
-                    expected: "an invocation JSON file or scalar environment delivery",
+                    expected: "a recorded typed delivery compatible with its target",
                 });
             }
         }
         prepared.provenance.push(delivery.clone());
     }
     Ok(prepared)
+}
+
+fn parse_recorded_json(
+    delivery: &TypedDeliveryProvenance,
+    bytes: &[u8],
+) -> Result<Option<CanonicalJson>, TypedInputDeliveryError> {
+    if !matches!(
+        delivery.encoding,
+        TypedDeliveryEncoding::CanonicalJsonFile
+            | TypedDeliveryEncoding::CollectionJsonFile
+            | TypedDeliveryEncoding::JsonEnvironmentUtf8
+    ) {
+        return Ok(None);
+    }
+    let parsed = CanonicalJson::parse(bytes).map_err(|_| {
+        TypedInputDeliveryError::IncompatibleValueKind {
+            source: delivery.source.clone(),
+            expected: "canonical JSON content",
+        }
+    })?;
+    if parsed.to_canonical_bytes() != bytes
+        || (delivery.encoding == TypedDeliveryEncoding::CollectionJsonFile
+            && parsed.items().is_none())
+    {
+        return Err(TypedInputDeliveryError::IncompatibleValueKind {
+            source: delivery.source.clone(),
+            expected: "canonical JSON content of the declared semantic kind",
+        });
+    }
+    Ok(Some(parsed))
 }
 
 /// Why one typed value could not be prepared for a Waking.
@@ -870,6 +939,23 @@ fn materialize_view_value<P: PhysicalObjectStore>(
                 TypedDeliveryEncoding::CanonicalJsonFile,
             )
         }
+        VerifiedTypedValueKind::Collection(collection) => {
+            let bytes = collection.to_canonical_bytes();
+            let semantic = content
+                .preserve(DigestDomain::CollectionValue, &bytes)?
+                .digest();
+            let file = content
+                .preserve(DigestDomain::FileContent, &bytes)?
+                .digest();
+            (
+                MaterializationSource::File {
+                    content: file,
+                    executable: false,
+                },
+                semantic,
+                TypedDeliveryEncoding::CollectionJsonFile,
+            )
+        }
         VerifiedTypedValueKind::File(digest) => (
             MaterializationSource::File {
                 content: *digest,
@@ -1148,6 +1234,78 @@ mod tests {
             prepared.provenance()[0].encoding(),
             TypedDeliveryEncoding::TreeContent
         );
+    }
+
+    #[test]
+    fn visit_collection_delivery_preserves_its_domain_and_replays_from_its_descriptor() {
+        let content = store();
+        let source = source("visit.items");
+        let visit = RecordId::generate(RecordKind::LoopVisit);
+        let value = VerifiedTypedValue::collection(
+            source.clone(),
+            visit,
+            CanonicalJson::array([CanonicalJson::string("a"), CanonicalJson::string("b")]),
+        )
+        .expect("the loop visit supplies a collection");
+        let declaration =
+            typed_input("from = 'visit.items'\ntarget = '/in/items.json'\naccess = 'read'");
+
+        let prepared = prepare_typed_inputs(
+            &content,
+            &[declaration],
+            None,
+            &[value],
+            &BTreeMap::new(),
+            &[],
+            &[],
+        )
+        .expect("the visit collection is staged for the payload");
+        let reference = &prepared.provenance()[0];
+        assert_eq!(reference.source(), &source);
+        assert_eq!(reference.record(), visit);
+        assert_eq!(
+            reference.semantic_content().domain(),
+            DigestDomain::CollectionValue
+        );
+        assert_eq!(
+            reference.encoding(),
+            TypedDeliveryEncoding::CollectionJsonFile
+        );
+
+        let decoded = TypedDeliveryProvenance::decode(&reference.to_canonical_value())
+            .expect("the visit-scoped descriptor is durable");
+        let replayed = materialize_recorded_typed_inputs(&content, &[decoded])
+            .expect("the recorded visit value can be rematerialized");
+        assert_eq!(replayed.view_scopes(), prepared.view_scopes());
+        assert_eq!(replayed.provenance(), prepared.provenance());
+    }
+
+    #[test]
+    fn visit_tree_delivery_descriptor_replays_the_exact_tree_reference() {
+        let content = store();
+        let source = source("visit.plan");
+        let visit = RecordId::generate(RecordKind::LoopVisit);
+        let tree_digest = ContentDigest::compute(DigestDomain::Tree, b"opaque tree record");
+        let value = VerifiedTypedValue::tree(source.clone(), visit, tree_digest)
+            .expect("the visit references an immutable tree");
+        let declaration = typed_input("from = 'visit.plan'\ntarget = '/in/plan'\naccess = 'read'");
+        let prepared = prepare_typed_inputs(
+            &content,
+            &[declaration],
+            None,
+            &[value],
+            &BTreeMap::new(),
+            &[],
+            &[],
+        )
+        .expect("the tree is bound into the input view");
+        let decoded =
+            TypedDeliveryProvenance::decode(&prepared.provenance()[0].to_canonical_value())
+                .expect("the visit/tree descriptor decodes");
+        let replayed = materialize_recorded_typed_inputs(&content, &[decoded])
+            .expect("replay uses the immutable tree reference, not copied bytes");
+        assert_eq!(replayed.view_scopes(), prepared.view_scopes());
+        assert_eq!(replayed.provenance(), prepared.provenance());
     }
 
     #[test]
