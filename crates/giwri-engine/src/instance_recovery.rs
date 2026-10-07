@@ -1176,32 +1176,14 @@ where
         ActivationRecord::id,
     )?;
     let control = decode_selected_control_records(content, &selected_records)?;
-    validate_loop_visit_chain(
-        &control.loop_visits,
-        &control.route_decisions,
-        &continuations,
-    )?;
-    validate_activation_loop_visit_refs(&activation_records, &control.loop_visits, &continuations)?;
-    validate_route_decision_lineage(
+    validate_recovered_control_lineage(
         &activation_records,
-        &control.loop_visits,
-        &control.route_decisions,
-        &control.edge_obligations,
-        &control.join_decisions,
+        &control,
         &continuations,
-    )?;
-    validate_join_decision_lineage(
-        &JoinLineageRecords {
-            activations: &activation_records,
-            route_decisions: &control.route_decisions,
-            obligations: &control.edge_obligations,
-            joins: &control.join_decisions,
-            occurrences: &control.terminal_occurrences,
-            resolutions: &control.resolution_facts,
-            dispositions: &control.terminal_dispositions,
-            captures: &control.capture_records,
-        },
-        &continuations,
+        pins.invocation_values
+            .as_ref()
+            .map(InvocationValuesRecord::id),
+        &ownership,
     )?;
 
     let branch_history = SelectedHistory {
@@ -1451,6 +1433,43 @@ struct JoinLineageRecords<'a> {
     resolutions: &'a [ActivationResolutionFacts],
     dispositions: &'a [TerminalDisposition],
     captures: &'a [CaptureRecord],
+}
+
+fn validate_recovered_control_lineage(
+    activations: &[ActivationRecord],
+    control: &SelectedControlRecords,
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+    invocation_values: Option<RecordId>,
+    ownership: &BranchOwnership,
+) -> Result<(), RecoveryFailure> {
+    validate_loop_visit_chain(
+        &control.loop_visits,
+        &control.route_decisions,
+        continuations,
+    )?;
+    validate_activation_loop_visit_refs(activations, &control.loop_visits, continuations)?;
+    validate_route_decision_lineage(
+        activations,
+        &control.loop_visits,
+        &control.route_decisions,
+        &control.edge_obligations,
+        &control.join_decisions,
+        continuations,
+    )?;
+    validate_route_fact_ownership(&control.route_decisions, invocation_values, ownership)?;
+    validate_join_decision_lineage(
+        &JoinLineageRecords {
+            activations,
+            route_decisions: &control.route_decisions,
+            obligations: &control.edge_obligations,
+            joins: &control.join_decisions,
+            occurrences: &control.terminal_occurrences,
+            resolutions: &control.resolution_facts,
+            dispositions: &control.terminal_dispositions,
+            captures: &control.capture_records,
+        },
+        continuations,
+    )
 }
 
 #[expect(
@@ -1932,6 +1951,100 @@ fn validate_route_obligation_cohort(
         return Err(invalid_branch(format!(
             "EdgeObligation {} does not preserve its RouteDecision's target, visit, and fork cohort",
             obligation.id()
+        )));
+    }
+    Ok(())
+}
+
+fn validate_route_fact_ownership(
+    decisions: &[crate::RouteDecisionRecord],
+    invocation_values: Option<RecordId>,
+    ownership: &BranchOwnership,
+) -> Result<(), RecoveryFailure> {
+    for decision in decisions {
+        let source_activation = decision.source_activation();
+        validate_route_reference_owner(
+            decision.id(),
+            decision.terminal_fate(),
+            source_activation,
+            "terminal fate",
+            ownership,
+        )?;
+        if let Some(waking_result) = decision.waking_result() {
+            validate_route_reference_owner(
+                decision.id(),
+                waking_result,
+                source_activation,
+                "governing WakingResult",
+                ownership,
+            )?;
+        }
+        for fact in decision.evaluated_facts() {
+            let referenced = match fact {
+                crate::EvaluatedRouteFact::TerminalDetail { source, .. } => Some(*source),
+                crate::EvaluatedRouteFact::Attempt { waking_result } => Some(*waking_result),
+                crate::EvaluatedRouteFact::Value(crate::RouteValueSelector::Invocation {
+                    invocation_values: referenced,
+                    ..
+                }) => {
+                    if Some(*referenced) != invocation_values {
+                        return Err(invalid_branch(format!(
+                            "RouteDecision {} selects invocation values outside its pinned GraphInstance",
+                            decision.id()
+                        )));
+                    }
+                    None
+                }
+                crate::EvaluatedRouteFact::Value(crate::RouteValueSelector::Resolution {
+                    resolution,
+                    ..
+                }) => {
+                    let fact = ownership.records.get(resolution).ok_or_else(|| {
+                        invalid_branch(format!(
+                            "RouteDecision {} selects missing ActivationResolution {resolution}",
+                            decision.id()
+                        ))
+                    })?;
+                    if fact.activation.is_none() {
+                        return Err(invalid_branch(format!(
+                            "RouteDecision {} selects ActivationResolution {resolution} without an Activation owner",
+                            decision.id()
+                        )));
+                    }
+                    None
+                }
+                crate::EvaluatedRouteFact::Disposition { .. }
+                | crate::EvaluatedRouteFact::Value(crate::RouteValueSelector::Visit { .. }) => None,
+            };
+            if let Some(referenced) = referenced {
+                validate_route_reference_owner(
+                    decision.id(),
+                    referenced,
+                    source_activation,
+                    "evaluated route fact",
+                    ownership,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_route_reference_owner(
+    decision: RecordId,
+    referenced: RecordId,
+    expected_activation: ActivationId,
+    description: &str,
+    ownership: &BranchOwnership,
+) -> Result<(), RecoveryFailure> {
+    let fact = ownership.records.get(&referenced).ok_or_else(|| {
+        invalid_branch(format!(
+            "RouteDecision {decision} references missing {description} {referenced}"
+        ))
+    })?;
+    if fact.activation != Some(expected_activation) {
+        return Err(invalid_branch(format!(
+            "RouteDecision {decision} references {description} {referenced} owned by a different Activation"
         )));
     }
     Ok(())

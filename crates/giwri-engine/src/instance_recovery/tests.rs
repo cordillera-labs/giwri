@@ -1922,6 +1922,247 @@ fn branch_recovery_accessors_expose_the_selected_lineage_without_reenumeration()
 }
 
 #[test]
+fn recovery_requires_route_fate_and_attempt_facts_to_belong_to_the_source_activation() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    fixture.activation(root);
+    let admission = fixture
+        .registry
+        .enumerate(Some(RecordKind::Activation))
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    let source =
+        ActivationRecord::decode(&fixture.content.load(&admission.digest()).unwrap()).unwrap();
+    let source_id = source.activation_id();
+    let other_activation = ActivationId::generate();
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        source_id,
+        giwri_grammar::Disposition::ExecutionFailed,
+    );
+    let waking_result = RecordId::generate(RecordKind::WakingResult);
+    let fate = crate::ActivationFate::Terminal(disposition.clone());
+    let decision = RouteDecisionRecord::new(
+        RecordId::generate(RecordKind::RouteDecision),
+        &source,
+        &fate,
+        None,
+        None,
+        Some(waking_result),
+        vec![
+            EvaluatedRouteFact::Disposition {
+                fate: disposition.id(),
+            },
+            EvaluatedRouteFact::Attempt { waking_result },
+        ],
+        RouteDecisionMatch::NoMatch,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let owned = |activation| OwnerFact {
+        owner: Some(root),
+        activation: Some(activation),
+        legacy_root_owner: false,
+        joined_record: None,
+        other_joined_record: None,
+    };
+    let mut ownership = BranchOwnership::default();
+    ownership.records.insert(disposition.id(), owned(source_id));
+    ownership.records.insert(waking_result, owned(source_id));
+    validate_route_fact_ownership(std::slice::from_ref(&decision), None, &ownership)
+        .expect("the exact source Activation owns its fate and governing attempt");
+
+    ownership
+        .records
+        .insert(disposition.id(), owned(other_activation));
+    assert!(matches!(
+        validate_route_fact_ownership(std::slice::from_ref(&decision), None, &ownership,),
+        Err(RecoveryFailure::InvalidBranch { .. })
+    ));
+
+    ownership.records.insert(disposition.id(), owned(source_id));
+    ownership
+        .records
+        .insert(waking_result, owned(other_activation));
+    assert!(matches!(
+        validate_route_fact_ownership(std::slice::from_ref(&decision), None, &ownership,),
+        Err(RecoveryFailure::InvalidBranch { .. })
+    ));
+}
+
+#[test]
+fn recovery_requires_route_details_and_invocation_values_to_match_their_authority() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    fixture.activation(root);
+    let admission = fixture
+        .registry
+        .enumerate(Some(RecordKind::Activation))
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    let source =
+        ActivationRecord::decode(&fixture.content.load(&admission.digest()).unwrap()).unwrap();
+    let source_id = source.activation_id();
+    let other_activation = ActivationId::generate();
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        source_id,
+        giwri_grammar::Disposition::ExecutionFailed,
+    );
+    let fate = crate::ActivationFate::Terminal(disposition.clone());
+    let conflict = RecordId::generate(RecordKind::InputConflict);
+    let invocation_values = RecordId::generate(RecordKind::InvocationValues);
+    let mut evaluated_facts = vec![
+        EvaluatedRouteFact::Disposition {
+            fate: disposition.id(),
+        },
+        EvaluatedRouteFact::TerminalDetail {
+            source: conflict,
+            member: None,
+        },
+        EvaluatedRouteFact::Value(crate::RouteValueSelector::Invocation {
+            invocation_values,
+            argument: Name::new("tier").unwrap(),
+            fields: Vec::new(),
+        }),
+    ];
+    evaluated_facts.sort();
+    let decision = RouteDecisionRecord::new(
+        RecordId::generate(RecordKind::RouteDecision),
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        evaluated_facts,
+        RouteDecisionMatch::NoMatch,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let owned = |activation| OwnerFact {
+        owner: Some(root),
+        activation: Some(activation),
+        legacy_root_owner: false,
+        joined_record: None,
+        other_joined_record: None,
+    };
+    let mut ownership = BranchOwnership::default();
+    ownership.records.insert(disposition.id(), owned(source_id));
+    ownership.records.insert(conflict, owned(source_id));
+    validate_route_fact_ownership(
+        std::slice::from_ref(&decision),
+        Some(invocation_values),
+        &ownership,
+    )
+    .expect("route details and invocation values use their authoritative sources");
+
+    ownership.records.insert(conflict, owned(other_activation));
+    assert!(matches!(
+        validate_route_fact_ownership(
+            std::slice::from_ref(&decision),
+            Some(invocation_values),
+            &ownership,
+        ),
+        Err(RecoveryFailure::InvalidBranch { .. })
+    ));
+
+    ownership.records.insert(conflict, owned(source_id));
+    assert!(matches!(
+        validate_route_fact_ownership(
+            std::slice::from_ref(&decision),
+            Some(RecordId::generate(RecordKind::InvocationValues)),
+            &ownership,
+        ),
+        Err(RecoveryFailure::InvalidBranch { .. })
+    ));
+}
+
+#[test]
+fn recovery_requires_route_resolution_to_belong_to_an_activation() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    fixture.activation(root);
+    let admission = fixture
+        .registry
+        .enumerate(Some(RecordKind::Activation))
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    let source =
+        ActivationRecord::decode(&fixture.content.load(&admission.digest()).unwrap()).unwrap();
+    let source_id = source.activation_id();
+    let upstream_activation = ActivationId::generate();
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        source_id,
+        giwri_grammar::Disposition::ExecutionFailed,
+    );
+    let fate = crate::ActivationFate::Terminal(disposition.clone());
+    let resolution = RecordId::generate(RecordKind::ActivationResolution);
+    let decision = RouteDecisionRecord::new(
+        RecordId::generate(RecordKind::RouteDecision),
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![
+            EvaluatedRouteFact::Disposition {
+                fate: disposition.id(),
+            },
+            EvaluatedRouteFact::Value(crate::RouteValueSelector::Resolution {
+                resolution,
+                slot: Name::new("result").unwrap(),
+                fields: Vec::new(),
+            }),
+        ],
+        RouteDecisionMatch::NoMatch,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let owner = |activation| OwnerFact {
+        owner: Some(root),
+        activation: Some(activation),
+        legacy_root_owner: false,
+        joined_record: None,
+        other_joined_record: None,
+    };
+    let mut ownership = BranchOwnership::default();
+    ownership.records.insert(disposition.id(), owner(source_id));
+    ownership
+        .records
+        .insert(resolution, owner(upstream_activation));
+    validate_route_fact_ownership(std::slice::from_ref(&decision), None, &ownership)
+        .expect("an upstream ActivationResolution can provide a routed value");
+
+    ownership.records.remove(&resolution);
+    assert!(matches!(
+        validate_route_fact_ownership(std::slice::from_ref(&decision), None, &ownership),
+        Err(RecoveryFailure::InvalidBranch { .. })
+    ));
+
+    ownership.records.insert(
+        resolution,
+        OwnerFact {
+            activation: None,
+            ..owner(upstream_activation)
+        },
+    );
+    assert!(matches!(
+        validate_route_fact_ownership(std::slice::from_ref(&decision), None, &ownership),
+        Err(RecoveryFailure::InvalidBranch { .. })
+    ));
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "this recovery conformance case admits real typed control records, reopens the lineage, and checks replay-ready projections end to end"
