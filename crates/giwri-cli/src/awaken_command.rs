@@ -1825,8 +1825,20 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                             ),
                         )
                     })?;
+                    // A resumed child Activation may deliberately inherit a
+                    // LoopVisit owned by an ancestor continuation. Recovery
+                    // validates that continuation ancestry, while the
+                    // ActivationRecord pins the exact visit used by this
+                    // Activation. Requiring the visit's owner to equal the
+                    // current continuation would reject the approved
+                    // cross-continuation recurrence lineage.
+                    let activation_uses_visit = self
+                        .activation_records
+                        .get(&activation)
+                        .is_some_and(|record| record.loop_visit() == Some(visit.id()));
+                    let inherited_activation = self.prior_activations.contains(&activation);
                     if delivery.record() != visit.id()
-                        || visit.continuation() != self.continuation_record.id()
+                        || (!activation_uses_visit && !inherited_activation)
                     {
                         return Err(ExecError::new(
                             format!("ritual.summon.{name}"),
