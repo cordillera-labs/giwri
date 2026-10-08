@@ -69,6 +69,62 @@ fn assert_no_references(
     );
 }
 
+#[test]
+fn every_record_family_refuses_malformed_bodies_at_its_typed_decoder() {
+    let supported = [
+        RecordKind::Grimoire,
+        RecordKind::RitualRevision,
+        RecordKind::TetherResolution,
+        RecordKind::Bloodline,
+        RecordKind::BloodlineAdvance,
+        RecordKind::GrimoireDerivation,
+        RecordKind::GraphInstance,
+        RecordKind::InvocationValues,
+        RecordKind::LoopVisit,
+        RecordKind::RouteDecision,
+        RecordKind::EdgeObligation,
+        RecordKind::JoinDecision,
+        RecordKind::TerminalOccurrence,
+        RecordKind::ExecutionContinuation,
+        RecordKind::Activation,
+        RecordKind::ResolvedInputSet,
+        RecordKind::InputConflict,
+        RecordKind::RuntimeResolution,
+        RecordKind::RuntimeResolutionResult,
+        RecordKind::Waking,
+        RecordKind::WakingResult,
+        RecordKind::ActivationResolution,
+        RecordKind::TerminalDisposition,
+        RecordKind::Capture,
+        RecordKind::PublishAttempt,
+        RecordKind::BoundaryFailure,
+        RecordKind::StdioFragment,
+        RecordKind::ReuseDecision,
+    ];
+
+    for kind in supported {
+        let id = RecordId::generate(kind);
+        assert!(
+            decode_typed_body(id, kind, b"{").is_err(),
+            "{kind:?} must reject malformed bytes through its owning decoder"
+        );
+    }
+
+    for kind in [
+        RecordKind::ExpansionInstance,
+        RecordKind::MappedOccurrence,
+        RecordKind::Promotion,
+        RecordKind::Interment,
+        RecordKind::Resurrection,
+    ] {
+        let id = RecordId::generate(kind);
+        assert!(matches!(
+            decode_typed_body(id, kind, b"{}"),
+            Err(LocalCasReclamationError::UnsupportedRecordFamily(actual)) if actual == kind
+        ));
+    }
+}
+
 fn text<T: ToString + ?Sized>(value: &T) -> CanonicalJson {
     CanonicalJson::string(value.to_string())
 }
@@ -157,6 +213,35 @@ fn edge_obligation_is_decoded_by_its_typed_family_traversal() {
         obligation.id(),
         EdgeObligationRecord::DOMAIN,
         &obligation.to_canonical_bytes(),
+    );
+}
+
+#[test]
+fn loop_visit_is_decoded_by_its_typed_family_traversal() {
+    let (_root, content) = local_store();
+    let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(
+        std::path::PathBuf::from("/outside/ritual"),
+    ));
+    let continuation = crate::ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        instance.id(),
+    )
+    .unwrap();
+    let visit = crate::LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        &instance,
+        &continuation,
+        "entry".parse::<Name>().unwrap(),
+        2,
+        vec![],
+    )
+    .unwrap();
+
+    assert_no_references(
+        &content,
+        visit.id(),
+        crate::LoopVisitRecord::DOMAIN,
+        &visit.to_canonical_bytes(),
     );
 }
 

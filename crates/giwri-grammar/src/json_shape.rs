@@ -444,4 +444,77 @@ mod tests {
             assert!(CanonicalJson::parse(&shape.to_canonical_json().to_canonical_bytes()).is_ok());
         }
     }
+
+    #[test]
+    fn parser_rejects_unknown_depth_and_unrepresentable_bounds() {
+        assert!(shape("shape = { type = 'mystery' }").is_err());
+        assert!(shape("shape = { type = 'string', max_bytes = -1 }").is_err());
+        assert!(shape("shape = { type = 'string', max_bytes = 9007199254740992 }").is_err());
+        assert!(shape("shape = { type = 'integer', min = -9007199254740992, max = 0 }").is_err());
+
+        let mut nested = "type = 'boolean'".to_owned();
+        for _ in 0..=MAX_JSON_SHAPE_DEPTH {
+            nested = format!("type = 'object', fields = {{ value = {{ {nested} }} }}");
+        }
+        assert!(shape(&format!("shape = {{ {nested} }}")).is_err());
+    }
+
+    #[test]
+    fn refinements_cover_scalar_and_object_subtyping_without_coercion() {
+        let narrow_string = JsonShape::String { max_bytes: 2 };
+        let wide_string = JsonShape::String { max_bytes: 4 };
+        assert!(narrow_string.refines(&wide_string));
+        assert!(!wide_string.refines(&narrow_string));
+
+        let small_enum = JsonShape::Enum {
+            values: ["a".to_owned()].into(),
+        };
+        let wide_enum = JsonShape::Enum {
+            values: ["a".to_owned(), "b".to_owned()].into(),
+        };
+        assert!(small_enum.refines(&wide_enum));
+        assert!(!wide_enum.refines(&small_enum));
+        assert!(small_enum.refines(&JsonShape::String { max_bytes: 1 }));
+        assert!(!wide_enum.refines(&JsonShape::String { max_bytes: 0 }));
+
+        let name = Name::new("value").unwrap();
+        let narrow_object = JsonShape::Object {
+            fields: [(name.clone(), JsonShape::Boolean)].into(),
+        };
+        let same_object = JsonShape::Object {
+            fields: [(name, JsonShape::Boolean)].into(),
+        };
+        assert!(narrow_object.refines(&same_object));
+        assert!(!narrow_object.refines(&JsonShape::Object {
+            fields: BTreeMap::new(),
+        }));
+        assert!(!JsonShape::Integer { min: 0, max: 1 }.refines(&JsonShape::Boolean));
+    }
+
+    #[test]
+    fn object_and_primitive_validation_report_wrong_types_and_field_paths() {
+        let text = JsonShape::String { max_bytes: 4 };
+        assert_eq!(
+            text.validate(&CanonicalJson::boolean(false))
+                .unwrap_err()
+                .kind,
+            JsonShapeViolationKind::WrongType
+        );
+        let object = JsonShape::Object {
+            fields: [(Name::new("value").unwrap(), text)].into(),
+        };
+        assert_eq!(
+            object
+                .validate(&CanonicalJson::boolean(false))
+                .unwrap_err()
+                .kind,
+            JsonShapeViolationKind::WrongType
+        );
+        assert!(object.field(&[]).is_some());
+        assert!(
+            JsonShape::Boolean
+                .field(&[Name::new("value").unwrap()])
+                .is_none()
+        );
+    }
 }

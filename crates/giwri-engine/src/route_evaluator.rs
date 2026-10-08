@@ -142,38 +142,37 @@ impl RouteEvaluation {
     /// durable `RouteDecision` records. This preserves the distinction between
     /// an ordinary empty-target match, explicit fallback, and no match.
     ///
-    /// # Errors
+    /// # Panics
     ///
-    /// Returns [`RouteEvaluationError::UnrepresentableRuleIdentity`] if a
-    /// matched normalized identity cannot be represented by the record codec.
-    pub fn decision_match(
-        &self,
-        rules: &RouteRules,
-    ) -> Result<RouteDecisionMatch, RouteEvaluationError> {
+    /// Panics only if an identity in this evaluation or an `otherwise` rule
+    /// fails the canonical codec that created it. Rule errors are returned by
+    /// [`evaluate_route`] before an evaluation is constructed.
+    pub fn decision_match(&self, rules: &RouteRules) -> RouteDecisionMatch {
         let fallback = rules
             .0
             .iter()
             .find(|rule| matches!(rule.when, RouteWhen::Otherwise))
             .map(rule_identity)
-            .transpose()?;
+            .transpose()
+            .expect("otherwise rules always have a canonical identity");
         if let Some(fallback) = fallback
             && self.matched_rule_identities.contains(&fallback)
         {
-            return CanonicalRouteRuleIdentity::from_rule_identity(&fallback)
-                .map(RouteDecisionMatch::Fallback)
-                .map_err(|error| {
-                    RouteEvaluationError::UnrepresentableRuleIdentity(error.to_string())
-                });
+            return RouteDecisionMatch::Fallback(
+                CanonicalRouteRuleIdentity::from_rule_identity(&fallback)
+                    .expect("evaluation identities use the validated route-rule codec"),
+            );
         }
         if self.matched_rule_identities.is_empty() {
-            return Ok(RouteDecisionMatch::NoMatch);
+            return RouteDecisionMatch::NoMatch;
         }
-        self.matched_rule_identities
+        let rules = self
+            .matched_rule_identities
             .iter()
             .map(CanonicalRouteRuleIdentity::from_rule_identity)
             .collect::<Result<Vec<_>, _>>()
-            .map(RouteDecisionMatch::Rules)
-            .map_err(|error| RouteEvaluationError::UnrepresentableRuleIdentity(error.to_string()))
+            .expect("evaluation identities use the validated route-rule codec");
+        RouteDecisionMatch::Rules(rules)
     }
 }
 

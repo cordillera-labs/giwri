@@ -216,31 +216,62 @@ mod tests {
             RouteAttempt::Signalled(9)
         );
         assert_eq!(parse("kind = 'timed_out'").unwrap(), RouteAttempt::TimedOut);
-        let broad = parse("kind = 'never_launched'\ncategory = 'sandbox_unavailable'").unwrap();
-        let RouteAttempt::NeverLaunched(broad) = broad else {
-            panic!("expected pre-launch")
-        };
+        let broad = PreLaunchMatch::SandboxUnavailable(None);
+        assert_eq!(
+            parse("kind = 'never_launched'\ncategory = 'sandbox_unavailable'").unwrap(),
+            RouteAttempt::NeverLaunched(broad)
+        );
         assert!(broad.matches(PreLaunchReason::SandboxUnavailable(
             UnavailableReason::ALL[0]
         )));
         assert!(!broad.matches(PreLaunchReason::SandboxRefused));
-        let narrow = parse(
-            "kind = 'never_launched'\ncategory = 'secret_unresolved'\nreason = 'unconfigured'",
+        let narrow_unavailable = parse(
+            "kind = 'never_launched'\ncategory = 'sandbox_unavailable'\nreason = 'userns-denied'",
         )
         .unwrap();
         assert_eq!(
-            narrow,
-            RouteAttempt::NeverLaunched(PreLaunchMatch::SecretUnavailable(Some(
-                SecretUnavailable::Unconfigured
+            narrow_unavailable,
+            RouteAttempt::NeverLaunched(PreLaunchMatch::SandboxUnavailable(Some(
+                UnavailableReason::UsernsDenied,
             )))
         );
-        let setup = parse(
-            "kind = 'never_launched'\ncategory = 'sandbox_setup_failed'\nstep = 'pivot-root'",
-        )
-        .unwrap();
-        let RouteAttempt::NeverLaunched(setup) = setup else {
-            panic!("expected pre-launch")
+        let narrow_unavailable =
+            PreLaunchMatch::SandboxUnavailable(Some(UnavailableReason::UsernsDenied));
+        assert!(
+            narrow_unavailable.matches(PreLaunchReason::SandboxUnavailable(
+                UnavailableReason::UsernsDenied
+            ))
+        );
+        assert!(
+            !narrow_unavailable.matches(PreLaunchReason::SandboxUnavailable(
+                UnavailableReason::HelperMissing
+            ))
+        );
+        let narrow = PreLaunchMatch::SecretUnavailable(Some(SecretUnavailable::Unconfigured));
+        assert_eq!(
+            parse(
+                "kind = 'never_launched'\ncategory = 'secret_unresolved'\nreason = 'unconfigured'"
+            )
+            .unwrap(),
+            RouteAttempt::NeverLaunched(narrow)
+        );
+        assert!(narrow.matches(PreLaunchReason::SecretUnavailable(
+            SecretUnavailable::Unconfigured
+        )));
+        assert!(!narrow.matches(PreLaunchReason::SecretUnavailable(
+            SecretUnavailable::Absent
+        )));
+        let setup = PreLaunchMatch::SandboxSetupFailed {
+            stage: None,
+            step: Some(SetupStep::PivotRoot),
         };
+        assert_eq!(
+            parse(
+                "kind = 'never_launched'\ncategory = 'sandbox_setup_failed'\nstep = 'pivot-root'"
+            )
+            .unwrap(),
+            RouteAttempt::NeverLaunched(setup)
+        );
         assert!(setup.matches(PreLaunchReason::SandboxSetupFailed {
             stage: SetupStage::RootConstruction,
             step: SetupStep::PivotRoot,
@@ -254,12 +285,19 @@ mod tests {
     #[test]
     fn refuses_mismatched_fields_and_unknown_subtypes() {
         for text in [
+            "kind = 'other'",
+            "kind = 'exited'",
+            "kind = 'signalled'",
             "kind = 'exited'\nsignal = 1",
             "kind = 'timed_out'\ncode = 0",
             "kind = 'exited'\ncode = 2147483648",
+            "kind = 'never_launched'",
             "kind = 'never_launched'\ncategory = 'sandbox_refused'\nreason = 'x'",
             "kind = 'never_launched'\ncategory = 'sandbox_setup_failed'\nstage = 'namespace-creation'\nstep = 'pivot-root'",
             "kind = 'never_launched'\ncategory = 'secret_unresolved'\nreason = 'other'",
+            "kind = 'never_launched'\ncategory = 'sandbox_unavailable'\nreason = 'other'",
+            "kind = 'never_launched'\ncategory = 'sandbox_setup_failed'\nstage = 'other'",
+            "kind = 'never_launched'\ncategory = 'sandbox_setup_failed'\nstep = 'other'",
             "kind = 'never_launched'\ncategory = 'other'",
         ] {
             assert!(parse(text).is_err(), "{text}");
@@ -268,10 +306,38 @@ mod tests {
 
     #[test]
     fn physical_attempts_admit_only_possible_terminal_classes() {
-        assert!(RouteAttempt::Exited(0).permits_disposition(Disposition::ContractFailed));
-        assert!(RouteAttempt::Exited(0).permits_disposition(Disposition::ExecutionFailed));
-        assert!(!RouteAttempt::Exited(2).permits_disposition(Disposition::Resolved));
-        assert!(!RouteAttempt::TimedOut.permits_disposition(Disposition::Skipped));
+        use std::hint::black_box;
+
+        let succeeds_with = [
+            Disposition::Resolved,
+            Disposition::ContractFailed,
+            Disposition::ExecutionFailed,
+        ];
+        for disposition in Disposition::ALL {
+            assert_eq!(
+                black_box(RouteAttempt::Exited(0)).permits_disposition(black_box(disposition)),
+                succeeds_with.contains(&disposition),
+                "exit zero with {disposition:?}"
+            );
+            assert_eq!(
+                black_box(RouteAttempt::Exited(2)).permits_disposition(black_box(disposition)),
+                disposition == Disposition::ExecutionFailed,
+                "nonzero exit with {disposition:?}"
+            );
+        }
+        for attempt in [
+            RouteAttempt::Signalled(9),
+            RouteAttempt::TimedOut,
+            RouteAttempt::NeverLaunched(PreLaunchMatch::CaptureUnenforceable),
+        ] {
+            for disposition in Disposition::ALL {
+                assert_eq!(
+                    black_box(attempt).permits_disposition(black_box(disposition)),
+                    disposition == Disposition::ExecutionFailed,
+                    "{attempt:?} with {disposition:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -295,17 +361,20 @@ mod tests {
             ),
         ];
         for (authored, reason) in cases {
-            let RouteAttempt::NeverLaunched(predicate) = parse(authored).unwrap() else {
-                panic!("the fixture declares a pre-launch attempt")
-            };
-            assert!(predicate.matches(reason));
+            assert!(matches!(
+                parse(authored).unwrap(),
+                RouteAttempt::NeverLaunched(predicate) if predicate.matches(reason)
+            ));
         }
 
-        let RouteAttempt::NeverLaunched(predicate) = parse(
+        let predicate = parse(
             "kind = 'never_launched'\ncategory = 'sandbox_setup_failed'\nstage = 'namespace-creation'",
         )
-        .unwrap() else {
-            panic!("the fixture declares a setup failure")
+        .unwrap();
+        assert!(matches!(predicate, RouteAttempt::NeverLaunched(_)));
+        let predicate = PreLaunchMatch::SandboxSetupFailed {
+            stage: Some(SetupStage::NamespaceCreation),
+            step: None,
         };
         assert!(predicate.matches(PreLaunchReason::SandboxSetupFailed {
             stage: SetupStage::NamespaceCreation,

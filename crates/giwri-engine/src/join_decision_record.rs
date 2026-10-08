@@ -1,4 +1,4 @@
-//! The durable, cohort-scoped answer to one derived AND-join.
+//! The durable answer to one derived AND-join over an unordered fork-path set.
 //!
 //! A branch is anchored by the obligation created by the fork decision, so
 //! its identity remains present even when the branch closes before selecting
@@ -131,12 +131,12 @@ pub enum JoinDecisionOutcome {
     Skipped { blocked_paths: Vec<RecordId> },
 }
 
-/// The causal key for one join at one continuation, cohort, and visit.
+/// The causal key for one join at one continuation, branch-root set, and visit.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct JoinDecisionKey {
     continuation: RecordId,
     join_summon: Name,
-    cohort: RecordId,
+    fork_obligations: Vec<RecordId>,
     visit: Option<RecordId>,
 }
 
@@ -153,10 +153,10 @@ impl JoinDecisionKey {
         &self.join_summon
     }
 
-    /// The route decision that opened the fork cohort.
+    /// The unordered set of branch roots required by this join.
     #[must_use]
-    pub const fn cohort(&self) -> RecordId {
-        self.cohort
+    pub fn fork_obligations(&self) -> &[RecordId] {
+        &self.fork_obligations
     }
 
     /// The exact visit that scopes this join, when in a bounded cycle.
@@ -166,7 +166,7 @@ impl JoinDecisionKey {
     }
 }
 
-/// One immutable AND-join decision over a single fork cohort and visit.
+/// One immutable AND-join decision over a branch-root set and visit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JoinDecisionRecord {
     id: RecordId,
@@ -189,9 +189,9 @@ impl JoinDecisionRecord {
     ///
     /// # Errors
     ///
-    /// Refuses wrong record families, unsorted or duplicate branch identities,
-    /// inconsistent edge evidence, or an outcome that does not agree with the
-    /// recorded branch states.
+    /// Canonicalizes branch order and refuses wrong record families, duplicate
+    /// branch identities, inconsistent edge evidence, or an outcome that does
+    /// not agree with the recorded branch states.
     pub fn new(
         id: RecordId,
         continuation: &ExecutionContinuationRecord,
@@ -217,8 +217,9 @@ impl JoinDecisionRecord {
     ///
     /// # Errors
     ///
-    /// Returns an error when the identity, branch references, sorted sets, or
-    /// outcome do not satisfy this family's closed V1 invariants.
+    /// Canonicalizes the unordered branch-root set and returns an error when
+    /// the identity, branch references, or outcome do not satisfy this
+    /// family's closed V1 invariants.
     #[allow(clippy::too_many_arguments)]
     pub fn new_at(
         id: RecordId,
@@ -226,10 +227,17 @@ impl JoinDecisionRecord {
         join_summon: Name,
         cohort: RecordId,
         visit: Option<RecordId>,
-        required_branches: Vec<JoinRequiredBranch>,
-        outcome: JoinDecisionOutcome,
+        mut required_branches: Vec<JoinRequiredBranch>,
+        mut outcome: JoinDecisionOutcome,
         observed_at: ObservationTimestamp,
     ) -> Result<Self, RecordDecodeError> {
+        // Branch roots are an unordered set in the causal identity. Canonicalize
+        // the public constructor's input so caller arrival/order cannot alter
+        // either the record bytes or the JoinDecisionKey.
+        required_branches.sort_by_key(|branch| branch.fork_obligation.to_string());
+        if let JoinDecisionOutcome::Skipped { blocked_paths } = &mut outcome {
+            blocked_paths.sort_by_key(ToString::to_string);
+        }
         let record = Self {
             id,
             continuation: continuation.id(),
@@ -262,7 +270,7 @@ impl JoinDecisionRecord {
         &self.join_summon
     }
 
-    /// The route decision that opened this fork cohort.
+    /// The `RouteDecision` that opened this branch set.
     #[must_use]
     pub const fn cohort(&self) -> RecordId {
         self.cohort
@@ -292,7 +300,11 @@ impl JoinDecisionRecord {
         JoinDecisionKey {
             continuation: self.continuation,
             join_summon: self.join_summon.clone(),
-            cohort: self.cohort,
+            fork_obligations: self
+                .required_branches
+                .iter()
+                .map(JoinRequiredBranch::fork_obligation)
+                .collect(),
             visit: self.visit,
         }
     }

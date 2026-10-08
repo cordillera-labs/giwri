@@ -2,7 +2,7 @@
 
 use super::BoundaryProgress;
 use crate::exec_error::ExecError;
-use giwri_domain::ActivationId;
+use giwri_domain::{ActivationId, WakingId};
 use giwri_engine::{
     BranchRecovery, FrontierState, TerminalOccurrenceCategory, TerminalOccurrenceCause, Traversal,
 };
@@ -107,7 +107,7 @@ impl OutcomeReport {
         let (successes, failures, exhausted, blocked) = terminal_counts(branch);
         let pending = pending_paths(branch);
         let cycles = cycle_progress(branch);
-        let ambiguous = ambiguous_pending_activations(branch).len();
+        let ambiguous = ambiguous_pending_attempts(branch).len();
         let open = pending > 0;
         let total = successes + failures + ambiguous;
         let frontier = if open {
@@ -139,7 +139,7 @@ impl OutcomeReport {
     pub(crate) fn from_branches(branches: &[BranchRecovery]) -> Self {
         let mut terminal_occurrences = HashMap::new();
         let mut pending = HashSet::new();
-        let mut ambiguous_activations = HashSet::new();
+        let mut ambiguous_attempts = HashSet::new();
         let mut cycles = BTreeMap::new();
         for branch in branches {
             for occurrence in branch.terminal_occurrences() {
@@ -148,17 +148,9 @@ impl OutcomeReport {
                     .or_insert(occurrence.category());
             }
             pending.extend(pending_path_keys(branch));
-            ambiguous_activations.extend(ambiguous_pending_activations(branch));
+            ambiguous_attempts.extend(ambiguous_pending_attempts(branch));
             for cycle in cycle_progress(branch) {
-                let key = (cycle.scope_continuation.clone(), cycle.entry.clone());
-                cycles
-                    .entry(key)
-                    .and_modify(|progress: &mut CycleProgress| {
-                        if cycle.current_visit > progress.current_visit {
-                            *progress = cycle.clone();
-                        }
-                    })
-                    .or_insert(cycle);
+                merge_cycle_progress(&mut cycles, cycle);
             }
         }
         let successes = terminal_occurrences
@@ -174,7 +166,7 @@ impl OutcomeReport {
             .filter(|category| **category == TerminalOccurrenceCategory::Blocked)
             .count();
         let failures = terminal_occurrences.len().saturating_sub(successes);
-        let ambiguous = ambiguous_activations.len();
+        let ambiguous = ambiguous_attempts.len();
         let pending = pending.len();
         let total = successes + failures + ambiguous;
         let frontier = if pending > 0 {
@@ -199,6 +191,21 @@ impl OutcomeReport {
                 .then(|| format!("{successes}/{total}")),
         }
     }
+}
+
+fn merge_cycle_progress(
+    cycles: &mut BTreeMap<(String, String), CycleProgress>,
+    cycle: CycleProgress,
+) {
+    let key = (cycle.scope_continuation.clone(), cycle.entry.clone());
+    cycles
+        .entry(key)
+        .and_modify(|progress| {
+            if cycle.current_visit > progress.current_visit {
+                *progress = cycle.clone();
+            }
+        })
+        .or_insert(cycle);
 }
 
 /// The durable outcome of one `GraphInstance`, with leaf continuations retained
@@ -303,11 +310,9 @@ fn pending_path_keys(branch: &BranchRecovery) -> HashSet<PendingPathKey> {
         .collect();
     let pending_obligations = branch
         .unclaimed_edge_obligations()
-        .filter(|obligation| {
-            !closed_tokens.contains(&obligation.path_token())
-                && !terminalized_obligations.contains(&obligation.id())
-        })
-        .map(|obligation| PendingPathKey::Obligation(obligation.id()));
+        .filter_map(|obligation| {
+            pending_obligation_key(obligation, &closed_tokens, &terminalized_obligations)
+        });
 
     let routed_sources: HashSet<_> = branch
         .route_decisions()
@@ -353,19 +358,41 @@ fn pending_path_keys(branch: &BranchRecovery) -> HashSet<PendingPathKey> {
         .collect()
 }
 
-fn ambiguous_pending_activations(branch: &BranchRecovery) -> HashSet<ActivationId> {
+fn pending_obligation_key(
+    obligation: &giwri_engine::EdgeObligationRecord,
+    closed_tokens: &HashSet<giwri_domain::RecordId>,
+    terminalized_obligations: &HashSet<giwri_domain::RecordId>,
+) -> Option<PendingPathKey> {
+    (!closed_tokens.contains(&obligation.path_token())
+        && !terminalized_obligations.contains(&obligation.id()))
+    .then_some(PendingPathKey::Obligation(obligation.id()))
+}
+
+/// Ambiguity contributes one provisional observed outcome per physical
+/// attempt, not per Activation. Sibling continuations can independently retry
+/// the same unresolved Activation and leave distinct Waking identities.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum AmbiguousPhysicalAttempt {
+    Waking(WakingId),
+    Publish(ActivationId),
+}
+
+fn ambiguous_pending_attempts(branch: &BranchRecovery) -> HashSet<AmbiguousPhysicalAttempt> {
     branch
         .frontier()
         .activations()
         .iter()
-        .filter(|activation| match activation.state() {
-            FrontierState::Ambiguous(_) => true,
-            FrontierState::TerminalWithoutValue { disposition } => {
-                *disposition == Disposition::PublishAmbiguous
+        .filter_map(|activation| match activation.state() {
+            FrontierState::Ambiguous(decision) => Some(AmbiguousPhysicalAttempt::Waking(
+                decision.ambiguous().waking(),
+            )),
+            FrontierState::TerminalWithoutValue { disposition }
+                if *disposition == Disposition::PublishAmbiguous =>
+            {
+                Some(AmbiguousPhysicalAttempt::Publish(activation.activation()))
             }
-            _ => false,
+            _ => None,
         })
-        .map(giwri_engine::ActivationFrontier::activation)
         .collect()
 }
 
@@ -713,9 +740,15 @@ pub(super) fn write_event(out: &mut dyn Write, fact: &EventFact) -> Result<(), E
 #[cfg(test)]
 mod tests {
     use super::{
-        CycleProgress, GraphInstanceOutcomeReport, LeafOutcomeReport, OutcomeFrontier,
-        OutcomeReport, outcome_summary, render_graph_instance_outcome,
+        AmbiguousPhysicalAttempt, AwakenPayload, AwakenVisit, CycleProgress,
+        GraphInstanceOutcomeReport, LeafOutcomeReport, OutcomeFrontier, OutcomeReport,
+        PendingPathKey, is_sound, merge_cycle_progress, outcome_summary, pending_obligation_key,
+        render_graph_instance_outcome, summary_line, summary_line_for_visits,
     };
+    use giwri_domain::{RecordId, RecordKind, WakingId};
+    use giwri_engine::{EdgeObligationOrigin, EdgeObligationRecord, ExecutionContinuationRecord};
+    use giwri_grammar::Name;
+    use std::collections::{BTreeMap, HashSet};
 
     fn outcome(
         frontier: OutcomeFrontier,
@@ -774,6 +807,84 @@ mod tests {
     }
 
     #[test]
+    fn legacy_visit_summary_handles_success_diagnostics_and_ambiguous_publish() {
+        let resolved = AwakenPayload {
+            entries: vec!["build".to_owned()],
+            sandbox: "linux".to_owned(),
+            visits: vec![AwakenVisit {
+                summon: "build".to_owned(),
+                disposition: "resolved".to_owned(),
+                attempted: true,
+                diagnostic: None,
+                created: None,
+            }],
+            outcome: None,
+            resume: None,
+        };
+        assert!(is_sound(&resolved));
+        assert_eq!(summary_line(&resolved), "awakened: 1/1 summon(s) resolved");
+
+        let not_resolved = AwakenPayload {
+            visits: vec![
+                AwakenVisit {
+                    summon: "prepare".to_owned(),
+                    disposition: "execution_failed".to_owned(),
+                    attempted: true,
+                    diagnostic: Some("sandbox unavailable".to_owned()),
+                    created: None,
+                },
+                AwakenVisit {
+                    summon: "publish".to_owned(),
+                    disposition: "publish_ambiguous".to_owned(),
+                    attempted: true,
+                    diagnostic: None,
+                    created: Some(1),
+                },
+                AwakenVisit {
+                    summon: "join".to_owned(),
+                    disposition: "skipped".to_owned(),
+                    attempted: false,
+                    diagnostic: None,
+                    created: None,
+                },
+            ],
+            ..resolved
+        };
+        assert!(!is_sound(&not_resolved));
+        let summary = summary_line(&not_resolved);
+        assert!(summary.contains("prepare (execution_failed: sandbox unavailable)"));
+        assert!(summary.contains("publish (publish_ambiguous)"));
+        assert!(summary.contains("no automatic replay"));
+        assert!(!summary.contains("join (skipped)"));
+    }
+
+    #[test]
+    fn open_summary_without_terminal_observations_names_the_pending_path_count() {
+        let payload = AwakenPayload {
+            entries: Vec::new(),
+            sandbox: "linux".to_owned(),
+            visits: Vec::new(),
+            outcome: Some(outcome(OutcomeFrontier::Open, 0, 0, 0, 2, None, None)),
+            resume: None,
+        };
+        assert_eq!(
+            summary_line_for_visits(&payload),
+            "ritual still open: no observed outcomes; 2 pending path(s) (no final fraction)"
+        );
+    }
+
+    #[test]
+    fn unresolved_physical_attempts_are_counted_by_waking_identity() {
+        let first = AmbiguousPhysicalAttempt::Waking(WakingId::generate());
+        let retry = AmbiguousPhysicalAttempt::Waking(WakingId::generate());
+        let shared_history = HashSet::from([first, first]);
+        let distinct_sibling_retries = HashSet::from([first, retry]);
+
+        assert_eq!(shared_history.len(), 1);
+        assert_eq!(distinct_sibling_retries.len(), 2);
+    }
+
+    #[test]
     fn graph_instance_renderer_includes_cycle_progress_and_each_leaf() {
         let mut aggregate = outcome(OutcomeFrontier::Closed, 1, 0, 0, 0, Some("1/1"), None);
         aggregate.cycles.push(CycleProgress {
@@ -795,5 +906,83 @@ mod tests {
         assert!(rendered.contains("graph instance graph: ritual succeeded: 1 successes out of 1"));
         assert!(rendered.contains("review visit 2/3 (scope scope)"));
         assert!(rendered.contains("leaf leaf: branch succeeded: 1 successes out of 1"));
+    }
+
+    #[test]
+    fn aggregate_cycle_progress_keeps_the_highest_visit_independent_of_arrival_order() {
+        let mut cycles = BTreeMap::new();
+        merge_cycle_progress(
+            &mut cycles,
+            CycleProgress {
+                scope_continuation: "scope".to_owned(),
+                entry: "review".to_owned(),
+                current_visit: 3,
+                budget: 5,
+            },
+        );
+        merge_cycle_progress(
+            &mut cycles,
+            CycleProgress {
+                scope_continuation: "scope".to_owned(),
+                entry: "review".to_owned(),
+                current_visit: 2,
+                budget: 5,
+            },
+        );
+        assert_eq!(cycles.values().next().unwrap().current_visit, 3);
+
+        merge_cycle_progress(
+            &mut cycles,
+            CycleProgress {
+                scope_continuation: "scope".to_owned(),
+                entry: "review".to_owned(),
+                current_visit: 4,
+                budget: 5,
+            },
+        );
+        assert_eq!(cycles.values().next().unwrap().current_visit, 4);
+        assert_eq!(cycles.values().next().unwrap().budget, 5);
+    }
+
+    #[test]
+    fn pending_obligations_close_when_their_path_or_activation_is_terminalized() {
+        let continuation = ExecutionContinuationRecord::root(
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            RecordId::generate(RecordKind::GraphInstance),
+        )
+        .unwrap();
+        let invocation_values = RecordId::generate(RecordKind::InvocationValues);
+        let obligation = EdgeObligationRecord::new(
+            RecordId::generate(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::InitialEntry { invocation_values },
+            None,
+            Name::new("start").unwrap(),
+            None,
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            pending_obligation_key(&obligation, &HashSet::new(), &HashSet::new()),
+            Some(PendingPathKey::Obligation(obligation.id()))
+        );
+        assert_eq!(
+            pending_obligation_key(
+                &obligation,
+                &HashSet::from([obligation.path_token()]),
+                &HashSet::new()
+            ),
+            None
+        );
+        assert_eq!(
+            pending_obligation_key(
+                &obligation,
+                &HashSet::new(),
+                &HashSet::from([obligation.id()])
+            ),
+            None
+        );
     }
 }

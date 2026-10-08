@@ -153,6 +153,11 @@ fn malformed_reachable_configuration_refuses_reclamation_before_deletion() {
 
     let error = apply_local_cas_reclamation(&content, &mut registry, &MemoryContentIndex::new())
         .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("cannot traverse effective configuration")
+    );
     assert!(matches!(
         error,
         LocalCasReclamationError::MalformedEffectiveConfiguration(_)

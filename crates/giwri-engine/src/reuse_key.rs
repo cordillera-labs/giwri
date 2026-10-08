@@ -423,6 +423,19 @@ mod tests {
         assert_eq!(base.to_string(), base.digest().to_string());
         assert_eq!(ReuseKey::of_recorded(&base.to_string()), Some(base));
         assert!(format!("{base:?}").contains("ReuseKey"));
+
+        let mut shaped = body();
+        shaped
+            .slots
+            .get_mut(&Name::new("report").unwrap())
+            .unwrap()
+            .shape = Some(giwri_grammar::JsonShape::Integer { min: 0, max: 10 });
+        assert_ne!(shaped.key(), body().key());
+        assert!(
+            String::from_utf8(shaped.to_canonical_bytes())
+                .unwrap()
+                .contains(r#""shape":{"#)
+        );
     }
 
     /// The key with one member changed, so each case below is the difference

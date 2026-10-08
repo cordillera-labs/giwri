@@ -477,6 +477,79 @@ fn unavailable(location: &str, producer: &Name, slot: &Name, instead: &'static s
     )
 }
 
+fn activation_cohort_from_record(
+    summon: &Name,
+    record: Option<&ActivationRecord>,
+    obligation_cohorts: &HashMap<RecordId, Option<RecordId>>,
+) -> Result<Option<RecordId>, ExecError> {
+    let record = record.ok_or_else(|| {
+        ExecError::new(
+            format!("ritual.summon.{summon}"),
+            ExecErrorKind::ExecutionProvenance(
+                "the Activation has no retained record for its incoming path scope".to_owned(),
+            ),
+        )
+    })?;
+    let mut cohort = None;
+    let mut saw_obligation = false;
+    for obligation in record.obligations() {
+        let current = obligation_cohorts.get(obligation).ok_or_else(|| {
+            ExecError::new(
+                format!("ritual.summon.{summon}"),
+                ExecErrorKind::ExecutionProvenance(format!(
+                    "incoming EdgeObligation {obligation} has no recorded cohort projection"
+                )),
+            )
+        })?;
+        if saw_obligation && cohort != *current {
+            return Err(ExecError::new(
+                format!("ritual.summon.{summon}"),
+                ExecErrorKind::ExecutionProvenance(
+                    "incoming path obligations disagree about their fork cohort".to_owned(),
+                ),
+            ));
+        }
+        cohort = *current;
+        saw_obligation = true;
+    }
+    Ok(cohort)
+}
+
+fn activation_fork_root_from_record(
+    summon: &Name,
+    record: Option<&ActivationRecord>,
+    obligation_fork_roots: &HashMap<RecordId, Option<RecordId>>,
+) -> Result<Option<RecordId>, ExecError> {
+    let record = record.ok_or_else(|| {
+        ExecError::new(
+            format!("ritual.summon.{summon}"),
+            ExecErrorKind::ExecutionProvenance(
+                "the Activation has no retained record for its incoming path identity".to_owned(),
+            ),
+        )
+    })?;
+    let mut root = None;
+    let mut saw_obligation = false;
+    for obligation in record.obligations() {
+        let current = obligation_fork_roots.get(obligation).ok_or_else(|| {
+            ExecError::new(
+                format!("ritual.summon.{summon}"),
+                ExecErrorKind::ExecutionProvenance(format!(
+                    "incoming EdgeObligation {obligation} has no recorded fork-path projection"
+                )),
+            )
+        })?;
+        if saw_obligation && root != *current {
+            // A structured join consumes all branch tokens. Its outgoing path
+            // is no longer a member of the fork it just joined.
+            return Ok(None);
+        }
+        root = *current;
+        saw_obligation = true;
+    }
+    Ok(root)
+}
+
 /// One boundary Capture Activation's completed observation, as the decider
 /// supplies it to a consumer.
 ///
@@ -762,6 +835,11 @@ where
     Ok(outputs)
 }
 
+fn canonical_obligation_ids(mut ids: Vec<RecordId>) -> Vec<RecordId> {
+    ids.sort_by_key(ToString::to_string);
+    ids
+}
+
 /// One immutable value a declared slot reference resolved to.
 #[derive(Debug)]
 struct Supplied {
@@ -868,33 +946,16 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         producer: &Name,
         scope: Option<[u8; 16]>,
     ) -> Option<&ActivationResolution> {
-        let exact = self
-            .activation_by_summon_scope
-            .get(&(producer.clone(), scope));
-        if let Some(activation) = exact {
-            return self.activation_resolutions.get(activation).or_else(|| {
-                self.prior_activations
-                    .contains(activation)
-                    .then(|| self.resolutions.get(producer))
-                    .flatten()
-            });
-        }
-        if scope.is_some()
-            && let Some(activation) = self
-                .activation_by_summon_scope
-                .get(&(producer.clone(), None))
-        {
-            return self.activation_resolutions.get(activation).or_else(|| {
-                self.prior_activations
-                    .contains(activation)
-                    .then(|| self.resolutions.get(producer))
-                    .flatten()
-            });
-        }
-        None
+        let activation = activation_for_source(producer, scope, &self.activation_by_summon_scope)?;
+        self.activation_resolutions.get(&activation).or_else(|| {
+            self.prior_activations
+                .contains(&activation)
+                .then(|| self.resolutions.get(producer))
+                .flatten()
+        })
     }
 
-    fn first_loop_budget(&self, entry: &Name) -> Result<u32, ExecError> {
+    fn first_loop_budget(&self, entry: &Name) -> u32 {
         let summon = self
             .graph
             .ritual()
@@ -906,35 +967,19 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             .as_ref()
             .expect("the inferred cycle entry declares max_visits")
             .argument;
-        let budget_value = self.invocation_values.get(budget_argument).ok_or_else(|| {
-            ExecError::new(
-                format!("ritual.summon.{entry}.max_visits"),
-                ExecErrorKind::InputResolution(format!(
-                    "the admitted invocation has no value for '{budget_argument}'"
-                )),
-            )
-        })?;
-        let budget_json =
-            CanonicalJson::parse(budget_value.canonical_bytes()).map_err(|error| {
-                ExecError::new(
-                    format!("ritual.summon.{entry}.max_visits"),
-                    ExecErrorKind::ExecutionProvenance(error.to_string()),
-                )
-            })?;
+        let budget_value = self
+            .invocation_values
+            .get(budget_argument)
+            .expect("validated max_visits declarations have an admitted invocation value");
+        let budget_json = CanonicalJson::parse(budget_value.canonical_bytes())
+            .expect("InvocationValues retains canonical JSON bytes");
         budget_json
             .integral()
             .and_then(|value| u32::try_from(value).ok())
-            .ok_or_else(|| {
-                ExecError::new(
-                    format!("ritual.summon.{entry}.max_visits"),
-                    ExecErrorKind::InputResolution(
-                        "the admitted recurrence budget is not a positive integer".to_owned(),
-                    ),
-                )
-            })
+            .expect("max_visits preflight constrains the admitted value to an integer in range")
     }
 
-    fn first_loop_carries(&self, entry: &Name) -> Result<Vec<LoopCarryValueReference>, ExecError> {
+    fn first_loop_carries(&self, entry: &Name) -> Vec<LoopCarryValueReference> {
         let summon = self
             .graph
             .ritual()
@@ -945,22 +990,13 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         for (carry_name, declaration) in &summon.carry {
             let (value, origin) = match &declaration.first {
                 SemanticValueSource::Invocation(argument) => {
-                    let value = self.invocation_values.get(argument).ok_or_else(|| {
-                        ExecError::new(
-                            format!("ritual.summon.{entry}.carry.{carry_name}"),
-                            ExecErrorKind::InputResolution(format!(
-                                "the admitted invocation has no value for '{argument}'"
-                            )),
-                        )
-                    })?;
-                    let invocation_record = self.invocation_record.ok_or_else(|| {
-                        ExecError::new(
-                            format!("ritual.summon.{entry}.carry.{carry_name}"),
-                            ExecErrorKind::ExecutionProvenance(
-                                "the first carry has no pinned InvocationValues record".to_owned(),
-                            ),
-                        )
-                    })?;
+                    let value = self
+                        .invocation_values
+                        .get(argument)
+                        .expect("validated carry seeds have an admitted invocation value");
+                    let invocation_record = self
+                        .invocation_record
+                        .expect("an invocation carry seed has a durable invocation record");
                     (
                         value.digest(),
                         LoopCarryValueOrigin::InvocationArgument {
@@ -981,15 +1017,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                         },
                     )
                 }
-                _ => {
-                    return Err(ExecError::new(
-                        format!("ritual.summon.{entry}.carry.{carry_name}"),
-                        ExecErrorKind::UnsupportedExecution(
-                            "the first carry source is not an invocation value or project.capture"
-                                .to_owned(),
-                        ),
-                    ));
-                }
+                _ => unreachable!("validated carry seeds are invocation values or project.capture"),
             };
             carries.push(LoopCarryValueReference::new(
                 carry_name.clone(),
@@ -997,12 +1025,12 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 LoopCarryOrigin::first(origin),
             ));
         }
-        Ok(carries)
+        carries
     }
 
     fn admit_first_loop_visit(&mut self, entry: &Name) -> Result<LoopVisitRecord, ExecError> {
-        let budget = self.first_loop_budget(entry)?;
-        let carries = self.first_loop_carries(entry)?;
+        let budget = self.first_loop_budget(entry);
+        let carries = self.first_loop_carries(entry);
         let visit = LoopVisitRecord::first(
             RecordId::generate(RecordKind::LoopVisit),
             self.graph_instance_record,
@@ -1065,14 +1093,9 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                         ClassifiedTest::Value { source, .. } => {
                             let selector = match &source.source {
                                 SemanticValueSource::Invocation(argument) => {
-                                    let record = self.invocation_record.ok_or_else(|| {
-                                        ExecError::new(
-                                            "ritual.route",
-                                            ExecErrorKind::UnsupportedExecution(
-                                                "invocation route values have no durable InvocationValues record".to_owned(),
-                                            ),
-                                        )
-                                    })?;
+                                    let record = self.invocation_record.expect(
+                                        "an admitted invocation route value has a durable record",
+                                    );
                                     RouteValueSelector::Invocation {
                                         invocation_values: record.id(),
                                         argument: argument.clone(),
@@ -1080,18 +1103,12 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                                     }
                                 }
                                 SemanticValueSource::Resolution(reference) => {
-                                    let resolution = self.resolution_for_source(
+                                    let resolution = self
+                                        .resolution_for_source(
                                         &reference.producer,
                                         visit.map(|visit| *visit.id().as_uuid().as_bytes()),
-                                    ).ok_or_else(|| {
-                                        ExecError::new(
-                                            "ritual.route",
-                                            ExecErrorKind::UnsupportedExecution(format!(
-                                                "route source '{}' has no successful ActivationResolution",
-                                                reference.producer
-                                            )),
-                                        )
-                                    })?;
+                                    )
+                                        .expect("a statically bound route source has a successful resolution");
                                     RouteValueSelector::Resolution {
                                         resolution: resolution.id(),
                                         slot: reference.slot.clone(),
@@ -1099,15 +1116,8 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                                     }
                                 }
                                 SemanticValueSource::Visit(value) => {
-                                    let visit = visit.ok_or_else(|| {
-                                        ExecError::new(
-                                            format!("ritual.route.{name}"),
-                                            ExecErrorKind::InputResolution(format!(
-                                                "route value '{}' has no bounded-cycle visit scope",
-                                                source.source
-                                            )),
-                                        )
-                                    })?;
+                                    let visit = visit
+                                        .expect("a statically valid visit route value is scoped to a cycle visit");
                                     let value = match value {
                                         giwri_grammar::VisitValue::Carry(name) => {
                                             giwri_engine::VisitValueSelector::Carry(name.clone())
@@ -1160,15 +1170,10 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                                 .insert(EvaluatedRouteFact::TerminalDetail { source, member });
                         }
                         ClassifiedTest::Attempt(_) => {
-                            let result = route_source.waking_result.as_ref().ok_or_else(|| {
-                                ExecError::new(
-                                    format!("ritual.summon.{name}"),
-                                    ExecErrorKind::UnsupportedExecution(
-                                        "attempt routing requires a governing WakingResult"
-                                            .to_owned(),
-                                    ),
-                                )
-                            })?;
+                            let result = route_source
+                                .waking_result
+                                .as_ref()
+                                .expect("attempt predicates are evaluated from their governing WakingResult");
                             uses_waking_result = true;
                             evaluated_facts.insert(EvaluatedRouteFact::Attempt {
                                 waking_result: result.id(),
@@ -1232,37 +1237,11 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         if self.activation_fork_root(summon, activation)?.is_none() {
             return Ok(None);
         }
-        let record = self.activation_records.get(&activation).ok_or_else(|| {
-            ExecError::new(
-                format!("ritual.summon.{summon}"),
-                ExecErrorKind::ExecutionProvenance(
-                    "the Activation has no retained record for its incoming path scope".to_owned(),
-                ),
-            )
-        })?;
-        let mut cohort = None;
-        let mut saw_obligation = false;
-        for obligation in record.obligations() {
-            let current = self.obligation_cohorts.get(obligation).ok_or_else(|| {
-                ExecError::new(
-                    format!("ritual.summon.{summon}"),
-                    ExecErrorKind::ExecutionProvenance(format!(
-                        "incoming EdgeObligation {obligation} has no recorded cohort projection"
-                    )),
-                )
-            })?;
-            if saw_obligation && cohort != *current {
-                return Err(ExecError::new(
-                    format!("ritual.summon.{summon}"),
-                    ExecErrorKind::ExecutionProvenance(
-                        "incoming path obligations disagree about their fork cohort".to_owned(),
-                    ),
-                ));
-            }
-            cohort = *current;
-            saw_obligation = true;
-        }
-        Ok(cohort)
+        activation_cohort_from_record(
+            summon,
+            self.activation_records.get(&activation),
+            &self.obligation_cohorts,
+        )
     }
 
     fn activation_fork_root(
@@ -1273,35 +1252,11 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         if let Some(root) = self.activation_fork_roots.get(&activation) {
             return Ok(*root);
         }
-        let record = self.activation_records.get(&activation).ok_or_else(|| {
-            ExecError::new(
-                format!("ritual.summon.{summon}"),
-                ExecErrorKind::ExecutionProvenance(
-                    "the Activation has no retained record for its incoming path identity"
-                        .to_owned(),
-                ),
-            )
-        })?;
-        let mut root = None;
-        let mut saw_obligation = false;
-        for obligation in record.obligations() {
-            let current = self.obligation_fork_roots.get(obligation).ok_or_else(|| {
-                ExecError::new(
-                    format!("ritual.summon.{summon}"),
-                    ExecErrorKind::ExecutionProvenance(format!(
-                        "incoming EdgeObligation {obligation} has no recorded fork-path projection"
-                    )),
-                )
-            })?;
-            if saw_obligation && root != *current {
-                // A structured join consumes all branch tokens. Its outgoing
-                // path is no longer a member of the fork it just joined.
-                return Ok(None);
-            }
-            root = *current;
-            saw_obligation = true;
-        }
-        Ok(root)
+        activation_fork_root_from_record(
+            summon,
+            self.activation_records.get(&activation),
+            &self.obligation_fork_roots,
+        )
     }
 
     fn project_activation_fork_root(
@@ -1932,12 +1887,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 ExecErrorKind::UnsupportedExecution(error.to_string()),
             )
         })?;
-        let matching = evaluation.decision_match(rules).map_err(|error| {
-            ExecError::new(
-                format!("ritual.summon.{name}"),
-                ExecErrorKind::UnsupportedExecution(error.to_string()),
-            )
-        })?;
+        let matching = evaluation.decision_match(rules);
         let waking_result = prepared
             .uses_waking_result
             .then(|| {
@@ -2187,16 +2137,11 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         let summon = &self.graph.ritual().summons[entry];
         let mut carries = Vec::with_capacity(summon.carry.len());
         for (name, declaration) in &summon.carry {
-            let SemanticValueSource::Resolution(reference) = &declaration.next else {
-                return Err(ExecError::new(
-                    format!("ritual.summon.{entry}.carry.{name}"),
-                    ExecErrorKind::UnsupportedExecution(
-                        "the next carry source is not a resolved slot".to_owned(),
-                    ),
-                ));
-            };
             let resolution = self
-                .resolution_for_source(&reference.producer, Some(*prior.id().as_uuid().as_bytes()))
+                .resolution_for_source(
+                    &declaration.next.producer,
+                    Some(*prior.id().as_uuid().as_bytes()),
+                )
                 .ok_or_else(|| {
                     ExecError::new(
                         format!("ritual.summon.{entry}.carry.{name}"),
@@ -2208,7 +2153,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             let value = resolution
                 .slots()
                 .iter()
-                .find(|slot| slot.slot() == &reference.slot)
+                .find(|slot| slot.slot() == &declaration.next.slot)
                 .map(giwri_engine::SlotCandidate::value)
                 .ok_or_else(|| {
                     ExecError::new(
@@ -2223,7 +2168,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 value,
                 LoopCarryOrigin::next(LoopCarryValueOrigin::ActivationResolution {
                     resolution: resolution.id(),
-                    slot: reference.slot.clone(),
+                    slot: declaration.next.slot.clone(),
                     visit: prior.id(),
                 }),
             ));
@@ -2435,74 +2380,48 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         for source in sources {
             let verified = match &source {
                 giwri_grammar::ValueSource::Invocation(argument) => {
-                    let effective = self.invocation_values.get(argument).ok_or_else(|| {
-                        ExecError::new(
-                            format!("ritual.summon.{summon_name}"),
-                            ExecErrorKind::InputResolution(format!(
-                                "no admitted invocation value supplies '{source}'"
-                            )),
-                        )
-                    })?;
-                    let record = self.invocation_record.ok_or_else(|| {
-                        ExecError::new(
-                            format!("ritual.summon.{summon_name}"),
-                            ExecErrorKind::InputResolution(
-                                "invocation typed input has no pinned InvocationValues fact"
-                                    .to_owned(),
-                            ),
-                        )
-                    })?;
-                    if record.graph_instance() != self.graph_instance
-                        || record
-                            .arguments()
-                            .iter()
-                            .find(|recorded| recorded.name() == argument)
-                            .is_none_or(|recorded| recorded.value() != effective.digest())
-                    {
-                        return Err(ExecError::new(
-                            format!("ritual.summon.{summon_name}"),
-                            ExecErrorKind::InputResolution(format!(
-                                "the pinned InvocationValues fact does not supply '{source}' for this GraphInstance"
-                            )),
-                        ));
-                    }
-                    let value = CanonicalJson::parse(effective.canonical_bytes()).map_err(|error| {
-                        ExecError::new(
-                            format!("ritual.summon.{summon_name}"),
-                            ExecErrorKind::InputResolution(format!(
-                                "the pinned invocation value '{source}' is not canonical JSON: {error}"
-                            )),
-                        )
-                    })?;
-                    let authored = self.graph.ritual().arguments.get(argument).ok_or_else(|| {
-                        ExecError::new(
-                            format!("ritual.summon.{summon_name}"),
-                            ExecErrorKind::InputResolution(format!(
-                                "invocation source '{source}' has no pinned declaration"
-                            )),
-                        )
-                    })?;
+                    // Static graph validation proves the argument is declared,
+                    // InvocationValues admits its shape-checked canonical value,
+                    // and root/resume admission pins that exact set to this
+                    // GraphInstance before an Activation reaches this method.
+                    let effective = self
+                        .invocation_values
+                        .get(argument)
+                        .expect("a statically declared invocation source has an admitted value");
+                    let record = self
+                        .invocation_record
+                        .expect("an admitted invocation source has a durable record");
+                    let value = CanonicalJson::parse(effective.canonical_bytes())
+                        .expect("InvocationValues retains canonical JSON bytes");
+                    let authored = self
+                        .graph
+                        .ritual()
+                        .arguments
+                        .get(argument)
+                        .expect("a validated invocation source retains its declaration");
                     match authored.shape.clone() {
                         Some(shape) => giwri_engine::VerifiedTypedValue::json(
-                            source.clone(), record.id(), value, shape,
+                            source.clone(),
+                            record.id(),
+                            value,
+                            shape,
                         ),
                         None => giwri_engine::VerifiedTypedValue::opaque_json(
-                            source.clone(), record.id(), value,
+                            source.clone(),
+                            record.id(),
+                            value,
                         ),
                     }
                 }
                 giwri_grammar::ValueSource::Visit(visit_source) => {
-                    let visit = self.activation_visits.get(&activation).ok_or_else(|| {
-                        ExecError::new(
-                            format!("ritual.summon.{summon_name}"),
-                            ExecErrorKind::InputResolution(format!(
-                                "visit-scoped source '{source}' has no visit for this activation"
-                            )),
-                        )
-                    })?;
+                    let visit = self.activation_visits.get(&activation).expect(
+                        "a statically valid visit source belongs to an admitted cycle activation",
+                    );
                     self.verified_visit_typed_value(&source, visit, visit_source)
                 }
-                giwri_grammar::ValueSource::Resolution(_) => continue,
+                giwri_grammar::ValueSource::Resolution(_) => {
+                    unreachable!("only invocation and visit sources enter typed preflight")
+                }
             }
             .map_err(|error| {
                 ExecError::new(
@@ -3471,6 +3390,17 @@ impl<S: Sandbox> Engine<'_, '_, S> {
     }
 }
 
+fn activation_for_source(
+    producer: &Name,
+    scope: Option<[u8; 16]>,
+    activation_by_summon_scope: &BTreeMap<(Name, Option<[u8; 16]>), ActivationId>,
+) -> Option<ActivationId> {
+    activation_by_summon_scope
+        .get(&(producer.clone(), scope))
+        .or_else(|| scope.and_then(|_| activation_by_summon_scope.get(&(producer.clone(), None))))
+        .copied()
+}
+
 /// The operator-facing reason one Publish never reached an outcome.
 fn publish_failure_reason(failure: &PublishFailure) -> String {
     format!("the Publish did not reach the destination: {failure}")
@@ -3571,6 +3501,10 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                 })
                 .collect(),
         };
+        // Incoming edges are ordered by semantic source names, but obligation
+        // identities are random UUIDs. Canonicalize the identities independently
+        // of edge order before recording the Activation.
+        let obligation_ids = canonical_obligation_ids(obligation_ids);
         let context = if obligation_ids.is_empty() {
             context.clone()
         } else {
@@ -3800,6 +3734,14 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
     where
         Self: 'scope,
     {
+        // With a one-worker policy the coordinator itself is the only
+        // available executor. Use the synchronous path instead of creating a
+        // worker thread whose completion cannot overlap any other Awakening.
+        if self.max_in_flight == 1 {
+            return self
+                .decide(summon, activation)
+                .map(giwri_engine::DecisionDispatch::Settled);
+        }
         match self.prepare_inner(summon, activation)? {
             PreparedDecision::Immediate(decided) => {
                 self.write_decided_event(summon, activation, &decided)?;

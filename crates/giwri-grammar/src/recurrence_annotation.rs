@@ -7,7 +7,7 @@
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::json_shape::JsonShape;
 use crate::reader::{Result, ValueReader};
-use crate::{Name, SlotKind, ValueSource};
+use crate::{Name, SlotKind, SlotRef, ValueSource};
 
 /// The invocation argument that freezes a bounded cycle's visit budget.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,7 +51,9 @@ pub struct CarryDeclaration {
     pub kind: SlotKind,
     pub shape: Option<JsonShape>,
     pub first: ValueSource,
-    pub next: ValueSource,
+    /// A producer output is required here by construction; invocation and
+    /// visit-scoped values cannot represent the previous visit's back edge.
+    pub next: SlotRef,
 }
 
 impl CarryDeclaration {
@@ -88,14 +90,14 @@ impl CarryDeclaration {
         let next_entry = reader.required("next")?;
         let next = next_entry.value_source()?;
         reader.finish()?;
-        if !matches!(next, ValueSource::Resolution(_)) {
+        let ValueSource::Resolution(next) = next else {
             return Err(
                 next_entry.error(DefinitionErrorKind::InvalidRecurrenceAnnotation(
                     "carry.next must name a resolved producer slot on the back-edge path"
                         .to_owned(),
                 )),
             );
-        }
+        };
         Ok(Self {
             kind,
             shape,

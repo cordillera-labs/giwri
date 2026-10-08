@@ -25,7 +25,9 @@ impl OutputPath {
     /// Refuses empty or noncanonical path components.
     pub fn parse(text: &str) -> std::result::Result<Self, crate::NameError> {
         let mut names = text.split('.').map(Name::new);
-        let slot = names.next().unwrap_or_else(|| Name::new(""))?;
+        // `str::split` always yields at least one item, including for the
+        // empty string; no absent-first-component recovery is possible here.
+        let slot = names.next().unwrap_or(Err(crate::NameError::Empty))?;
         let fields = names.collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(Self { slot, fields })
     }
@@ -266,6 +268,12 @@ mod tests {
     #[test]
     fn local_contradictions_and_extra_fields_refuse() {
         for text in [
+            "when = { output = 'bad..path', eq = 1 }\nto = []",
+            "when = { output = 'score', unknown = 1 }\nto = []",
+            "when = { output = 'score', eq = 1 }\nextra = true",
+            "when = { disposition = 'not_a_disposition', value = 'invocation.tier', eq = 1 }\nto = []",
+            "when = { disposition = 'resolved', value = 'bad..path', eq = 1 }\nto = []",
+            "when = { disposition = 'resolved', detail = { code = 'not_a_detail' } }\nto = []",
             "when = { output = 'score', eq = 1, disposition = 'resolved' }\nto = []",
             "when = { disposition = 'resolved' }\nto = []",
             "when = { disposition = 'resolved', detail = { code = 'slot_missing' } }\nto = []",
@@ -274,6 +282,18 @@ mod tests {
             "when = { disposition = 'resolved', attempt = { kind = 'timed_out' } }\nto = []",
             "when = 'other'\nto = []",
             "when = { output = 'assessment.score', eq = 1 }\nto = ['bad name']",
+        ] {
+            assert!(parse(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn table_predicate_requires_a_supported_test_and_rejects_non_table_predicates() {
+        for text in [
+            "when = {}\nto = []",
+            "when = 'anything-else'\nto = []",
+            "when = { disposition = 'resolved', value = 'invocation.tier' }\nto = []",
+            "when = { output = 1 }\nto = []",
         ] {
             assert!(parse(text).is_err(), "{text}");
         }

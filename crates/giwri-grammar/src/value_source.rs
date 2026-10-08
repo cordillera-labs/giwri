@@ -177,4 +177,13 @@ mod tests {
         assert!(ValuePath::parse("review.assessment.").is_err());
         assert!(ValuePath::parse("review").is_err());
     }
+
+    #[test]
+    fn source_errors_render_both_source_and_field_failures() {
+        let malformed = ValueSource::parse("missing-separator").unwrap_err();
+        assert!(!malformed.to_string().is_empty());
+
+        let invalid_field = ValuePath::parse("review.notes.").unwrap_err();
+        assert!(invalid_field.to_string().starts_with("field path:"));
+    }
 }

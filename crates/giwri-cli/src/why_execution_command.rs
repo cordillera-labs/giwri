@@ -1083,21 +1083,27 @@ impl Reads<'_> {
             .copied()
             .filter(|admission| admission.kind() == kind)
         {
-            let bytes = self.content.load(&admission.digest()).map_err(|error| {
-                unreadable(
-                    self.location,
-                    &giwri_engine::RecoveryFailure::Storage(error),
-                )
-            })?;
-            let record = decode(&bytes).map_err(|cause| {
-                unreadable(
-                    self.location,
-                    &giwri_engine::RecoveryFailure::Undecodable {
-                        record: admission.id(),
-                        cause,
-                    },
-                )
-            })?;
+            let bytes = match self.content.load(&admission.digest()) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    return Err(unreadable(
+                        self.location,
+                        &giwri_engine::RecoveryFailure::Storage(error),
+                    ));
+                }
+            };
+            let record = match decode(&bytes) {
+                Ok(record) => record,
+                Err(cause) => {
+                    return Err(unreadable(
+                        self.location,
+                        &giwri_engine::RecoveryFailure::Undecodable {
+                            record: admission.id(),
+                            cause,
+                        },
+                    ));
+                }
+            };
             records.push(record);
         }
         Ok(records)
@@ -2245,7 +2251,11 @@ fn why_activation_obligation(
 fn why_route_decision(decision: &RouteDecisionRecord) -> Result<WhyRouteDecision, GiwriError> {
     let (matching, disposition, matched_rules) = match decision.matching() {
         RouteDecisionMatch::Rules(rules) => ("rules", None, decode_rule_identities(rules)?),
-        RouteDecisionMatch::Fallback(rule) => ("fallback", None, decode_rule_identities([rule])?),
+        RouteDecisionMatch::Fallback(rule) => (
+            "fallback",
+            None,
+            decode_rule_identities(std::slice::from_ref(rule))?,
+        ),
         RouteDecisionMatch::NoMatch => ("no_match", None, Vec::new()),
         RouteDecisionMatch::PolicyDisposition {
             disposition,
@@ -2370,11 +2380,11 @@ fn why_route_exhaustions(
         .collect()
 }
 
-fn decode_rule_identities<'a>(
-    identities: impl IntoIterator<Item = &'a giwri_engine::CanonicalRouteRuleIdentity>,
+fn decode_rule_identities(
+    identities: &[giwri_engine::CanonicalRouteRuleIdentity],
 ) -> Result<Vec<serde_json::Value>, GiwriError> {
     identities
-        .into_iter()
+        .iter()
         .map(|identity| {
             serde_json::from_slice(identity.as_bytes()).map_err(|_| {
                 corrupt_provenance(
@@ -4217,6 +4227,48 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn one_fallback_route_rule_decodes_through_the_singleton_iterator() {
+        let rule = giwri_grammar::RouteRule {
+            when: giwri_grammar::RouteWhen::Otherwise,
+            targets: std::collections::BTreeSet::from([
+                giwri_grammar::Name::new("recover").unwrap()
+            ]),
+        };
+        let identity = giwri_ritual::normalized_route_rule_identity(&rule).unwrap();
+        let canonical =
+            giwri_engine::CanonicalRouteRuleIdentity::from_rule_identity(&identity).unwrap();
+
+        assert_eq!(
+            decode_rule_identities(std::slice::from_ref(&canonical))
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn route_rule_identities_decode_empty_and_multiple_iterators() {
+        let identity = |target: &str| {
+            let rule = giwri_grammar::RouteRule {
+                targets: std::collections::BTreeSet::from([
+                    giwri_grammar::Name::new(target).unwrap()
+                ]),
+                when: giwri_grammar::RouteWhen::Otherwise,
+            };
+            let normalized = giwri_ritual::normalized_route_rule_identity(&rule).unwrap();
+            giwri_engine::CanonicalRouteRuleIdentity::from_rule_identity(&normalized).unwrap()
+        };
+        let success = identity("success");
+        let failure = identity("failure");
+
+        assert!(decode_rule_identities(&[]).unwrap().is_empty());
+        let identities = [success, failure];
+        let decoded = decode_rule_identities(&identities).unwrap();
+        assert_eq!(decoded.len(), 2);
+        assert!(decoded.iter().all(serde_json::Value::is_object));
+    }
+
+    #[test]
     fn recorded_storage_failures_keep_the_project_location() {
         let error = map_record_storage::<()>(
             Err(giwri_store::StoreError::new(
@@ -4235,6 +4287,27 @@ mod tests {
         );
         assert!(error.to_string().contains("/fixture/project"));
         assert!(error.to_string().contains("injected read refusal"));
+
+        let registry_error = map_record_storage::<Vec<RegisteredRecord>>(
+            Err(giwri_store::StoreError::new(
+                "registry",
+                giwri_store::StoreErrorKind::UnreadableRecordRegistry(
+                    "injected family enumeration refusal".to_owned(),
+                ),
+            )),
+            "/fixture/project",
+        )
+        .expect_err("a registry enumeration refusal is also located at the project boundary");
+        assert_eq!(
+            crate::error_code::code(&registry_error),
+            "unwritable_engine_substrate"
+        );
+        assert!(registry_error.to_string().contains("/fixture/project"));
+        assert!(
+            registry_error
+                .to_string()
+                .contains("injected family enumeration refusal")
+        );
     }
 
     /// The fixture project root, opened and held, for the tests that call the
@@ -6867,6 +6940,20 @@ mod tests {
         let (root, ritual) = project(BOUNDED);
         let _ = awaken(root.path(), &ritual, &[]);
         let recorded = reopen(root.path());
+        let graph_instance = recorded.graph_instances[0].id().to_string();
+        let instance = run(
+            true,
+            root.path(),
+            RecordedQuestion::GraphInstance,
+            &graph_instance,
+        )
+        .expect("the bounded run explains its pinned invocation arguments");
+        let instance: serde_json::Value = serde_json::from_str(&instance).unwrap();
+        assert_eq!(
+            instance["payload"]["invocation_arguments"][0]["name"],
+            "rounds"
+        );
+        assert_eq!(instance["payload"]["invocation_arguments"][0]["json"], "2");
 
         let first_check = recorded
             .activations

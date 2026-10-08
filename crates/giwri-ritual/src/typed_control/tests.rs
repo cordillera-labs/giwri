@@ -1,5 +1,180 @@
 use crate::{GraphErrorKind, ValidatedRitual};
-use giwri_grammar::{Name, RitualDocument};
+use giwri_grammar::{Name, RitualDocument, SlotRef};
+
+#[test]
+fn static_reachability_walks_terminate_when_a_malformed_edge_set_cycles() {
+    let a = name("a");
+    let b = name("b");
+    let unreachable = name("unreachable");
+    let outgoing = std::collections::BTreeMap::from([
+        (a.clone(), std::collections::BTreeSet::from([b.clone()])),
+        (b.clone(), std::collections::BTreeSet::from([a.clone()])),
+    ]);
+    assert!(!super::is_reachable(&a, &unreachable, &outgoing));
+
+    // A self-routing fork is also the path start. Its parent relation is
+    // internally consistent, but it cannot reach a distinct join.
+    let self_loop = std::collections::BTreeMap::from([(
+        a.clone(),
+        std::collections::BTreeSet::from([a.clone()]),
+    )]);
+    let incoming = self_loop.clone();
+    assert!(!super::has_unique_linear_path(
+        &a, &a, &b, &self_loop, &incoming, None, false,
+    ));
+
+    let dead_end =
+        std::collections::BTreeMap::from([(a.clone(), std::collections::BTreeSet::new())]);
+    let dead_end_incoming = std::collections::BTreeMap::from([(
+        a.clone(),
+        std::collections::BTreeSet::from([b.clone()]),
+    )]);
+    assert!(!super::has_unique_linear_path(
+        &b,
+        &a,
+        &unreachable,
+        &dead_end,
+        &dead_end_incoming,
+        None,
+        false,
+    ));
+
+    let next = name("next");
+    let outgoing = std::collections::BTreeMap::from([
+        (a.clone(), std::collections::BTreeSet::from([b.clone()])),
+        (b.clone(), std::collections::BTreeSet::from([next.clone()])),
+        (
+            next.clone(),
+            std::collections::BTreeSet::from([unreachable.clone()]),
+        ),
+        (unreachable.clone(), std::collections::BTreeSet::new()),
+    ]);
+    let incoming = std::collections::BTreeMap::from([
+        (b.clone(), std::collections::BTreeSet::from([a.clone()])),
+        (next.clone(), std::collections::BTreeSet::from([b.clone()])),
+        (
+            unreachable.clone(),
+            std::collections::BTreeSet::from([next.clone()]),
+        ),
+    ]);
+    let members = std::collections::BTreeSet::from([a.clone(), b.clone(), unreachable.clone()]);
+    assert!(!super::has_unique_linear_path(
+        &a,
+        &b,
+        &unreachable,
+        &outgoing,
+        &incoming,
+        Some(&members),
+        true,
+    ));
+}
+
+#[test]
+fn co_selected_targets_respect_routes_policies_and_derived_defaults() {
+    let routed = parse(BOUNDED_ROUTE).unwrap();
+    let route_sets =
+        super::co_selected_target_sets(routed.ritual(), &name("decide"), routed.edges());
+    assert_eq!(route_sets.len(), 2);
+    assert!(route_sets.iter().all(|targets| targets.len() == 1));
+
+    let policy = parse(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "policy-targets"
+entries = ["fork"]
+default-runtime = "offline"
+[ritual.runtime.offline]
+[ritual.summon.fork]
+command = ["true"]
+policy.resolved = ["left", "right"]
+[ritual.summon.left]
+command = ["true"]
+[ritual.summon.right]
+command = ["true"]
+"#,
+    )
+    .unwrap();
+    let policy_sets =
+        super::co_selected_target_sets(policy.ritual(), &name("fork"), policy.edges());
+    assert_eq!(
+        policy_sets,
+        [std::collections::BTreeSet::from([
+            name("left"),
+            name("right")
+        ])]
+    );
+
+    let default = parse(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "derived-default"
+entries = ["producer"]
+default-runtime = "offline"
+[ritual.runtime.offline]
+[ritual.summon.producer]
+command = ["true"]
+binding = [{ kind = "create", path = "/out" }]
+slots.result = { path = "/out/result", kind = "file" }
+[ritual.summon.consumer]
+command = ["true"]
+input = [{ from = "producer.result", target = "/in/result", access = "read" }]
+"#,
+    )
+    .unwrap();
+    let default_sets =
+        super::co_selected_target_sets(default.ritual(), &name("producer"), default.edges());
+    assert_eq!(
+        default_sets,
+        [std::collections::BTreeSet::from([name("consumer")])]
+    );
+}
+
+#[test]
+fn one_linear_fork_path_cannot_substitute_for_two_join_inputs() {
+    let fork = name("fork");
+    let start = name("start");
+    let left = name("left");
+    let right = name("right");
+    let outgoing = std::collections::BTreeMap::from([
+        (
+            fork.clone(),
+            std::collections::BTreeSet::from([start.clone()]),
+        ),
+        (
+            start.clone(),
+            std::collections::BTreeSet::from([left.clone()]),
+        ),
+        (
+            left.clone(),
+            std::collections::BTreeSet::from([right.clone()]),
+        ),
+    ]);
+    let incoming = std::collections::BTreeMap::from([
+        (
+            start.clone(),
+            std::collections::BTreeSet::from([fork.clone()]),
+        ),
+        (
+            left.clone(),
+            std::collections::BTreeSet::from([start.clone()]),
+        ),
+        (
+            right.clone(),
+            std::collections::BTreeSet::from([left.clone()]),
+        ),
+    ]);
+    assert!(!super::proves_join_branches(
+        &fork,
+        &std::collections::BTreeSet::from([start]),
+        &std::collections::BTreeSet::from([left, right]),
+        &outgoing,
+        &incoming,
+        None,
+        false,
+    ));
+}
 
 const BOUNDED_ROUTE: &str = r#"
 giwri_schema = "0.5.1"
@@ -132,6 +307,202 @@ fn parse(text: &str) -> Result<ValidatedRitual, crate::GraphError> {
     );
     let document = RitualDocument::parse(&staged).expect("bounded route fixture parses");
     ValidatedRitual::validate(document.ritual)
+}
+
+#[test]
+fn recurrence_diagnostics_cover_the_closed_error_vocabulary() {
+    use crate::recurrence::RecurrenceError;
+
+    let cases = [
+        (
+            RecurrenceError::UnknownEdgeEndpoint,
+            "bounded recurrence contains an edge to an undeclared Summon",
+        ),
+        (
+            RecurrenceError::UnboundedCycle,
+            "dependency cycle has no max_visits annotation and would be unbounded",
+        ),
+        (
+            RecurrenceError::BoundOutsideCycle,
+            "max_visits is declared outside the graph's unique control cycle",
+        ),
+        (
+            RecurrenceError::MultipleCycles,
+            "the first bounded-recurrence slice admits one cyclic component only",
+        ),
+        (
+            RecurrenceError::MultipleEntries,
+            "the bounded cycle has more than one external entry",
+        ),
+        (
+            RecurrenceError::AmbiguousBackEdge,
+            "the bounded cycle does not have exactly one edge whose removal makes its body acyclic",
+        ),
+    ];
+
+    for (error, expected) in cases {
+        assert_eq!(super::recurrence_error_message(&error), expected);
+    }
+}
+
+#[test]
+fn multiple_cycles_are_reported_through_the_recurrence_validator() {
+    let document = r#"
+giwri_schema = "0.5.1"
+
+[ritual]
+name = "two-cycles"
+entries = ["first", "other"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 2 }
+default = 2
+
+[ritual.summon.first]
+command = ["true"]
+after = ["first_back"]
+max_visits = { from = "invocation.rounds" }
+
+[ritual.summon.first_back]
+command = ["true"]
+after = ["first"]
+policy.resolved = ["first"]
+
+[ritual.summon.other]
+command = ["true"]
+after = ["other_back"]
+
+[ritual.summon.other_back]
+command = ["true"]
+after = ["other"]
+policy.resolved = ["other"]
+"#;
+
+    let error = parse(document).expect_err("this slice admits one cyclic component");
+    assert!(matches!(
+        error.kind(),
+        GraphErrorKind::InvalidRecurrence { reason }
+            if reason == "the first bounded-recurrence slice admits one cyclic component only"
+    ));
+}
+
+#[test]
+fn typed_inputs_reject_undeclared_summon_and_gather_slots() {
+    let summon_source =
+        BOUNDED_ROUTE.replace("from = \"review.notes\"", "from = \"review.unknown\"");
+    let error = parse(&summon_source).expect_err("a Summon cannot supply an undeclared slot");
+    assert!(
+        error
+            .to_string()
+            .contains("declares no slot named 'unknown'"),
+        "{error}"
+    );
+
+    let gather_source = BOUNDED_ROUTE
+        .replace(
+            "slots.notes = { path = \"/out/notes\", kind = \"file\" }",
+            concat!(
+                "slots.notes = { path = \"/out/notes\", kind = \"file\" }\n",
+                "slots.items = { path = \"/out/items\", kind = \"collection\" }"
+            ),
+        )
+        .replace(
+            "[ritual.summon.report]",
+            concat!(
+                "[ritual.summon.worker]\n",
+                "command = [\"true\"]\n",
+                "binding = [{ kind = \"create\", path = \"/out\" }]\n",
+                "slots.result = { path = \"/out/result\", kind = \"file\" }\n\n",
+                "[ritual.expansion.items]\n",
+                "template = \"worker\"\n",
+                "collection = \"review.items\"\n",
+                "key = \"id\"\n",
+                "item = { target = \"/in/item\", access = \"read\" }\n\n",
+                "[ritual.gather.results]\n",
+                "expansion = \"items\"\n",
+                "member-slot = \"result\"\n",
+                "slots.population = { kind = \"collection\" }\n\n",
+                "[ritual.summon.report]"
+            ),
+        )
+        .replace("from = \"decide.assessment\"", "from = \"results.unknown\"");
+    let error = parse(&gather_source).expect_err("a Gather cannot supply an undeclared slot");
+    assert!(
+        error
+            .to_string()
+            .contains("declares no slot named 'unknown'"),
+        "{error}"
+    );
+
+    // The public validator rejects these references earlier during edge
+    // derivation. Exercise the typed-contract resolver's defensive diagnostics
+    // directly so a future validation-order change cannot silently weaken them.
+    let staged = BOUNDED_ROUTE.replace(
+        "giwri_schema = \"0.5.1\"",
+        &format!("giwri_schema = \"{}\"", giwri_grammar::SCHEMA_VERSION),
+    );
+    let summon_document = RitualDocument::parse(&staged).expect("the raw Summon document parses");
+    let missing_summon_slot = SlotRef::parse("review.unknown").unwrap();
+    let error = super::slot_value_contract(
+        &summon_document.ritual,
+        &missing_summon_slot,
+        "test.summon_slot",
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("undeclared slot 'review.unknown'")
+    );
+
+    let gather_document =
+        RitualDocument::parse(&gather_source).expect("the raw Gather document parses");
+    let missing_gather_slot = SlotRef::parse("results.unknown").unwrap();
+    let error = super::slot_value_contract(
+        &gather_document.ritual,
+        &missing_gather_slot,
+        "test.gather_slot",
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("undeclared slot 'results.unknown'")
+    );
+}
+
+#[test]
+fn carry_rejects_a_source_that_does_not_refine_its_declared_kind() {
+    let document = BOUNDED_ROUTE.replace(
+        "kind = \"tree\", first = \"project.capture\"",
+        "kind = \"file\", first = \"project.capture\"",
+    );
+    let error = parse(&document).expect_err("a captured tree cannot refine a carried file");
+    assert!(
+        error
+            .to_string()
+            .contains("source value does not refine the required contract"),
+        "{error}"
+    );
+}
+
+#[test]
+fn typed_input_delivery_collision_with_runtime_env_is_a_graph_error() {
+    let document = BOUNDED_ROUTE.replace(
+        "[ritual.runtime.offline]",
+        "[ritual.runtime.offline]\nenv = { MODEL_TIER = \"fixed\" }",
+    );
+    let error = parse(&document).expect_err("typed input cannot shadow Runtime-authored env");
+    assert!(
+        error
+            .to_string()
+            .contains("collides with Runtime-authored env"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -566,6 +937,13 @@ fn typed_inputs_and_route_predicates_refuse_unprovable_semantic_contracts() {
         ),
         (
             BOUNDED_ROUTE.replace(
+                "shape = { type = \"enum\", values = [\"mid\", \"high\"] }",
+                "shape = { type = \"any\" }",
+            ),
+            "environment delivery accepts only constrained strings, enums, integers, or booleans",
+        ),
+        (
+            BOUNDED_ROUTE.replace(
                 "slots.notes = { path = \"/out/notes\", kind = \"file\" }",
                 concat!(
                     "slots.notes = { path = \"/out/notes\", kind = \"file\" }\n",
@@ -633,6 +1011,32 @@ fn typed_inputs_and_route_predicates_refuse_unprovable_semantic_contracts() {
             "expected '{expected}' in {error}"
         );
     }
+}
+
+#[test]
+fn boundary_capture_cannot_supply_waking_failure_evidence() {
+    let document = r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "capture-evidence"
+entries = ["observe"]
+default-runtime = "offline"
+[ritual.runtime.offline]
+[ritual.summon.observe]
+capture = { source = "incoming/" }
+slots.snapshot = { kind = "tree" }
+policy.resolved = ["consume"]
+[ritual.summon.consume]
+command = ["true"]
+input = [{ evidence-from = "observe.snapshot", target = "/in/snapshot", access = "read" }]
+"#;
+    let error = parse(document).expect_err("Capture does not create a Waking evidence set");
+    assert!(
+        error.to_string().contains(
+            "boundary Summon 'observe' creates no Waking and therefore supplies no Waking evidence"
+        ),
+        "{error}"
+    );
 }
 
 #[test]

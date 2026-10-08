@@ -436,6 +436,44 @@ fn route_decision_decoder_rejects_tampering_and_unknown_members() {
 }
 
 #[test]
+fn route_decision_decoder_rejects_noncanonical_rule_match_sets() {
+    let encoded = CanonicalJson::parse(&fixture().to_canonical_bytes()).unwrap();
+    let encoded_identity = |identity: CanonicalRouteRuleIdentity| {
+        CanonicalJson::string(String::from_utf8(identity.as_bytes().to_vec()).unwrap())
+    };
+    let cases = [
+        // A Rules match denotes one or more ordinary rules, never an empty set.
+        CanonicalJson::array([]),
+        // Fallback is represented by its own match variant, not mixed into Rules.
+        CanonicalJson::array([encoded_identity(fallback_rule())]),
+        // Rule identities are a canonical set, so their serialized order is strict.
+        CanonicalJson::array([
+            encoded_identity(ordinary_rule("zzz")),
+            encoded_identity(ordinary_rule("aaa")),
+        ]),
+        // Repeated identities are not a set, even if their targets would deduplicate.
+        CanonicalJson::array([
+            encoded_identity(ordinary_rule("report")),
+            encoded_identity(ordinary_rule("report")),
+        ]),
+    ];
+
+    for rules in cases {
+        let mut members = encoded.members().unwrap().to_vec();
+        let matching = members
+            .iter_mut()
+            .find(|(name, _)| name == "matching")
+            .unwrap();
+        matching.1 = object(&[("kind", CanonicalJson::string("rules")), ("rules", rules)]);
+        let malformed = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+        assert!(
+            RouteDecisionRecord::decode(&malformed).is_err(),
+            "accepted malformed Rules matching set"
+        );
+    }
+}
+
+#[test]
 fn policy_disposition_decoder_rejects_unknown_values_and_noncanonical_targets() {
     let encoded = fixture().to_canonical_bytes();
     let cases = [
@@ -685,6 +723,174 @@ fn route_comparison_codec_rejects_malformed_and_nonscalar_operands() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one malformed-shape matrix exercises every fail-closed normalized route form"
+)]
+fn normalized_route_identity_decoder_refuses_every_malformed_shape() {
+    let output_when = object(&[
+        ("kind", CanonicalJson::string("output")),
+        (
+            "path",
+            object(&[
+                ("slot", CanonicalJson::string("result")),
+                ("fields", CanonicalJson::array([])),
+            ]),
+        ),
+        (
+            "comparison",
+            object(&[
+                ("operator", CanonicalJson::string("eq")),
+                ("value", CanonicalJson::string("ok")),
+            ]),
+        ),
+    ]);
+    let classified_when = object(&[
+        ("kind", CanonicalJson::string("classified")),
+        ("disposition", CanonicalJson::string("resolved")),
+        (
+            "test",
+            object(&[
+                ("kind", CanonicalJson::string("value")),
+                ("source", CanonicalJson::string("invocation.tier")),
+                (
+                    "comparison",
+                    object(&[
+                        ("operator", CanonicalJson::string("eq")),
+                        ("value", CanonicalJson::string("high")),
+                    ]),
+                ),
+            ]),
+        ),
+    ]);
+    let otherwise_when = object(&[("kind", CanonicalJson::string("otherwise"))]);
+    let rule = |when| {
+        object(&[
+            (
+                "to",
+                CanonicalJson::array([CanonicalJson::string("report")]),
+            ),
+            ("when", when),
+        ])
+    };
+    let cases = [
+        CanonicalJson::string("not an object"),
+        object(&[("to", CanonicalJson::array([]))]),
+        object(&[
+            ("to", CanonicalJson::string("report")),
+            ("when", otherwise_when.clone()),
+        ]),
+        object(&[
+            (
+                "to",
+                CanonicalJson::array([CanonicalJson::string("bad.name")]),
+            ),
+            ("when", otherwise_when.clone()),
+        ]),
+        object(&[
+            (
+                "to",
+                CanonicalJson::array([
+                    CanonicalJson::string("report"),
+                    CanonicalJson::string("report"),
+                ]),
+            ),
+            ("when", otherwise_when.clone()),
+        ]),
+        rule(CanonicalJson::null()),
+        rule(object(&[("kind", CanonicalJson::string("mystery"))])),
+        rule(object(&[
+            ("kind", CanonicalJson::string("otherwise")),
+            ("extra", CanonicalJson::boolean(true)),
+        ])),
+        rule(object(&[
+            ("kind", CanonicalJson::string("output")),
+            ("path", CanonicalJson::null()),
+            ("comparison", CanonicalJson::null()),
+        ])),
+        rule(object(&[
+            ("kind", CanonicalJson::string("output")),
+            (
+                "path",
+                object(&[
+                    ("slot", CanonicalJson::string("")),
+                    ("fields", CanonicalJson::array([])),
+                ]),
+            ),
+            (
+                "comparison",
+                object(&[
+                    ("operator", CanonicalJson::string("eq")),
+                    ("value", CanonicalJson::string("ok")),
+                ]),
+            ),
+        ])),
+        rule(object(&[
+            ("kind", CanonicalJson::string("output")),
+            (
+                "path",
+                object(&[
+                    ("slot", CanonicalJson::string("result")),
+                    ("fields", CanonicalJson::array([CanonicalJson::integer(1)])),
+                ]),
+            ),
+            (
+                "comparison",
+                object(&[
+                    ("operator", CanonicalJson::string("eq")),
+                    ("value", CanonicalJson::string("ok")),
+                ]),
+            ),
+        ])),
+        rule(object(&[
+            ("kind", CanonicalJson::string("classified")),
+            ("disposition", CanonicalJson::string("unknown")),
+            ("test", CanonicalJson::null()),
+        ])),
+        rule(object(&[
+            ("kind", CanonicalJson::string("classified")),
+            ("disposition", CanonicalJson::string("resolved")),
+            (
+                "test",
+                object(&[("kind", CanonicalJson::string("unknown"))]),
+            ),
+        ])),
+        rule(object(&[
+            ("kind", CanonicalJson::string("classified")),
+            ("disposition", CanonicalJson::string("resolved")),
+            (
+                "test",
+                object(&[
+                    ("kind", CanonicalJson::string("value")),
+                    ("source", CanonicalJson::string("bad..path")),
+                    ("comparison", CanonicalJson::null()),
+                ]),
+            ),
+        ])),
+        rule(object(&[
+            ("kind", CanonicalJson::string("classified")),
+            ("disposition", CanonicalJson::string("resolved")),
+            (
+                "test",
+                object(&[
+                    ("kind", CanonicalJson::string("detail")),
+                    (
+                        "detail",
+                        object(&[("code", CanonicalJson::string("timeout"))]),
+                    ),
+                ]),
+            ),
+        ])),
+    ];
+
+    for invalid in cases {
+        assert!(validate_rule_identity(&invalid).is_err(), "{invalid:?}");
+    }
+    assert!(validate_rule_identity(&rule(output_when)).is_ok());
+    assert!(validate_rule_identity(&rule(classified_when)).is_ok());
+}
+
+#[test]
 fn detail_and_attempt_predicate_codecs_accept_registered_shapes_and_refuse_drift() {
     let nonzero = object(&[
         (
@@ -721,6 +927,24 @@ fn detail_and_attempt_predicate_codecs_accept_registered_shapes_and_refuse_drift
         ("exit_code", CanonicalJson::string("three")),
     ]);
     assert!(validate_detail_predicate(&invalid_detail, "detail").is_err());
+    for invalid in [
+        object(&[]),
+        object(&[("code", CanonicalJson::integer(1))]),
+        object(&[("code", CanonicalJson::string("unknown"))]),
+        object(&[
+            (
+                "code",
+                CanonicalJson::string(DetailCode::SlotMissing.keyword()),
+            ),
+            ("slot", CanonicalJson::string("")),
+        ]),
+        object(&[
+            ("code", CanonicalJson::string(DetailCode::Timeout.keyword())),
+            ("unexpected", CanonicalJson::boolean(true)),
+        ]),
+    ] {
+        assert!(validate_detail_predicate(&invalid, "detail").is_err());
+    }
 
     for attempt in [
         object(&[
@@ -742,6 +966,19 @@ fn detail_and_attempt_predicate_codecs_accept_registered_shapes_and_refuse_drift
         )
         .is_err()
     );
+    for invalid in [
+        object(&[]),
+        object(&[
+            ("kind", CanonicalJson::string("exited")),
+            ("code", CanonicalJson::number(2_147_483_648.0).unwrap()),
+        ]),
+        object(&[
+            ("kind", CanonicalJson::string("timed_out")),
+            ("extra", CanonicalJson::boolean(true)),
+        ]),
+    ] {
+        assert!(validate_attempt_predicate(&invalid, "attempt").is_err());
+    }
 }
 
 #[test]
@@ -842,6 +1079,11 @@ fn prelaunch_predicate_codec_allows_category_only_and_partial_setup_matches() {
 #[test]
 fn prelaunch_predicate_codec_refuses_unknown_subtype_values() {
     for invalid in [
+        object(&[("kind", CanonicalJson::string("never_launched"))]),
+        object(&[
+            ("kind", CanonicalJson::string("never_launched")),
+            ("category", CanonicalJson::integer(1)),
+        ]),
         object(&[
             ("kind", CanonicalJson::string("never_launched")),
             ("category", CanonicalJson::string("sandbox_unavailable")),
@@ -861,6 +1103,11 @@ fn prelaunch_predicate_codec_refuses_unknown_subtype_values() {
             ("kind", CanonicalJson::string("never_launched")),
             ("category", CanonicalJson::string("sandbox_setup_failed")),
             ("step", CanonicalJson::string("unknown")),
+        ]),
+        object(&[
+            ("kind", CanonicalJson::string("never_launched")),
+            ("category", CanonicalJson::string("sandbox_refused")),
+            ("extra", CanonicalJson::boolean(true)),
         ]),
     ] {
         assert!(validate_prelaunch_predicate(&invalid, "attempt").is_err());
@@ -1060,6 +1307,21 @@ fn route_record_convenience_constructors_and_detail_keyword_mapping_are_exercise
     )
     .unwrap();
     assert_eq!(explicit.observed_at().utc_ms(), 1_759_500_000_321);
+    let continuation_scoped = RouteDecisionRecord::new_in_continuation(
+        record_id(RecordKind::RouteDecision),
+        continuation.id(),
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::NoMatch,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(continuation_scoped.continuation(), continuation.id());
 
     for (member, keyword) in [
         (RouteDetailEvidenceMember::ExitCode, "exit_code"),
@@ -1067,7 +1329,10 @@ fn route_record_convenience_constructors_and_detail_keyword_mapping_are_exercise
         (RouteDetailEvidenceMember::Slot, "slot"),
     ] {
         assert_eq!(member.keyword(), keyword);
-        assert_eq!(RouteDetailEvidenceMember::from_keyword(keyword), Some(member));
+        assert_eq!(
+            RouteDetailEvidenceMember::from_keyword(keyword),
+            Some(member)
+        );
     }
     assert_eq!(RouteDetailEvidenceMember::from_keyword("unknown"), None);
 }

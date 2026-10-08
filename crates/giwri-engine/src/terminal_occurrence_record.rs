@@ -811,6 +811,16 @@ mod tests {
         let blocked_path = record_id(RecordKind::EdgeObligation);
         let leaves = [
             (
+                TerminalOccurrencePath::Joined {
+                    decision: record_id(RecordKind::JoinDecision),
+                },
+                TerminalOccurrenceCause::ResolvedActivation {
+                    activation: record_id(RecordKind::Activation),
+                    resolution: record_id(RecordKind::ActivationResolution),
+                },
+                TerminalOccurrenceCategory::Success,
+            ),
+            (
                 TerminalOccurrencePath::Obligation {
                     obligation: record_id(RecordKind::EdgeObligation),
                 },
@@ -918,6 +928,41 @@ mod tests {
                 None,
                 None,
                 TerminalOccurrenceCategory::Blocked,
+            )
+            .is_err()
+        );
+
+        let requested = record_id(RecordKind::RouteDecision);
+        assert!(
+            TerminalOccurrenceRecord::new(
+                record_id(RecordKind::TerminalOccurrence),
+                &continuation,
+                TerminalOccurrencePath::RequestedEdge {
+                    decision: requested,
+                    target: Name::new("retry").unwrap(),
+                },
+                TerminalOccurrenceCause::ExhaustedRoute {
+                    decision: record_id(RecordKind::RouteDecision),
+                },
+                None,
+                None,
+                TerminalOccurrenceCategory::Exhausted,
+            )
+            .is_err()
+        );
+        assert!(
+            TerminalOccurrenceRecord::new(
+                record_id(RecordKind::TerminalOccurrence),
+                &continuation,
+                TerminalOccurrencePath::ClosedRoute {
+                    decision: requested,
+                },
+                TerminalOccurrenceCause::ClosedRoute {
+                    decision: record_id(RecordKind::RouteDecision),
+                },
+                None,
+                None,
+                TerminalOccurrenceCategory::Success,
             )
             .is_err()
         );

@@ -704,7 +704,11 @@ impl ResolvedInputSet {
                 },
             })
         })?;
-        validate_typed_deliveries(&decoded.inputs, &decoded.typed_deliveries)?;
+        validate_typed_deliveries(
+            &decoded.inputs,
+            &decoded.typed_deliveries,
+            decoded.stdin.is_some(),
+        )?;
         Ok(decoded)
     }
 }
@@ -712,6 +716,7 @@ impl ResolvedInputSet {
 fn validate_typed_deliveries(
     ordinary: &[ResolvedInput],
     typed: &[TypedDeliveryProvenance],
+    has_resolved_stdin: bool,
 ) -> Result<(), RecordDecodeError> {
     let invalid = || RecordDecodeError::UnexpectedShape {
         member: "typed_inputs".to_owned(),
@@ -726,6 +731,7 @@ fn validate_typed_deliveries(
     }
     let mut targets = Vec::new();
     let mut environment = std::collections::BTreeSet::new();
+    let mut has_stdin = has_resolved_stdin;
     for delivery in typed {
         match delivery.target() {
             TypedDeliveryTarget::View(target) => {
@@ -745,7 +751,12 @@ fn validate_typed_deliveries(
                     return Err(invalid());
                 }
             }
-            TypedDeliveryTarget::Stdin => return Err(invalid()),
+            TypedDeliveryTarget::Stdin => {
+                if has_stdin {
+                    return Err(invalid());
+                }
+                has_stdin = true;
+            }
         }
     }
     Ok(())
@@ -1001,6 +1012,115 @@ mod tests {
 
         let impossible = rendered.replace("canonical_json_file", "json_environment_utf8");
         assert!(ResolvedInputSet::decode(impossible.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn typed_stdin_descriptor_round_trips_without_a_duplicate_resolved_stdin() {
+        use crate::{VerifiedTypedValue, prepare_typed_inputs};
+
+        let (content, _) = fixture::store();
+        let source = giwri_grammar::ValueSource::Visit(giwri_grammar::VisitValue::Carry(
+            fixture::name("payload"),
+        ));
+        let record = RecordId::generate(RecordKind::LoopVisit);
+        let payload = fixture::file(&content, b"typed stdin");
+        let supplied = VerifiedTypedValue::file(source.clone(), record, payload).unwrap();
+        let typed_stdin = giwri_grammar::TypedStdin::from_authored(
+            &toml::Value::Table(toml::from_str("from = 'visit.payload'").unwrap()),
+            "stdin",
+        )
+        .unwrap();
+        let prepared = prepare_typed_inputs(
+            &content,
+            &[],
+            Some(&typed_stdin),
+            &[supplied],
+            &BTreeMap::new(),
+            &[],
+            &[],
+        )
+        .unwrap();
+        assert!(matches!(
+            prepared.provenance()[0].target(),
+            TypedDeliveryTarget::Stdin
+        ));
+
+        let set = fixture::reading(&content, &[], None)
+            .unwrap()
+            .with_typed_deliveries(prepared.provenance().to_vec());
+        let decoded = ResolvedInputSet::decode(&set.to_canonical_bytes())
+            .expect("the typed descriptor is the authoritative stdin delivery");
+        assert_eq!(decoded.typed_deliveries(), prepared.provenance());
+        assert_eq!(decoded.stdin(), None);
+
+        let resolved_payload = fixture::file(&content, b"resolved stdin");
+        let predecessor = PredecessorValue::new(
+            ValueSource::Resolution,
+            fixture::provenance(),
+            fixture::name("value"),
+            fixture::file_value(resolved_payload),
+        )
+        .unwrap();
+        let resolved_stdin = ResolvedStdin::new(fixture::name("value"), &predecessor).unwrap();
+        let contradictory = fixture::reading(&content, &[], Some(resolved_stdin))
+            .unwrap()
+            .with_typed_deliveries(prepared.provenance().to_vec());
+        assert!(ResolvedInputSet::decode(&contradictory.to_canonical_bytes()).is_err());
+    }
+
+    #[test]
+    fn typed_delivery_validation_refuses_colliding_paths_and_environment_names() {
+        use crate::{VerifiedTypedValue, prepare_typed_inputs};
+
+        let (content, _) = fixture::store();
+        let prepare_one = |argument: &str, delivery: &str| {
+            let source = giwri_grammar::ValueSource::Invocation(fixture::name(argument));
+            let value = VerifiedTypedValue::json(
+                source.clone(),
+                RecordId::generate(RecordKind::InvocationValues),
+                CanonicalJson::string("value"),
+                giwri_grammar::JsonShape::String { max_bytes: 16 },
+            )
+            .unwrap();
+            let authored = format!("from = 'invocation.{argument}'\n{delivery}");
+            let input = giwri_grammar::TypedInput::from_authored(
+                &toml::Value::Table(toml::from_str(&authored).unwrap()),
+                "input",
+            )
+            .unwrap();
+            let prepared = prepare_typed_inputs(
+                &content,
+                &[input],
+                None,
+                &[value],
+                &BTreeMap::new(),
+                &[],
+                &[],
+            )
+            .unwrap();
+            prepared.provenance()[0].clone()
+        };
+
+        let mut colliding_paths = vec![
+            prepare_one("alpha", "target = '/in/shared.json'\naccess = 'read'"),
+            prepare_one("beta", "target = '/in/shared.json'\naccess = 'read'"),
+        ];
+        colliding_paths.sort_by_key(TypedDeliveryProvenance::canonical_bytes);
+        assert!(validate_typed_deliveries(&[], &colliding_paths, false).is_err());
+
+        let mut colliding_environment = vec![
+            prepare_one("alpha", "env = 'MODEL_TIER'"),
+            prepare_one("beta", "env = 'MODEL_TIER'"),
+        ];
+        colliding_environment.sort_by_key(TypedDeliveryProvenance::canonical_bytes);
+        assert!(validate_typed_deliveries(&[], &colliding_environment, false).is_err());
+
+        let valid_environment = prepare_one("gamma", "env = 'MODEL_TIER'");
+        let encoded = String::from_utf8(valid_environment.canonical_bytes()).unwrap();
+        let reserved = encoded.replace("MODEL_TIER", "GIWRI_INTERNAL");
+        let reserved = CanonicalJson::parse(reserved.as_bytes()).unwrap();
+        let reserved = TypedDeliveryProvenance::decode(&reserved).unwrap();
+        assert!(validate_typed_deliveries(&[], &[reserved], false).is_err());
     }
 
     /// §20.3 and §20.4 through the whole path: converging bindings and a

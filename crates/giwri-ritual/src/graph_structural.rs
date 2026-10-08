@@ -856,13 +856,11 @@ fn derive_edges(ritual: &Ritual) -> Vec<DerivedEdge> {
             ordered.insert((publish.from.producer.clone(), consumer.clone()));
         }
         for carry in summon.carry.values() {
-            if let SemanticValueSource::Resolution(reference) = &carry.next
-                && !reference.producer.is_reserved_producer()
-            {
+            if !carry.next.producer.is_reserved_producer() {
                 // `carry.next` names a prior-visit value crossing the
                 // recurrence back edge. It contributes control connectivity,
                 // not an ordinary same-visit filesystem binding.
-                ordered.insert((reference.producer.clone(), consumer.clone()));
+                ordered.insert((carry.next.producer.clone(), consumer.clone()));
             }
         }
     }

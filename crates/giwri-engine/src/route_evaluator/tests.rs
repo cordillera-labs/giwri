@@ -7,7 +7,7 @@ use giwri_domain::{
     ActivationId, ClockQuality, ObservationDuration, ObservationTimestamp, RecordId, RecordKind,
     WakingId,
 };
-use giwri_grammar::ValueSource;
+use giwri_grammar::{RouteDetail, RouteDetailEvidence, ValueSource};
 use giwri_sandbox::TerminalOutcome;
 
 fn name(value: &str) -> Name {
@@ -64,6 +64,246 @@ fn durable_facts(
 }
 
 #[test]
+fn route_evaluation_errors_render_all_operator_diagnostics() {
+    let cases = [
+        (
+            RouteEvaluationError::MissingWakingResult,
+            "an attempt route predicate requires its governing WakingResult facts",
+        ),
+        (
+            RouteEvaluationError::MissingSuccessfulOutput,
+            "an output route predicate requires successful JSON output",
+        ),
+        (
+            RouteEvaluationError::MissingValue("invocation.tier".to_owned()),
+            "required route value 'invocation.tier' is absent",
+        ),
+        (
+            RouteEvaluationError::MissingField("result.verdict".to_owned()),
+            "required route JSON field 'result.verdict' is absent",
+        ),
+        (
+            RouteEvaluationError::ExpectedScalar("result".to_owned()),
+            "route value 'result' must be a JSON scalar",
+        ),
+        (
+            RouteEvaluationError::InvalidComparison("result".to_owned()),
+            "route comparison at 'result' has invalid operands",
+        ),
+        (
+            RouteEvaluationError::ScalarTypeMismatch("result".to_owned()),
+            "route value 'result' has a different scalar type than its comparison",
+        ),
+        (
+            RouteEvaluationError::ExpectedInteger("visit.number".to_owned()),
+            "route value 'visit.number' must be an exact integer",
+        ),
+        (
+            RouteEvaluationError::MultipleFallbacks,
+            "route rules contain more than one otherwise fallback",
+        ),
+        (
+            RouteEvaluationError::InconsistentWakingResult,
+            "the governing WakingResult classification differs from the source terminal fate",
+        ),
+        (
+            RouteEvaluationError::UnrepresentableRuleIdentity("invalid".to_owned()),
+            "matched route rule has no canonical identity: invalid",
+        ),
+    ];
+
+    for (error, expected) in cases {
+        assert_eq!(error.to_string(), expected);
+        assert!(std::error::Error::source(&error).is_none());
+    }
+}
+
+#[test]
+fn successful_json_output_exposes_its_named_slots() {
+    let slots = BTreeMap::from([(name("decision"), json(r#"{"ready":true}"#))]);
+    let output = SuccessfulJsonOutput::new(slots.clone());
+    assert_eq!(output.slots(), &slots);
+}
+
+#[test]
+fn route_evaluation_rejects_inconsistent_waking_facts_and_duplicate_fallbacks() {
+    let resolved = resolved_facts();
+    let failed = TerminalClassification::detailed(DispositionDetail::nonzero_exit(1));
+    assert_eq!(
+        evaluate_route(
+            &RouteRules(Vec::new()),
+            inputs(&failed, Some(&resolved), None, &BTreeMap::new()),
+        ),
+        Err(RouteEvaluationError::InconsistentWakingResult)
+    );
+
+    let fallback = rules(r#"[{ when = "otherwise", to = ["recover"] }]"#)
+        .0
+        .remove(0);
+    let duplicated = RouteRules(vec![fallback.clone(), fallback]);
+    assert_eq!(
+        evaluate_route(
+            &duplicated,
+            inputs(
+                resolved.classification(),
+                Some(&resolved),
+                None,
+                &BTreeMap::new(),
+            ),
+        ),
+        Err(RouteEvaluationError::MultipleFallbacks)
+    );
+}
+
+#[test]
+fn null_scalars_and_slot_detail_evidence_compare_without_coercion() {
+    let terminal =
+        TerminalClassification::detailed(DispositionDetail::slot_missing(name("result")));
+    let slot_route = RouteRules(vec![RouteRule {
+        when: RouteWhen::Classified {
+            disposition: Disposition::ContractFailed,
+            test: ClassifiedTest::Detail(RouteDetail {
+                code: giwri_domain::DetailCode::SlotMissing,
+                evidence: Some(RouteDetailEvidence::Slot(name("result"))),
+            }),
+        },
+        targets: BTreeSet::from([name("repair")]),
+    }]);
+    let slot_result =
+        evaluate_route(&slot_route, inputs(&terminal, None, None, &BTreeMap::new())).unwrap();
+    assert_eq!(
+        slot_result.selected_targets(),
+        &BTreeSet::from([name("repair")])
+    );
+
+    let output =
+        SuccessfulJsonOutput::new(BTreeMap::from([(name("result"), CanonicalJson::null())]));
+    let resolved = TerminalClassification::resolved();
+    let null_route = RouteRules(vec![RouteRule {
+        when: RouteWhen::Output {
+            path: OutputPath::parse("result").unwrap(),
+            comparison: RouteComparison::Eq(CanonicalJson::null()),
+        },
+        targets: BTreeSet::from([name("null")]),
+    }]);
+    let null_result = evaluate_route(
+        &null_route,
+        inputs(&resolved, None, Some(&output), &BTreeMap::new()),
+    );
+    assert!(null_result.is_ok());
+}
+
+#[test]
+fn detail_routes_fail_closed_when_the_fate_has_no_detail_or_a_different_code() {
+    let route = |disposition, code| {
+        RouteRules(vec![RouteRule {
+            when: RouteWhen::Classified {
+                disposition,
+                test: ClassifiedTest::Detail(RouteDetail {
+                    code,
+                    evidence: None,
+                }),
+            },
+            targets: BTreeSet::from([name("matched")]),
+        }])
+    };
+
+    let empty_values = BTreeMap::new();
+    let no_detail =
+        RouteFactInputs::from_disposition(Disposition::ExecutionFailed, None, None, &empty_values);
+    assert!(
+        evaluate_route(
+            &route(
+                Disposition::ExecutionFailed,
+                giwri_domain::DetailCode::Timeout,
+            ),
+            no_detail,
+        )
+        .unwrap()
+        .selected_targets()
+        .is_empty()
+    );
+
+    let exited = TerminalClassification::detailed(DispositionDetail::nonzero_exit(7));
+    assert!(
+        evaluate_route(
+            &route(
+                Disposition::ExecutionFailed,
+                giwri_domain::DetailCode::Signalled
+            ),
+            inputs(&exited, None, None, &BTreeMap::new()),
+        )
+        .unwrap()
+        .selected_targets()
+        .is_empty()
+    );
+}
+
+#[test]
+fn route_evaluation_refuses_missing_output_slots_and_non_scalar_values() {
+    let terminal = TerminalClassification::resolved();
+    let route = rules(r#"[{ when = { output = "decision.ready", eq = true }, to = ["next"] }]"#);
+    assert!(matches!(
+        evaluate_route(
+            &route,
+            inputs(
+                &terminal,
+                None,
+                Some(&SuccessfulJsonOutput::new(BTreeMap::new())),
+                &BTreeMap::new(),
+            )
+        ),
+        Err(RouteEvaluationError::MissingValue(_))
+    ));
+
+    let object_output = SuccessfulJsonOutput::new(BTreeMap::from([(
+        name("decision"),
+        json(r#"{"ready":{"nested":true}}"#),
+    )]));
+    let nested_route =
+        rules(r#"[{ when = { output = "decision.ready", eq = true }, to = ["next"] }]"#);
+    assert!(matches!(
+        evaluate_route(
+            &nested_route,
+            inputs(&terminal, None, Some(&object_output), &BTreeMap::new())
+        ),
+        Err(RouteEvaluationError::ExpectedScalar(_))
+    ));
+}
+
+#[test]
+fn detail_evidence_requires_the_same_typed_evidence_member() {
+    assert!(detail_evidence_matches(
+        &TerminalEvidence::ExitCode(3),
+        &RouteDetailEvidence::ExitCode(3)
+    ));
+    assert!(detail_evidence_matches(
+        &TerminalEvidence::Signal(9),
+        &RouteDetailEvidence::Signal(9)
+    ));
+    assert!(detail_evidence_matches(
+        &TerminalEvidence::Slot(name("result")),
+        &RouteDetailEvidence::Slot(name("result"))
+    ));
+    assert!(!detail_evidence_matches(
+        &TerminalEvidence::ExitCode(3),
+        &RouteDetailEvidence::Signal(3)
+    ));
+    assert!(!detail_evidence_matches(
+        &TerminalEvidence::Signal(9),
+        &RouteDetailEvidence::Slot(name("result"))
+    ));
+}
+
+#[test]
+fn the_internal_predicate_matcher_never_selects_fallback_rules_as_ordinary_rules() {
+    let terminal = TerminalClassification::resolved();
+    let values = BTreeMap::new();
+    let facts = inputs(&terminal, None, None, &values);
+    assert_eq!(matches_when(&RouteWhen::Otherwise, facts), Ok(false));
+}
+
+#[test]
 fn route_evaluation_converts_match_kind_without_conflating_empty_and_no_match() {
     let rules_with_fallback = rules(
         "[{ when = { output = 'choice', eq = 'go' }, to = [] }, { when = 'otherwise', to = ['report'] }]",
@@ -79,7 +319,7 @@ fn route_evaluation_converts_match_kind_without_conflating_empty_and_no_match() 
     assert!(matching_empty.selected_targets().is_empty());
     assert!(matches!(
         matching_empty.decision_match(&rules_with_fallback),
-        Ok(RouteDecisionMatch::Rules(rules)) if rules.len() == 1
+        RouteDecisionMatch::Rules(rules) if rules.len() == 1
     ));
 
     let nonmatching_output =
@@ -91,7 +331,7 @@ fn route_evaluation_converts_match_kind_without_conflating_empty_and_no_match() 
     .unwrap();
     assert!(matches!(
         fallback.decision_match(&rules_with_fallback),
-        Ok(RouteDecisionMatch::Fallback(_))
+        RouteDecisionMatch::Fallback(_)
     ));
 
     let ordinary_only = rules("[{ when = { output = 'choice', eq = 'go' }, to = ['report'] }]");
@@ -102,7 +342,7 @@ fn route_evaluation_converts_match_kind_without_conflating_empty_and_no_match() 
         )
         .unwrap()
         .decision_match(&ordinary_only),
-        Ok(RouteDecisionMatch::NoMatch)
+        RouteDecisionMatch::NoMatch
     );
 }
 

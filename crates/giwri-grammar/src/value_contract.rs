@@ -190,6 +190,30 @@ mod tests {
                 kind: SlotKind::Tree,
             })
         );
+        assert_eq!(
+            ValueContractCompatibilityError::ShapeOnNonJson {
+                side: ContractSide::Source,
+                kind: SlotKind::Collection,
+            }
+            .to_string(),
+            "source collection contract cannot carry a JSON shape"
+        );
+        assert_eq!(
+            ValueContractCompatibilityError::ShapeOnNonJson {
+                side: ContractSide::Target,
+                kind: SlotKind::Tree,
+            }
+            .to_string(),
+            "target tree contract cannot carry a JSON shape"
+        );
+        assert_eq!(
+            ValueContractCompatibilityError::KindMismatch {
+                source: SlotKind::File,
+                target: SlotKind::Tree,
+            }
+            .to_string(),
+            "source kind file does not match target kind tree"
+        );
     }
 
     #[test]
@@ -207,6 +231,14 @@ mod tests {
                 source: JsonShape::Any,
                 target: JsonShape::Boolean,
             })
+        );
+        assert_eq!(
+            ValueContractCompatibilityError::JsonShapeDoesNotRefine {
+                source: JsonShape::Any,
+                target: JsonShape::Boolean,
+            }
+            .to_string(),
+            "source JSON shape does not refine the target JSON shape"
         );
         assert_eq!(
             validate_value_contract_compatibility(&constrained, &opaque),

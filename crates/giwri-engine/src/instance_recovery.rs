@@ -1249,13 +1249,9 @@ fn validate_loop_visit_chain(
 
     for visit in visits {
         let Some(previous) = visit.previous() else {
-            if visit.ordinal() != 1 {
-                return Err(invalid_branch(format!(
-                    "LoopVisit {} has ordinal {} but no predecessor",
-                    visit.id(),
-                    visit.ordinal()
-                )));
-            }
+            // LoopVisitRecord::decode has already enforced that only ordinal
+            // one can omit its predecessor. Recovery validates the chain of
+            // typed records; it does not repeat that record-local invariant.
             continue;
         };
         let prior = visits_by_id.get(&previous.visit()).ok_or_else(|| {

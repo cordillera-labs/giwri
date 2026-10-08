@@ -413,6 +413,10 @@ mod tests {
 
     /// The kinds that reject a document's shape and vocabulary.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the table asserts the public diagnostic for every shape-validation failure in one conformance test"
+    )]
     fn every_shape_error_kind_has_a_stable_message() {
         let cases = [
             (
@@ -481,6 +485,54 @@ mod tests {
                     expected: "\"never\", \"exact\"",
                 },
                 "unknown value 'always'; expected one of \"never\", \"exact\"",
+            ),
+            (
+                DefinitionErrorKind::InvalidJsonShape("unknown shape member".to_owned()),
+                "invalid JSON shape: unknown shape member",
+            ),
+            (
+                DefinitionErrorKind::InvalidArgumentDefault("not a JSON scalar".to_owned()),
+                "invalid invocation argument default: not a JSON scalar",
+            ),
+            (
+                DefinitionErrorKind::InvalidValueSource(
+                    crate::value_source::ValueSourceError::Malformed(
+                        SlotRefError::MissingSeparator,
+                    ),
+                ),
+                "invalid value source: slot reference must be written as 'producer.slot'",
+            ),
+            (
+                DefinitionErrorKind::InvalidRecurrenceAnnotation("missing max_visits".to_owned()),
+                "invalid recurrence annotation: missing max_visits",
+            ),
+            (
+                DefinitionErrorKind::InvalidRouteComparison("multiple operators".to_owned()),
+                "invalid route comparison: multiple operators",
+            ),
+            (
+                DefinitionErrorKind::InvalidRouteAttempt("unknown attempt kind".to_owned()),
+                "invalid route attempt predicate: unknown attempt kind",
+            ),
+            (
+                DefinitionErrorKind::InvalidRouteDetail("evidence mismatch".to_owned()),
+                "invalid route detail predicate: evidence mismatch",
+            ),
+            (
+                DefinitionErrorKind::InvalidRouteRule("missing target".to_owned()),
+                "invalid route rule: missing target",
+            ),
+            (
+                DefinitionErrorKind::ConflictingSummonRouting,
+                "a Summon cannot declare both policy and route",
+            ),
+            (
+                DefinitionErrorKind::InvalidTypedInput("missing source".to_owned()),
+                "invalid typed input: missing source",
+            ),
+            (
+                DefinitionErrorKind::ShapeOnNonJsonSlot,
+                "only a 'json' slot may declare 'shape'",
             ),
         ];
 

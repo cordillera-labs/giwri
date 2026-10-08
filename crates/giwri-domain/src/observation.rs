@@ -214,6 +214,38 @@ mod tests {
     }
 
     #[test]
+    fn every_observation_identity_exercises_its_public_codec() {
+        macro_rules! check_codec {
+            ($identity:ty) => {{
+                let id = <$identity>::generate();
+                let text = id.to_string();
+                assert_eq!(text.parse::<$identity>().unwrap(), id);
+                assert_eq!(<$identity>::from_uuid(id.as_uuid()).unwrap(), id);
+                assert!(<$identity>::from_uuid(Uuid::nil()).is_err());
+                assert!("not-a-uuid".parse::<$identity>().is_err());
+                let encoded = serde_json::to_string(&id).unwrap();
+                assert_eq!(encoded, format!("\"{text}\""));
+                assert_eq!(serde_json::from_str::<$identity>(&encoded).unwrap(), id);
+            }};
+        }
+
+        check_codec!(GraphInstanceId);
+        check_codec!(ExecutionContinuationId);
+        check_codec!(ActivationId);
+        check_codec!(WakingId);
+        check_codec!(ExpansionInstanceId);
+        check_codec!(MappedOccurrenceId);
+        check_codec!(GateId);
+        check_codec!(AttentionId);
+        check_codec!(ExecutorInstanceId);
+        check_codec!(CaptureObservationId);
+        check_codec!(PromotionEventId);
+        check_codec!(IntermentEventId);
+        check_codec!(ResurrectionEventId);
+        check_codec!(PublishAttemptId);
+    }
+
+    #[test]
     fn every_reserved_observation_namespace_generates_version_7() {
         assert_eq!(GraphInstanceId::generate().as_uuid().get_version_num(), 7);
         assert_eq!(
@@ -249,6 +281,50 @@ mod tests {
             7
         );
         assert_eq!(PublishAttemptId::generate().as_uuid().get_version_num(), 7);
+    }
+
+    #[test]
+    fn every_observation_identity_round_trips_through_all_supported_constructors() {
+        macro_rules! check_identity {
+            ($identity:ty) => {{
+                let generated = <$identity>::generate();
+                assert_eq!(generated.as_uuid().get_version_num(), 7);
+                assert_eq!(
+                    <$identity>::from_uuid(generated.as_uuid()).unwrap(),
+                    generated
+                );
+                assert_eq!(
+                    generated.to_string().parse::<$identity>().unwrap(),
+                    generated
+                );
+
+                let compact = serde_json::to_string(&generated).unwrap();
+                let pretty = serde_json::to_string_pretty(&generated).unwrap();
+                assert_eq!(
+                    serde_json::from_str::<$identity>(&compact).unwrap(),
+                    generated
+                );
+                assert_eq!(
+                    serde_json::from_str::<$identity>(&pretty).unwrap(),
+                    generated
+                );
+            }};
+        }
+
+        check_identity!(GraphInstanceId);
+        check_identity!(ExecutionContinuationId);
+        check_identity!(ActivationId);
+        check_identity!(WakingId);
+        check_identity!(ExpansionInstanceId);
+        check_identity!(MappedOccurrenceId);
+        check_identity!(GateId);
+        check_identity!(AttentionId);
+        check_identity!(ExecutorInstanceId);
+        check_identity!(CaptureObservationId);
+        check_identity!(PromotionEventId);
+        check_identity!(IntermentEventId);
+        check_identity!(ResurrectionEventId);
+        check_identity!(PublishAttemptId);
     }
 
     #[test]

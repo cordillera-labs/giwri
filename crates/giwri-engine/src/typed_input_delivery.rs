@@ -474,7 +474,23 @@ pub fn materialize_recorded_typed_inputs<P: PhysicalObjectStore>(
             TypedDeliveryEncoding::TreeContent => Vec::new(),
             _ => content.load(&delivery.semantic_content)?,
         };
-        let json = parse_recorded_json(delivery, &bytes)?;
+
+        if let (
+            TypedDeliveryTarget::Environment(name),
+            TypedDeliveryEncoding::JsonEnvironmentUtf8,
+        ) = (&delivery.target, delivery.encoding)
+        {
+            let json = parse_canonical_json(delivery, &bytes)?;
+            let encoded = encode_process_environment_value(&json)
+                .map_err(TypedInputDeliveryError::EnvironmentEncoding)?;
+            prepared
+                .environment
+                .insert(name.as_str().to_owned(), encoded);
+            prepared.provenance.push(delivery.clone());
+            continue;
+        }
+
+        validate_recorded_json(delivery, &bytes)?;
         match (&delivery.target, delivery.encoding) {
             (
                 TypedDeliveryTarget::View(target),
@@ -510,22 +526,6 @@ pub fn materialize_recorded_typed_inputs<P: PhysicalObjectStore>(
                     MaterializationSource::Tree(delivery.semantic_content),
                 ));
             }
-            (
-                TypedDeliveryTarget::Environment(name),
-                TypedDeliveryEncoding::JsonEnvironmentUtf8,
-            ) => {
-                let json = json.as_ref().ok_or_else(|| {
-                    TypedInputDeliveryError::IncompatibleValueKind {
-                        source: delivery.source.clone(),
-                        expected: "canonical JSON content for environment delivery",
-                    }
-                })?;
-                let encoded = encode_process_environment_value(json)
-                    .map_err(TypedInputDeliveryError::EnvironmentEncoding)?;
-                prepared
-                    .environment
-                    .insert(name.as_str().to_owned(), encoded);
-            }
             (TypedDeliveryTarget::Stdin, TypedDeliveryEncoding::StdinFile) => {
                 prepared.stdin = Some(delivery.semantic_content);
             }
@@ -541,34 +541,45 @@ pub fn materialize_recorded_typed_inputs<P: PhysicalObjectStore>(
     Ok(prepared)
 }
 
-fn parse_recorded_json(
+fn validate_recorded_json(
     delivery: &TypedDeliveryProvenance,
     bytes: &[u8],
-) -> Result<Option<CanonicalJson>, TypedInputDeliveryError> {
+) -> Result<(), TypedInputDeliveryError> {
     if !matches!(
         delivery.encoding,
         TypedDeliveryEncoding::CanonicalJsonFile
             | TypedDeliveryEncoding::CollectionJsonFile
             | TypedDeliveryEncoding::JsonEnvironmentUtf8
     ) {
-        return Ok(None);
+        return Ok(());
     }
+    let parsed = parse_canonical_json(delivery, bytes)?;
+    if delivery.encoding == TypedDeliveryEncoding::CollectionJsonFile && parsed.items().is_none() {
+        return Err(TypedInputDeliveryError::IncompatibleValueKind {
+            source: delivery.source.clone(),
+            expected: "canonical JSON content of the declared semantic kind",
+        });
+    }
+    Ok(())
+}
+
+fn parse_canonical_json(
+    delivery: &TypedDeliveryProvenance,
+    bytes: &[u8],
+) -> Result<CanonicalJson, TypedInputDeliveryError> {
     let parsed = CanonicalJson::parse(bytes).map_err(|_| {
         TypedInputDeliveryError::IncompatibleValueKind {
             source: delivery.source.clone(),
             expected: "canonical JSON content",
         }
     })?;
-    if parsed.to_canonical_bytes() != bytes
-        || (delivery.encoding == TypedDeliveryEncoding::CollectionJsonFile
-            && parsed.items().is_none())
-    {
+    if parsed.to_canonical_bytes() != bytes {
         return Err(TypedInputDeliveryError::IncompatibleValueKind {
             source: delivery.source.clone(),
-            expected: "canonical JSON content of the declared semantic kind",
+            expected: "canonical JSON content",
         });
     }
-    Ok(Some(parsed))
+    Ok(parsed)
 }
 
 /// Why one typed value could not be prepared for a Waking.
@@ -606,11 +617,6 @@ pub enum TypedInputDeliveryError {
     EnvironmentEncoding(SemanticDeliveryEncodingError),
     /// A value did not exist as an immutable file, so it cannot be stdin.
     StdinMustBeFile,
-    /// A declaration named a source value that does not match its slot/value.
-    SourceMismatch {
-        declared: ValueSource,
-        supplied: ValueSource,
-    },
 }
 
 impl fmt::Display for TypedInputDeliveryError {
@@ -658,10 +664,6 @@ impl fmt::Display for TypedInputDeliveryError {
             ),
             Self::EnvironmentEncoding(error) => error.fmt(f),
             Self::StdinMustBeFile => f.write_str("typed stdin requires an immutable file value"),
-            Self::SourceMismatch { declared, supplied } => write!(
-                f,
-                "typed input declares source '{declared}' but was supplied '{supplied}'"
-            ),
         }
     }
 }
@@ -708,22 +710,11 @@ pub fn prepare_typed_inputs<P: PhysicalObjectStore>(
     )?;
     let mut result = PreparedTypedInputs::default();
     for declaration in declarations {
-        let source = match &declaration.source {
-            InputValueSource::Semantic(source) => source,
-            InputValueSource::Evidence(_) => {
-                return Err(TypedInputDeliveryError::EvidenceSourceUnsupported);
-            }
-        };
+        let source = semantic_source(&declaration.source)?;
         let value = values
             .get(source)
             .copied()
             .ok_or_else(|| TypedInputDeliveryError::MissingSource(source.clone()))?;
-        if value.source() != source {
-            return Err(TypedInputDeliveryError::SourceMismatch {
-                declared: source.clone(),
-                supplied: value.source().clone(),
-            });
-        }
 
         materialize_typed_delivery(content, source, value, &declaration.delivery, &mut result)?;
     }
@@ -734,14 +725,12 @@ pub fn prepare_typed_inputs<P: PhysicalObjectStore>(
             .get(source)
             .copied()
             .ok_or_else(|| TypedInputDeliveryError::MissingSource(source.clone()))?;
-        let VerifiedTypedValueKind::File(digest) = value.kind() else {
-            return Err(TypedInputDeliveryError::StdinMustBeFile);
-        };
-        result.stdin = Some(*digest);
+        let digest = stdin_file_digest(value)?;
+        result.stdin = Some(digest);
         result.provenance.push(TypedDeliveryProvenance {
             source: source.clone(),
             record: value.provenance(),
-            semantic_content: *digest,
+            semantic_content: digest,
             target: TypedDeliveryTarget::Stdin,
             encoding: TypedDeliveryEncoding::StdinFile,
         });
@@ -810,9 +799,7 @@ fn validate_typed_input_preflight(
     }
     if let Some(stdin) = stdin_declaration {
         let value = lookup_value(values, &stdin.source)?;
-        if !matches!(value.kind(), VerifiedTypedValueKind::File(_)) {
-            return Err(TypedInputDeliveryError::StdinMustBeFile);
-        }
+        stdin_file_digest(value)?;
     }
     Ok(())
 }
@@ -821,6 +808,13 @@ fn semantic_source(source: &InputValueSource) -> Result<&ValueSource, TypedInput
     match source {
         InputValueSource::Semantic(source) => Ok(source),
         InputValueSource::Evidence(_) => Err(TypedInputDeliveryError::EvidenceSourceUnsupported),
+    }
+}
+
+fn stdin_file_digest(value: &VerifiedTypedValue) -> Result<ContentDigest, TypedInputDeliveryError> {
+    match value.kind() {
+        VerifiedTypedValueKind::File(digest) => Ok(*digest),
+        _ => Err(TypedInputDeliveryError::StdinMustBeFile),
     }
 }
 
@@ -858,6 +852,15 @@ fn validate_environment_delivery(
             text.to_owned(),
         ));
     }
+    let json = environment_json(source, value)?;
+    encode_process_environment_value(json).map_err(TypedInputDeliveryError::EnvironmentEncoding)?;
+    Ok(())
+}
+
+fn environment_json<'a>(
+    source: &ValueSource,
+    value: &'a VerifiedTypedValue,
+) -> Result<&'a CanonicalJson, TypedInputDeliveryError> {
     let VerifiedTypedValueKind::Json { value: json, shape } = value.kind() else {
         return Err(TypedInputDeliveryError::IncompatibleValueKind {
             source: source.clone(),
@@ -876,8 +879,7 @@ fn validate_environment_delivery(
             expected: "a constrained JSON string, enum, integer, or boolean for environment delivery",
         });
     }
-    encode_process_environment_value(json).map_err(TypedInputDeliveryError::EnvironmentEncoding)?;
-    Ok(())
+    Ok(json)
 }
 
 fn materialize_typed_delivery<P: PhysicalObjectStore>(
@@ -889,12 +891,7 @@ fn materialize_typed_delivery<P: PhysicalObjectStore>(
 ) -> Result<(), TypedInputDeliveryError> {
     match delivery {
         InputDelivery::Environment(name) => {
-            let VerifiedTypedValueKind::Json { value: json, .. } = value.kind() else {
-                return Err(TypedInputDeliveryError::IncompatibleValueKind {
-                    source: source.clone(),
-                    expected: "a constrained JSON scalar for environment delivery",
-                });
-            };
+            let json = environment_json(source, value)?;
             let encoded = encode_process_environment_value(json)
                 .map_err(TypedInputDeliveryError::EnvironmentEncoding)?;
             let digest =
@@ -1024,8 +1021,8 @@ fn check_provenance(
 mod tests {
     use super::*;
     use giwri_domain::{ContentDigest, DigestDomain, RecordKind};
-    use giwri_grammar::Name;
-    use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore};
+    use giwri_grammar::{JsonShapeViolationKind, Name};
+    use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, StoreErrorKind};
 
     fn store() -> ContentStore<AssumedDurable<MemoryObjectStore>> {
         ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
@@ -1052,6 +1049,193 @@ mod tests {
     }
 
     #[test]
+    fn typed_input_refusals_have_stable_operator_diagnostics() {
+        let invocation_source = source("invocation.tier");
+        let cases = [
+            (
+                TypedInputDeliveryError::WrongProvenance {
+                    source: invocation_source.clone(),
+                    found: RecordKind::Capture,
+                },
+                "typed source 'invocation.tier' requires its authoritative record family, not capture",
+            ),
+            (
+                TypedInputDeliveryError::IncompatibleValueKind {
+                    source: invocation_source.clone(),
+                    expected: "a file",
+                },
+                "typed source 'invocation.tier' must be a file",
+            ),
+            (
+                TypedInputDeliveryError::ShapeViolation(JsonShapeViolation {
+                    path: Vec::new(),
+                    kind: JsonShapeViolationKind::WrongType,
+                }),
+                "typed JSON source violates its pinned shape:",
+            ),
+            (
+                TypedInputDeliveryError::Storage(StoreError::new(
+                    "cas/missing",
+                    StoreErrorKind::MissingContent,
+                )),
+                "could not preserve typed input content:",
+            ),
+            (
+                TypedInputDeliveryError::MissingSource(invocation_source.clone()),
+                "no verified value was supplied for 'invocation.tier'",
+            ),
+            (
+                TypedInputDeliveryError::DuplicateSource(invocation_source.clone()),
+                "more than one verified value was supplied for 'invocation.tier'",
+            ),
+            (
+                TypedInputDeliveryError::EvidenceSourceUnsupported,
+                "retained failure evidence is not a semantic typed input value",
+            ),
+            (
+                TypedInputDeliveryError::DestinationCollision {
+                    first: ViewPath::new("/in/first").unwrap(),
+                    second: ViewPath::new("/in/second").unwrap(),
+                },
+                "typed input destinations '/in/first' and '/in/second' overlap",
+            ),
+            (
+                TypedInputDeliveryError::EnvironmentCollision("TIER".to_owned()),
+                "typed input environment name 'TIER' collides with an existing environment destination",
+            ),
+            (
+                TypedInputDeliveryError::DuplicateEnvironment("TIER".to_owned()),
+                "more than one typed input targets environment name 'TIER'",
+            ),
+            (
+                TypedInputDeliveryError::EngineEnvironmentName("GIWRI_ROOT".to_owned()),
+                "typed input environment name 'GIWRI_ROOT' is reserved for the engine",
+            ),
+            (
+                TypedInputDeliveryError::EnvironmentEncoding(SemanticDeliveryEncodingError::Null),
+                "JSON null cannot be delivered as a process environment value",
+            ),
+            (
+                TypedInputDeliveryError::StdinMustBeFile,
+                "typed stdin requires an immutable file value",
+            ),
+        ];
+
+        for (error, expected) in cases {
+            let rendered = error.to_string();
+            assert!(rendered.starts_with(expected), "{rendered}");
+            assert!(std::error::Error::source(&error).is_none());
+        }
+    }
+
+    fn replace_member(
+        value: &CanonicalJson,
+        wanted: &str,
+        replacement: &CanonicalJson,
+    ) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(
+            value
+                .members()
+                .expect("descriptor is an object")
+                .iter()
+                .map(|(name, member)| {
+                    (
+                        name.clone(),
+                        if name == wanted {
+                            replacement.clone()
+                        } else {
+                            member.clone()
+                        },
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn typed_delivery_descriptor_refuses_invalid_targets_and_domain_pairs() {
+        let source = source("invocation.tier");
+        let valid = TypedDeliveryProvenance {
+            source,
+            record: invocation_record(),
+            semantic_content: ContentDigest::compute(DigestDomain::JsonValue, br#"\"high\""#),
+            target: TypedDeliveryTarget::View(ViewPath::new("/in/tier.json").unwrap()),
+            encoding: TypedDeliveryEncoding::CanonicalJsonFile,
+        }
+        .to_canonical_value();
+
+        let invalid_cases = [
+            replace_member(&valid, "target", &CanonicalJson::string("/in/../escape")),
+            replace_member(&valid, "target_kind", &CanonicalJson::string("mystery")),
+            replace_member(&valid, "target_kind", &CanonicalJson::string("environment")),
+            replace_member(&valid, "encoding", &CanonicalJson::string("unknown")),
+            replace_member(&valid, "encoding", &CanonicalJson::string("file_content")),
+            replace_member(
+                &valid,
+                "provenance",
+                &CanonicalJson::string(activation_resolution_record().to_string()),
+            ),
+            replace_member(
+                &valid,
+                "semantic_content",
+                &CanonicalJson::string(
+                    ContentDigest::compute(DigestDomain::FileContent, b"not JSON domain")
+                        .to_string(),
+                ),
+            ),
+        ];
+        for malformed in invalid_cases {
+            assert!(TypedDeliveryProvenance::decode(&malformed).is_err());
+        }
+    }
+
+    #[test]
+    fn verified_typed_constructors_reject_wrong_families_domains_and_kinds() {
+        let invocation = source("invocation.tier");
+        let invocation_record = invocation_record();
+        let wrong_family = activation_resolution_record();
+        assert!(matches!(
+            VerifiedTypedValue::json(
+                invocation.clone(),
+                wrong_family,
+                CanonicalJson::string("high"),
+                JsonShape::Any
+            ),
+            Err(TypedInputDeliveryError::WrongProvenance { .. })
+        ));
+        assert!(matches!(
+            VerifiedTypedValue::collection(
+                invocation.clone(),
+                invocation_record,
+                CanonicalJson::string("not a collection")
+            ),
+            Err(TypedInputDeliveryError::IncompatibleValueKind { .. })
+        ));
+        assert!(matches!(
+            VerifiedTypedValue::file(
+                invocation.clone(),
+                invocation_record,
+                ContentDigest::compute(DigestDomain::Tree, b"tree")
+            ),
+            Err(TypedInputDeliveryError::IncompatibleValueKind { .. })
+        ));
+        assert!(matches!(
+            VerifiedTypedValue::tree(
+                invocation,
+                invocation_record,
+                ContentDigest::compute(DigestDomain::FileContent, b"file")
+            ),
+            Err(TypedInputDeliveryError::IncompatibleValueKind { .. })
+        ));
+
+        let storage_error = TypedInputDeliveryError::from(StoreError::new(
+            "cas/missing",
+            StoreErrorKind::MissingContent,
+        ));
+        assert!(matches!(storage_error, TypedInputDeliveryError::Storage(_)));
+    }
+
+    #[test]
     fn json_scalars_are_delivered_to_env_with_source_and_encoding_provenance() {
         let content = store();
         let source = source("invocation.model_tier");
@@ -1065,6 +1249,10 @@ mod tests {
             },
         )
         .expect("the invocation value has the right shape");
+        let canonical = CanonicalJson::string("déjà 🧪").to_canonical_bytes();
+        content
+            .preserve(DigestDomain::JsonValue, &canonical)
+            .expect("the invocation JSON is available for replay");
         let declaration = typed_input("from = 'invocation.model_tier'\nenv = 'MODEL_TIER'");
 
         let prepared = prepare_typed_inputs(
@@ -1092,6 +1280,13 @@ mod tests {
             reference.encoding(),
             TypedDeliveryEncoding::JsonEnvironmentUtf8
         );
+
+        let decoded = TypedDeliveryProvenance::decode(&reference.to_canonical_value())
+            .expect("the environment descriptor is canonical and decodable");
+        let replayed = materialize_recorded_typed_inputs(&content, &[decoded])
+            .expect("recorded scalar bytes reconstitute the same environment");
+        assert_eq!(replayed.environment(), prepared.environment());
+        assert_eq!(replayed.provenance(), prepared.provenance());
     }
 
     #[test]
@@ -1177,6 +1372,7 @@ mod tests {
             .digest();
         let file_value = VerifiedTypedValue::file(source.clone(), provenance, file_digest)
             .expect("the source is an immutable file");
+        assert_eq!(file_value.source(), &source);
         let declaration = typed_input("from = 'review.plan'\ntarget = '/in/plan'\naccess = 'read'");
         let stdin = TypedStdin {
             source: source.clone(),
@@ -1206,6 +1402,25 @@ mod tests {
             reference.target() == &TypedDeliveryTarget::Stdin
                 && reference.encoding() == TypedDeliveryEncoding::StdinFile
         }));
+        let descriptors = prepared
+            .provenance()
+            .iter()
+            .map(|reference| {
+                TypedDeliveryProvenance::decode(&reference.to_canonical_value())
+                    .expect("the file and stdin descriptors are canonical")
+            })
+            .collect::<Vec<_>>();
+        let replayed = materialize_recorded_typed_inputs(&content, &descriptors)
+            .expect("recorded file and stdin inputs reconstitute their original delivery");
+        assert_eq!(replayed, prepared);
+        for reference in prepared.provenance() {
+            let reuse_key = reference.to_reuse_key_value();
+            assert_eq!(
+                reuse_key.members().unwrap().len(),
+                5,
+                "every destination kind contributes a complete reuse key"
+            );
+        }
 
         let tree_source = ValueSource::parse("visit.plan").expect("typed source parses");
         let tree_digest = ContentDigest::compute(DigestDomain::Tree, b"tree");
@@ -1309,6 +1524,83 @@ mod tests {
     }
 
     #[test]
+    fn recorded_typed_delivery_refuses_corrupt_json_and_incompatible_pairs() {
+        let content = store();
+        let source = source("invocation.payload");
+        let record = invocation_record();
+
+        let noncanonical = b"{ \"answer\" : true }";
+        let noncanonical_digest = content
+            .preserve(DigestDomain::JsonValue, noncanonical)
+            .unwrap()
+            .digest();
+        let descriptor = TypedDeliveryProvenance {
+            source: source.clone(),
+            record,
+            semantic_content: noncanonical_digest,
+            target: TypedDeliveryTarget::View(ViewPath::new("/in/payload.json").unwrap()),
+            encoding: TypedDeliveryEncoding::CanonicalJsonFile,
+        };
+        assert!(matches!(
+            materialize_recorded_typed_inputs(&content, &[descriptor]),
+            Err(TypedInputDeliveryError::IncompatibleValueKind { .. })
+        ));
+
+        let invalid_json_digest = content
+            .preserve(DigestDomain::JsonValue, b"not JSON")
+            .unwrap()
+            .digest();
+        let invalid_json = TypedDeliveryProvenance {
+            source: source.clone(),
+            record,
+            semantic_content: invalid_json_digest,
+            target: TypedDeliveryTarget::View(ViewPath::new("/in/invalid.json").unwrap()),
+            encoding: TypedDeliveryEncoding::CanonicalJsonFile,
+        };
+        assert!(matches!(
+            materialize_recorded_typed_inputs(&content, &[invalid_json]),
+            Err(TypedInputDeliveryError::IncompatibleValueKind { .. })
+        ));
+
+        let object = CanonicalJson::object_of_distinct_members(vec![(
+            "answer".to_owned(),
+            CanonicalJson::boolean(true),
+        )]);
+        let object_bytes = object.to_canonical_bytes();
+        let collection_digest = content
+            .preserve(DigestDomain::CollectionValue, &object_bytes)
+            .unwrap()
+            .digest();
+        let collection = TypedDeliveryProvenance {
+            source: source.clone(),
+            record,
+            semantic_content: collection_digest,
+            target: TypedDeliveryTarget::View(ViewPath::new("/in/collection.json").unwrap()),
+            encoding: TypedDeliveryEncoding::CollectionJsonFile,
+        };
+        assert!(matches!(
+            materialize_recorded_typed_inputs(&content, &[collection]),
+            Err(TypedInputDeliveryError::IncompatibleValueKind { .. })
+        ));
+
+        let json_digest = content
+            .preserve(DigestDomain::JsonValue, &object_bytes)
+            .unwrap()
+            .digest();
+        let incompatible = TypedDeliveryProvenance {
+            source,
+            record,
+            semantic_content: json_digest,
+            target: TypedDeliveryTarget::View(ViewPath::new("/in/environment.json").unwrap()),
+            encoding: TypedDeliveryEncoding::JsonEnvironmentUtf8,
+        };
+        assert!(matches!(
+            materialize_recorded_typed_inputs(&content, &[incompatible]),
+            Err(TypedInputDeliveryError::IncompatibleValueKind { .. })
+        ));
+    }
+
+    #[test]
     fn collisions_and_invalid_runtime_shapes_refuse_before_a_result_exists() {
         let content = store();
         let tier_source = source("invocation.tier");
@@ -1388,6 +1680,72 @@ mod tests {
     }
 
     #[test]
+    fn distinct_sources_cannot_share_an_environment_destination() {
+        let content = store();
+        let flag_source = source("invocation.flag");
+        let flag = VerifiedTypedValue::json(
+            flag_source,
+            invocation_record(),
+            CanonicalJson::boolean(true),
+            JsonShape::Boolean,
+        )
+        .unwrap();
+        let tier_source = source("invocation.tier");
+        let tier = VerifiedTypedValue::json(
+            tier_source,
+            invocation_record(),
+            CanonicalJson::string("high"),
+            JsonShape::Enum {
+                values: BTreeSet::from(["high".to_owned()]),
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            prepare_typed_inputs(
+                &content,
+                &[
+                    typed_input("from = 'invocation.flag'\nenv = 'SHARED'"),
+                    typed_input("from = 'invocation.tier'\nenv = 'SHARED'"),
+                ],
+                None,
+                &[flag, tier],
+                &BTreeMap::new(),
+                &[],
+                &[],
+            ),
+            Err(TypedInputDeliveryError::DuplicateEnvironment(name)) if name == "SHARED"
+        ));
+    }
+
+    #[test]
+    fn file_values_cannot_be_delivered_as_environment_values() {
+        let content = store();
+        let file_digest = content
+            .preserve(DigestDomain::FileContent, b"not JSON")
+            .unwrap()
+            .digest();
+        let source = source("visit.plan");
+        let file_value = VerifiedTypedValue::file(
+            source.clone(),
+            RecordId::generate(RecordKind::LoopVisit),
+            file_digest,
+        )
+        .unwrap();
+        assert!(matches!(
+            prepare_typed_inputs(
+                &content,
+                &[typed_input("from = 'visit.plan'\nenv = 'PLAN'")],
+                None,
+                &[file_value],
+                &BTreeMap::new(),
+                &[],
+                &[],
+            ),
+            Err(TypedInputDeliveryError::IncompatibleValueKind { .. })
+        ));
+    }
+
+    #[test]
     fn incompatible_kinds_shapes_provenance_and_stdin_are_rejected() {
         let source = source("invocation.count");
         assert!(matches!(
@@ -1450,6 +1808,19 @@ mod tests {
                 &[],
             ),
             Err(TypedInputDeliveryError::StdinMustBeFile)
+        );
+
+        let evidence = TypedInput {
+            source: InputValueSource::Evidence(
+                "review.failure"
+                    .parse()
+                    .expect("evidence reference is typed"),
+            ),
+            delivery: InputDelivery::Environment(EnvironmentVariableName::new("EVIDENCE").unwrap()),
+        };
+        assert_eq!(
+            prepare_typed_inputs(&content, &[evidence], None, &[], &BTreeMap::new(), &[], &[],),
+            Err(TypedInputDeliveryError::EvidenceSourceUnsupported)
         );
     }
 

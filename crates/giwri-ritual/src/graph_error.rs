@@ -661,6 +661,13 @@ mod tests {
                 ),
             ),
             (
+                GraphErrorKind::RouteTargetHasNoDerivedEdge {
+                    source: name("review"),
+                    target: name("publish"),
+                },
+                "route target 'publish' from 'review' has no derived edge; add an input binding or `after` relation",
+            ),
+            (
                 GraphErrorKind::ContradictoryScopes {
                     path: ViewPath::new("/app/src/").unwrap(),
                     declared_at: "ritual.summon.build.binding[0].path".to_owned(),

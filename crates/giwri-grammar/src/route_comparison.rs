@@ -29,6 +29,16 @@ enum ScalarType {
     String,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum ComparisonOperator {
+    Eq,
+    In,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
 fn scalar_type(value: &CanonicalJson) -> Option<ScalarType> {
     if value.items().is_some() || value.members().is_some() {
         None
@@ -80,17 +90,24 @@ impl RouteComparison {
         reader: &mut TableReader<'_>,
         value: &ValueReader<'_>,
     ) -> Result<Self> {
-        let candidates = ["eq", "in", "lt", "le", "gt", "ge"]
-            .into_iter()
-            .filter_map(|key| reader.optional(key).map(|entry| (key, entry)))
-            .collect::<Vec<_>>();
+        let candidates = [
+            ("eq", ComparisonOperator::Eq),
+            ("in", ComparisonOperator::In),
+            ("lt", ComparisonOperator::Lt),
+            ("le", ComparisonOperator::Le),
+            ("gt", ComparisonOperator::Gt),
+            ("ge", ComparisonOperator::Ge),
+        ]
+        .into_iter()
+        .filter_map(|(key, operator)| reader.optional(key).map(|entry| (operator, entry)))
+        .collect::<Vec<_>>();
         let [(operator, entry)] = candidates.as_slice() else {
             return Err(value.error(DefinitionErrorKind::InvalidRouteComparison(
                 "exactly one of eq, in, lt, le, gt, or ge is required".to_owned(),
             )));
         };
-        match *operator {
-            "eq" => {
+        match operator {
+            ComparisonOperator::Eq => {
                 let literal = entry.canonical_json()?;
                 if scalar_type(&literal).is_none() {
                     return Err(entry.error(DefinitionErrorKind::InvalidRouteComparison(
@@ -99,7 +116,7 @@ impl RouteComparison {
                 }
                 Ok(Self::Eq(literal))
             }
-            "in" => {
+            ComparisonOperator::In => {
                 let mut values = BTreeMap::new();
                 let mut expected = None;
                 for candidate in entry.non_empty_array()? {
@@ -119,24 +136,22 @@ impl RouteComparison {
                 }
                 Ok(Self::In(values.into_values().collect()))
             }
-            "lt" | "le" | "gt" | "ge" => {
-                let threshold = entry.integer()?;
-                CanonicalJson::exact_integer(threshold).map_err(|error| {
-                    entry.error(DefinitionErrorKind::InvalidRouteComparison(
-                        error.to_string(),
-                    ))
-                })?;
-                Ok(match *operator {
-                    "lt" => Self::Lt(threshold),
-                    "le" => Self::Le(threshold),
-                    "gt" => Self::Gt(threshold),
-                    "ge" => Self::Ge(threshold),
-                    _ => unreachable!("the outer match checked the comparison operator"),
-                })
-            }
-            _ => unreachable!("the candidate keys are a closed list"),
+            ComparisonOperator::Lt => parse_ordering(entry).map(Self::Lt),
+            ComparisonOperator::Le => parse_ordering(entry).map(Self::Le),
+            ComparisonOperator::Gt => parse_ordering(entry).map(Self::Gt),
+            ComparisonOperator::Ge => parse_ordering(entry).map(Self::Ge),
         }
     }
+}
+
+fn parse_ordering(entry: &ValueReader<'_>) -> Result<i64> {
+    let threshold = entry.integer()?;
+    CanonicalJson::exact_integer(threshold).map_err(|error| {
+        entry.error(DefinitionErrorKind::InvalidRouteComparison(
+            error.to_string(),
+        ))
+    })?;
+    Ok(threshold)
 }
 
 fn scalar_shape(shape: &JsonShape) -> bool {
@@ -165,7 +180,9 @@ mod tests {
             parse("in = ['revise', 'done']").unwrap()
         );
         assert!(parse("in = ['done', 1]").is_err());
+        assert!(parse("in = [[1]]").is_err());
         assert!(parse("in = []").is_err());
+        assert_eq!(scalar_type(&CanonicalJson::null()), Some(ScalarType::Null));
     }
 
     #[test]

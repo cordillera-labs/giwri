@@ -132,6 +132,15 @@ mod tests {
         for reason in reasons {
             let encoded = reason.to_canonical_value();
             assert_eq!(PreLaunchReason::from_canonical(&encoded), Some(reason));
+            let expected_detail = match reason {
+                PreLaunchReason::SecretUnavailable(_) => DetailCode::SecretUnresolved,
+                PreLaunchReason::CaptureUnenforceable => DetailCode::CaptureUnenforceable,
+                PreLaunchReason::SandboxUnavailable(_)
+                | PreLaunchReason::SandboxRefused
+                | PreLaunchReason::SandboxSetupFailed { .. }
+                | PreLaunchReason::SandboxSpawnFailed => DetailCode::SpawnFailed,
+            };
+            assert_eq!(reason.detail_code(), expected_detail);
         }
     }
 
@@ -146,6 +155,37 @@ mod tests {
         ] {
             let value = CanonicalJson::parse(text.as_bytes()).unwrap();
             assert_eq!(PreLaunchReason::from_canonical(&value), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn closed_reason_decoder_refuses_unknown_categories_members_and_stage_pairs() {
+        for text in [
+            r#"{"category":"unknown"}"#,
+            r#"{"category":"sandbox_refused","extra":true}"#,
+            r#"{"category":"sandbox_spawn_failed","reason":"spawn"}"#,
+            r#"{"category":"sandbox_setup_failed","stage":"runtime-setup","step":"pivot-root"}"#,
+            r#"{"category":"secret_unresolved","reason":"unknown"}"#,
+        ] {
+            let value = CanonicalJson::parse(text.as_bytes()).unwrap();
+            assert_eq!(PreLaunchReason::from_canonical(&value), None, "{text}");
+        }
+
+        for (stage, step) in [
+            ("namespace-creation", "protocol-decode"),
+            ("root-construction", "death-signal"),
+        ] {
+            let value = CanonicalJson::parse(
+                format!(
+                    r#"{{"category":"sandbox_setup_failed","stage":"{stage}","step":"{step}"}}"#
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+            assert!(matches!(
+                PreLaunchReason::from_canonical(&value),
+                Some(PreLaunchReason::SandboxSetupFailed { .. })
+            ));
         }
     }
 }

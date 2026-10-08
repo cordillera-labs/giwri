@@ -72,13 +72,22 @@ fn eligible_fixture() -> JoinDecisionRecord {
 #[test]
 fn join_decision_has_a_closed_canonical_v1_encoding_and_causal_key() {
     let record = eligible_fixture();
-    assert_eq!(
-        JoinDecisionRecord::decode(&record.to_canonical_bytes()).unwrap(),
-        record
-    );
+    let canonical = record.to_canonical_bytes();
+    assert_eq!(JoinDecisionRecord::decode(&canonical).unwrap(), record);
+    let mut with_leading_space = vec![b' '];
+    with_leading_space.extend_from_slice(&canonical);
+    assert!(JoinDecisionRecord::decode(&with_leading_space).is_err());
     assert_eq!(record.causal_key().continuation(), record.continuation());
     assert_eq!(record.causal_key().join_summon(), record.join_summon());
-    assert_eq!(record.causal_key().cohort(), record.cohort());
+    assert_eq!(record.cohort().kind(), RecordKind::RouteDecision);
+    assert_eq!(
+        record.causal_key().fork_obligations(),
+        record
+            .required_branches()
+            .iter()
+            .map(JoinRequiredBranch::fork_obligation)
+            .collect::<Vec<_>>()
+    );
     assert_eq!(record.causal_key().visit(), record.visit());
     assert_eq!(record.id().kind(), RecordKind::JoinDecision);
     assert_eq!(record.join_summon(), &id_name("choose"));
@@ -101,6 +110,87 @@ fn join_decision_has_a_closed_canonical_v1_encoding_and_causal_key() {
             JoinBranchEvidence::Satisfied { .. }
         ));
     }
+}
+
+#[test]
+fn causal_key_uses_the_unordered_branch_root_set_not_only_the_shared_cohort() {
+    let continuation = continuation();
+    let cohort = record_id(RecordKind::RouteDecision);
+    let visit = Some(record_id(RecordKind::LoopVisit));
+    let first_branches = branches_satisfied();
+    let first = JoinDecisionRecord::new(
+        record_id(RecordKind::JoinDecision),
+        &continuation,
+        id_name("choose"),
+        cohort,
+        visit,
+        first_branches.clone(),
+        JoinDecisionOutcome::Eligible {
+            activation: giwri_domain::ActivationId::generate(),
+        },
+    )
+    .unwrap();
+
+    let different_cohort = JoinDecisionRecord::new(
+        record_id(RecordKind::JoinDecision),
+        &continuation,
+        id_name("choose"),
+        record_id(RecordKind::RouteDecision),
+        visit,
+        first.required_branches().to_vec(),
+        JoinDecisionOutcome::Eligible {
+            activation: giwri_domain::ActivationId::generate(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        first.causal_key(),
+        different_cohort.causal_key(),
+        "the branch-root set, not cohort provenance, identifies the causal join"
+    );
+
+    let mut changed_branches = first_branches;
+    changed_branches[0].fork_obligation = record_id(RecordKind::EdgeObligation);
+    changed_branches.sort_by_key(|branch| branch.fork_obligation().to_string());
+    let changed = JoinDecisionRecord::new(
+        record_id(RecordKind::JoinDecision),
+        &continuation,
+        id_name("choose"),
+        cohort,
+        visit,
+        changed_branches,
+        JoinDecisionOutcome::Eligible {
+            activation: giwri_domain::ActivationId::generate(),
+        },
+    )
+    .unwrap();
+
+    assert_ne!(first.causal_key(), changed.causal_key());
+    assert_eq!(
+        first.causal_key().fork_obligations(),
+        first
+            .required_branches()
+            .iter()
+            .map(JoinRequiredBranch::fork_obligation)
+            .collect::<Vec<_>>()
+    );
+
+    let mut reversed_branches = first.required_branches().to_vec();
+    reversed_branches.reverse();
+    let reordered = JoinDecisionRecord::new(
+        record_id(RecordKind::JoinDecision),
+        &continuation,
+        id_name("choose"),
+        cohort,
+        visit,
+        reversed_branches,
+        JoinDecisionOutcome::Eligible {
+            activation: giwri_domain::ActivationId::generate(),
+        },
+    )
+    .expect("construction canonicalizes an unordered branch-root set");
+    assert_eq!(reordered.causal_key(), first.causal_key());
+    assert_eq!(reordered.required_branches(), first.required_branches());
 }
 
 #[test]
@@ -158,6 +248,78 @@ fn skipped_join_records_closed_and_blocked_fork_paths() {
 }
 
 #[test]
+fn skipped_join_canonicalizes_the_unordered_blocked_path_set() {
+    let mut branches = vec![
+        JoinRequiredBranch::closed(
+            record_id(RecordKind::EdgeObligation),
+            id_name("closed"),
+            None,
+            JoinPathClosure::RouteDecision {
+                decision: record_id(RecordKind::RouteDecision),
+            },
+        ),
+        JoinRequiredBranch::blocked(
+            record_id(RecordKind::EdgeObligation),
+            id_name("blocked_a"),
+            None,
+            record_id(RecordKind::EdgeObligation),
+        ),
+        JoinRequiredBranch::blocked(
+            record_id(RecordKind::EdgeObligation),
+            id_name("blocked_b"),
+            None,
+            record_id(RecordKind::EdgeObligation),
+        ),
+    ];
+    branches.sort_by_key(|branch| branch.fork_obligation().to_string());
+    let closed = branches
+        .iter()
+        .find(|branch| matches!(branch.evidence(), JoinBranchEvidence::Closed { .. }))
+        .unwrap()
+        .fork_obligation();
+    let mut blocked_paths: Vec<_> = branches
+        .iter_mut()
+        .filter_map(|branch| {
+            if matches!(branch.evidence(), JoinBranchEvidence::Blocked { .. }) {
+                branch.evidence = JoinBranchEvidence::Blocked { blocked_by: closed };
+                Some(branch.fork_obligation())
+            } else {
+                None
+            }
+        })
+        .collect();
+    blocked_paths.reverse();
+
+    let record = JoinDecisionRecord::new(
+        record_id(RecordKind::JoinDecision),
+        &continuation(),
+        id_name("choose"),
+        record_id(RecordKind::RouteDecision),
+        None,
+        branches,
+        JoinDecisionOutcome::Skipped { blocked_paths },
+    )
+    .expect("construction canonicalizes both unordered branch sets");
+    let JoinDecisionOutcome::Skipped { blocked_paths } = record.outcome() else {
+        panic!("the decision remains skipped")
+    };
+    assert!(
+        blocked_paths
+            .windows(2)
+            .all(|pair| pair[0].to_string() < pair[1].to_string())
+    );
+    assert_eq!(
+        blocked_paths,
+        &record
+            .required_branches()
+            .iter()
+            .filter(|branch| matches!(branch.evidence(), JoinBranchEvidence::Blocked { .. }))
+            .map(JoinRequiredBranch::fork_obligation)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn join_decision_rejects_wrong_reference_kinds_unsorted_sets_and_outcome_drift() {
     let continuation = continuation();
     let valid_branches = branches_satisfied();
@@ -178,19 +340,25 @@ fn join_decision_rejects_wrong_reference_kinds_unsorted_sets_and_outcome_drift()
 
     let mut unsorted = valid_branches.clone();
     unsorted.reverse();
-    assert!(
-        JoinDecisionRecord::new(
-            record_id(RecordKind::JoinDecision),
-            &continuation,
-            id_name("choose"),
-            record_id(RecordKind::RouteDecision),
-            None,
-            unsorted,
-            JoinDecisionOutcome::Eligible {
-                activation: giwri_domain::ActivationId::generate(),
-            },
-        )
-        .is_err()
+    let reordered = JoinDecisionRecord::new(
+        record_id(RecordKind::JoinDecision),
+        &continuation,
+        id_name("choose"),
+        record_id(RecordKind::RouteDecision),
+        None,
+        unsorted,
+        JoinDecisionOutcome::Eligible {
+            activation: giwri_domain::ActivationId::generate(),
+        },
+    )
+    .expect("the public constructor treats required branches as an unordered set");
+    assert_eq!(
+        reordered
+            .required_branches()
+            .iter()
+            .map(JoinRequiredBranch::fork_obligation)
+            .collect::<Vec<_>>(),
+        reordered.causal_key().fork_obligations()
     );
 
     let mut mixed = branches_satisfied();
@@ -268,6 +436,8 @@ fn join_decision_decoder_rejects_unknown_members_and_inconsistent_blocked_paths(
         JoinDecisionRecord::decode(&unknown),
         Err(RecordDecodeError::UnclaimedMember(name)) if name == "future_member"
     ));
+
+    decoder_rejects_unsorted_required_branches(&record);
 
     let continuation = continuation();
     let closed = JoinRequiredBranch::closed(
@@ -353,6 +523,121 @@ fn join_decision_decoder_rejects_unknown_members_and_inconsistent_blocked_paths(
     outcome.1 = CanonicalJson::object_of_distinct_members(outcome_members);
     let duplicate = CanonicalJson::object_of_distinct_members(members);
     assert!(JoinDecisionRecord::decode(&duplicate.to_canonical_bytes()).is_err());
+
+    assert_blocked_path_wrong_family_is_rejected(&parsed_body);
+}
+
+#[test]
+fn join_decision_decoder_rejects_an_unknown_outcome_kind() {
+    let record = skipped_join_fixture();
+    let value = CanonicalJson::parse(&record.to_canonical_bytes()).unwrap();
+    let mut members = value.members().unwrap().to_vec();
+    let outcome = members
+        .iter_mut()
+        .find(|(name, _)| name == "outcome")
+        .unwrap();
+    let mut outcome_members = outcome.1.members().unwrap().to_vec();
+    outcome_members
+        .iter_mut()
+        .find(|(name, _)| name == "kind")
+        .unwrap()
+        .1 = CanonicalJson::string("future");
+    outcome.1 = CanonicalJson::object_of_distinct_members(outcome_members);
+    let unknown = CanonicalJson::object_of_distinct_members(members);
+
+    assert!(matches!(
+        JoinDecisionRecord::decode(&unknown.to_canonical_bytes()),
+        Err(RecordDecodeError::UnreadableValue { member, value })
+            if member == "outcome.kind" && value == "future"
+    ));
+}
+
+fn skipped_join_fixture() -> JoinDecisionRecord {
+    let mut branches = vec![
+        JoinRequiredBranch::closed(
+            record_id(RecordKind::EdgeObligation),
+            id_name("inspect_draft"),
+            None,
+            JoinPathClosure::RouteDecision {
+                decision: record_id(RecordKind::RouteDecision),
+            },
+        ),
+        JoinRequiredBranch::blocked(
+            record_id(RecordKind::EdgeObligation),
+            id_name("inspect_revision"),
+            None,
+            record_id(RecordKind::EdgeObligation),
+        ),
+    ];
+    branches.sort_by_key(|branch| branch.fork_obligation().to_string());
+    let closed = branches
+        .iter()
+        .find(|branch| matches!(branch.evidence(), JoinBranchEvidence::Closed { .. }))
+        .unwrap()
+        .fork_obligation();
+    let blocked = branches
+        .iter_mut()
+        .find(|branch| matches!(branch.evidence(), JoinBranchEvidence::Blocked { .. }))
+        .unwrap();
+    blocked.evidence = JoinBranchEvidence::Blocked { blocked_by: closed };
+    let blocked_path = branches
+        .iter()
+        .find(|branch| matches!(branch.evidence(), JoinBranchEvidence::Blocked { .. }))
+        .unwrap()
+        .fork_obligation();
+
+    JoinDecisionRecord::new(
+        record_id(RecordKind::JoinDecision),
+        &continuation(),
+        id_name("choose"),
+        record_id(RecordKind::RouteDecision),
+        None,
+        branches,
+        JoinDecisionOutcome::Skipped {
+            blocked_paths: vec![blocked_path],
+        },
+    )
+    .unwrap()
+}
+
+fn decoder_rejects_unsorted_required_branches(record: &JoinDecisionRecord) {
+    let value = CanonicalJson::parse(&record.to_canonical_bytes()).unwrap();
+    let mut members = value.members().unwrap().to_vec();
+    let required = members
+        .iter_mut()
+        .find(|(name, _)| name == "required_branches")
+        .unwrap();
+    let mut branches = required.1.items().unwrap().to_vec();
+    branches.reverse();
+    required.1 = CanonicalJson::array(branches);
+    let unsorted = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+    assert!(
+        JoinDecisionRecord::decode(&unsorted).is_err(),
+        "stored branch sets must retain the one canonical order"
+    );
+}
+
+fn assert_blocked_path_wrong_family_is_rejected(body: &CanonicalJson) {
+    let mut members = body.members().unwrap().to_vec();
+    let outcome = members
+        .iter_mut()
+        .find(|(name, _)| name == "outcome")
+        .unwrap();
+    let mut outcome_members = outcome.1.members().unwrap().to_vec();
+    let blocked_paths = outcome_members
+        .iter_mut()
+        .find(|(name, _)| name == "blocked_paths")
+        .unwrap();
+    blocked_paths.1 = CanonicalJson::array([CanonicalJson::string(
+        record_id(RecordKind::Capture).to_string(),
+    )]);
+    outcome.1 = CanonicalJson::object_of_distinct_members(outcome_members);
+    let wrong_family = CanonicalJson::object_of_distinct_members(members);
+    assert!(matches!(
+        JoinDecisionRecord::decode(&wrong_family.to_canonical_bytes()),
+        Err(RecordDecodeError::UnexpectedShape { member, .. })
+            if member == "outcome.blocked_paths"
+    ));
 }
 
 #[test]

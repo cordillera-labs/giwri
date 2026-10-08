@@ -74,20 +74,14 @@ impl EdgeBindingReference {
     ///
     /// # Errors
     ///
-    /// Returns an error when the destination path is not canonical or the
-    /// source selector names the wrong record family.
+    /// Returns an error when the source selector names the wrong record family.
     pub fn new(
-        mut destination: EdgeBindingDestination,
+        destination: EdgeBindingDestination,
         source: EdgeBindingSourceReference,
     ) -> Result<Self, RecordDecodeError> {
-        if let EdgeBindingDestination::View { target, .. } = &mut destination {
-            *target = ViewPath::new(target.as_node()).map_err(|_| {
-                BodyReader::wrong_shape(
-                    "bindings.destination.target",
-                    "a canonical absolute ViewPath",
-                )
-            })?;
-        }
+        // `ViewPath` has private representation and every constructor
+        // enforces canonical absolute syntax. Re-validating its own spelling
+        // here added a failure branch that cannot be reached through this API.
         validate_source(&source)?;
         Ok(Self {
             destination,
@@ -989,5 +983,26 @@ mod tests {
             let reader = BodyReader::test_item("binding", &value).unwrap();
             assert_eq!(decode_binding(&reader).unwrap(), binding);
         }
+
+        let valid_environment = binding_value(
+            &EdgeBindingReference::new(
+                EdgeBindingDestination::Environment(
+                    EnvironmentVariableName::new("TIER".to_owned()).unwrap(),
+                ),
+                EdgeBindingSourceReference::InvocationArgument {
+                    invocation_values: RecordId::generate(RecordKind::InvocationValues),
+                    argument: name("tier"),
+                },
+            )
+            .unwrap(),
+        )
+        .to_canonical_bytes();
+        let invalid_environment = String::from_utf8(valid_environment)
+            .unwrap()
+            .replace("TIER", "invalid-name")
+            .into_bytes();
+        let value = CanonicalJson::parse(&invalid_environment).unwrap();
+        let reader = BodyReader::test_item("binding", &value).unwrap();
+        assert!(decode_binding(&reader).is_err());
     }
 }

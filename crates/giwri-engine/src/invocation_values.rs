@@ -186,14 +186,7 @@ impl InvocationValues {
             let (origin, value) = pinned
                 .get(name)
                 .ok_or_else(|| InvocationValuesError::MissingRequiredArgument(name.clone()))?;
-            if let Some(shape) = declaration.shape() {
-                shape.validate(value).map_err(|violation| {
-                    InvocationValuesError::ShapeViolation {
-                        name: name.clone(),
-                        violation,
-                    }
-                })?;
-            }
+            validate_argument_shape(name, declaration, value)?;
             let canonical_bytes = value.to_canonical_bytes();
             values.push(EffectiveInvocationValue {
                 name: name.clone(),
@@ -241,14 +234,7 @@ impl InvocationValues {
             } else {
                 return Err(InvocationValuesError::MissingRequiredArgument(name.clone()));
             };
-            if let Some(shape) = declaration.shape() {
-                shape.validate(&value).map_err(|violation| {
-                    InvocationValuesError::ShapeViolation {
-                        name: name.clone(),
-                        violation,
-                    }
-                })?;
-            }
+            validate_argument_shape(name, declaration, &value)?;
             let canonical_bytes = value.to_canonical_bytes();
             values.push(EffectiveInvocationValue {
                 name: name.clone(),
@@ -294,6 +280,22 @@ impl InvocationValues {
         }
         Ok(())
     }
+}
+
+fn validate_argument_shape(
+    name: &Name,
+    declaration: &ArgumentDeclaration,
+    value: &CanonicalJson,
+) -> Result<(), InvocationValuesError> {
+    if let Some(shape) = declaration.shape()
+        && let Err(violation) = shape.validate(value)
+    {
+        return Err(InvocationValuesError::ShapeViolation {
+            name: name.clone(),
+            violation,
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -392,5 +394,50 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn pinned_invocation_values_reject_unknown_missing_and_out_of_shape_data() {
+        assert_eq!(InvocationValueOrigin::of_keyword("unknown"), None);
+
+        let declarations = BTreeMap::from([(
+            name("rounds"),
+            ArgumentDeclaration::new(Some(JsonShape::Integer { min: 1, max: 10 }), None).unwrap(),
+        )]);
+        assert!(matches!(
+            InvocationValues::from_pinned(
+                &declarations,
+                &BTreeMap::from([(
+                    name("extra"),
+                    (InvocationValueOrigin::Provided, CanonicalJson::integer(2)),
+                )]),
+            ),
+            Err(InvocationValuesError::UnknownArgument(_))
+        ));
+        assert!(matches!(
+            InvocationValues::from_pinned(&declarations, &BTreeMap::new()),
+            Err(InvocationValuesError::MissingRequiredArgument(_))
+        ));
+        assert!(matches!(
+            InvocationValues::from_pinned(
+                &declarations,
+                &BTreeMap::from([(
+                    name("rounds"),
+                    (InvocationValueOrigin::Provided, CanonicalJson::integer(11)),
+                )]),
+            ),
+            Err(InvocationValuesError::ShapeViolation { .. })
+        ));
+
+        let pinned = InvocationValues::from_pinned(
+            &declarations,
+            &BTreeMap::from([(
+                name("rounds"),
+                (InvocationValueOrigin::Default, CanonicalJson::integer(7)),
+            )]),
+        )
+        .expect("a correctly shaped pinned argument restores");
+        assert_eq!(pinned.values()[0].canonical_bytes(), b"7");
+        assert_eq!(pinned.values()[0].origin(), InvocationValueOrigin::Default);
     }
 }

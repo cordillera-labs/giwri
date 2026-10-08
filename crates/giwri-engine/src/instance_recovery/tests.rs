@@ -31,6 +31,82 @@ use giwri_store::{
     MemoryRecordRegistry, RegistryFailPoint, physical_identity,
 };
 
+#[test]
+fn frontier_views_are_total_ordered_and_resume_only_unresolved_activations() {
+    let pending = ActivationId::generate();
+    let resolved = ActivationId::generate();
+    let frontier = ExecutionFrontier {
+        activations: vec![
+            ActivationFrontier {
+                activation: pending,
+                state: FrontierState::NoAttemptAuthorized,
+            },
+            ActivationFrontier {
+                activation: resolved,
+                state: FrontierState::Resolved {
+                    basis: WakingId::generate(),
+                },
+            },
+        ],
+    };
+
+    assert_eq!(frontier.activations().len(), 2);
+    assert_eq!(frontier.of(pending), &FrontierState::NoAttemptAuthorized);
+    assert_eq!(frontier.of(resolved).keyword(), "resolved");
+    assert_eq!(
+        frontier.of(ActivationId::generate()).keyword(),
+        "no_attempt_authorized"
+    );
+    assert_eq!(
+        frontier
+            .unresolved()
+            .map(ActivationFrontier::activation)
+            .collect::<Vec<_>>(),
+        vec![pending]
+    );
+    assert_eq!(frontier.blocked().count(), 0);
+    assert!(frontier.to_string().contains(&pending.to_string()));
+    assert!(
+        frontier.activations()[0]
+            .to_string()
+            .contains("no physical attempt")
+    );
+
+    let resumed = frontier.resume();
+    assert_ne!(resumed.continuation(), frontier.resume().continuation());
+    assert_eq!(resumed.activations(), &[pending]);
+}
+
+#[test]
+fn recovery_failure_exposes_only_nested_error_sources() {
+    use std::error::Error as _;
+
+    let invalid = RecoveryFailure::InvalidBranch {
+        detail: "bad lineage".to_owned(),
+    };
+    let unauthorized = RecoveryFailure::UnauthorizedExecution {
+        waking: WakingId::generate(),
+        result: RecordId::generate(RecordKind::WakingResult),
+    };
+    let integrity =
+        RecoveryFailure::Integrity(giwri_store::IntegrityFailureKind::IncompleteEnumeration);
+    assert!(invalid.source().is_none());
+    assert!(unauthorized.source().is_none());
+    assert!(integrity.source().is_none());
+
+    let undecodable = RecoveryFailure::Undecodable {
+        record: RecordId::generate(RecordKind::Activation),
+        cause: crate::record_encoding::RecordDecodeError::NotARecordBody,
+    };
+    assert!(undecodable.source().is_some());
+
+    let storage = RecoveryFailure::Storage(giwri_store::StoreError::new(
+        "recovery-test",
+        giwri_store::StoreErrorKind::UnreadableObjectStore("unavailable".to_owned()),
+    ));
+    assert!(storage.source().is_some());
+}
+
 fn activation_origin_body(
     id: RecordId,
     continuation: RecordId,
@@ -64,6 +140,32 @@ fn activation_origin_body(
             ),
         ),
     ])
+}
+
+fn loop_scoped_activation(
+    continuation: RecordId,
+    summon: &str,
+    visit: RecordId,
+) -> ActivationRecord {
+    let id = RecordId::generate(RecordKind::Activation);
+    ActivationRecord::decode(&crate::record_encoding::body(vec![
+        crate::record_encoding::member("id", CanonicalJson::string(id.to_string())),
+        crate::record_encoding::member(
+            "continuation",
+            CanonicalJson::string(continuation.to_string()),
+        ),
+        crate::record_encoding::member("summon", CanonicalJson::string(summon)),
+        crate::record_encoding::member(
+            "origin",
+            CanonicalJson::object_of_distinct_members(vec![
+                crate::record_encoding::member("kind", CanonicalJson::string("entry")),
+                crate::record_encoding::member("selected", CanonicalJson::boolean(true)),
+                crate::record_encoding::member("selection", CanonicalJson::string("explicit")),
+            ]),
+        ),
+        crate::record_encoding::member("visit", CanonicalJson::string(visit.to_string())),
+    ]))
+    .unwrap()
 }
 
 fn ownership_for_obligation_claims(
@@ -1902,6 +2004,10 @@ fn branch_recovery_accessors_expose_the_selected_lineage_without_reenumeration()
     let key = visit.causal_key();
     assert!(recovered.loop_visit_for(&key).unwrap().is_none());
 
+    let mut admitted = recovered.clone();
+    admitted.loop_visits.push(visit.clone());
+    assert_eq!(admitted.loop_visit_for(&key), Ok(Some(&visit)));
+
     let mut competing = recovered.clone();
     competing.loop_visits.extend([
         visit,
@@ -2256,6 +2362,13 @@ fn branch_recovery_rehydrates_route_decisions_and_pending_successor_paths() {
         Ok(Some(&decision)),
         "resume can reuse the finalized choice instead of reevaluating predicates"
     );
+    let mut without_decisions = recovered.clone();
+    without_decisions.route_decisions.clear();
+    assert_eq!(
+        without_decisions.route_decision_for(&decision.causal_key()),
+        Ok(None),
+        "an absent finalized choice remains distinguishable from a rival claim"
+    );
     assert_eq!(
         recovered.edge_obligations(),
         std::slice::from_ref(&obligation)
@@ -2270,6 +2383,48 @@ fn branch_recovery_rehydrates_route_decisions_and_pending_successor_paths() {
     assert!(recovered.loop_visits().is_empty());
     assert!(recovered.join_decisions().is_empty());
     assert!(recovered.terminal_occurrences().is_empty());
+
+    // A replica may learn these immutable facts in any order. Re-admit the
+    // same bodies in reverse arrival order and require recovery to project the
+    // same semantic route and pending edge, not an order-dependent winner.
+    let reverse_registry = MemoryRecordRegistry::new();
+    let mut reverse_transaction = reverse_registry.begin().unwrap();
+    for admission in fixture.registry.enumerate(None).unwrap().iter().rev() {
+        let bytes = fixture.content.load(&admission.digest()).unwrap();
+        let preserved = fixture
+            .content
+            .preserve(admission.digest().domain(), &bytes)
+            .unwrap();
+        reverse_transaction
+            .admit(admission.id(), preserved)
+            .unwrap();
+    }
+    reverse_transaction.finalize().unwrap();
+    let reverse_arrival = reconstruct_branch(
+        &fixture.content,
+        &reverse_registry,
+        execution_continuation_id(root),
+        &Promised::nothing(),
+    )
+    .unwrap();
+    assert_eq!(
+        reverse_arrival.route_decisions(),
+        recovered.route_decisions()
+    );
+    assert_eq!(
+        reverse_arrival.edge_obligations(),
+        recovered.edge_obligations()
+    );
+    assert_eq!(
+        reverse_arrival
+            .unclaimed_edge_obligations()
+            .map(EdgeObligationRecord::id)
+            .collect::<Vec<_>>(),
+        recovered
+            .unclaimed_edge_obligations()
+            .map(EdgeObligationRecord::id)
+            .collect::<Vec<_>>()
+    );
 
     // A second durable claim for the same causal route key is divergence,
     // not a tie broken by record identity or observation order.
@@ -2375,6 +2530,219 @@ fn branch_recovery_refuses_competing_loop_visit_claims_for_one_ordinal() {
     assert!(matches!(
         fixture.recover(root_id),
         Err(RecoveryFailure::InvalidBranch { .. })
+    ));
+}
+
+#[test]
+fn loop_visit_chain_refuses_missing_predecessor_and_back_edge_decision() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    let recovered = fixture.recover(root).unwrap();
+    let first = crate::LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        recovered.graph_instance_record(),
+        recovered.root_continuation_record(),
+        Name::new("review").unwrap(),
+        2,
+        Vec::new(),
+    )
+    .unwrap();
+    let next = crate::LoopVisitRecord::next(
+        RecordId::generate(RecordKind::LoopVisit),
+        &first,
+        RecordId::generate(RecordKind::RouteDecision),
+        Vec::new(),
+    )
+    .unwrap();
+    let continuations = HashMap::new();
+
+    assert!(matches!(
+        validate_loop_visit_chain(std::slice::from_ref(&next), &[], &continuations),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("references missing prior visit")
+    ));
+    assert!(matches!(
+        validate_loop_visit_chain(&[first, next], &[], &continuations),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("references missing back-edge RouteDecision")
+    ));
+}
+
+#[test]
+fn loop_visit_chain_refuses_duplicate_record_ids_and_causal_keys() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    let recovered = fixture.recover(root).unwrap();
+    let first = crate::LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        recovered.graph_instance_record(),
+        recovered.root_continuation_record(),
+        Name::new("review").unwrap(),
+        2,
+        Vec::new(),
+    )
+    .unwrap();
+    let duplicate_id = first.clone();
+    assert!(matches!(
+        validate_loop_visit_chain(&[first.clone(), duplicate_id], &[], &HashMap::new()),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("has more than one admitted body")
+    ));
+
+    let competing_claim = crate::LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        recovered.graph_instance_record(),
+        recovered.root_continuation_record(),
+        Name::new("review").unwrap(),
+        2,
+        Vec::new(),
+    )
+    .unwrap();
+    assert_ne!(first.id(), competing_claim.id());
+    assert!(matches!(
+        validate_loop_visit_chain(&[first, competing_claim], &[], &HashMap::new()),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("has competing claims")
+    ));
+}
+
+#[test]
+fn loop_visit_chain_requires_an_admitted_back_edge_target() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    let recovered = fixture.recover(root).unwrap();
+    let first = crate::LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        recovered.graph_instance_record(),
+        recovered.root_continuation_record(),
+        Name::new("review").unwrap(),
+        2,
+        Vec::new(),
+    )
+    .unwrap();
+    let source = loop_scoped_activation(root, "review", first.id());
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        source.activation_id(),
+        Disposition::Resolved,
+    );
+    let fate = crate::exec_records::ActivationFate::Terminal(disposition);
+    let decision = RouteDecisionRecord::new_in_continuation(
+        RecordId::generate(RecordKind::RouteDecision),
+        root,
+        &source,
+        &fate,
+        Some(&first),
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::NoMatch,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let next = crate::LoopVisitRecord::next(
+        RecordId::generate(RecordKind::LoopVisit),
+        &first,
+        decision.id(),
+        Vec::new(),
+    )
+    .unwrap();
+    let continuations = HashMap::from([(root, recovered.root_continuation_record().clone())]);
+
+    assert!(matches!(
+        validate_loop_visit_chain(&[first, next], &[decision], &continuations),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("does not follow prior visit")
+    ));
+}
+
+#[test]
+fn activation_loop_visit_refuses_a_missing_visit_record() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    let activation =
+        loop_scoped_activation(root, "review", RecordId::generate(RecordKind::LoopVisit));
+
+    assert!(matches!(
+        validate_activation_loop_visit_refs(&[activation], &[], &HashMap::new()),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("references missing LoopVisit")
+    ));
+}
+
+#[test]
+fn activation_loop_visit_must_belong_to_its_continuation_lineage() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    let recovered = fixture.recover(root).unwrap();
+    let unrelated_root = ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        recovered.graph_instance(),
+    )
+    .unwrap();
+    let visit = crate::LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        recovered.graph_instance_record(),
+        recovered.root_continuation_record(),
+        Name::new("review").unwrap(),
+        2,
+        Vec::new(),
+    )
+    .unwrap();
+    let activation = loop_scoped_activation(unrelated_root.id(), "review", visit.id());
+    let continuations = HashMap::from([
+        (root, recovered.root_continuation_record().clone()),
+        (unrelated_root.id(), unrelated_root),
+    ]);
+
+    assert!(matches!(
+        validate_activation_loop_visit_refs(&[activation], &[visit], &continuations),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("belong to different continuations")
+    ));
+}
+
+#[test]
+fn route_decision_recovery_refuses_a_missing_source_activation() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    let recovered = fixture.recover(root).unwrap();
+    let source_id = RecordId::generate(RecordKind::Activation);
+    let source =
+        ActivationRecord::decode(&activation_origin_body(source_id, root, "review", &[])).unwrap();
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        source.activation_id(),
+        Disposition::Resolved,
+    );
+    let fate = crate::exec_records::ActivationFate::Terminal(disposition);
+    let decision = RouteDecisionRecord::new_in_continuation(
+        RecordId::generate(RecordKind::RouteDecision),
+        root,
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::NoMatch,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        validate_route_decision_lineage(
+            &[],
+            &[],
+            &[decision],
+            &[],
+            &[],
+            &HashMap::from([(root, recovered.root_continuation_record().clone())]),
+        ),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("references missing source Activation")
     ));
 }
 

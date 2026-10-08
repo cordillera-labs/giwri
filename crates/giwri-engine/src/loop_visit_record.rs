@@ -397,15 +397,15 @@ impl LoopVisitRecord {
             RecordKind::RouteDecision,
             "previous.back_edge_decision",
         )?;
-        let ordinal = previous.ordinal.checked_add(1).ok_or_else(|| {
-            BodyReader::wrong_shape("ordinal", "a one-based visit within its budget")
-        })?;
-        if ordinal > previous.budget {
+        if previous.ordinal >= previous.budget {
             return Err(BodyReader::wrong_shape(
                 "ordinal",
                 "a visit no greater than the hard bounded recurrence budget",
             ));
         }
+        // The preceding check proves this addition cannot overflow: ordinal
+        // is strictly below a u32 budget before we advance it.
+        let ordinal = previous.ordinal + 1;
         let previous_ref = PreviousLoopVisit {
             visit: previous.id,
             back_edge_decision,

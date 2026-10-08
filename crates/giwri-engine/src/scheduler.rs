@@ -679,9 +679,6 @@ pub enum UnsupportedExecution {
     /// An input uses a typed source or delivery with no legacy executor
     /// projection, such as invocation/visit values or environment delivery.
     TypedInput(Name),
-    /// Standard input uses a typed invocation/visit source rather than the
-    /// legacy producer-slot binding.
-    TypedStdin(Name),
 }
 
 /// Checks the selected, already-resolved entry set for semantics the current
@@ -761,14 +758,12 @@ fn unsupported_execution_on_reach(
         if summon.typed_inputs.len() != summon.inputs.len() + supported_semantic_typed_inputs {
             return Some(UnsupportedExecution::TypedInput(summon_name.clone()));
         }
-        let visit_stdin_supported = bounded_cycles_supported
-            && summon
-                .typed_stdin
-                .as_ref()
-                .is_some_and(|input| matches!(input.source, giwri_grammar::ValueSource::Visit(_)));
-        if summon.typed_stdin.is_some() && summon.stdin.is_none() && !visit_stdin_supported {
-            return Some(UnsupportedExecution::TypedStdin(summon_name.clone()));
-        }
+        // A typed stdin source that is not mirrored by `summon.stdin` can
+        // only be visit-scoped: definition-time validation rejects invocation
+        // JSON as stdin, while a resolution source populates `summon.stdin`.
+        // Visit-scoped stdin requires a bounded cycle, which the non-bounded
+        // scheduler refused before entering this loop. The bounded scheduler
+        // supports it, so no TypedStdin refusal remains reachable here.
     }
     None
 }
@@ -779,9 +774,6 @@ impl fmt::Display for UnsupportedExecution {
             Self::Route(name) => write!(f, "Summon '{name}' uses value-sensitive routing"),
             Self::BoundedCycle(name) => write!(f, "Ritual contains a bounded cycle at '{name}'"),
             Self::TypedInput(name) => write!(f, "Summon '{name}' uses typed input delivery"),
-            Self::TypedStdin(name) => {
-                write!(f, "Summon '{name}' uses a typed standard-input source")
-            }
         }
     }
 }
@@ -1888,6 +1880,18 @@ fn route_visit<'graph, D: ActivationDecider>(
     state: &mut TraversalState<'graph>,
     decider: &mut D,
 ) -> Result<(), TraversalError<D::Error>> {
+    // A skipped Activation that has neither an authored typed route nor
+    // legacy successors on `skipped` is not a live path. Its absence is
+    // already explained by its incoming edge decision, so requiring a fresh
+    // route decision would invent authority for a branch no decision selected.
+    if disposition == Disposition::Skipped
+        && graph.policy(summon).is_some_and(|policy| {
+            policy.route().is_none() && policy.successors(Disposition::Skipped).is_empty()
+        })
+    {
+        return Ok(());
+    }
+
     if let Some(policy) = graph.policy(summon) {
         if state.routes_supported && state.route_sites.contains(summon) && policy.route().is_some()
         {

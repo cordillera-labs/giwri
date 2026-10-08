@@ -269,10 +269,18 @@ mod tests {
         let secret_runtime = runtime_with_secret(SecretDelivery::Environment(
             EnvironmentVariableName::new("TOKEN").unwrap(),
         ));
+        let secret_collision =
+            validate_typed_input_deliveries(&[input(environment("TOKEN"))], &secret_runtime, &[])
+                .unwrap_err();
         assert!(matches!(
-            validate_typed_input_deliveries(&[input(environment("TOKEN"))], &secret_runtime, &[]),
-            Err(TypedInputDeliveryError::RuntimeSecretDeliveryCollision { input_index: 0, .. })
+            &secret_collision,
+            TypedInputDeliveryError::RuntimeSecretDeliveryCollision { input_index: 0, .. }
         ));
+        assert_eq!(secret_collision.input_index(), 0);
+        assert_eq!(
+            secret_collision.to_string(),
+            "input[0] environment target 'TOKEN' collides with a Runtime secret delivery"
+        );
 
         let file_runtime =
             runtime_with_secret(SecretDelivery::File(SecretFileName::new("token").unwrap()));
@@ -285,14 +293,21 @@ mod tests {
             Err(TypedInputDeliveryError::RuntimeSecretDeliveryCollision { input_index: 0, .. })
         ));
 
+        let engine_collision = validate_typed_input_deliveries(
+            &[input(environment("GIWRI_SCOPE_WORK"))],
+            &RuntimeDefinition::default(),
+            &[EnvironmentVariableName::new("GIWRI_SCOPE_WORK").unwrap()],
+        )
+        .unwrap_err();
         assert!(matches!(
-            validate_typed_input_deliveries(
-                &[input(environment("GIWRI_SCOPE_WORK"))],
-                &RuntimeDefinition::default(),
-                &[EnvironmentVariableName::new("GIWRI_SCOPE_WORK").unwrap()]
-            ),
-            Err(TypedInputDeliveryError::EngineOwnedEnvironmentCollision { input_index: 0, .. })
+            &engine_collision,
+            TypedInputDeliveryError::EngineOwnedEnvironmentCollision { input_index: 0, .. }
         ));
+        assert_eq!(engine_collision.input_index(), 0);
+        assert_eq!(
+            engine_collision.to_string(),
+            "input[0] environment target 'GIWRI_SCOPE_WORK' collides with an engine-owned environment name"
+        );
     }
 
     #[test]
@@ -306,6 +321,18 @@ mod tests {
                 ..
             })
         ));
+        let mixed = [
+            input(environment("SOURCE")),
+            input(materialized("/in")),
+            input(materialized("/in/")),
+        ];
+        let duplicate = validate_typed_input_deliveries(&mixed, &RuntimeDefinition::default(), &[])
+            .unwrap_err();
+        assert_eq!(duplicate.input_index(), 2);
+        assert_eq!(
+            duplicate.to_string(),
+            "input[2] materialized target '/in/' duplicates input[1] target '/in'"
+        );
 
         let nested = [input(materialized("/in")), input(materialized("/in/file"))];
         assert_eq!(

@@ -271,10 +271,140 @@ mod tests {
         )
         .unwrap();
         assert!(record.matches_configuration(&configuration));
+        assert!(record.entries().is_empty());
+        assert_eq!(record.observed_at().clock(), ClockQuality::Unknown);
         assert_eq!(
             InvocationValuesRecord::decode(&record.to_canonical_bytes()).unwrap(),
             record
         );
         assert_eq!(record.arguments()[0].value(), values.values()[0].digest());
+
+        let body = String::from_utf8(record.to_canonical_bytes()).unwrap();
+        let malformed_entry = body.replace("\"entries\":[]", "\"entries\":[42]");
+        assert_ne!(
+            malformed_entry, body,
+            "fixture must alter the entries member"
+        );
+        assert!(InvocationValuesRecord::decode(malformed_entry.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn root_invocation_fact_refuses_legacy_configuration_without_typed_arguments() {
+        let configuration =
+            EffectiveConfigurationSnapshot::new(&[], EntrySelectionSource::AutomaticSoleEntry);
+        let instance = GraphInstanceRecord::new(
+            RecordId::generate(RecordKind::GraphInstance),
+            ContentDigest::compute(DigestDomain::DefinitionText, b"ritual"),
+            ContentDigest::compute(DigestDomain::NormalizedDefinition, b"normalized"),
+            None,
+            None,
+            ContentDigest::compute(DigestDomain::ElaboratedGraph, b"graph"),
+            configuration.digest(),
+            RecordId::generate(RecordKind::Capture),
+            ContentDigest::compute(DigestDomain::Tree, b"tree"),
+            crate::GraphInstanceSource::ExternalLocalPath("/outside/ritual".into()),
+            ObservationTimestamp::new(1, ClockQuality::Unknown),
+            "test",
+            "0.1",
+            None,
+        )
+        .unwrap();
+        let continuation = ExecutionContinuationRecord::root(
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            instance.id(),
+        )
+        .unwrap();
+
+        assert!(
+            InvocationValuesRecord::new(
+                RecordId::generate(RecordKind::InvocationValues),
+                &instance,
+                &continuation,
+                &configuration,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn invocation_fact_refuses_mismatched_root_identity_and_noncanonical_order() {
+        let values = InvocationValues::resolve(
+            &BTreeMap::from([(
+                Name::new("tier").unwrap(),
+                ArgumentDeclaration::new(None, Some(CanonicalJson::string("mid"))).unwrap(),
+            )]),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        let configuration = EffectiveConfigurationSnapshot::with_invocation_values(
+            &[],
+            EntrySelectionSource::AutomaticSoleEntry,
+            &values,
+        );
+        let instance = GraphInstanceRecord::new(
+            RecordId::generate(RecordKind::GraphInstance),
+            ContentDigest::compute(DigestDomain::DefinitionText, b"ritual"),
+            ContentDigest::compute(DigestDomain::NormalizedDefinition, b"normalized"),
+            None,
+            None,
+            ContentDigest::compute(DigestDomain::ElaboratedGraph, b"graph"),
+            configuration.digest(),
+            RecordId::generate(RecordKind::Capture),
+            ContentDigest::compute(DigestDomain::Tree, b"tree"),
+            crate::GraphInstanceSource::ExternalLocalPath("/outside/ritual".into()),
+            ObservationTimestamp::new(1, ClockQuality::Unknown),
+            "test",
+            "0.1",
+            None,
+        )
+        .unwrap();
+        let root = ExecutionContinuationRecord::root(
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            instance.id(),
+        )
+        .unwrap();
+        let id = RecordId::generate(RecordKind::InvocationValues);
+
+        assert!(
+            InvocationValuesRecord::new(
+                RecordId::generate(RecordKind::GraphInstance),
+                &instance,
+                &root,
+                &configuration,
+            )
+            .is_err()
+        );
+        assert!(
+            InvocationValuesRecord::new(
+                id,
+                &instance,
+                &ExecutionContinuationRecord::child(
+                    RecordId::generate(RecordKind::ExecutionContinuation),
+                    instance.id(),
+                    root.id(),
+                    Vec::new(),
+                )
+                .unwrap(),
+                &configuration,
+            )
+            .is_err()
+        );
+
+        let record = InvocationValuesRecord::new(id, &instance, &root, &configuration).unwrap();
+        let canonical = String::from_utf8(record.to_canonical_bytes()).unwrap();
+        let unsorted_entries = canonical.replace("\"entries\":[]", "\"entries\":[\"z\",\"a\"]");
+        assert_ne!(canonical, unsorted_entries);
+        assert!(InvocationValuesRecord::decode(unsorted_entries.as_bytes()).is_err());
+
+        let wrong_domain = canonical.replace(
+            "\"effective_configuration\":\"effective-configuration:",
+            "\"effective_configuration\":\"tree:",
+        );
+        assert_ne!(canonical, wrong_domain);
+        assert!(InvocationValuesRecord::decode(wrong_domain.as_bytes()).is_err());
+
+        let noncanonical = canonical.replacen('{', "{ ", 1);
+        assert_ne!(canonical, noncanonical);
+        assert!(InvocationValuesRecord::decode(noncanonical.as_bytes()).is_err());
     }
 }

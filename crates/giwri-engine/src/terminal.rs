@@ -1952,6 +1952,65 @@ mod tests {
         assert!(encoded(&enormous.to_canonical_value()).contains("timed_out"));
     }
 
+    #[test]
+    fn recorded_attempt_validation_rejects_impossible_numeric_and_reason_shapes() {
+        let reason = PreLaunchReason::SandboxRefused.to_canonical_value();
+        let outcome = |kind: &str, detail: CanonicalJson, reason: Option<CanonicalJson>| {
+            let mut members = vec![
+                member("kind", CanonicalJson::string(kind)),
+                member("detail", detail),
+            ];
+            if let Some(reason) = reason {
+                members.push(member("reason", reason));
+            }
+            CanonicalJson::object_of_distinct_members(members)
+        };
+
+        assert!(
+            AttemptOutcome::validate(
+                "outcome",
+                &outcome("exited", CanonicalJson::integer(0), Some(reason.clone())),
+            )
+            .is_err()
+        );
+        assert!(
+            AttemptOutcome::validate(
+                "outcome",
+                &outcome(
+                    "exited",
+                    CanonicalJson::exact_integer(i64::from(i32::MAX) + 1).unwrap(),
+                    None,
+                ),
+            )
+            .is_err()
+        );
+        assert!(
+            AttemptOutcome::validate(
+                "outcome",
+                &outcome("timed_out", CanonicalJson::integer(1), Some(reason)),
+            )
+            .is_err()
+        );
+        assert!(
+            AttemptOutcome::validate(
+                "outcome",
+                &outcome("timed_out", CanonicalJson::integer(-1), None),
+            )
+            .is_err()
+        );
+        assert!(
+            AttemptOutcome::validate(
+                "outcome",
+                &outcome(
+                    "never_launched",
+                    CanonicalJson::string("sandbox refused"),
+                    Some(CanonicalJson::string("unknown-reason")),
+                ),
+            )
+            .is_err()
+        );
+    }
+
     /// The capture-transport refusal renders both ways — durably, and for an
     /// operator watching — and is never `spawn_failed`, which would assert a
     /// spawn was attempted.

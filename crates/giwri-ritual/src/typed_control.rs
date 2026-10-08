@@ -430,12 +430,12 @@ fn has_unique_linear_path(
         let Some(children) = outgoing.get(current) else {
             return false;
         };
-        if children.len() != 1 {
-            return false;
-        }
         let Some(next) = children.iter().next() else {
             return false;
         };
+        if children.len() != 1 {
+            return false;
+        }
         if in_cycle(next) != expected_cycle_membership {
             return false;
         }
@@ -512,41 +512,37 @@ fn check_one_carry(
         kind: carry.kind,
         shape: carry.shape.clone(),
     };
-    for (field, source) in [("first", &carry.first), ("next", &carry.next)] {
-        let field_location = format!("{location}.{field}");
-        if field == "next" {
-            let ValueSource::Resolution(reference) = source else {
-                return Err(typed_control_error(
-                    &field_location,
-                    "carry.next must name a resolved slot on the inferred back-edge path",
-                ));
-            };
-            if reference.producer != cycle.back_edge.0 {
-                return Err(typed_control_error(
-                    &field_location,
-                    format!(
-                        "carry.next must be supplied by the inferred back-edge source '{}'",
-                        cycle.back_edge.0
-                    ),
-                ));
-            }
-        }
-        let source_contract = semantic_source_contract(
-            ritual,
-            source,
-            &cycle.entry,
-            Some(cycle),
-            edges,
-            &field_location,
-        )?
-        .ok_or_else(|| {
-            typed_control_error(
-                &field_location,
-                format!("carry.{field} has no statically known source contract"),
-            )
-        })?;
-        validate_refinement(&source_contract, &target, &field_location)?;
+    let first_location = format!("{location}.first");
+    let first_contract = semantic_source_contract(
+        ritual,
+        &carry.first,
+        &cycle.entry,
+        Some(cycle),
+        edges,
+        &first_location,
+    )?;
+    validate_refinement(&first_contract, &target, &first_location)?;
+
+    let next_location = format!("{location}.next");
+    if carry.next.producer != cycle.back_edge.0 {
+        return Err(typed_control_error(
+            &next_location,
+            format!(
+                "carry.next must be supplied by the inferred back-edge source '{}'",
+                cycle.back_edge.0
+            ),
+        ));
     }
+    let next_source = ValueSource::Resolution(carry.next.clone());
+    let next_contract = semantic_source_contract(
+        ritual,
+        &next_source,
+        &cycle.entry,
+        Some(cycle),
+        edges,
+        &next_location,
+    )?;
+    validate_refinement(&next_contract, &target, &next_location)?;
     Ok(())
 }
 
@@ -587,19 +583,13 @@ fn check_typed_inputs(
             }
         };
         if matches!(input.delivery, InputDelivery::Environment(_)) {
-            check_environment_source(source_contract.as_ref(), &location)?;
+            check_environment_source(&source_contract, &location)?;
         }
     }
     Ok(())
 }
 
-fn check_environment_source(source_contract: Option<&ValueContract>, location: &str) -> Result<()> {
-    let source_contract = source_contract.ok_or_else(|| {
-        typed_control_error(
-            format!("{location}.env"),
-            "environment delivery requires a statically known JSON scalar source",
-        )
-    })?;
+fn check_environment_source(source_contract: &ValueContract, location: &str) -> Result<()> {
     if source_contract.kind != SlotKind::Json {
         return Err(typed_control_error(
             format!("{location}.env"),
@@ -634,13 +624,7 @@ fn check_typed_stdin(
     };
     let location = format!("ritual.summon.{consumer}.stdin.from");
     let contract =
-        semantic_source_contract(ritual, &stdin.source, consumer, cycle, edges, &location)?
-            .ok_or_else(|| {
-                typed_control_error(
-                    &location,
-                    "stdin source has no statically known value contract",
-                )
-            })?;
+        semantic_source_contract(ritual, &stdin.source, consumer, cycle, edges, &location)?;
     if contract.kind != SlotKind::File {
         return Err(typed_control_error(
             location,
@@ -735,13 +719,7 @@ fn check_value_predicate(
         context.cycle,
         context.edges,
         location,
-    )?
-    .ok_or_else(|| {
-        typed_control_error(
-            location,
-            "predicate source has no statically known value contract",
-        )
-    })?;
+    )?;
     if let ValueSource::Resolution(reference) = &source.source
         && &reference.producer != context.consumer
         && !context.summon.typed_inputs.iter().any(|input| {
@@ -809,7 +787,7 @@ fn semantic_source_contract(
     cycle: Option<&InferredCycle>,
     edges: &[DerivedEdge],
     location: &str,
-) -> Result<Option<ValueContract>> {
+) -> Result<ValueContract> {
     match source {
         ValueSource::Invocation(argument) => {
             let definition = ritual.arguments.get(argument).ok_or_else(|| {
@@ -818,7 +796,7 @@ fn semantic_source_contract(
                     format!("undeclared invocation argument '{argument}'"),
                 )
             })?;
-            Ok(Some(ValueContract::json(definition.shape.clone())))
+            Ok(ValueContract::json(definition.shape.clone()))
         }
         ValueSource::Visit(value) => {
             let Some(cycle) = cycle else {
@@ -841,22 +819,22 @@ fn semantic_source_contract(
                             format!("visit.{name} is not declared as carry on '{}'", cycle.entry),
                         ));
                     };
-                    Ok(Some(ValueContract {
+                    Ok(ValueContract {
                         kind: carry.kind,
                         shape: carry.shape.clone(),
-                    }))
+                    })
                 }
-                VisitValue::Number => Ok(Some(ValueContract::json(Some(JsonShape::Integer {
+                VisitValue::Number => Ok(ValueContract::json(Some(JsonShape::Integer {
                     min: 1,
                     max: 100,
-                })))),
+                }))),
                 VisitValue::MaxVisits => {
                     let declaration = ritual.summons[&cycle.entry]
                         .max_visits
                         .as_ref()
                         .expect("inferred cycle has max_visits");
                     let definition = &ritual.arguments[&declaration.argument];
-                    Ok(Some(ValueContract::json(definition.shape.clone())))
+                    Ok(ValueContract::json(definition.shape.clone()))
                 }
             }
         }
@@ -868,16 +846,16 @@ fn slot_value_contract(
     ritual: &Ritual,
     reference: &SlotRef,
     location: &str,
-) -> Result<Option<ValueContract>> {
+) -> Result<ValueContract> {
     if reference.producer.is_reserved_producer() {
         if reference.slot.as_str() == giwri_grammar::RESERVED_PROJECT_SLOT {
             // Every GraphInstance pins an admission-tree digest, so this
             // reserved value has a stable tree contract regardless of which
             // Project paths were captured into it.
-            return Ok(Some(ValueContract {
+            return Ok(ValueContract {
                 kind: SlotKind::Tree,
                 shape: None,
-            }));
+            });
         }
         return Err(typed_control_error(
             location,
@@ -888,19 +866,19 @@ fn slot_value_contract(
         let slot = summon.slots.get(&reference.slot).ok_or_else(|| {
             typed_control_error(location, format!("undeclared slot '{reference}'"))
         })?;
-        return Ok(Some(ValueContract {
+        return Ok(ValueContract {
             kind: slot.kind,
             shape: slot.shape.clone(),
-        }));
+        });
     }
     if let Some(gather) = ritual.gathers.get(&reference.producer) {
         let slot = gather.slots.get(&reference.slot).ok_or_else(|| {
             typed_control_error(location, format!("undeclared slot '{reference}'"))
         })?;
-        return Ok(Some(ValueContract {
+        return Ok(ValueContract {
             kind: slot.kind,
             shape: None,
-        }));
+        });
     }
     Err(typed_control_error(
         location,

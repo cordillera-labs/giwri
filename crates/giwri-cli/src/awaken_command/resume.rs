@@ -7,7 +7,7 @@ use super::{
     ExecError, ExecErrorKind, ExecutionContinuationId, ExecutionContinuationRecord, Executor,
     ExecutorInstanceId, GiwriError, GraphInstanceRecord, LocalObjectStore, MachineWarning,
     MaterializationCache, Name, Path, ProjectAnchor, ProjectConfig, RecordId, RecordKind,
-    ResumeReport, SandboxKind, SlotKind, Unsandboxed, ValidatedRitual, Write,
+    ResumeReport, RouteSourceFacts, SandboxKind, SlotKind, Unsandboxed, ValidatedRitual, Write,
     capture_config_with_pinned_grant, graph_instance_admission_error, is_sound, launches_a_payload,
     open_content_substrate_anchored, outcome_report, payload, resolve_entry_selection,
     secret_source, select_sandbox, traversal_error_to_giwri,
@@ -542,6 +542,10 @@ pub(super) fn execute_resumed_branch_with(
     let prior_route_targets = prior_route_targets(&branch).map_err(|error| {
         ExecError::new("resume.route", ExecErrorKind::ExecutionProvenance(error))
     })?;
+    let recovered_route_sources =
+        prior_route_sources(content, &branch, &projection, &prior_route_targets).map_err(
+            |error| ExecError::new("resume.route", ExecErrorKind::ExecutionProvenance(error)),
+        )?;
     let decisions_by_id: HashMap<_, _> = branch
         .route_decisions()
         .iter()
@@ -771,7 +775,7 @@ pub(super) fn execute_resumed_branch_with(
             })
             .collect(),
         activation_fork_roots: HashMap::new(),
-        route_sources: BTreeMap::new(),
+        route_sources: recovered_route_sources,
         route_decisions_by_activation: branch
             .route_decisions()
             .iter()
@@ -990,6 +994,218 @@ fn prior_route_targets(
         }
     }
     Ok(targets)
+}
+
+/// Reconstructs settled source facts whose atomic `RouteDecision` admission was
+/// interrupted before finalization. Those facts remain authoritative in the
+/// Activation's terminal records; only the decision and its obligations are
+/// absent, so replay must evaluate the pinned facts again rather than refuse or
+/// infer a target set from authoring order.
+fn prior_route_sources(
+    content: &ContentStore<LocalObjectStore>,
+    branch: &giwri_engine::BranchRecovery,
+    projection: &ResumeProjection,
+    recorded_targets: &BTreeMap<(Name, ActivationId), BTreeSet<Name>>,
+) -> Result<BTreeMap<ActivationId, RouteSourceFacts>, String> {
+    let terminal_dispositions = prior_terminal_dispositions(content, branch)?;
+    let waking_results = prior_waking_results(content, branch)?;
+
+    let mut sources = BTreeMap::new();
+    for activation in branch.activation_records() {
+        let activation_id = activation.activation_id();
+        let key = (activation.summon().clone(), activation_id);
+        if recorded_targets.contains_key(&key) {
+            continue;
+        }
+
+        let Some(source) = prior_route_source(
+            branch,
+            projection,
+            &terminal_dispositions,
+            &waking_results,
+            activation,
+        )?
+        else {
+            continue;
+        };
+        sources.insert(activation_id, source);
+    }
+    Ok(sources)
+}
+
+fn prior_terminal_dispositions(
+    content: &ContentStore<LocalObjectStore>,
+    branch: &giwri_engine::BranchRecovery,
+) -> Result<BTreeMap<ActivationId, giwri_engine::TerminalDisposition>, String> {
+    let mut dispositions = BTreeMap::new();
+    for registered in branch
+        .selected_records()
+        .iter()
+        .filter(|record| record.kind() == RecordKind::TerminalDisposition)
+    {
+        let bytes = branch_record_body(content, branch, registered.id())?;
+        let disposition = giwri_engine::TerminalDisposition::decode(&bytes).map_err(|error| {
+            format!(
+                "terminal disposition {} is invalid: {error}",
+                registered.id()
+            )
+        })?;
+        if dispositions
+            .insert(disposition.activation(), disposition)
+            .is_some()
+        {
+            return Err(format!(
+                "the selected branch has competing terminal dispositions for Activation {}",
+                registered.id()
+            ));
+        }
+    }
+    Ok(dispositions)
+}
+
+fn prior_waking_results(
+    content: &ContentStore<LocalObjectStore>,
+    branch: &giwri_engine::BranchRecovery,
+) -> Result<BTreeMap<ActivationId, (u32, giwri_engine::WakingResultRoutingFacts)>, String> {
+    let wakings = read_branch_wakings(content, branch)?;
+    let mut results = BTreeMap::new();
+    for registered in branch
+        .selected_records()
+        .iter()
+        .filter(|record| record.kind() == RecordKind::WakingResult)
+    {
+        let bytes = branch_record_body(content, branch, registered.id())?;
+        let result = giwri_engine::WakingResultRoutingFacts::decode(&bytes)
+            .map_err(|error| format!("WakingResult {} is invalid: {error}", registered.id()))?;
+        let waking = wakings
+            .get(&result.waking())
+            .ok_or_else(|| format!("WakingResult {} has no selected Waking", result.id()))?;
+        let ordinal = waking.coordinates().ordinal();
+        match results.entry(result.activation()) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert((ordinal, result));
+            }
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                let (prior_ordinal, _) = entry.get();
+                if ordinal == *prior_ordinal {
+                    return Err(format!(
+                        "Activation {} has competing WakingResults at attempt {ordinal}",
+                        result.activation()
+                    ));
+                }
+                if ordinal > *prior_ordinal {
+                    entry.insert((ordinal, result));
+                }
+            }
+        }
+    }
+    Ok(results)
+}
+
+fn prior_route_source(
+    branch: &giwri_engine::BranchRecovery,
+    projection: &ResumeProjection,
+    terminal_dispositions: &BTreeMap<ActivationId, giwri_engine::TerminalDisposition>,
+    waking_results: &BTreeMap<ActivationId, (u32, giwri_engine::WakingResultRoutingFacts)>,
+    activation: &giwri_engine::ActivationRecord,
+) -> Result<Option<RouteSourceFacts>, String> {
+    use giwri_engine::{ActivationFate, Basis, FrontierState};
+    let activation_id = activation.activation_id();
+    let source = match branch.frontier().of(activation_id) {
+        FrontierState::Resolved { .. } | FrontierState::SubstitutionResolved { .. } => {
+            let resolution = projection
+                .activation_resolutions
+                .get(&activation_id)
+                .cloned()
+                .ok_or_else(|| {
+                    format!("resolved Activation {activation_id} has no restored resolution")
+                })?;
+            let waking_result = match resolution.basis() {
+                Basis::Waking(waking) => waking_results
+                    .get(&activation_id)
+                    .map(|(_, result)| result)
+                    .filter(|result| result.waking() == waking)
+                    .cloned(),
+                Basis::Substitution(_) => None,
+            };
+            RouteSourceFacts {
+                fate: ActivationFate::Resolved(resolution),
+                disposition: Disposition::Resolved,
+                classification: Some(giwri_engine::TerminalClassification::resolved()),
+                waking_result,
+                input_conflict: None,
+            }
+        }
+        FrontierState::InputConflicted { conflict } => {
+            let disposition = terminal_dispositions
+                .get(&activation_id)
+                .cloned()
+                .ok_or_else(|| {
+                    format!(
+                        "input-conflicted Activation {activation_id} has no terminal disposition"
+                    )
+                })?;
+            RouteSourceFacts {
+                fate: ActivationFate::Terminal(disposition),
+                disposition: Disposition::InputConflicted,
+                classification: Some(giwri_engine::TerminalClassification::detailed(
+                    giwri_engine::DispositionDetail::input_conflicted(Vec::new()),
+                )),
+                waking_result: None,
+                input_conflict: Some(*conflict),
+            }
+        }
+        FrontierState::TerminalWithoutValue { disposition } => {
+            let terminal = terminal_dispositions
+                .get(&activation_id)
+                .cloned()
+                .ok_or_else(|| {
+                    format!("terminal Activation {activation_id} has no TerminalDisposition")
+                })?;
+            let waking_result = waking_results
+                .get(&activation_id)
+                .map(|(_, result)| result.clone());
+            let classification = waking_result
+                .as_ref()
+                .map(|result| result.classification().clone())
+                .or_else(|| match disposition {
+                    Disposition::Skipped => Some(giwri_engine::TerminalClassification::detailed(
+                        giwri_engine::DispositionDetail::upstream_not_activated(),
+                    )),
+                    _ => None,
+                });
+            RouteSourceFacts {
+                fate: ActivationFate::Terminal(terminal),
+                disposition: *disposition,
+                classification,
+                waking_result,
+                input_conflict: None,
+            }
+        }
+        FrontierState::BoundaryResolved { observation } => {
+            let capture = projection
+                .captures
+                .get(activation.summon())
+                .filter(|capture| capture.observation == *observation)
+                .ok_or_else(|| {
+                    format!("Capture Activation {activation_id} has no restored observation")
+                })?;
+            RouteSourceFacts {
+                fate: ActivationFate::Capture {
+                    activation: activation_id,
+                    record: Box::new(capture.record.clone()),
+                },
+                disposition: Disposition::Resolved,
+                classification: Some(giwri_engine::TerminalClassification::resolved()),
+                waking_result: None,
+                input_conflict: None,
+            }
+        }
+        FrontierState::NoAttemptAuthorized
+        | FrontierState::Ambiguous(_)
+        | FrontierState::AttemptObserved { .. } => return Ok(None),
+    };
+    Ok(Some(source))
 }
 
 #[expect(
@@ -1663,15 +1879,6 @@ pub(super) struct ResumePreflight<'a> {
     routing_after_decision: Option<(Name, ActivationId, Option<Disposition>)>,
 }
 
-impl ResumePreflight<'_> {
-    fn is_prior_activation(&self, activation: ActivationId) -> bool {
-        self.prior
-            .values()
-            .chain(self.scoped_prior.values())
-            .any(|prior| prior.activation() == activation)
-    }
-}
-
 impl ActivationDecider for ResumePreflight<'_> {
     type Error = String;
 
@@ -1721,6 +1928,26 @@ impl ActivationDecider for ResumePreflight<'_> {
         Ok(Disposition::ExecutionFailed)
     }
 
+    fn replay(
+        &mut self,
+        summon: &Name,
+        activation: ActivationId,
+        _disposition: Disposition,
+    ) -> Result<(), Self::Error> {
+        // A settled source with no durable route decision is the recoverable
+        // crash window between source settlement and route finalization. It
+        // must be replayed from its pinned facts in the child continuation;
+        // this preflight only signals that work remains and does not choose
+        // any targets itself.
+        if !self
+            .prior_route_targets
+            .contains_key(&(summon.clone(), activation))
+        {
+            self.has_work = true;
+        }
+        Ok(())
+    }
+
     fn disposition_for_routing(
         &mut self,
         summon: &Name,
@@ -1750,10 +1977,13 @@ impl ActivationDecider for ResumePreflight<'_> {
             .cloned()
         {
             Some(targets) => Ok(Some(targets)),
-            None if !self.is_prior_activation(activation) => Ok(Some(BTreeSet::new())),
-            None => Err(format!(
-                "settled routed Activation {activation} at '{summon}' has no selected RouteDecision"
-            )),
+            // The preflight decider cannot evaluate a missing route: it has no
+            // authority to invent targets. The settled source still makes
+            // this real work, though, and the execution decider will rebuild
+            // its typed facts and atomically admit the decision after the
+            // child continuation exists. An empty placeholder keeps this
+            // projection from pretending any edge is already authorized.
+            None => Ok(Some(BTreeSet::new())),
         }
     }
 
@@ -1768,12 +1998,7 @@ impl ActivationDecider for ResumePreflight<'_> {
             .prior_route_targets
             .get(&(summon.clone(), activation))
             .cloned()
-            .or_else(|| (!self.is_prior_activation(activation)).then(BTreeSet::new))
-            .ok_or_else(|| {
-                format!(
-                    "settled routed Activation {activation} at '{summon}' has no selected RouteDecision"
-                )
-            })?;
+            .unwrap_or_default();
         let selection = match self.next_loop_visits.get(&activation) {
             Some(next) => {
                 giwri_engine::RouteTargetSelection::with_next_visit(targets, next.clone())
@@ -1795,12 +2020,7 @@ impl ActivationDecider for ResumePreflight<'_> {
             .prior_route_targets
             .get(&(summon.clone(), activation))
             .cloned()
-            .or_else(|| (!self.is_prior_activation(activation)).then_some(targets))
-            .ok_or_else(|| {
-                format!(
-                    "settled policy Activation {activation} at '{summon}' has no selected RouteDecision"
-                )
-            })?;
+            .unwrap_or(targets);
         let selection = match self.next_loop_visits.get(&activation) {
             Some(next) => {
                 giwri_engine::RouteTargetSelection::with_next_visit(targets, next.clone())

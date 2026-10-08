@@ -127,7 +127,7 @@ fn keyed_records<T>(
 mod tests {
     use super::*;
     use giwri_grammar::{
-        AccessMode, EnvironmentVariableName, JsonShape, SlotKind, ValueSource, ViewPath,
+        AccessMode, EnvironmentVariableName, JsonShape, SlotKind, SlotRef, ValueSource, ViewPath,
     };
 
     fn arg(shape: Option<JsonShape>, default: Option<CanonicalJson>) -> ArgumentDefinition {
@@ -182,7 +182,7 @@ mod tests {
             kind: SlotKind::Json,
             shape: Some(JsonShape::Boolean),
             first: ValueSource::parse("invocation.start").unwrap(),
-            next: ValueSource::parse("fold.choice").unwrap(),
+            next: SlotRef::parse("fold.choice").unwrap(),
         };
         let mut carries = BTreeMap::new();
         carries.insert(Name::new("choice").unwrap(), carry.clone());
@@ -193,7 +193,7 @@ mod tests {
             normalized_carry_declarations_record(&reordered)
         );
         let changed = CarryDeclaration {
-            next: ValueSource::parse("fold.other").unwrap(),
+            next: SlotRef::parse("fold.other").unwrap(),
             ..carry
         };
         reordered.insert(Name::new("choice").unwrap(), changed);
@@ -229,6 +229,22 @@ mod tests {
             normalized_typed_input_record(&a),
             normalized_typed_input_record(&env)
         );
+
+        let evidence = TypedInput {
+            source: InputValueSource::Evidence(SlotRef::parse("build.stdout").unwrap()),
+            delivery: InputDelivery::Materialized {
+                target: ViewPath::new("/in/build.log").unwrap(),
+                access: AccessMode::Read,
+            },
+        };
+        let evidence_record = normalized_typed_input_record(&evidence);
+        let evidence_source = evidence_record
+            .members()
+            .unwrap()
+            .iter()
+            .find(|(key, _)| key == "evidence-from")
+            .and_then(|(_, value)| value.text());
+        assert_eq!(evidence_source, Some("build.stdout"));
     }
 
     #[test]

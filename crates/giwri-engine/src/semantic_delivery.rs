@@ -175,6 +175,36 @@ mod tests {
     }
 
     #[test]
+    fn every_environment_encoding_error_has_operator_readable_context() {
+        let cases = [
+            (
+                SemanticDeliveryEncodingError::Null,
+                "JSON null cannot be delivered as a process environment value",
+            ),
+            (
+                SemanticDeliveryEncodingError::NumberNotExactInteger,
+                "a process environment value must be an exact integer when it is a JSON number",
+            ),
+            (
+                SemanticDeliveryEncodingError::Array,
+                "a JSON array cannot be delivered as a process environment value",
+            ),
+            (
+                SemanticDeliveryEncodingError::Object,
+                "a JSON object cannot be delivered as a process environment value",
+            ),
+            (
+                SemanticDeliveryEncodingError::EmbeddedNul,
+                "a process environment value cannot contain an embedded NUL",
+            ),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(error.to_string(), expected);
+            assert!(std::error::Error::source(&error).is_none());
+        }
+    }
+
+    #[test]
     fn canonical_json_file_bytes_are_canonical_and_pure() {
         let value = CanonicalJson::parse(r#"{"b":2,"a":"é"}"#.as_bytes()).unwrap();
         assert_eq!(
