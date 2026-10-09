@@ -4,6 +4,7 @@
 //! one delivery adapter: materialized view path, process environment, or (as
 //! a separate Summon-level declaration) immutable-file standard input.
 
+use crate::vocabulary::ritual_document::{input, stdin};
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::ValueReader;
 use crate::{AccessMode, EnvironmentVariableName, SlotRef, ValueSource, ViewPath};
@@ -55,8 +56,8 @@ impl TypedInput {
 
     pub(crate) fn parse(value: &ValueReader<'_>) -> std::result::Result<Self, DefinitionError> {
         let mut reader = value.table()?;
-        let from = reader.optional("from");
-        let evidence = reader.optional("evidence-from");
+        let from = reader.optional(input::FROM);
+        let evidence = reader.optional(input::EVIDENCE_FROM);
         let source = match (from, evidence) {
             (Some(from), None) => InputValueSource::Semantic(from.value_source()?),
             (None, Some(evidence)) => InputValueSource::Evidence(evidence.slot_ref()?),
@@ -66,9 +67,9 @@ impl TypedInput {
                 )));
             }
         };
-        let target = reader.optional("target");
-        let env = reader.optional("env");
-        let access = reader.optional("access");
+        let target = reader.optional(input::TARGET);
+        let env = reader.optional(input::ENV);
+        let access = reader.optional(input::ACCESS);
         let delivery = match (target, env) {
             (Some(target), None) => {
                 let access = access.ok_or_else(|| {
@@ -118,10 +119,10 @@ impl TypedStdin {
 
     pub(crate) fn parse(value: &ValueReader<'_>) -> std::result::Result<Self, DefinitionError> {
         let mut reader = value.table()?;
-        if let Some(evidence) = reader.optional("evidence-from") {
+        if let Some(evidence) = reader.optional(stdin::EVIDENCE_FROM) {
             return Err(evidence.error(DefinitionErrorKind::StdinEvidenceSource));
         }
-        let source = reader.required("from")?.value_source()?;
+        let source = reader.required(stdin::FROM)?.value_source()?;
         reader.finish()?;
         Ok(Self { source })
     }
