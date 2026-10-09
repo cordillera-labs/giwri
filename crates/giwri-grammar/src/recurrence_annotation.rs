@@ -4,10 +4,10 @@
 //! entry and that its carry's `next` source is on the inferred back-edge path.
 //! Parsing makes no assertion about those cross-node facts.
 
-use crate::vocabulary::ritual_document::{carry, max_visits};
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::json_shape::JsonShape;
 use crate::reader::{Result, ValueReader};
+use crate::vocabulary::ritual_document::{carry, max_visits};
 use crate::{Name, SlotKind, SlotRef, ValueSource};
 
 /// The invocation argument that freezes a bounded cycle's visit budget.
