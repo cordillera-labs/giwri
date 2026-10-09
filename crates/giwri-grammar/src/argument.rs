@@ -2,10 +2,10 @@
 //!
 //! This parser is attached to the latest-only 0.5.1 Ritual document surface.
 
-use crate::vocabulary::ritual_document::argument;
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::json_shape::JsonShape;
 use crate::reader::{Result, ValueReader};
+use crate::vocabulary::ritual_document::argument;
 use giwri_domain::CanonicalJson;
 
 /// A non-secret JSON value accepted from an invocation, optionally supplied
