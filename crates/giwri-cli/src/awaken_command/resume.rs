@@ -2027,6 +2027,17 @@ pub(super) struct ResumePreflight<'a> {
     routing_after_decision: Option<(Name, ActivationId, Option<Disposition>)>,
 }
 
+fn recorded_visit_selection(
+    next_visits: &BTreeMap<ActivationId, giwri_engine::LoopVisitRecord>,
+    activation: ActivationId,
+    targets: BTreeSet<Name>,
+) -> giwri_engine::RouteTargetSelection {
+    match next_visits.get(&activation) {
+        Some(next) => giwri_engine::RouteTargetSelection::with_next_visit(targets, next.clone()),
+        None => giwri_engine::RouteTargetSelection::without_next_visit(targets),
+    }
+}
+
 impl ActivationDecider for ResumePreflight<'_> {
     type Error = String;
 
@@ -2135,8 +2146,7 @@ impl ActivationDecider for ResumePreflight<'_> {
         }
     }
 
-    // clone-accepted: Preflight only projects previously recorded routed targets and next-visit identity; it may not run the live decision evaluator.
-    fn route_targets_in_visit(
+        fn route_targets_in_visit(
         &mut self,
         summon: &Name,
         activation: ActivationId,
@@ -2148,17 +2158,14 @@ impl ActivationDecider for ResumePreflight<'_> {
             .get(&(summon.clone(), activation))
             .cloned()
             .unwrap_or_default();
-        let selection = match self.next_loop_visits.get(&activation) {
-            Some(next) => {
-                giwri_engine::RouteTargetSelection::with_next_visit(targets, next.clone())
-            }
-            None => giwri_engine::RouteTargetSelection::without_next_visit(targets),
-        };
-        Ok(Some(selection))
+        Ok(Some(recorded_visit_selection(
+            self.next_loop_visits,
+            activation,
+            targets,
+        )))
     }
 
-    // clone-accepted: Preflight policy replay uses the same recorded next-visit projection as routed replay but falls back to the policy's already-approved targets.
-    fn policy_targets_in_visit(
+        fn policy_targets_in_visit(
         &mut self,
         summon: &Name,
         activation: ActivationId,
@@ -2171,13 +2178,11 @@ impl ActivationDecider for ResumePreflight<'_> {
             .get(&(summon.clone(), activation))
             .cloned()
             .unwrap_or(targets);
-        let selection = match self.next_loop_visits.get(&activation) {
-            Some(next) => {
-                giwri_engine::RouteTargetSelection::with_next_visit(targets, next.clone())
-            }
-            None => giwri_engine::RouteTargetSelection::without_next_visit(targets),
-        };
-        Ok(Some(selection))
+        Ok(Some(recorded_visit_selection(
+            self.next_loop_visits,
+            activation,
+            targets,
+        )))
     }
 
     fn skip(&mut self, _: &Name, _: ActivationId) -> Result<(), Self::Error> {
