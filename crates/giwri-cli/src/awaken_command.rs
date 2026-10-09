@@ -3558,8 +3558,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
             .map(|selection| Some(selection.targets().clone()))
     }
 
-    // clone-accepted: The authored-route visit path and policy visit path intentionally share immutable recorded-decision replay; each implements a different decider callback without reevaluation.
-    fn route_targets_in_visit(
+        fn route_targets_in_visit(
         &mut self,
         summon: &Name,
         activation: ActivationId,
@@ -3567,25 +3566,18 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         _visit: &LoopVisitRecord,
     ) -> Result<Option<RouteTargetSelection>, Self::Error> {
         let Some(route_source) = self.route_sources.get(&activation).cloned() else {
-            let Some(targets) = self
-                .prior_route_targets
-                .get(&(summon.clone(), activation))
-                .cloned()
-            else {
-                return Ok(None);
-            };
-            let selection = match self.prior_next_loop_visits.get(&activation) {
-                Some(next) => RouteTargetSelection::with_next_visit(targets, next.clone()),
-                None => RouteTargetSelection::without_next_visit(targets),
-            };
-            return Ok(Some(selection));
+            return Ok(restored_visit_selection(
+                &self.prior_route_targets,
+                &self.prior_next_loop_visits,
+                summon,
+                activation,
+            ));
         };
         self.route_targets_for(summon, activation, &route_source)
             .map(Some)
     }
 
-    // clone-accepted: Policy routing and authored routing preserve the same recorded successor and next-visit decision on resume, but have distinct live evaluation contracts.
-    fn policy_targets_in_visit(
+        fn policy_targets_in_visit(
         &mut self,
         summon: &Name,
         activation: ActivationId,
@@ -3594,18 +3586,12 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         _visit: &LoopVisitRecord,
     ) -> Result<Option<RouteTargetSelection>, Self::Error> {
         let Some(route_source) = self.route_sources.get(&activation).cloned() else {
-            let Some(targets) = self
-                .prior_route_targets
-                .get(&(summon.clone(), activation))
-                .cloned()
-            else {
-                return Ok(None);
-            };
-            let selection = match self.prior_next_loop_visits.get(&activation) {
-                Some(next) => RouteTargetSelection::with_next_visit(targets, next.clone()),
-                None => RouteTargetSelection::without_next_visit(targets),
-            };
-            return Ok(Some(selection));
+            return Ok(restored_visit_selection(
+                &self.prior_route_targets,
+                &self.prior_next_loop_visits,
+                summon,
+                activation,
+            ));
         };
         self.policy_targets_for(summon, activation, disposition, &targets, &route_source)
             .map(Some)
@@ -3831,6 +3817,19 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         }
         Ok(())
     }
+}
+
+fn restored_visit_selection(
+    targets_by_activation: &BTreeMap<(Name, ActivationId), BTreeSet<Name>>,
+    next_visits: &BTreeMap<ActivationId, LoopVisitRecord>,
+    summon: &Name,
+    activation: ActivationId,
+) -> Option<RouteTargetSelection> {
+    let targets = targets_by_activation.get(&(summon.clone(), activation))?.clone();
+    Some(match next_visits.get(&activation) {
+        Some(next) => RouteTargetSelection::with_next_visit(targets, next.clone()),
+        None => RouteTargetSelection::without_next_visit(targets),
+    })
 }
 
 fn route_source_from_attempt(
