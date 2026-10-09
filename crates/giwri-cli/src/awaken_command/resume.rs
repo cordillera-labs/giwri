@@ -2367,6 +2367,45 @@ mod tests {
         assert!(v2_record.is_none());
     }
 
+    #[test]
+    fn pinned_nonempty_invocation_history_requires_its_root_fact() {
+        let root = tempfile::TempDir::new().unwrap();
+        let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
+        let graph = bounded_graph();
+        let entries = graph.ritual().entries.iter().cloned().collect::<Vec<_>>();
+        let declarations = graph
+            .ritual()
+            .arguments
+            .iter()
+            .map(|(name, definition)| {
+                (
+                    name.clone(),
+                    giwri_engine::ArgumentDeclaration::new(
+                        definition.shape.clone(),
+                        definition.default.clone(),
+                    )
+                    .expect("the validated definition has compatible defaults"),
+                )
+            })
+            .collect();
+        let values = giwri_engine::InvocationValues::resolve(&declarations, &BTreeMap::new())
+            .expect("the bounded fixture has a default invocation value");
+        let effective = EffectiveConfigurationSnapshot::with_invocation_values(
+            &entries,
+            giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
+            &values,
+        );
+
+        let error = load_pinned_invocation_facts(&content, None, &effective, &graph, root.path())
+            .expect_err("nonempty pinned V2 arguments require their admitted root fact");
+
+        assert!(
+            error
+                .to_string()
+                .contains("no validated root InvocationValues fact")
+        );
+    }
+
     fn activation_record() -> giwri_engine::ActivationRecord {
         let graph = graph();
         let mut scheduled = crate::awaken_command::tests::ScheduledOrigins::default();
@@ -2816,6 +2855,74 @@ mod tests {
             .expect("the prior route decision supplies a target selection");
         assert_eq!(selection.targets(), &BTreeSet::from([report]));
         assert_eq!(selection.next_loop_visit(), Some(&visit));
+    }
+
+    #[test]
+    fn preflight_route_and_policy_targets_can_end_a_bounded_path() {
+        let graph = graph();
+        let visit = loop_visit();
+        let build = Name::new("build").unwrap();
+        let report = Name::new("report").unwrap();
+        let activation = ActivationId::generate();
+        let targets = BTreeMap::from([(
+            (build.clone(), activation),
+            BTreeSet::from([report.clone()]),
+        )]);
+        let prior = BTreeMap::new();
+        let scoped_prior = BTreeMap::new();
+        let no_next_visits = BTreeMap::new();
+        let mut preflight = ResumePreflight {
+            has_work: false,
+            graph: &graph,
+            prior: &prior,
+            scoped_prior: &scoped_prior,
+            loop_visits: std::slice::from_ref(&visit),
+            next_loop_visits: &no_next_visits,
+            last_reported_dispositions: BTreeMap::new(),
+            prior_route_targets: &targets,
+            routing_after_decision: None,
+        };
+
+        let route = preflight
+            .route_targets_in_visit(&build, activation, Disposition::Resolved, &visit)
+            .expect("recorded route targets are readable")
+            .expect("the selected route exists");
+        assert_eq!(route.targets(), &BTreeSet::from([report.clone()]));
+        assert_eq!(route.next_loop_visit(), None);
+
+        let policy = preflight
+            .policy_targets_in_visit(
+                &build,
+                activation,
+                Disposition::Resolved,
+                BTreeSet::new(),
+                &visit,
+            )
+            .expect("recorded policy targets are readable")
+            .expect("the selected policy targets exist");
+        assert_eq!(policy.targets(), &BTreeSet::from([report]));
+        assert_eq!(policy.next_loop_visit(), None);
+    }
+
+    #[test]
+    fn preflight_starts_a_bounded_cycle_before_its_first_visit_is_persisted() {
+        let graph = bounded_graph();
+        let selected = BTreeSet::from([Name::new("iterate").unwrap()]);
+
+        let has_work = preflight_resume(
+            &graph,
+            &selected,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            false,
+        )
+        .expect("an unstarted bounded cycle is ready to resume");
+
+        assert!(has_work);
     }
 
     #[test]
