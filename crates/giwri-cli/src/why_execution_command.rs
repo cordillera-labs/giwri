@@ -8886,6 +8886,53 @@ mod tests {
     }
 
     #[test]
+    fn activation_provenance_names_the_decision_that_admitted_a_successful_join() {
+        const JOIN: &str = concat!(
+            "giwri_schema = \"0.5.1\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\n",
+            "default-runtime = \"local\"\nname = \"join\"\nentries = [\"fork\"]\n\n",
+            "[ritual.summon.fork]\ncommand = [\"true\"]\n",
+            "route = [{ when = \"otherwise\", to = [\"left\", \"right\"] }]\n\n",
+            "[ritual.summon.left]\ncommand = [\"true\"]\nafter = [\"fork\"]\n\n",
+            "[ritual.summon.right]\ncommand = [\"true\"]\nafter = [\"fork\"]\n\n",
+            "[ritual.summon.merge]\ncommand = [\"true\"]\nafter = [\"left\", \"right\"]\n",
+        );
+        let (root, ritual) = project(JOIN);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let recorded = reopen(root.path());
+        let activation = activation_for(&recorded, "merge");
+
+        let answer = explain_activation(&recorded, &activation.to_string()).unwrap();
+        let decision = recorded
+            .join_decisions
+            .iter()
+            .find(|decision| {
+                matches!(
+                    decision.outcome(),
+                    giwri_engine::JoinDecisionOutcome::Eligible { activation: joined }
+                        if *joined == activation
+                )
+            })
+            .expect("the successful fan-in is admitted by a durable JoinDecision");
+        let expected_decision = decision.id().to_string();
+        assert_eq!(
+            answer
+                .provenance
+                .as_ref()
+                .and_then(|provenance| provenance.join_decision.as_deref()),
+            Some(expected_decision.as_str())
+        );
+        assert!(
+            answer
+                .provenance
+                .as_ref()
+                .and_then(|provenance| provenance.join_decision.as_ref())
+                .is_some(),
+            "the successful fan-in is admitted by a durable JoinDecision"
+        );
+    }
+
+    #[test]
     fn activation_provenance_refuses_missing_links() {
         let (root, ritual) = project(LINEAR);
         assert!(awaken(root.path(), &ritual, &[]));
