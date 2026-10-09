@@ -317,8 +317,8 @@ command = ["true"]
 max_visits = { from = "invocation.rounds" }
 carry.state = { kind = "json", shape = { type = "integer", min = 1, max = 5 }, first = "invocation.rounds", next = "fold.state" }
 route = [
-  { when = { disposition = "resolved", value = "visit.number", lt = 2 }, to = ["fold"] },
-  { when = { disposition = "resolved", value = "visit.number", ge = 2 }, to = [] },
+  { when = { disposition = "resolved", source = "visit.number", lt = 2 }, to = ["fold"] },
+  { when = { disposition = "resolved", source = "visit.number", ge = 2 }, to = [] },
 ]
 [ritual.summon.fold]
 command = ["true"]
@@ -568,7 +568,7 @@ policy.resolved = ["decide"]
 command = ["true"]
 after = ["build"]
 input = [{ from = "build.score", target = "/in/score.json", access = "read" }]
-route = [{ when = { disposition = "resolved", value = "build.score", eq = 5 }, to = ["finish"] }]
+route = [{ when = { disposition = "resolved", source = "build.score", eq = 5 }, to = ["finish"] }]
 [ritual.summon.finish]
 command = ["true"]
 after = ["decide"]
@@ -848,7 +848,7 @@ default-runtime = "local"
 [ritual.summon.build]
 command = ["true"]
 route = [
-  { when = { disposition = "execution_failed", attempt = { kind = "exited", code = 2 } }, to = [] },
+  { when = { disposition = "execution_failed", attempt = { kind = "exited", exit_code = 2 } }, to = [] },
   { when = "otherwise", to = [] },
 ]
 "#,
@@ -1376,8 +1376,8 @@ max_visits = { from = "invocation.rounds" }
 carry.state = { kind = "json", shape = { type = "integer", min = 1, max = 5 }, first = "invocation.rounds", next = "fold.state" }
 input = [{ from = "visit.state", env = "STATE" }]
 route = [
-  { when = { disposition = "resolved", value = "visit.number", lt = 2 }, to = ["fold"] },
-  { when = { disposition = "resolved", value = "visit.number", ge = 2 }, to = [] },
+  { when = { disposition = "resolved", source = "visit.number", lt = 2 }, to = ["fold"] },
+  { when = { disposition = "resolved", source = "visit.number", ge = 2 }, to = [] },
 ]
 [ritual.summon.fold]
 command = ["true"]
@@ -2599,8 +2599,8 @@ fn bounded_recurrence_runs_with_one_synchronous_coordinator_worker() {
             "after = [\"again\"]\n",
             "max_visits = { from = \"invocation.rounds\" }\n",
             "route = [",
-            "{ when = { disposition = \"resolved\", value = \"visit.number\", lt = 2 }, to = [\"again\"] },",
-            "{ when = { disposition = \"resolved\", value = \"visit.number\", ge = 2 }, to = [\"finish\"] },",
+            "{ when = { disposition = \"resolved\", source = \"visit.number\", lt = 2 }, to = [\"again\"] },",
+            "{ when = { disposition = \"resolved\", source = \"visit.number\", ge = 2 }, to = [\"finish\"] },",
             "]\n\n[ritual.summon.again]\ncommand = [\"true\"]\n",
             "after = [\"iterate\"]\npolicy.resolved = [\"iterate\"]\n\n",
             "[ritual.summon.finish]\ncommand = [\"true\"]\nafter = [\"iterate\"]\n",
@@ -2660,9 +2660,9 @@ fn bounded_recurrence_records_and_advances_an_invocation_seeded_carry() {
             "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
             "slots.result = { path = \"/out/result.json\", kind = \"json\", shape = { type = \"integer\", min = 1, max = 1 } }\n",
             "route = [",
-            "{ when = { disposition = \"resolved\", value = \"visit.total\", eq = 1 }, to = [\"fold\"] },",
-            "{ when = { disposition = \"resolved\", value = \"visit.total\", eq = 2 }, to = [\"finish\"] },",
-            "{ when = { disposition = \"resolved\", value = \"visit.max_visits\", eq = 2 }, to = [] },",
+            "{ when = { disposition = \"resolved\", source = \"visit.total\", eq = 1 }, to = [\"fold\"] },",
+            "{ when = { disposition = \"resolved\", source = \"visit.total\", eq = 2 }, to = [\"finish\"] },",
+            "{ when = { disposition = \"resolved\", source = \"visit.max_visits\", eq = 2 }, to = [] },",
             "]\n\n",
             "[ritual.summon.fold]\ncommand = [\"sh\", \"-c\", \"printf 2 > out/total.json\"]\n",
             "after = [\"review\"]\npolicy.resolved = [\"review\"]\n",
@@ -3098,7 +3098,7 @@ fn awaken_records_invocation_value_selectors_used_by_route_rules() {
             "default = \"safe\"\n\n",
             "[ritual.summon.choose]\ncommand = [\"printf\", \"ready\"]\n",
             "slots.value = { stream = \"stdout\", kind = \"file\" }\n",
-            "route = [{ when = { disposition = \"resolved\", value = \"invocation.mode\", eq = \"safe\" }, to = [\"accepted\"] }]\n\n",
+            "route = [{ when = { disposition = \"resolved\", source = \"invocation.mode\", eq = \"safe\" }, to = [\"accepted\"] }]\n\n",
             "[ritual.summon.accepted]\ncommand = [\"true\"]\n",
             "input = [{ from = \"choose.value\", target = \"/in/value\", access = \"read\" }]\n",
         ),
