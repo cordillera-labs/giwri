@@ -1566,7 +1566,6 @@ fn decode_visit_selector(reader: &BodyReader<'_>) -> Result<VisitValueSelector, 
     }
 }
 
-
 fn optional_typed_reference(
     reader: &BodyReader<'_>,
     member: &str,
@@ -1582,7 +1581,6 @@ fn optional_typed_reference(
         },
     )
 }
-
 
 #[cfg(test)]
 #[path = "route_decision_record/tests.rs"]
