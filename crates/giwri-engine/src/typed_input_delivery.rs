@@ -714,7 +714,7 @@ pub fn prepare_typed_inputs<P: PhysicalObjectStore>(
         let value = values
             .get(source)
             .copied()
-            .ok_or_else(|| TypedInputDeliveryError::MissingSource(source.clone()))?;
+            .expect("preflight has already required every declared semantic source");
 
         materialize_typed_delivery(content, source, value, &declaration.delivery, &mut result)?;
     }
@@ -724,7 +724,7 @@ pub fn prepare_typed_inputs<P: PhysicalObjectStore>(
         let value = values
             .get(source)
             .copied()
-            .ok_or_else(|| TypedInputDeliveryError::MissingSource(source.clone()))?;
+            .expect("preflight has already required the declared stdin source");
         let digest = stdin_file_digest(value)?;
         result.stdin = Some(digest);
         result.provenance.push(TypedDeliveryProvenance {
