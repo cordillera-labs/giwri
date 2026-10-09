@@ -40,7 +40,7 @@ The numbered sections here refer to the [historical ACP proposal](https://github
 | 8. Substitution versus continuation | **Retain distinction; generic mechanism** | Profile defaults to `reuse = "never"`; effects granted by Runtime already preclude exact reuse. No ACP-only reuse rule or silent transcript substitution. |
 | 9. ACP permissions and effects | **Retain envelope rule; reject new ACP kernel effect** | All tool/terminal/filesystem activity occurs inside ordinary Waking; ACP approval cannot grant outside authority. Provider interaction needs an existing declared Runtime effect (network or separately accepted typed broker). |
 | 10. Profiles and credentials | **Translate** | Profile names non-secret prerequisites; Runtime alone declares secret requirements/effect authority. Credential or account state is supplied via ordinary authorized secret/service facilities—not by capturing `~/.claude` or `~/.codex`. |
-| 11. Prompts, files and outputs | **Retain** | Prompt/feedback/workspace from declared immutable sources, output files/trees through generic slots. ACP transcripts need explicit promotion to an output if retained as semantic data. |
+| 11. Prompts, files and outputs | **Retain with a publication guard** | Prompt/feedback/workspace from declared immutable sources, ordinary output files/trees through generic slots. Session/transcript output is a distinct internal continuation value: harvested for intentional continuation, **not** automatically exposed as release/project-state output. Direct publication requires explicit opt-in through a future purpose-neutral export-eligibility policy. |
 | 12. Structured ACP evidence | **Retain as optional adapter outputs** | Allowlisted, bounded non-secret JSONL/file/collection evidence, with a versioned schema pinned by profile; ordinary artifact provenance. No new universal ACP event record family. |
 | 13. Failure, ambiguity, recovery | **Retain safety laws; generic terminalization** | Adapter emits truthful exit status and declared status/error evidence. GIWRI records ordinary WakingResult, including ambiguity without fabricated completion. External session mutation cannot be declared safe to replay by the adapter's optimism. |
 | 14. Servitor placement and locality | **Translate/defer** | Compatible Runtime+profile is required; portable checkpoint must materialize under normal dataflow. Host-bound remote session authority may need generic placement constraints in future; no ACP scheduler branch. |
@@ -143,6 +143,16 @@ The expansion must survive normalized/elaborated identity checks and provide a s
 
 **Structured event output is valuable but not kernel truth.** The ACP adapter may export bounded/versioned, allowlisted events with tool-call categories, timestamps, turn progress and provider-reported usage; the graph captures it as a normal file/collection. A separate analysis layer calculates statistics and compares the four context treatments. Credentials, raw auth headers and arbitrary vendor event streams must not be retained by default.
 
+### Internal session artifacts are not ordinary release outputs
+
+**Capture for continuation is not Publish or Promotion.** The profile must put checkpoint/transcript and other private harness session material in **declared, disjoint internal output paths**, outside the deliverable workspace tree and the project-root Git worktree. These output slots are still ordinary immutable CAS file/tree values for explicit recurrence routing, and must remain visible in the expanded graph and historical provenance. They should not be picked up by automatic workspace packaging, default Git operations, project-root Publish, or named project-state lineage advancement.
+
+The normal user-facing output set consists of deliverables; an internal `session` or `events` slot requires explicit selection even to expose it as a deliberate archive/export. It should be hard to accidentally publish a session directory while publishing a candidate source tree. Ignoring it via `.gitignore` alone does not suffice because forced Git adds, nested session state and broad captured trees can defeat that convention. Keep the harness's HOME/XDG/session directories and checkpoint export distinct from workspace and avoid indiscriminate ACP raw-event retention.
+
+A digest alone does **not** carry private/public meaning: the same CAS content may be reached through distinct reference/provenance paths. Initial Agent Summon *elaboration* can avoid auto-generated dangerous edges and reject direct publication of generated internal slots at static authoring time, but this does not prohibit a separately authored ordinary low-level Publish operation or explicit CLI export of the underlying immutable value. Stronger end-to-end default-deny handling therefore requires a separately specified **purpose-neutral export eligibility/declassification rule** checked by generic Publish, Git/export and project-state Promotion sinks. It must not create an ACP-specific engine exception; the [Agent Summon proposal §6.1](agent-summon-elaboration.md) records the scope and current gap.
+
+Existing named Ritual history (Grimoire/Bloodline) is not a directory where harness transcripts are implicitly saved; named project-state lineage and project-root projection are different operations, both requiring that internal state not ride along as an accidental part of a selected deliverable tree. The ordinary execution provenance can still name an internal state digest and CAS retention may preserve the bytes. That is not a confidentiality guarantee: authorized CAS access, backup/replication, sensitive retention and deliberate explicit export remain separate concerns.
+
 ## Conformance gate and unresolved dependencies
 
 The reconciled design should be tested at the boundary it actually uses:
@@ -157,6 +167,8 @@ The reconciled design should be tested at the boundary it actually uses:
 | Causal recurrence | First visit, exact prior source, divergent branches, mapped children and failure evidence; no implicit latest state |
 | Replay ambiguity | Crash windows between provider/tool effects, checkpoint output, process completion and durable WakingResult; no fabricated success |
 | Profile identity | Mutated profile without a new pinned definition refuses or produces a distinct graph identity; no dynamic profile lookup |
+| Nonpublication by default | Profile stages session/HOME/checkpoint output outside deliverable trees; generated Publish/Git/Promotion never selects internal slots; direct generic Publish remains a visible limitation until generic export eligibility lands |
+| Intentional state export | Explicitly select one internal artifact and destination; require a separate acknowledgement/declassification boundary when a generic policy is available, without silently making all checkpoints release artifacts |
 | Performance | 1/16/64/256 workers, startup/RSS/FDs, with ACP adapter vs native one-shot vs hand-authored command |
 
 **Blocking design decisions before implementing automatic continuation:**
@@ -166,6 +178,7 @@ The reconciled design should be tested at the boundary it actually uses:
 3. Pin the effective profile, adapter and elaborator with a canonical identity under the existing authored/elaborated graph model.
 4. Decide an ACP adapter's process confinement and cancellation fixture using real Linux sandbox behavior, not a mock that proves only JSON parsing.
 5. If live remote sessions are demanded, design a separate **purpose-neutral** protected external session/capability interface, including mutable frontier semantics and recovery; do not reopen the old ACP-specific kernel change by stealth.
+6. Design a **purpose-neutral** protected-export/source-label rule if a hard refusal is required for ordinary low-level Publish, named project-state Promotion and direct Git/export paths. Until then claim only separate paths and safe Agent Summon authoring defaults, not universal nonpublication.
 
 **Recommended implementation order:** native Hellion one-shot fresh and explicit checkpoint -> independent ACP adapter fresh -> exported snapshot restore with explicit inputs -> generic recurrence source law and automatic handoff -> optional mutable remote sessions through separately accepted generic authority.
 
