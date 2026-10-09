@@ -204,13 +204,13 @@ An optimized in-executor ACP client may be a future mechanism only if it can use
 
 **Runtime authority is authoritative.** An Agent Summon selects an existing named Runtime. Neither it nor its profile may grant new network access, service channels, secret requirements, writable scopes outside the declared Waking view, or executable userspace. A profile declaring requirements can trigger static validation/refusal; it cannot grant them. If the Runtime is insufficient, the author selects or defines a different Runtime under ordinary rules.
 
-The proposed [brokered-service capability plan](../agent-plans/2026-10-08-brokered-service-capabilities.md) is **orthogonal** and currently lives on a separate planning branch/PR, not yet an implemented capability. Agent profiles should be able to use such a typed service *when authorized by a Runtime*, without turning the broker into agent-only infrastructure. Provider routing/secret injection cannot be inferred from an agent profile name.
+The proposed [brokered-service capability plan](https://github.com/cordillera-labs/giwri/pull/151) is **orthogonal** and currently lives on a separate planning branch/PR, not yet an implemented capability. Agent profiles should be able to use such a typed service *when authorized by a Runtime*, without turning the broker into agent-only infrastructure. Provider routing/secret injection cannot be inferred from an agent profile name.
 
 **Trust the pinned harness, not the workspace under review.** A reviewed project is task data, not the source of a newly executable privileged reviewer adapter. The older [plan-review-process plan](../agent-plans/2026-08-29-plan-review-process-plan.md) requires Runtime-provided, pinned reviewer machinery and immutable repository inputs. Keep that invariant for generic profiles.
 
 **Preserve exact source and effective identity.** Profile version, elaborator version, expanded command, normalized authored input, selected Runtime definition, effective non-secret configuration and mapping from source node to generated node(s) must be inspectable. Host-local mutable profile registries cannot affect admitted graph meaning without new definition identity. Model/provider names reported by payloads remain asserted metadata unless independently verified.
 
-**Effects do not disappear under sugar.** Agent tasks calling model services through an effect-authorized Runtime remain subject to the normal default \`ambiguous_retry = unsafe\` and prohibition on \`reuse = "exact"\` with granted effects. The profile cannot quietly mark network/model effects idempotent or declare a higher-level agent result equal to another result merely because their prompts match.
+**Effects do not disappear under sugar.** Agent tasks calling model services through an effect-authorized Runtime remain subject to the normal default `ambiguous_retry = unsafe` and prohibition on `reuse = "exact"` with granted effects. The profile cannot quietly mark network/model effects idempotent or declare a higher-level agent result equal to another result merely because their prompts match.
 
 **Credentials and private context:** A profile must never embed resolved secrets. Harness checkpoints and transcripts may contain sensitive task data; they are ordinary data artifacts whose retention must be declared and governed by existing capture/evidence rules. Adapter error handling must not leak upstream auth headers or provider diagnostics into retained files/logs.
 
@@ -236,7 +236,7 @@ Derived policy: reuse, ambiguous_retry, diagnostic_capture, ceilings ...
 
 Inspection must distinguish authored intent from effective generated fields; show defaults, profile source/version, generated names, artifact origins, and the static witness for rejected or ambiguous recurrence bindings. Do not present a "nice" abstract view while hiding generated edge connectivity and authority-bearing constraints.
 
-The expanded graph should be available to the **same** structural verifier, fault targeting, graph visualization, definition diffing and historical \`--why\` projection as an ordinary hand-authored graph. Any new provenance is source mapping, not a second system of execution truth.
+The expanded graph should be available to the **same** structural verifier, fault targeting, graph visualization, definition diffing and historical `--why` projection as an ordinary hand-authored graph. Any new provenance is source mapping, not a second system of execution truth.
 
 ## 11. Equivalence and conformance tests
 
