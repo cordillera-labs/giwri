@@ -2081,6 +2081,172 @@ fn branch_recovery_accessors_expose_the_selected_lineage_without_reenumeration()
 }
 
 #[test]
+fn branch_ownership_decodes_every_control_record_family() {
+    let fixture = BranchFixture::new();
+    let (_, root) = fixture.graph_and_root();
+    let recovered = fixture.recover(root).expect("the pinned root recovers");
+    let empty = decode_selected_control_records(&fixture.content, &[])
+        .expect("an empty selection decodes as an empty control projection");
+    assert!(empty.loop_visits.is_empty());
+    assert!(empty.route_decisions.is_empty());
+    assert!(empty.edge_obligations.is_empty());
+    assert!(empty.join_decisions.is_empty());
+    assert!(empty.terminal_occurrences.is_empty());
+    assert!(empty.resolution_facts.is_empty());
+    assert!(empty.terminal_dispositions.is_empty());
+    assert!(empty.capture_records.is_empty());
+
+    let continuation = recovered.root_continuation_record();
+    let visit = crate::LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        recovered.graph_instance_record(),
+        continuation,
+        Name::new("fork").unwrap(),
+        2,
+        Vec::new(),
+    )
+    .unwrap();
+    fixture.admit(
+        visit.id(),
+        crate::LoopVisitRecord::DOMAIN,
+        &visit.to_canonical_bytes(),
+    );
+
+    let source = ActivationRecord::decode(&activation_origin_body(
+        RecordId::generate(RecordKind::Activation),
+        root,
+        "fork",
+        &[],
+    ))
+    .unwrap();
+    fixture.admit(
+        source.id(),
+        ActivationRecord::DOMAIN,
+        &source.to_canonical_bytes(),
+    );
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        source.activation_id(),
+        Disposition::Resolved,
+    );
+    fixture.admit(
+        disposition.id(),
+        TerminalDisposition::DOMAIN,
+        &disposition.to_canonical_bytes(),
+    );
+    let fate = crate::ActivationFate::Terminal(disposition.clone());
+    let targets = vec![Name::new("left").unwrap(), Name::new("right").unwrap()];
+    let route = RouteDecisionRecord::new_in_continuation(
+        RecordId::generate(RecordKind::RouteDecision),
+        root,
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::PolicyDisposition {
+            disposition: Disposition::Resolved,
+            targets: targets.clone(),
+        },
+        targets.clone(),
+        targets,
+    )
+    .unwrap();
+    fixture.admit(
+        route.id(),
+        RouteDecisionRecord::DOMAIN,
+        &route.to_canonical_bytes(),
+    );
+    let paths = ["left", "right"].map(|target| {
+        let path = EdgeObligationRecord::new(
+            RecordId::generate(RecordKind::EdgeObligation),
+            continuation,
+            EdgeObligationOrigin::RouteDecision {
+                decision: route.id(),
+            },
+            Some(Name::new("fork").unwrap()),
+            Name::new(target).unwrap(),
+            None,
+            Some(route.id()),
+            Vec::new(),
+        )
+        .unwrap();
+        fixture.admit(
+            path.id(),
+            EdgeObligationRecord::DOMAIN,
+            &path.to_canonical_bytes(),
+        );
+        path
+    });
+    let join = crate::JoinDecisionRecord::new(
+        RecordId::generate(RecordKind::JoinDecision),
+        continuation,
+        Name::new("join").unwrap(),
+        route.id(),
+        None,
+        vec![
+            crate::JoinRequiredBranch::closed(
+                paths[0].id(),
+                Name::new("left").unwrap(),
+                None,
+                crate::JoinPathClosure::TerminalDisposition {
+                    disposition: disposition.id(),
+                },
+            ),
+            crate::JoinRequiredBranch::blocked(
+                paths[1].id(),
+                Name::new("right").unwrap(),
+                None,
+                paths[0].id(),
+            ),
+        ],
+        crate::JoinDecisionOutcome::Skipped {
+            blocked_paths: vec![paths[1].id()],
+        },
+    )
+    .unwrap();
+    fixture.admit(
+        join.id(),
+        crate::JoinDecisionRecord::DOMAIN,
+        &join.to_canonical_bytes(),
+    );
+    let occurrence = TerminalOccurrenceRecord::new(
+        RecordId::generate(RecordKind::TerminalOccurrence),
+        continuation,
+        crate::TerminalOccurrencePath::Obligation {
+            obligation: paths[1].id(),
+        },
+        crate::TerminalOccurrenceCause::BlockedJoin {
+            decision: join.id(),
+            blocked_path: paths[1].id(),
+        },
+        None,
+        Some(route.id()),
+        crate::TerminalOccurrenceCategory::Blocked,
+    )
+    .unwrap();
+    fixture.admit(
+        occurrence.id(),
+        TerminalOccurrenceRecord::DOMAIN,
+        &occurrence.to_canonical_bytes(),
+    );
+
+    let admissions = fixture
+        .registry
+        .enumerate(None)
+        .expect("the complete fixture registry is enumerable");
+    let ownership = BranchOwnership::read(&fixture.content, &admissions)
+        .expect("all persisted control records decode into typed ownership facts");
+    for id in [visit.id(), route.id(), join.id(), occurrence.id()] {
+        assert!(ownership.records.contains_key(&id));
+    }
+    for path in paths {
+        assert!(ownership.edge_obligations.contains_key(&path.id()));
+    }
+}
+
+#[test]
 fn recovery_requires_route_fate_and_attempt_facts_to_belong_to_the_source_activation() {
     let fixture = BranchFixture::new();
     let (_graph, root) = fixture.graph_and_root();
@@ -4087,7 +4253,23 @@ fn skipped_join_lineage_checks_exact_blocked_terminal_occurrences() {
     let activations = [left, right, joined];
     let routes = [fixture.fork.clone(), right_route];
     let dispositions = [left_disposition, right_disposition];
-    let occurrences = [unrelated, blocked.clone()];
+    let unrelated_blocked_path = RecordId::generate(RecordKind::EdgeObligation);
+    let unrelated_blocked = TerminalOccurrenceRecord::new(
+        RecordId::generate(RecordKind::TerminalOccurrence),
+        &fixture.continuation,
+        crate::TerminalOccurrencePath::Obligation {
+            obligation: unrelated_blocked_path,
+        },
+        crate::TerminalOccurrenceCause::BlockedJoin {
+            decision: RecordId::generate(RecordKind::JoinDecision),
+            blocked_path: unrelated_blocked_path,
+        },
+        None,
+        Some(fixture.fork.id()),
+        crate::TerminalOccurrenceCategory::Blocked,
+    )
+    .unwrap();
+    let occurrences = [unrelated, unrelated_blocked, blocked.clone()];
     let records = JoinLineageRecords {
         activations: &activations,
         route_decisions: &routes,
@@ -4126,8 +4308,14 @@ fn skipped_join_lineage_checks_exact_blocked_terminal_occurrences() {
     .unwrap();
     let invalid_occurrences = [wrong_continuation];
     let invalid_records = JoinLineageRecords {
+        activations: &activations,
+        route_decisions: &routes,
+        obligations: &obligations,
+        joins: std::slice::from_ref(&join),
         occurrences: &invalid_occurrences,
-        ..records
+        resolutions: &[],
+        dispositions: &dispositions,
+        captures: &[],
     };
     let error = validate_join_decision_lineage(
         &invalid_records,
@@ -4138,6 +4326,27 @@ fn skipped_join_lineage_checks_exact_blocked_terminal_occurrences() {
         error
             .to_string()
             .contains("inconsistent blocked terminal occurrence")
+    );
+
+    let no_occurrences = JoinLineageRecords {
+        activations: &activations,
+        route_decisions: &routes,
+        obligations: &obligations,
+        joins: std::slice::from_ref(&join),
+        occurrences: &[],
+        resolutions: &[],
+        dispositions: &dispositions,
+        captures: &[],
+    };
+    let error = validate_join_decision_lineage(
+        &no_occurrences,
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+    )
+    .expect_err("every blocked join edge must have its matching terminal occurrence");
+    assert!(
+        error
+            .to_string()
+            .contains("lacks its exact blocked terminal occurrences")
     );
 }
 

@@ -1797,26 +1797,23 @@ fn validate_join_decision_lineage(
                     if decision != join.id() {
                         continue;
                     }
-                    let crate::TerminalOccurrencePath::Obligation { obligation } =
-                        occurrence.path()
-                    else {
-                        return Err(invalid_branch(format!(
-                            "skipped JoinDecision {} has a blocked occurrence for a non-obligation path",
-                            join.id()
-                        )));
-                    };
+                    // A BlockedJoin cause can only name an EdgeObligation
+                    // token, and TerminalOccurrence validation requires that
+                    // token to equal the path token. No other path variant can
+                    // satisfy both typed identities.
+                    let path = occurrence.path().token();
                     if occurrence.continuation() != join.continuation()
                         || occurrence.visit() != join.visit()
                         || occurrence.cohort() != Some(join.cohort())
                         || occurrence.category() != crate::TerminalOccurrenceCategory::Blocked
-                        || blocked_path != *obligation
+                        || blocked_path != path
                     {
                         return Err(invalid_branch(format!(
                             "skipped JoinDecision {} has an inconsistent blocked terminal occurrence",
                             join.id()
                         )));
                     }
-                    stated.push(*obligation);
+                    stated.push(path);
                 }
                 stated.sort_by_key(ToString::to_string);
                 if stated != blocked_obligations {
