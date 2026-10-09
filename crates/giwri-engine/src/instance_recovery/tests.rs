@@ -101,6 +101,36 @@ fn project_frontier_reconstructs_from_the_live_registry() {
 }
 
 #[test]
+fn recorded_families_preserve_decode_failure_semantics() {
+    let fixture = BranchFixture::new();
+    let (_graph, _root) = fixture.graph_and_root();
+    let malformed = RecordId::generate(RecordKind::Capture);
+    fixture.admit(malformed, DigestDomain::Capture, b"{}");
+
+    let error = recorded_family(
+        &fixture.content,
+        &fixture.registry,
+        RecordKind::Capture,
+        crate::capture::CaptureRecord::decode,
+    )
+    .expect_err("strict family reads refuse an undecodable admitted body");
+    assert!(matches!(
+        error,
+        RecoveryFailure::Undecodable { record, .. } if record == malformed
+    ));
+
+    let tolerant = tolerantly_recorded_family(
+        &fixture.content,
+        &fixture.registry,
+        RecordKind::Capture,
+        crate::capture::CaptureRecord::decode,
+    )
+    .expect("a tolerant family read preserves the valid members");
+    assert_eq!(tolerant.decoded().len(), 1);
+    assert_eq!(tolerant.undecodable(), &[malformed]);
+}
+
+#[test]
 fn recovery_failure_exposes_only_nested_error_sources() {
     use std::error::Error as _;
 
