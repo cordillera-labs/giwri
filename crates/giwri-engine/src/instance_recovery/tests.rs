@@ -2273,6 +2273,31 @@ fn selected_control_record_decoder_propagates_each_family_error() {
 }
 
 #[test]
+fn branch_ownership_propagates_malformed_admitted_family_records() {
+    for kind in [
+        RecordKind::LoopVisit,
+        RecordKind::RouteDecision,
+        RecordKind::EdgeObligation,
+        RecordKind::JoinDecision,
+        RecordKind::TerminalOccurrence,
+    ] {
+        let fixture = BranchFixture::new();
+        let (_graph, _root) = fixture.graph_and_root();
+        let malformed = RecordId::generate(kind);
+        fixture.admit(malformed, DigestDomain::FileContent, b"not a record body");
+        let admissions = fixture
+            .registry
+            .enumerate(None)
+            .expect("the fixture registry enumerates all admitted records");
+
+        assert!(matches!(
+            BranchOwnership::read(&fixture.content, &admissions),
+            Err(RecoveryFailure::Undecodable { record, .. }) if record == malformed
+        ));
+    }
+}
+
+#[test]
 fn recovery_requires_route_fate_and_attempt_facts_to_belong_to_the_source_activation() {
     let fixture = BranchFixture::new();
     let (_graph, root) = fixture.graph_and_root();
