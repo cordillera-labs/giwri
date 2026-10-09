@@ -29,3 +29,20 @@ pub(crate) fn validate_record_kind(
 ) -> Result<(), RecordDecodeError> {
     validate_reference_kind(id, expected, member, "a typed reference to the required record family")
 }
+
+
+/// Decode an optional reference; each owning family chooses its historical
+/// malformed-member error without duplicating the structural kind check.
+pub(crate) fn optional_typed_reference(
+    reader: &BodyReader<'_>,
+    member: &str,
+    expected: RecordKind,
+    malformed: impl FnOnce(&str) -> RecordDecodeError,
+) -> Result<Option<RecordId>, RecordDecodeError> {
+    let Some(text) = reader.optional_text(member)? else {
+        return Ok(None);
+    };
+    parse_typed_record_id(text, expected)
+        .map(Some)
+        .ok_or_else(|| malformed(text))
+}
