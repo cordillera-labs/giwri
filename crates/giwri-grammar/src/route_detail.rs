@@ -1,5 +1,6 @@
 //! Closed terminal-detail predicates validated against the shared registry.
 
+use crate::vocabulary::ritual_document::route_detail;
 use crate::Name;
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::ValueReader;
@@ -34,7 +35,7 @@ impl RouteDetail {
     ) -> std::result::Result<Self, DefinitionError> {
         let value = ValueReader::new(location, value);
         let mut reader = value.table()?;
-        let code_entry = reader.required("code")?;
+        let code_entry = reader.required(route_detail::CODE)?;
         let code = DetailCode::of_keyword(code_entry.string()?).ok_or_else(|| {
             code_entry.error(DefinitionErrorKind::InvalidRouteDetail(
                 "unknown terminal detail code".to_owned(),
@@ -42,15 +43,15 @@ impl RouteDetail {
         })?;
         let evidence = match code.evidence_shape() {
             EvidenceShape::ExitCode => reader
-                .optional("exit_code")
+                .optional(route_detail::EXIT_CODE)
                 .map(|entry| narrow(&entry, "exit_code").map(RouteDetailEvidence::ExitCode))
                 .transpose()?,
             EvidenceShape::Signal => reader
-                .optional("signal")
+                .optional(route_detail::SIGNAL)
                 .map(|entry| narrow(&entry, "signal").map(RouteDetailEvidence::Signal))
                 .transpose()?,
             EvidenceShape::Slot => reader
-                .optional("slot")
+                .optional(route_detail::SLOT)
                 .map(|entry| entry.name().map(RouteDetailEvidence::Slot))
                 .transpose()?,
             EvidenceShape::Absent | EvidenceShape::Bindings => None,
