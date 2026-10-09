@@ -975,6 +975,21 @@ pub fn traverse_bounded_routed<D: ActivationDecider>(
     })
 }
 
+fn validate_resumed_prior<E>(
+    graph: &ValidatedRitual,
+    prior: &BTreeMap<Name, ResumedActivation>,
+) -> Result<(), TraversalError<E>> {
+    let visitable: BTreeSet<&Name> = graph
+        .summons()
+        .iter()
+        .filter(|summon| !graph.templates().contains(*summon))
+        .collect();
+    if let Some(name) = prior.keys().find(|name| !visitable.contains(name)) {
+        return Err(TraversalError::UnknownPriorActivation(name.clone()));
+    }
+    Ok(())
+}
+
 /// Replays a bounded recurrent graph from its prior acyclic Activation set
 /// and visit-scoped identities. The decider supplies the original first
 /// `LoopVisit`; each recorded route must replay its admitted next visit.
@@ -985,21 +1000,13 @@ pub fn traverse_bounded_routed<D: ActivationDecider>(
 /// [`traverse_routed`], plus a refusal for an unknown prior Activation, an
 /// origin/fate mismatch, or bounded-cycle resume when the decider does not
 /// explicitly support it.
-// clone-accepted: Bounded routed resume must perform the same prior-Activation admission check as acyclic replay, but dispatches into the visit-aware coordinator.
 pub fn traverse_bounded_routed_resuming<D: ActivationDecider>(
     graph: &ValidatedRitual,
     selected: &BTreeSet<Name>,
     prior: &BTreeMap<Name, ResumedActivation>,
     decider: &mut D,
 ) -> Result<Traversal, TraversalError<D::Error>> {
-    let visitable: BTreeSet<&Name> = graph
-        .summons()
-        .iter()
-        .filter(|summon| !graph.templates().contains(*summon))
-        .collect();
-    if let Some(name) = prior.keys().find(|name| !visitable.contains(name)) {
-        return Err(TraversalError::UnknownPriorActivation(name.clone()));
-    }
+    validate_resumed_prior(graph, prior)?;
     std::thread::scope(|scope| {
         traverse_inner(
             graph,
@@ -1027,21 +1034,13 @@ pub fn traverse_bounded_routed_resuming<D: ActivationDecider>(
 /// Returns the same selection, ordering, producer, and decider failures as
 /// [`traverse`], plus a refusal for unknown prior Activations or an origin or
 /// fate inconsistent with the pinned graph.
-// clone-accepted: Acyclic legacy resume intentionally repeats the prior-Activation admission guard before invoking the non-routed coordinator.
 pub fn traverse_resuming<D: ActivationDecider>(
     graph: &ValidatedRitual,
     selected: &BTreeSet<Name>,
     prior: &BTreeMap<Name, ResumedActivation>,
     decider: &mut D,
 ) -> Result<Traversal, TraversalError<D::Error>> {
-    let visitable: BTreeSet<&Name> = graph
-        .summons()
-        .iter()
-        .filter(|summon| !graph.templates().contains(*summon))
-        .collect();
-    if let Some(name) = prior.keys().find(|name| !visitable.contains(name)) {
-        return Err(TraversalError::UnknownPriorActivation(name.clone()));
-    }
+    validate_resumed_prior(graph, prior)?;
     traverse_inner(graph, selected, Some(prior), false, false, None, decider)
 }
 
@@ -1054,21 +1053,13 @@ pub fn traverse_resuming<D: ActivationDecider>(
 /// # Errors
 ///
 /// Returns the same failures as [`traverse_routed`] and [`traverse_resuming`].
-// clone-accepted: Acyclic routed resume shares the unknown-prior guard with bounded routing while enabling routed rather than legacy control decisions.
 pub fn traverse_routed_resuming<D: ActivationDecider>(
     graph: &ValidatedRitual,
     selected: &BTreeSet<Name>,
     prior: &BTreeMap<Name, ResumedActivation>,
     decider: &mut D,
 ) -> Result<Traversal, TraversalError<D::Error>> {
-    let visitable: BTreeSet<&Name> = graph
-        .summons()
-        .iter()
-        .filter(|summon| !graph.templates().contains(*summon))
-        .collect();
-    if let Some(name) = prior.keys().find(|name| !visitable.contains(name)) {
-        return Err(TraversalError::UnknownPriorActivation(name.clone()));
-    }
+    validate_resumed_prior(graph, prior)?;
     traverse_inner(graph, selected, Some(prior), true, false, None, decider)
 }
 
