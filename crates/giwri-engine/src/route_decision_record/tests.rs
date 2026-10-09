@@ -26,8 +26,8 @@ fn record_id(kind: RecordKind) -> RecordId {
     RecordId::generate(kind)
 }
 
-fn continuation() -> ExecutionContinuationRecord {
-    GraphInstanceRecord::new(
+fn graph_and_continuation() -> (GraphInstanceRecord, ExecutionContinuationRecord) {
+    let instance = GraphInstanceRecord::new(
         record_id(RecordKind::GraphInstance),
         ContentDigest::compute(DigestDomain::DefinitionText, b"ritual"),
         ContentDigest::compute(DigestDomain::NormalizedDefinition, b"ritual identity"),
@@ -43,13 +43,17 @@ fn continuation() -> ExecutionContinuationRecord {
         "0.1",
         None,
     )
-    .and_then(|instance| {
-        ExecutionContinuationRecord::root(
-            record_id(RecordKind::ExecutionContinuation),
-            instance.id(),
-        )
-    })
-    .unwrap()
+    .unwrap();
+    let continuation = ExecutionContinuationRecord::root(
+        record_id(RecordKind::ExecutionContinuation),
+        instance.id(),
+    )
+    .unwrap();
+    (instance, continuation)
+}
+
+fn continuation() -> ExecutionContinuationRecord {
+    graph_and_continuation().1
 }
 
 fn activation(continuation: RecordId, summon: &str) -> ActivationRecord {
@@ -412,8 +416,82 @@ fn route_decision_validator_refuses_missing_or_wrong_typed_physical_facts() {
     }];
     assert!(wrong_attempt_family.validate(None).is_err());
 
+    let mut wrong_visit_family = fixture();
+    wrong_visit_family.visit = Some(record_id(RecordKind::LoopVisit));
+    wrong_visit_family.evaluated_facts =
+        vec![EvaluatedRouteFact::Value(RouteValueSelector::Visit {
+            visit: record_id(RecordKind::InvocationValues),
+            value: VisitValueSelector::Number,
+            fields: vec![],
+        })];
+    assert!(wrong_visit_family.validate(None).is_err());
+
     assert!(validate_matching(&RouteDecisionMatch::Rules(vec![fallback_rule()])).is_err());
     assert!(validate_matching(&RouteDecisionMatch::Fallback(ordinary_rule("report"))).is_err());
+}
+
+#[test]
+fn route_decision_source_validation_refuses_foreign_capture_and_visit_facts() {
+    let continuation = continuation();
+    let source = activation(continuation.id(), "decide");
+    let fate = resolved_fate(&source);
+    let mut record = fixture();
+    record.continuation = source.continuation();
+    record.source_activation = source.activation_id();
+    record.route_site = source.summon().clone();
+    record.terminal_fate = fate.id();
+    record.evaluated_facts = vec![EvaluatedRouteFact::Disposition { fate: fate.id() }];
+    let (instance, continuation_for_visit) = graph_and_continuation();
+    let visit = LoopVisitRecord::first(
+        record_id(RecordKind::LoopVisit),
+        &instance,
+        &continuation_for_visit,
+        Name::new("cycle_entry").unwrap(),
+        2,
+        Vec::new(),
+    )
+    .unwrap();
+    assert!(
+        record
+            .validate(Some((&source, &fate, Some(&visit))))
+            .is_err()
+    );
+
+    let config = giwri_grammar::ProjectConfig::parse(
+        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"src/\"]\n",
+    )
+    .unwrap();
+    let capture = crate::CaptureRecord::new(
+        giwri_domain::CaptureObservationId::generate(),
+        ContentDigest::compute(DigestDomain::Tree, b"foreign boundary capture"),
+        crate::capture::SourceRootEvidence::new(
+            "/project",
+            &config,
+            &giwri_grammar::ReservedPaths::from(&config),
+        ),
+        None,
+        giwri_domain::AuthorityContext::new(
+            ObservationTimestamp::new(1, ClockQuality::Unknown),
+            giwri_domain::PrincipalCandidates::none().select(),
+            giwri_domain::InvocationCause::Direct {
+                interface: giwri_domain::Interface::Cli,
+            },
+            crate::attribution_fixture::fixture_project(),
+        ),
+    );
+    let capture_fate = ActivationFate::Capture {
+        activation: source.activation_id(),
+        record: Box::new(capture),
+    };
+    record.terminal_fate = capture_fate.id();
+    record.evaluated_facts = vec![EvaluatedRouteFact::Disposition {
+        fate: capture_fate.id(),
+    }];
+    assert!(
+        record
+            .validate(Some((&source, &capture_fate, None)))
+            .is_err()
+    );
 }
 
 #[test]
@@ -456,6 +534,65 @@ fn classified_route_codec_accepts_each_typed_test_and_signal_evidence() {
         ]);
         assert!(validate_classified_predicate(&predicate).is_ok());
     }
+}
+
+#[test]
+fn classified_route_codec_refuses_shape_drift_and_incompatible_attempts() {
+    let comparison = object(&[
+        ("operator", CanonicalJson::string("eq")),
+        ("value", CanonicalJson::string("high")),
+    ]);
+    let value_test = object(&[
+        ("kind", CanonicalJson::string("value")),
+        ("source", CanonicalJson::string("invocation.tier")),
+        ("comparison", comparison),
+        ("future", CanonicalJson::boolean(true)),
+    ]);
+    let malformed_detail = object(&[
+        ("kind", CanonicalJson::string("detail")),
+        (
+            "detail",
+            object(&[("code", CanonicalJson::string("unknown_detail"))]),
+        ),
+    ]);
+    let malformed_attempt = object(&[
+        ("kind", CanonicalJson::string("attempt")),
+        (
+            "attempt",
+            object(&[
+                ("kind", CanonicalJson::string("exited")),
+                ("code", CanonicalJson::string("not-an-integer")),
+            ]),
+        ),
+    ]);
+    for (disposition, test) in [
+        ("resolved", value_test),
+        ("execution_failed", malformed_detail),
+        ("execution_failed", malformed_attempt),
+    ] {
+        let predicate = object(&[
+            ("kind", CanonicalJson::string("classified")),
+            ("disposition", CanonicalJson::string(disposition)),
+            ("test", test),
+        ]);
+        assert!(validate_classified_predicate(&predicate).is_err());
+    }
+
+    let incompatible_attempt = object(&[
+        ("kind", CanonicalJson::string("classified")),
+        ("disposition", CanonicalJson::string("resolved")),
+        (
+            "test",
+            object(&[
+                ("kind", CanonicalJson::string("attempt")),
+                (
+                    "attempt",
+                    object(&[("kind", CanonicalJson::string("timed_out"))]),
+                ),
+            ]),
+        ),
+    ]);
+    assert!(validate_classified_predicate(&incompatible_attempt).is_err());
 }
 
 #[test]
@@ -559,6 +696,24 @@ fn route_decision_decoder_rejects_tampering_and_unknown_members() {
             Err(RecordDecodeError::UnreadableValue { member, .. }) if member == expected_member
         ));
     }
+
+    let mut members = value.members().unwrap().to_vec();
+    members
+        .iter_mut()
+        .find(|(name, _)| name == "evaluated_facts")
+        .unwrap()
+        .1 = CanonicalJson::array([object(&[
+        ("kind", CanonicalJson::string("invocation_value")),
+        (
+            "invocation_values",
+            CanonicalJson::string(record_id(RecordKind::ActivationResolution).to_string()),
+        ),
+        ("argument", CanonicalJson::string("tier")),
+        ("fields", CanonicalJson::array([])),
+    ])]);
+    let wrong_invocation_family =
+        CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+    assert!(RouteDecisionRecord::decode(&wrong_invocation_family).is_err());
 }
 
 #[test]
