@@ -207,6 +207,56 @@ command = ["true"]
 }
 
 #[test]
+fn next_loop_carries_refuses_missing_resolution_or_output_slot() {
+    with_engine(
+        include_str!("../../../../examples/bounded-review/ritual.toml"),
+        |engine| {
+            let entry = Name::new("review").unwrap();
+            let carry_name = Name::new("plan").unwrap();
+            let tree = engine.graph_instance_record.admission_tree();
+            let prior = giwri_engine::LoopVisitRecord::first(
+                RecordId::generate(RecordKind::LoopVisit),
+                engine.graph_instance_record,
+                engine.continuation_record,
+                entry.clone(),
+                3,
+                vec![giwri_engine::LoopCarryValueReference::new(
+                    carry_name.clone(),
+                    tree,
+                    giwri_engine::LoopCarryOrigin::first(
+                        giwri_engine::LoopCarryValueOrigin::ProjectCapture {
+                            graph_instance: engine.graph_instance,
+                            capture: engine.graph_instance_record.admission_capture(),
+                        },
+                    ),
+                )],
+            )
+            .unwrap();
+
+            assert!(engine.next_loop_carries(&entry, &prior).is_err());
+
+            let producer = Name::new("fold").unwrap();
+            let activation = ActivationId::generate();
+            engine.activation_by_summon_scope.insert(
+                (producer, Some(*prior.id().as_uuid().as_bytes())),
+                activation,
+            );
+            engine.activation_resolutions.insert(
+                activation,
+                ActivationResolution::new(
+                    RecordId::generate(RecordKind::ActivationResolution),
+                    activation,
+                    giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+                    Vec::new(),
+                ),
+            );
+
+            assert!(engine.next_loop_carries(&entry, &prior).is_err());
+        },
+    );
+}
+
+#[test]
 fn semantic_route_values_fail_closed_on_missing_scope_source_content_and_json() {
     with_engine(
         r#"
