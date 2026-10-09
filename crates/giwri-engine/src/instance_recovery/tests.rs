@@ -2860,6 +2860,111 @@ fn join_lineage_refuses_a_missing_fork_decision() {
 }
 
 #[test]
+fn join_lineage_refuses_a_missing_fork_obligation() {
+    let continuation = ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        RecordId::generate(RecordKind::GraphInstance),
+    )
+    .unwrap();
+    let source = ActivationRecord::decode(&activation_origin_body(
+        RecordId::generate(RecordKind::Activation),
+        continuation.id(),
+        "fork",
+        &[],
+    ))
+    .unwrap();
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        source.activation_id(),
+        Disposition::Resolved,
+    );
+    let fate = crate::ActivationFate::Terminal(disposition);
+    let targets = vec![Name::new("left").unwrap(), Name::new("right").unwrap()];
+    let fork = RouteDecisionRecord::new_in_continuation(
+        RecordId::generate(RecordKind::RouteDecision),
+        continuation.id(),
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::PolicyDisposition {
+            disposition: Disposition::Resolved,
+            targets: targets.clone(),
+        },
+        targets.clone(),
+        targets,
+    )
+    .unwrap();
+    let right_path = crate::EdgeObligationRecord::new(
+        RecordId::generate(RecordKind::EdgeObligation),
+        &continuation,
+        EdgeObligationOrigin::RouteDecision {
+            decision: fork.id(),
+        },
+        Some(Name::new("fork").unwrap()),
+        Name::new("right").unwrap(),
+        None,
+        Some(fork.id()),
+        Vec::new(),
+    )
+    .unwrap();
+    let missing_left_path = RecordId::generate(RecordKind::EdgeObligation);
+    let join = crate::JoinDecisionRecord::new(
+        RecordId::generate(RecordKind::JoinDecision),
+        &continuation,
+        Name::new("join").unwrap(),
+        fork.id(),
+        None,
+        vec![
+            crate::JoinRequiredBranch::closed(
+                missing_left_path,
+                Name::new("left").unwrap(),
+                None,
+                crate::JoinPathClosure::TerminalDisposition {
+                    disposition: RecordId::generate(RecordKind::TerminalDisposition),
+                },
+            ),
+            crate::JoinRequiredBranch::blocked(
+                right_path.id(),
+                Name::new("right").unwrap(),
+                None,
+                missing_left_path,
+            ),
+        ],
+        crate::JoinDecisionOutcome::Skipped {
+            blocked_paths: vec![right_path.id()],
+        },
+    )
+    .unwrap();
+    let routes = [fork];
+    let obligations = [right_path];
+    let records = JoinLineageRecords {
+        activations: &[],
+        route_decisions: &routes,
+        obligations: &obligations,
+        joins: std::slice::from_ref(&join),
+        occurrences: &[],
+        resolutions: &[],
+        dispositions: &[],
+        captures: &[],
+    };
+
+    let error = validate_join_decision_lineage(
+        &records,
+        &HashMap::from([(continuation.id(), continuation)]),
+    )
+    .expect_err("every required join branch must resolve its fork obligation");
+
+    assert!(
+        error
+            .to_string()
+            .contains("references missing fork EdgeObligation")
+    );
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "this conformance case admits and recovers a complete resumed loop lineage with typed carry evidence"
