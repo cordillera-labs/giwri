@@ -22,6 +22,7 @@ impl MaxVisitsDeclaration {
     /// # Errors
     ///
     /// Refuses non-invocation sources, unknown members, and malformed names.
+    // clone-accepted: The visit-budget entrypoint validates a different authored table from carry while preserving the same located parser API.
     pub fn from_authored(
         value: &toml::Value,
         location: &str,
@@ -65,6 +66,7 @@ impl CarryDeclaration {
     ///
     /// Refuses unknown keys/kinds, a shape on a non-JSON carry, malformed
     /// sources, or a `next` source that is not a resolved producer slot.
+    // clone-accepted: Each carry declaration has its own located parser adapter; its source and shape checks cannot be inferred from the visit-budget adapter.
     pub fn from_authored(
         value: &toml::Value,
         location: &str,
@@ -72,6 +74,7 @@ impl CarryDeclaration {
         Self::parse(&ValueReader::new(location, value))
     }
 
+    // clone-accepted: Carry's parsed fields and closure checks intentionally mirror other typed declarations but enforce back-edge-only next provenance.
     pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
         let kind_entry = reader.required(carry::KIND)?;
