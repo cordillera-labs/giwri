@@ -4319,6 +4319,47 @@ mod tests {
     }
 
     #[test]
+    fn fallback_route_decision_explains_its_canonical_fallback_rule() {
+        let (_root, recorded) = recorded_with_invocation_argument();
+        let source = recorded.activations.first().unwrap();
+        let terminal = TerminalDisposition::new(
+            RecordId::generate(RecordKind::TerminalDisposition),
+            source.activation_id(),
+            giwri_grammar::Disposition::Resolved,
+        );
+        let fate = giwri_engine::ActivationFate::Terminal(terminal);
+        let fallback = giwri_grammar::RouteRule {
+            when: giwri_grammar::RouteWhen::Otherwise,
+            targets: std::collections::BTreeSet::from([
+                giwri_grammar::Name::new("recover").unwrap()
+            ]),
+        };
+        let normalized = giwri_ritual::normalized_route_rule_identity(&fallback).unwrap();
+        let identity =
+            giwri_engine::CanonicalRouteRuleIdentity::from_rule_identity(&normalized).unwrap();
+        let target = giwri_grammar::Name::new("recover").unwrap();
+        let decision = RouteDecisionRecord::new(
+            RecordId::generate(RecordKind::RouteDecision),
+            source,
+            &fate,
+            None,
+            None,
+            None,
+            Vec::new(),
+            RouteDecisionMatch::Fallback(identity),
+            vec![target.clone()],
+            vec![target],
+        )
+        .unwrap();
+
+        let explanation = why_route_decision(&decision).unwrap();
+
+        assert_eq!(explanation.matching, "fallback");
+        assert_eq!(explanation.matched_rules.len(), 1);
+        assert_eq!(explanation.requested_targets, vec!["recover"]);
+    }
+
+    #[test]
     fn evaluated_terminal_detail_retains_its_typed_member() {
         let fact = EvaluatedRouteFact::TerminalDetail {
             source: RecordId::generate(RecordKind::WakingResult),
@@ -4375,6 +4416,146 @@ mod tests {
                 .as_deref()
                 .unwrap()
                 .ends_with("result.status")
+        );
+    }
+
+    #[test]
+    fn activation_obligation_renders_each_typed_binding_destination_and_source() {
+        let (_root, mut recorded) = recorded_with_invocation_argument();
+        let continuation = recorded
+            .continuations
+            .iter()
+            .find(|continuation| continuation.parent().is_none())
+            .unwrap();
+        let invocation_values = recorded.invocation_values[0].id();
+        let graph_instance = recorded
+            .graph_instances
+            .iter()
+            .find(|instance| instance.id() == continuation.graph_instance())
+            .unwrap();
+        let visit = LoopVisitRecord::first(
+            RecordId::generate(RecordKind::LoopVisit),
+            graph_instance,
+            continuation,
+            giwri_grammar::Name::new("review").unwrap(),
+            2,
+            Vec::new(),
+        )
+        .unwrap();
+        let mut bindings = vec![
+            giwri_engine::EdgeBindingReference::new(
+                EdgeBindingDestination::View {
+                    target: giwri_grammar::ViewPath::new("/in/argument").unwrap(),
+                    access: giwri_grammar::AccessMode::Read,
+                },
+                EdgeBindingSourceReference::InvocationArgument {
+                    invocation_values,
+                    argument: giwri_grammar::Name::new("region").unwrap(),
+                },
+            )
+            .unwrap(),
+            giwri_engine::EdgeBindingReference::new(
+                EdgeBindingDestination::Environment(
+                    giwri_grammar::EnvironmentVariableName::new("MODEL_TIER").unwrap(),
+                ),
+                EdgeBindingSourceReference::VisitValue {
+                    visit: visit.id(),
+                    value: giwri_engine::VisitValueReference::Number,
+                },
+            )
+            .unwrap(),
+            giwri_engine::EdgeBindingReference::new(
+                EdgeBindingDestination::View {
+                    target: giwri_grammar::ViewPath::new("/in/resolution").unwrap(),
+                    access: giwri_grammar::AccessMode::Read,
+                },
+                EdgeBindingSourceReference::ActivationResolution {
+                    resolution: RecordId::generate(RecordKind::ActivationResolution),
+                    slot: giwri_grammar::Name::new("result").unwrap(),
+                },
+            )
+            .unwrap(),
+            giwri_engine::EdgeBindingReference::new(
+                EdgeBindingDestination::View {
+                    target: giwri_grammar::ViewPath::new("/in/capture").unwrap(),
+                    access: giwri_grammar::AccessMode::Read,
+                },
+                EdgeBindingSourceReference::Capture {
+                    capture: RecordId::generate(RecordKind::Capture),
+                },
+            )
+            .unwrap(),
+            giwri_engine::EdgeBindingReference::new(
+                EdgeBindingDestination::Stdin,
+                EdgeBindingSourceReference::Evidence {
+                    waking_result: RecordId::generate(RecordKind::WakingResult),
+                    slot: giwri_grammar::Name::new("diagnostic").unwrap(),
+                },
+            )
+            .unwrap(),
+        ];
+        bindings.sort_by_key(|binding| match binding.destination() {
+            EdgeBindingDestination::View { target, .. } => format!("view:{}", target.as_node()),
+            EdgeBindingDestination::Environment(name) => format!("env:{name}"),
+            EdgeBindingDestination::Stdin => "stdin".to_owned(),
+        });
+        let obligation = EdgeObligationRecord::new(
+            RecordId::generate(RecordKind::EdgeObligation),
+            continuation,
+            EdgeObligationOrigin::InitialEntry { invocation_values },
+            None,
+            giwri_grammar::Name::new("review").unwrap(),
+            Some(visit.id()),
+            None,
+            bindings,
+        )
+        .unwrap();
+        let id = obligation.id();
+        recorded.edge_obligations.push(obligation);
+
+        let explanation = why_activation_obligation(&recorded, id).unwrap();
+
+        assert_eq!(explanation.route_decision, None);
+        assert_eq!(explanation.bindings.len(), 5);
+        assert!(explanation.bindings.iter().any(|binding| {
+            binding.destination.starts_with("read ")
+                && binding.source.starts_with("invocation argument region")
+        }));
+        assert!(
+            explanation
+                .bindings
+                .iter()
+                .any(|binding| binding.destination == "environment MODEL_TIER")
+        );
+        assert!(
+            explanation
+                .bindings
+                .iter()
+                .any(|binding| binding.destination == "stdin")
+        );
+        assert!(
+            explanation
+                .bindings
+                .iter()
+                .any(|binding| binding.source.starts_with("visit "))
+        );
+        assert!(
+            explanation
+                .bindings
+                .iter()
+                .any(|binding| binding.source.starts_with("resolution "))
+        );
+        assert!(
+            explanation
+                .bindings
+                .iter()
+                .any(|binding| binding.source.starts_with("Capture "))
+        );
+        assert!(
+            explanation
+                .bindings
+                .iter()
+                .any(|binding| binding.source.contains("evidence slot diagnostic"))
         );
     }
 
