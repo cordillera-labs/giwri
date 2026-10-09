@@ -1318,7 +1318,7 @@ mod tests {
         let source = source("review.assessment");
         let provenance = activation_resolution_record();
         let json = CanonicalJson::parse(br#"{"z":2,"a":"yes"}"#).expect("source JSON is valid");
-        let value = VerifiedTypedValue::json(source.clone(), provenance, json, JsonShape::Any)
+        let value = VerifiedTypedValue::opaque_json(source.clone(), provenance, json)
             .expect("opaque JSON remains a valid semantic value");
         let declaration = typed_input(
             "from = 'review.assessment'\ntarget = '/in/assessment.json'\naccess = 'read'",
@@ -1357,6 +1357,12 @@ mod tests {
         assert_eq!(
             prepared.provenance()[0].encoding(),
             TypedDeliveryEncoding::CanonicalJsonFile
+        );
+        assert_eq!(
+            prepared.provenance()[0].canonical_bytes(),
+            prepared.provenance()[0]
+                .to_canonical_value()
+                .to_canonical_bytes()
         );
     }
 
