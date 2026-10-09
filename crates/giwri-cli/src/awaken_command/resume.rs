@@ -2135,7 +2135,7 @@ impl ActivationDecider for ResumePreflight<'_> {
         }
     }
 
-    // clone-accepted: Preflight only projects previously committed routed targets and next-visit identity; it may not run the live decision evaluator.
+    // clone-accepted: Preflight only projects previously recorded routed targets and next-visit identity; it may not run the live decision evaluator.
     fn route_targets_in_visit(
         &mut self,
         summon: &Name,
@@ -2157,7 +2157,7 @@ impl ActivationDecider for ResumePreflight<'_> {
         Ok(Some(selection))
     }
 
-    // clone-accepted: Preflight policy replay uses the same committed next-visit projection as routed replay but falls back to the policy's already-approved targets.
+    // clone-accepted: Preflight policy replay uses the same recorded next-visit projection as routed replay but falls back to the policy's already-approved targets.
     fn policy_targets_in_visit(
         &mut self,
         summon: &Name,
