@@ -2124,8 +2124,6 @@ impl ActivationRecord {
     }
 }
 
-
-
 fn parse_reference(
     value: &str,
     member: &str,
