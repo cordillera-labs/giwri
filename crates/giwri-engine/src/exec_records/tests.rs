@@ -1637,6 +1637,48 @@ fn a_group_whose_records_disagree_is_refused_and_preserves_nothing() {
     );
 }
 
+#[test]
+fn capture_fates_expose_their_record_identity_domain_and_canonical_body() {
+    let config = giwri_grammar::ProjectConfig::parse(
+        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n[capture]\ninclude = []\n",
+    )
+    .unwrap();
+    let source = crate::SourceRootEvidence::new(
+        "/fixture",
+        &config,
+        &giwri_grammar::ReservedPaths::from(&config),
+    );
+    let record = crate::CaptureRecord::new(
+        giwri_domain::CaptureObservationId::generate(),
+        ContentDigest::compute(DigestDomain::Tree, b"capture fate"),
+        source,
+        None,
+        giwri_domain::AuthorityContext::new(
+            ObservationTimestamp::new(1, giwri_domain::ClockQuality::Unknown),
+            giwri_domain::PrincipalCandidates::none().select(),
+            giwri_domain::InvocationCause::Direct {
+                interface: giwri_domain::Interface::Cli,
+            },
+            crate::attribution_fixture::fixture_project(),
+        ),
+    );
+    let activation = ActivationId::generate();
+    let fate = ActivationFate::Capture {
+        activation,
+        record: Box::new(record.clone()),
+    };
+
+    assert_eq!(fate.activation(), activation);
+    assert_eq!(fate.disposition(), Disposition::Resolved);
+    assert_eq!(fate.resolution(), None);
+    assert_eq!(fate.id(), record.id());
+    assert_eq!(fate.domain(), crate::CaptureRecord::DOMAIN);
+    assert_eq!(
+        fate.to_canonical_bytes(),
+        record.to_canonical_bytes().unwrap()
+    );
+}
+
 /// All-or-nothing across an interruption: the transaction is stopped at a
 /// named boundary and the reopened registry exposes neither record.
 #[test]
