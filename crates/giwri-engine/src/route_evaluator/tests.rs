@@ -165,10 +165,8 @@ fn a_matched_direct_threshold_without_a_canonical_identity_is_located() {
         targets: BTreeSet::from([name("accepted")]),
     }]);
     let terminal = TerminalClassification::resolved();
-    let output = SuccessfulJsonOutput::new(BTreeMap::from([(
-        name("score"),
-        CanonicalJson::integer(0),
-    )]));
+    let output =
+        SuccessfulJsonOutput::new(BTreeMap::from([(name("score"), CanonicalJson::integer(0))]));
 
     let error = evaluate_route(
         &route,

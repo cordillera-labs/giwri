@@ -1145,6 +1145,13 @@ mod tests {
             "a nested object member that is not an object"
         );
         assert_eq!(reader.array("shape"), Err(shape("an array")));
+        assert_eq!(
+            reader.optional_array("name"),
+            Err(RecordDecodeError::UnexpectedShape {
+                member: "name".to_owned(),
+                expected: "an array",
+            })
+        );
         let frame = CanonicalJson::object_of_distinct_members(Vec::new());
         assert_eq!(
             BodyReader::item("frame", &frame, checked),
