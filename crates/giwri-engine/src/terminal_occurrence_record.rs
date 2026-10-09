@@ -409,33 +409,31 @@ impl TerminalOccurrenceRecord {
     }
 }
 
-// clone-accepted: TerminalOccurrence validates a required record-family link locally to preserve errors in this record's member namespace.
 fn validate_reference(
     id: RecordId,
     expected: RecordKind,
     member: &str,
 ) -> Result<(), RecordDecodeError> {
-    if id.kind() == expected {
-        Ok(())
-    } else {
-        Err(BodyReader::wrong_shape(member, "a typed record identity"))
-    }
+    crate::record_encoding::typed_references::validate_reference_kind(
+        id,
+        expected,
+        member,
+        "a typed record identity",
+    )
 }
 
 
-// clone-accepted: Optional TerminalOccurrence references share family checking with required references but must distinguish missing members from malformed ones.
 fn optional_typed_reference(
     reader: &BodyReader<'_>,
     member: &str,
     expected: RecordKind,
 ) -> Result<Option<RecordId>, RecordDecodeError> {
-    let Some(value) = reader.optional_text(member)? else {
-        return Ok(None);
-    };
-    match value.parse::<RecordId>() {
-        Ok(id) if id.kind() == expected => Ok(Some(id)),
-        _ => Err(BodyReader::wrong_shape(member, "a typed record identity")),
-    }
+    crate::record_encoding::typed_references::optional_typed_reference(
+        reader,
+        member,
+        expected,
+        |_| BodyReader::wrong_shape(member, "a typed record identity"),
+    )
 }
 
 fn validate_path(path: &TerminalOccurrencePath) -> Result<(), RecordDecodeError> {
