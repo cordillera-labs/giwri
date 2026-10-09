@@ -244,8 +244,8 @@ command = ["true"]
 after = ["again"]
 max_visits = { from = "invocation.rounds" }
 route = [
-  { when = { disposition = "resolved", value = "visit.number", lt = 2 }, to = ["again"] },
-  { when = { disposition = "resolved", value = "visit.number", ge = 2 }, to = ["finish"] },
+  { when = { disposition = "resolved", source = "visit.number", lt = 2 }, to = ["again"] },
+  { when = { disposition = "resolved", source = "visit.number", ge = 2 }, to = ["finish"] },
 ]
 
 [ritual.summon.again]
