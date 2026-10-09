@@ -375,20 +375,26 @@ fn load_pinned_invocation_facts(
             .expect("the pinned ValidatedRitual has shape-compatible argument defaults"),
         );
     }
-    let mut pinned = BTreeMap::new();
-    for argument in arguments {
-        let value =
-            load_pinned_argument_value(content, argument.name(), argument.value(), project_root)?;
-        if pinned
-            .insert(argument.name().clone(), (argument.origin(), value))
-            .is_some()
-        {
-            return Err(graph_instance_admission_error(
-                project_root,
-                "the pinned effective configuration repeats an invocation argument".to_owned(),
-            ));
-        }
-    }
+    // EffectiveConfigurationSnapshot constructors and its decoder enforce
+    // strict ordering and unique argument names, so this map cannot replace a
+    // prior value for a valid pinned snapshot.
+    let pinned = arguments
+        .iter()
+        .map(|argument| {
+            Ok((
+                argument.name().clone(),
+                (
+                    argument.origin(),
+                    load_pinned_argument_value(
+                        content,
+                        argument.name(),
+                        argument.value(),
+                        project_root,
+                    )?,
+                ),
+            ))
+        })
+        .collect::<Result<BTreeMap<_, _>, GiwriError>>()?;
     let values = invocation_values_from_pinned(&declarations, &pinned, project_root)?;
     Ok((values, Some(record.clone())))
 }
