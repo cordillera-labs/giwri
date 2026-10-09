@@ -4097,6 +4097,97 @@ fn join_lineage_refuses_duplicate_keys_wrong_forks_and_entry_join_edges() {
         Err(RecoveryFailure::InvalidBranch { detail }) if detail.contains("does not belong to its fork RouteDecision")
     ));
 
+    let fork_source = ActivationRecord::decode(&activation_origin_body(
+        RecordId::new(
+            RecordKind::Activation,
+            fixture.fork.source_activation().as_uuid(),
+        )
+        .unwrap(),
+        fixture.continuation.id(),
+        "fork",
+        &[],
+    ))
+    .unwrap();
+    let fork_fate = TerminalDisposition::new(
+        RecordId::new(
+            RecordKind::TerminalDisposition,
+            fixture.fork.terminal_fate().as_uuid(),
+        )
+        .unwrap(),
+        fork_source.activation_id(),
+        Disposition::Resolved,
+    );
+    let fork_targets = vec![Name::new("left").unwrap(), Name::new("right").unwrap()];
+    let alternate_fork = RouteDecisionRecord::new_in_continuation(
+        RecordId::generate(RecordKind::RouteDecision),
+        fixture.continuation.id(),
+        &fork_source,
+        &crate::ActivationFate::Terminal(fork_fate.clone()),
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition {
+            fate: fork_fate.id(),
+        }],
+        RouteDecisionMatch::PolicyDisposition {
+            disposition: Disposition::Resolved,
+            targets: fork_targets.clone(),
+        },
+        fork_targets.clone(),
+        fork_targets,
+    )
+    .unwrap();
+    let wrong_fork_path = EdgeObligationRecord::new(
+        RecordId::generate(RecordKind::EdgeObligation),
+        &fixture.continuation,
+        EdgeObligationOrigin::RouteDecision {
+            decision: fixture.fork.id(),
+        },
+        Some(Name::new("fork").unwrap()),
+        Name::new("join").unwrap(),
+        None,
+        Some(alternate_fork.id()),
+        Vec::new(),
+    )
+    .unwrap();
+    let direct_wrong_fork_join = crate::JoinDecisionRecord::new(
+        RecordId::generate(RecordKind::JoinDecision),
+        &fixture.continuation,
+        Name::new("join").unwrap(),
+        alternate_fork.id(),
+        None,
+        vec![crate::JoinRequiredBranch::closed(
+            wrong_fork_path.id(),
+            Name::new("fork").unwrap(),
+            Some(wrong_fork_path.id()),
+            crate::JoinPathClosure::TerminalDisposition {
+                disposition: fork_fate.id(),
+            },
+        )],
+        crate::JoinDecisionOutcome::Skipped {
+            blocked_paths: Vec::new(),
+        },
+    )
+    .unwrap();
+    let direct_wrong_fork_records = JoinLineageRecords {
+        activations: std::slice::from_ref(&fork_source),
+        route_decisions: &[fixture.fork.clone(), alternate_fork],
+        obligations: std::slice::from_ref(&wrong_fork_path),
+        joins: std::slice::from_ref(&direct_wrong_fork_join),
+        occurrences: &[],
+        resolutions: &[],
+        dispositions: std::slice::from_ref(&fork_fate),
+        captures: &[],
+    };
+    assert!(matches!(
+        validate_join_decision_lineage(
+            &direct_wrong_fork_records,
+            &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+        ),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("is not one of its fork's admitted paths")
+    ));
+
     let initial_edge = EdgeObligationRecord::new(
         RecordId::generate(RecordKind::EdgeObligation),
         &fixture.continuation,
