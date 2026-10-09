@@ -1052,23 +1052,27 @@ fn prior_terminal_dispositions(
         .filter(|record| record.kind() == RecordKind::TerminalDisposition)
     {
         let bytes = branch_record_body(content, branch, registered.id())?;
-        let disposition = giwri_engine::TerminalDisposition::decode(&bytes).map_err(|error| {
-            format!(
-                "terminal disposition {} is invalid: {error}",
-                registered.id()
-            )
-        })?;
-        if dispositions
-            .insert(disposition.activation(), disposition)
-            .is_some()
-        {
-            return Err(format!(
-                "the selected branch has competing terminal dispositions for Activation {}",
-                registered.id()
-            ));
-        }
+        insert_prior_terminal_disposition(&mut dispositions, registered.id(), &bytes)?;
     }
     Ok(dispositions)
+}
+
+fn insert_prior_terminal_disposition(
+    dispositions: &mut BTreeMap<ActivationId, giwri_engine::TerminalDisposition>,
+    registered_id: RecordId,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let disposition = giwri_engine::TerminalDisposition::decode(bytes)
+        .map_err(|error| format!("terminal disposition {registered_id} is invalid: {error}"))?;
+    if dispositions
+        .insert(disposition.activation(), disposition)
+        .is_some()
+    {
+        return Err(format!(
+            "the selected branch has competing terminal dispositions for Activation {registered_id}"
+        ));
+    }
+    Ok(())
 }
 
 fn prior_waking_results(
@@ -1076,6 +1080,10 @@ fn prior_waking_results(
     branch: &giwri_engine::BranchRecovery,
 ) -> Result<BTreeMap<ActivationId, (u32, giwri_engine::WakingResultRoutingFacts)>, String> {
     let wakings = read_branch_wakings(content, branch)?;
+    let waking_ordinals = wakings
+        .into_iter()
+        .map(|(id, waking)| (id, waking.coordinates().ordinal()))
+        .collect();
     let mut results = BTreeMap::new();
     for registered in branch
         .selected_records()
@@ -1083,31 +1091,41 @@ fn prior_waking_results(
         .filter(|record| record.kind() == RecordKind::WakingResult)
     {
         let bytes = branch_record_body(content, branch, registered.id())?;
-        let result = giwri_engine::WakingResultRoutingFacts::decode(&bytes)
-            .map_err(|error| format!("WakingResult {} is invalid: {error}", registered.id()))?;
-        let waking = wakings
-            .get(&result.waking())
-            .ok_or_else(|| format!("WakingResult {} has no selected Waking", result.id()))?;
-        let ordinal = waking.coordinates().ordinal();
-        match results.entry(result.activation()) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert((ordinal, result));
+        insert_prior_waking_result(&mut results, &waking_ordinals, registered.id(), &bytes)?;
+    }
+    Ok(results)
+}
+
+fn insert_prior_waking_result(
+    results: &mut BTreeMap<ActivationId, (u32, giwri_engine::WakingResultRoutingFacts)>,
+    waking_ordinals: &BTreeMap<giwri_domain::WakingId, u32>,
+    registered_id: RecordId,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let result = giwri_engine::WakingResultRoutingFacts::decode(bytes)
+        .map_err(|error| format!("WakingResult {registered_id} is invalid: {error}"))?;
+    let ordinal = waking_ordinals
+        .get(&result.waking())
+        .copied()
+        .ok_or_else(|| format!("WakingResult {} has no selected Waking", result.id()))?;
+    match results.entry(result.activation()) {
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            entry.insert((ordinal, result));
+        }
+        std::collections::btree_map::Entry::Occupied(mut entry) => {
+            let (prior_ordinal, _) = entry.get();
+            if ordinal == *prior_ordinal {
+                return Err(format!(
+                    "Activation {} has competing WakingResults at attempt {ordinal}",
+                    result.activation()
+                ));
             }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                let (prior_ordinal, _) = entry.get();
-                if ordinal == *prior_ordinal {
-                    return Err(format!(
-                        "Activation {} has competing WakingResults at attempt {ordinal}",
-                        result.activation()
-                    ));
-                }
-                if ordinal > *prior_ordinal {
-                    entry.insert((ordinal, result));
-                }
+            if ordinal > *prior_ordinal {
+                entry.insert((ordinal, result));
             }
         }
     }
-    Ok(results)
+    Ok(())
 }
 
 fn prior_route_source(
@@ -2224,11 +2242,11 @@ mod tests {
         giwri_engine::ActivationRecord::new(context, ExecutionContinuationId::generate())
     }
 
-    fn terminal_waking_result(
+    fn terminal_waking_result_record(
         activation: &giwri_engine::ActivationRecord,
-    ) -> giwri_engine::WakingResultRoutingFacts {
+    ) -> giwri_engine::WakingResult {
         let waking = giwri_domain::WakingId::generate();
-        let result = giwri_engine::WakingResult::new(
+        giwri_engine::WakingResult::new(
             RecordId::generate(RecordKind::WakingResult),
             waking,
             activation.activation_id(),
@@ -2244,7 +2262,13 @@ mod tests {
             giwri_engine::SecretDeliveryProvenance::default(),
             giwri_domain::ObservationTimestamp::observe(giwri_domain::ClockQuality::Unknown),
             giwri_domain::ObservationDuration::from_millis(1),
-        );
+        )
+    }
+
+    fn terminal_waking_result(
+        activation: &giwri_engine::ActivationRecord,
+    ) -> giwri_engine::WakingResultRoutingFacts {
+        let result = terminal_waking_result_record(activation);
         giwri_engine::WakingResultRoutingFacts::decode(&result.to_canonical_bytes())
             .expect("the synthetic WakingResult is internally consistent")
     }
@@ -2283,6 +2307,49 @@ mod tests {
             record,
             tree,
         }
+    }
+
+    fn loop_visit() -> giwri_engine::LoopVisitRecord {
+        let tree = ContentDigest::compute(giwri_domain::DigestDomain::Tree, b"visit tree");
+        let instance = GraphInstanceRecord::new(
+            RecordId::generate(RecordKind::GraphInstance),
+            ContentDigest::compute(giwri_domain::DigestDomain::DefinitionText, b"definition"),
+            ContentDigest::compute(
+                giwri_domain::DigestDomain::NormalizedDefinition,
+                b"normalized",
+            ),
+            None,
+            None,
+            ContentDigest::compute(giwri_domain::DigestDomain::ElaboratedGraph, b"graph"),
+            ContentDigest::compute(
+                giwri_domain::DigestDomain::EffectiveConfiguration,
+                b"configuration",
+            ),
+            RecordId::generate(RecordKind::Capture),
+            tree,
+            giwri_engine::GraphInstanceSource::ExternalLocalPath(std::path::PathBuf::from(
+                "/fixture/ritual.toml",
+            )),
+            giwri_domain::ObservationTimestamp::observe(giwri_domain::ClockQuality::Unknown),
+            "test",
+            "0.1.0",
+            None,
+        )
+        .expect("the synthetic GraphInstance has valid record identities");
+        let continuation = ExecutionContinuationRecord::root(
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            instance.id(),
+        )
+        .expect("the synthetic continuation belongs to the GraphInstance");
+        giwri_engine::LoopVisitRecord::first(
+            RecordId::generate(RecordKind::LoopVisit),
+            &instance,
+            &continuation,
+            Name::new("build").unwrap(),
+            2,
+            Vec::new(),
+        )
+        .expect("the synthetic first visit is valid")
     }
 
     #[test]
@@ -2406,6 +2473,150 @@ mod tests {
     }
 
     #[test]
+    fn prior_terminal_disposition_projection_rejects_malformed_and_competing_facts() {
+        let activation = ActivationId::generate();
+        let mut dispositions = BTreeMap::new();
+        let id = RecordId::generate(RecordKind::TerminalDisposition);
+        let error = insert_prior_terminal_disposition(&mut dispositions, id, b"not a record")
+            .expect_err("malformed selected bodies cannot be projected");
+        assert!(error.contains("is invalid"), "{error}");
+
+        let first =
+            giwri_engine::TerminalDisposition::new(id, activation, Disposition::ExecutionFailed);
+        insert_prior_terminal_disposition(&mut dispositions, id, &first.to_canonical_bytes())
+            .expect("a valid selected fact projects");
+        let competing_id = RecordId::generate(RecordKind::TerminalDisposition);
+        let competing = giwri_engine::TerminalDisposition::new(
+            competing_id,
+            activation,
+            Disposition::ExecutionFailed,
+        );
+        let error = insert_prior_terminal_disposition(
+            &mut dispositions,
+            competing_id,
+            &competing.to_canonical_bytes(),
+        )
+        .expect_err("one Activation cannot be routed from competing terminal facts");
+        assert!(error.contains("competing terminal dispositions"), "{error}");
+    }
+
+    #[test]
+    fn prior_waking_result_projection_validates_both_record_and_waking_link() {
+        let activation = activation_record();
+        let registered_id = RecordId::generate(RecordKind::WakingResult);
+        let mut results = BTreeMap::new();
+        let error = insert_prior_waking_result(
+            &mut results,
+            &BTreeMap::new(),
+            registered_id,
+            b"not a record",
+        )
+        .expect_err("a malformed selected result cannot be projected");
+        assert!(error.contains("is invalid"), "{error}");
+
+        let result = terminal_waking_result_record(&activation);
+        let bytes = result.to_canonical_bytes();
+        let error = insert_prior_waking_result(&mut results, &BTreeMap::new(), result.id(), &bytes)
+            .expect_err("a WakingResult must refer to a Waking in the selected branch");
+        assert!(error.contains("has no selected Waking"), "{error}");
+
+        insert_prior_waking_result(
+            &mut results,
+            &BTreeMap::from([(result.waking(), 1)]),
+            result.id(),
+            &bytes,
+        )
+        .expect("a selected WakingResult with its Waking projects");
+        assert_eq!(results[&activation.activation_id()].0, 1);
+    }
+
+    #[test]
+    fn preflight_reports_an_origin_mismatch_before_a_child_is_admitted() {
+        let graph = graph();
+        let build = Name::new("build").unwrap();
+        let selected = std::collections::BTreeSet::from([build.clone()]);
+        let prior = BTreeMap::from([(
+            build,
+            giwri_engine::ResumedActivation::new(
+                ActivationId::generate(),
+                giwri_engine::ActivationOrigin::Entry {
+                    selected: false,
+                    selection: giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
+                },
+                Some(Disposition::Resolved),
+            ),
+        )]);
+
+        let error = preflight_resume(
+            &graph,
+            &selected,
+            &prior,
+            &BTreeMap::new(),
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            false,
+        )
+        .expect_err("preflight must preserve the immutable selected-entry origin");
+        assert!(error.contains("origin"), "{error}");
+    }
+
+    #[test]
+    fn preflight_maps_a_bounded_replay_error() {
+        let graph = bounded_graph();
+        let selected = std::collections::BTreeSet::from([Name::new("iterate").unwrap()]);
+        let visits = [loop_visit()];
+        let error = preflight_resume(
+            &graph,
+            &selected,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &visits,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            false,
+        )
+        .expect_err("a cycle with no first visit for its declared entry is malformed");
+        assert!(!error.is_empty());
+    }
+
+    #[test]
+    fn preflight_reuses_recorded_visit_targets_and_their_next_visit() {
+        let graph = graph();
+        let visit = loop_visit();
+        let build = Name::new("build").unwrap();
+        let report = Name::new("report").unwrap();
+        let activation = ActivationId::generate();
+        let targets = BTreeMap::from([(
+            (build.clone(), activation),
+            BTreeSet::from([report.clone()]),
+        )]);
+        let next_visits = BTreeMap::from([(activation, visit.clone())]);
+        let prior = BTreeMap::new();
+        let scoped_prior = BTreeMap::new();
+        let mut preflight = ResumePreflight {
+            has_work: false,
+            graph: &graph,
+            prior: &prior,
+            scoped_prior: &scoped_prior,
+            loop_visits: std::slice::from_ref(&visit),
+            next_loop_visits: &next_visits,
+            last_reported_dispositions: BTreeMap::new(),
+            prior_route_targets: &targets,
+            routing_after_decision: None,
+        };
+
+        let selection = preflight
+            .route_targets_in_visit(&build, activation, Disposition::Resolved, &visit)
+            .expect("recorded visit routing is readable")
+            .expect("the prior route decision supplies a target selection");
+        assert_eq!(selection.targets(), &BTreeSet::from([report]));
+        assert_eq!(selection.next_loop_visit(), Some(&visit));
+    }
+
+    #[test]
     fn resume_refuses_a_json_identity_paired_with_different_projected_bytes() {
         let root = tempfile::TempDir::new().unwrap();
         let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
@@ -2452,6 +2663,26 @@ mod tests {
         crate::document_loading::load_text(TWO_SUMMONS.to_owned())
             .expect("the resume test Ritual is valid")
             .graph
+    }
+
+    fn bounded_graph() -> ValidatedRitual {
+        crate::document_loading::load_text(
+            concat!(
+                "giwri_schema = \"0.5.1\"\n",
+                "[ritual]\nname = \"bounded-resume-tests\"\n",
+                "entries = [\"iterate\"]\ndefault-runtime = \"local\"\n",
+                "[ritual.runtime.local]\n",
+                "[ritual.argument.rounds]\nkind = \"json\"\n",
+                "shape = { type = \"integer\", min = 1, max = 2 }\ndefault = 2\n",
+                "[ritual.summon.iterate]\ncommand = [\"true\"]\n",
+                "max_visits = { from = \"invocation.rounds\" }\n",
+                "policy.resolved = [\"finish\", \"iterate\"]\n",
+                "[ritual.summon.finish]\ncommand = [\"true\"]\n",
+            )
+            .to_owned(),
+        )
+        .expect("the bounded resume test Ritual is valid")
+        .graph
     }
 
     fn incoming_origin(source_activation: ActivationId) -> giwri_engine::ActivationOrigin {
