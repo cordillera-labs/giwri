@@ -932,6 +932,27 @@ enum ResolvableSlotKind {
     Json,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FirstCarrySeed {
+    Invocation(Name),
+    ProjectCapture,
+}
+
+impl FirstCarrySeed {
+    fn from_source(source: &SemanticValueSource) -> Option<Self> {
+        match source {
+            SemanticValueSource::Invocation(argument) => Some(Self::Invocation(argument.clone())),
+            SemanticValueSource::Resolution(reference)
+                if reference.producer.as_str() == "project"
+                    && reference.slot.as_str() == "capture" =>
+            {
+                Some(Self::ProjectCapture)
+            }
+            SemanticValueSource::Resolution(_) | SemanticValueSource::Visit(_) => None,
+        }
+    }
+}
+
 impl TypedPreflightSource {
     fn from_value_source(source: &giwri_grammar::ValueSource) -> Option<Self> {
         match source {
@@ -1091,11 +1112,13 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             .expect("the inferred cycle entry is a declared Summon");
         let mut carries = Vec::with_capacity(summon.carry.len());
         for (carry_name, declaration) in &summon.carry {
-            let (value, origin) = match &declaration.first {
-                SemanticValueSource::Invocation(argument) => {
+            let seed = FirstCarrySeed::from_source(&declaration.first)
+                .expect("validated carry seeds are invocation values or project.capture");
+            let (value, origin) = match seed {
+                FirstCarrySeed::Invocation(argument) => {
                     let value = self
                         .invocation_values
-                        .get(argument)
+                        .get(&argument)
                         .expect("validated carry seeds have an admitted invocation value");
                     let invocation_record = self
                         .invocation_record
@@ -1108,19 +1131,13 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                         },
                     )
                 }
-                SemanticValueSource::Resolution(reference)
-                    if reference.producer.as_str() == "project"
-                        && reference.slot.as_str() == "capture" =>
-                {
-                    (
-                        self.admission.tree,
-                        LoopCarryValueOrigin::ProjectCapture {
-                            graph_instance: self.graph_instance,
-                            capture: self.admission.observation,
-                        },
-                    )
-                }
-                _ => unreachable!("validated carry seeds are invocation values or project.capture"),
+                FirstCarrySeed::ProjectCapture => (
+                    self.admission.tree,
+                    LoopCarryValueOrigin::ProjectCapture {
+                        graph_instance: self.graph_instance,
+                        capture: self.admission.observation,
+                    },
+                ),
             };
             carries.push(LoopCarryValueReference::new(
                 carry_name.clone(),

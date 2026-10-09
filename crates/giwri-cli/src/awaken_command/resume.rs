@@ -311,6 +311,28 @@ fn load_pinned_invocation(
     ),
     GiwriError,
 > {
+    load_pinned_invocation_facts(
+        content,
+        branch.invocation_values_record(),
+        effective,
+        graph,
+        project_root,
+    )
+}
+
+fn load_pinned_invocation_facts(
+    content: &ContentStore<LocalObjectStore>,
+    record: Option<&giwri_engine::InvocationValuesRecord>,
+    effective: &EffectiveConfigurationSnapshot,
+    graph: &ValidatedRitual,
+    project_root: &Path,
+) -> Result<
+    (
+        giwri_engine::InvocationValues,
+        Option<giwri_engine::InvocationValuesRecord>,
+    ),
+    GiwriError,
+> {
     let Some(arguments) = effective.arguments() else {
         return Ok((
             giwri_engine::InvocationValues::from_pinned(&BTreeMap::new(), &BTreeMap::new())
@@ -318,7 +340,7 @@ fn load_pinned_invocation(
             None,
         ));
     };
-    let Some(record) = branch.invocation_values_record() else {
+    let Some(record) = record else {
         if !arguments.is_empty() {
             return Err(graph_instance_admission_error(
                 project_root,
@@ -2311,6 +2333,38 @@ mod tests {
         let rendered = error.to_string();
         assert!(rendered.contains("fixture/project"));
         assert!(rendered.contains("injected reconstruction failure"));
+    }
+
+    #[test]
+    fn pinned_invocation_loading_preserves_legacy_and_empty_argument_histories() {
+        let root = tempfile::TempDir::new().unwrap();
+        let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
+        let graph = graph();
+        let entries = graph.ritual().entries.iter().cloned().collect::<Vec<_>>();
+
+        let legacy = EffectiveConfigurationSnapshot::new(
+            &entries,
+            giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
+        );
+        let (legacy_values, legacy_record) =
+            load_pinned_invocation_facts(&content, None, &legacy, &graph, root.path())
+                .expect("legacy V1 histories have no typed argument record");
+        assert!(legacy_values.values().is_empty());
+        assert!(legacy_record.is_none());
+
+        let empty_values =
+            giwri_engine::InvocationValues::from_pinned(&BTreeMap::new(), &BTreeMap::new())
+                .expect("an empty typed argument set is valid");
+        let empty_v2 = EffectiveConfigurationSnapshot::with_invocation_values(
+            &entries,
+            giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
+            &empty_values,
+        );
+        let (v2_values, v2_record) =
+            load_pinned_invocation_facts(&content, None, &empty_v2, &graph, root.path())
+                .expect("pre-typed histories with no arguments remain readable");
+        assert!(v2_values.values().is_empty());
+        assert!(v2_record.is_none());
     }
 
     fn activation_record() -> giwri_engine::ActivationRecord {

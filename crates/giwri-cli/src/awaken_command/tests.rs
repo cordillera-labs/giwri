@@ -1125,6 +1125,28 @@ fn typed_preflight_does_not_claim_resolved_outputs_as_invocation_sources() {
 }
 
 #[test]
+fn carry_seed_projection_accepts_only_invocation_values_and_project_capture() {
+    assert_eq!(
+        FirstCarrySeed::from_source(&SemanticValueSource::Invocation(
+            Name::new("rounds").unwrap()
+        )),
+        Some(FirstCarrySeed::Invocation(Name::new("rounds").unwrap()))
+    );
+    assert_eq!(
+        FirstCarrySeed::from_source(&SemanticValueSource::Resolution(
+            giwri_grammar::SlotRef::parse("project.capture").unwrap(),
+        )),
+        Some(FirstCarrySeed::ProjectCapture)
+    );
+    assert_eq!(
+        FirstCarrySeed::from_source(&SemanticValueSource::Resolution(
+            giwri_grammar::SlotRef::parse("build.result").unwrap(),
+        )),
+        None
+    );
+}
+
+#[test]
 fn typed_materialization_maps_a_local_cas_failure_to_input_resolution() {
     with_engine(
         r#"
