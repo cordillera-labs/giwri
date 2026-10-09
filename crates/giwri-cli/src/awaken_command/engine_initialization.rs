@@ -1,4 +1,4 @@
-//! Shared initialization of fresh Engine state.
+//! Shared initialization of fresh `Engine` state.
 macro_rules! new_empty_engine {
     ($($field:ident: $value:expr,)*) => {
         Engine {
