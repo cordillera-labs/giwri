@@ -292,7 +292,6 @@ pub mod gather {
     pub const KEYS: &[&str] = &[EXPANSION, MEMBER_SLOT, SLOTS];
 }
 
-
 /// A named non-secret invocation argument.
 pub mod argument {
     pub const KIND: &str = "kind";
