@@ -4,6 +4,7 @@
 //! entry and that its carry's `next` source is on the inferred back-edge path.
 //! Parsing makes no assertion about those cross-node facts.
 
+use crate::vocabulary::ritual_document::{carry, max_visits};
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::json_shape::JsonShape;
 use crate::reader::{Result, ValueReader};
@@ -30,7 +31,7 @@ impl MaxVisitsDeclaration {
 
     pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let from = reader.required("from")?;
+        let from = reader.required(max_visits::FROM)?;
         let source = from.value_source()?;
         reader.finish()?;
         match source {
@@ -73,7 +74,7 @@ impl CarryDeclaration {
 
     pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let kind_entry = reader.required("kind")?;
+        let kind_entry = reader.required(carry::KIND)?;
         let kind_text = kind_entry.string()?;
         let kind = SlotKind::of_keyword(kind_text).ok_or_else(|| {
             kind_entry.error(DefinitionErrorKind::UnknownValue {
@@ -81,13 +82,13 @@ impl CarryDeclaration {
                 expected: "\"file\", \"tree\", \"collection\", \"json\"",
             })
         })?;
-        let shape = match reader.optional("shape") {
+        let shape = match reader.optional(carry::SHAPE) {
             Some(entry) if kind == SlotKind::Json => Some(JsonShape::parse(&entry)?),
             Some(entry) => return Err(entry.error(DefinitionErrorKind::ShapeOnNonJsonSlot)),
             None => None,
         };
-        let first = reader.required("first")?.value_source()?;
-        let next_entry = reader.required("next")?;
+        let first = reader.required(carry::FIRST)?.value_source()?;
+        let next_entry = reader.required(carry::NEXT)?;
         let next = next_entry.value_source()?;
         reader.finish()?;
         let ValueSource::Resolution(next) = next else {
