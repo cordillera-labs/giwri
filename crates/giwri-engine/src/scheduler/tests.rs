@@ -387,6 +387,26 @@ command = ["true"]
 }
 
 #[test]
+fn bounded_cycle_visit_order_is_total_for_infallible_callers() {
+    let ritual = bounded_cycle();
+    let reached: BTreeSet<_> = ritual.ritual().summons.keys().collect();
+    let visitable = reached.clone();
+
+    let (once, recurrent) =
+        super::bounded_visit_orders::<std::convert::Infallible>(&ritual, &reached, &visitable)
+            .expect("the validated bounded cycle has a stable per-visit order");
+
+    let ordered: Vec<_> = once.iter().chain(&recurrent).copied().collect();
+    let ordered_set: BTreeSet<_> = ordered.iter().copied().collect();
+    assert_eq!(ordered_set, visitable);
+    assert_eq!(ordered.len(), ordered_set.len());
+    assert!(
+        !recurrent.is_empty(),
+        "the inferred cycle retains a visit scope"
+    );
+}
+
+#[test]
 fn bounded_traversal_refuses_a_missing_visit_scoped_policy_selection() {
     let ritual = bounded_cycle();
     let mut decider = BoundedCycleDecider {
