@@ -44,6 +44,9 @@ use giwri_ritual::{DerivedEdge, EffectivePolicy, ProducerKind, ValidatedRitual};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
+mod recurrent_cursor;
+use recurrent_cursor::advance_recurrent_cursor;
+
 /// Whatever decides what one Activation came to.
 ///
 /// A decider that runs Wakings is one implementation; one that answers from a
@@ -1449,7 +1452,6 @@ fn enqueue_admitted_next_visit<'graph>(
     clippy::too_many_lines,
     reason = "one coordinator loop owns ready batches, worker completions, and cycle cursor advancement"
 )]
-// clone-accepted: Both worker-completion paths advance the same cursor state, but one handles immediate decisions and the other asynchronous completions; each must check for ready and finished batches.
 fn traverse_recurrent_evented<'scope, 'env, 'graph, D>(
     scope: &'scope std::thread::Scope<'scope, 'env>,
     graph: &'graph ValidatedRitual,
@@ -1572,23 +1574,13 @@ where
                 }
             }
 
-            let cursor = cursors
-                .get_mut(&key)
-                .expect("the current cursor remains live");
-            if cursor.jobs.is_empty() && cursor.outstanding == 0 {
-                cursor.next_batch += 1;
-            }
-            let ready_again = !cursor.jobs.is_empty()
-                || (cursor.outstanding == 0 && cursor.next_batch < recurrent_batches.len());
-            let finished = cursor.jobs.is_empty()
-                && cursor.outstanding == 0
-                && cursor.next_batch >= recurrent_batches.len();
-            if finished {
-                cursors.remove(&key);
-            } else if ready_again && !cursor.queued {
-                cursor.queued = true;
-                ready.push_back(key);
-            }
+            advance_recurrent_cursor(
+                &mut cursors,
+                &mut ready,
+                key,
+                recurrent_batches.len(),
+                false,
+            );
             if pending.len() >= worker_limit {
                 break;
             }
@@ -1624,24 +1616,13 @@ where
         state.visits.push(completed);
         enqueue_admitted_next_visit(state, &current_visit, &mut cursors, &mut ready, &mut known);
 
-        let cursor = cursors
-            .get_mut(&pending_visit.cursor)
-            .expect("the current cursor remains live");
-        cursor.outstanding -= 1;
-        if cursor.jobs.is_empty() && cursor.outstanding == 0 {
-            cursor.next_batch += 1;
-        }
-        let ready_again = !cursor.jobs.is_empty()
-            || (cursor.outstanding == 0 && cursor.next_batch < recurrent_batches.len());
-        let finished = cursor.jobs.is_empty()
-            && cursor.outstanding == 0
-            && cursor.next_batch >= recurrent_batches.len();
-        if finished {
-            cursors.remove(&pending_visit.cursor);
-        } else if ready_again && !cursor.queued {
-            cursor.queued = true;
-            ready.push_back(pending_visit.cursor);
-        }
+        advance_recurrent_cursor(
+            &mut cursors,
+            &mut ready,
+            pending_visit.cursor,
+            recurrent_batches.len(),
+            true,
+        );
     }
     Ok(())
 }
