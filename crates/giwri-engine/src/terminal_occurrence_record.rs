@@ -645,6 +645,40 @@ mod tests {
         RecordId::generate(kind)
     }
 
+    fn replace_root_member(bytes: &[u8], name: &str, value: CanonicalJson) -> Vec<u8> {
+        let root = CanonicalJson::parse(bytes).unwrap();
+        let mut members = root.members().unwrap().to_vec();
+        members
+            .iter_mut()
+            .find(|(member, _)| member == name)
+            .unwrap()
+            .1 = value;
+        CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
+    }
+
+    fn replace_nested_member(
+        bytes: &[u8],
+        parent: &str,
+        name: &str,
+        value: CanonicalJson,
+    ) -> Vec<u8> {
+        let root = CanonicalJson::parse(bytes).unwrap();
+        let mut members = root.members().unwrap().to_vec();
+        let nested = &mut members
+            .iter_mut()
+            .find(|(member, _)| member == parent)
+            .unwrap()
+            .1;
+        let mut nested_members = nested.members().unwrap().to_vec();
+        nested_members
+            .iter_mut()
+            .find(|(member, _)| member == name)
+            .unwrap()
+            .1 = value;
+        *nested = CanonicalJson::object_of_distinct_members(nested_members);
+        CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
+    }
+
     fn continuation() -> ExecutionContinuationRecord {
         let graph = GraphInstanceRecord::new(
             record_id(RecordKind::GraphInstance),
@@ -706,6 +740,14 @@ mod tests {
         assert_eq!(record.category(), TerminalOccurrenceCategory::Success);
         assert_eq!(record.observed_at().utc_ms(), 1_759_500_000_123);
         assert_eq!(record.content_references().count(), 0);
+        assert_eq!(
+            TerminalOccurrencePath::Joined {
+                decision: record_id(RecordKind::JoinDecision),
+            }
+            .token()
+            .kind(),
+            RecordKind::JoinDecision
+        );
 
         for (category, keyword) in [
             (TerminalOccurrenceCategory::Success, "success"),
@@ -966,5 +1008,50 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn decoder_and_constructor_refuse_unregistered_occurrence_shapes() {
+        let record = success_fixture();
+        let encoded = record.to_canonical_bytes();
+
+        let unknown_path = replace_nested_member(
+            &encoded,
+            "path",
+            "kind",
+            CanonicalJson::string("future_path"),
+        );
+        assert!(TerminalOccurrenceRecord::decode(&unknown_path).is_err());
+
+        let unknown_cause = replace_nested_member(
+            &encoded,
+            "cause",
+            "kind",
+            CanonicalJson::string("ambiguous"),
+        );
+        assert!(TerminalOccurrenceRecord::decode(&unknown_cause).is_err());
+
+        let wrong_continuation_family = replace_root_member(
+            &encoded,
+            "continuation",
+            CanonicalJson::string(record_id(RecordKind::Capture).to_string()),
+        );
+        assert!(TerminalOccurrenceRecord::decode(&wrong_continuation_family).is_err());
+
+        let noncanonical = [encoded.as_slice(), b" "].concat();
+        assert!(TerminalOccurrenceRecord::decode(&noncanonical).is_err());
+
+        let error = TerminalOccurrenceRecord::new_at(
+            record_id(RecordKind::Capture),
+            &continuation(),
+            record.path().clone(),
+            record.cause(),
+            record.visit(),
+            record.cohort(),
+            record.category(),
+            record.observed_at(),
+        )
+        .expect_err("the body identity must name a TerminalOccurrence");
+        assert!(error.to_string().contains("typed record identity"));
     }
 }
