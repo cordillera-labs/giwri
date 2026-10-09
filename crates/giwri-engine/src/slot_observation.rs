@@ -855,6 +855,7 @@ mod tests {
         let cases = [
             ("/directory", SlotKind::File),
             ("/directory", SlotKind::Collection),
+            ("/directory", SlotKind::Json),
             ("/file.txt", SlotKind::Tree),
             // A symlink is neither, however it resolves: following it would
             // let a slot claim a value from outside its declared scope.
