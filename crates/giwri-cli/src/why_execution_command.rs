@@ -2718,8 +2718,9 @@ fn load_graph_instance_invocation_arguments(
                     }
                     Ok(WhyInvocationArgument {
                         name: argument.name().as_str().to_owned(),
-                        json: String::from_utf8(bytes)
-                            .map_err(|error| corrupt_provenance(location, &error.to_string()))?,
+                        json: String::from_utf8(bytes).expect(
+                            "the parsed and byte-for-byte canonical JSON value is valid UTF-8",
+                        ),
                         origin: argument.origin().keyword().to_owned(),
                     })
                 })
@@ -4569,6 +4570,48 @@ mod tests {
                 .expect("the executor composes over a valid document");
         assert!(!payload.visits.is_empty(), "the run visited something");
         sound
+    }
+
+    fn recorded_with_invocation_argument() -> (TempDir, Recorded) {
+        const WITH_ARGUMENT: &str = concat!(
+            "giwri_schema = \"0.5.1\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\n",
+            "default-runtime = \"local\"\nname = \"argument\"\nentries = [\"build\"]\n\n",
+            "[ritual.argument.region]\nkind = \"json\"\n",
+            "shape = { type = \"string\", max_bytes = 64 }\ndefault = \"north\"\n\n",
+            "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        );
+        let (root, ritual) = project(WITH_ARGUMENT);
+        let anchor = held(root.path());
+        let arguments = std::collections::BTreeMap::from([(
+            giwri_grammar::Name::new("region").unwrap(),
+            CanonicalJson::string("west"),
+        )]);
+        let (payload, sound) = crate::awaken_command::run_anchored_with_arguments(
+            &anchor,
+            &ritual,
+            &[],
+            &arguments,
+            true,
+            &[],
+            None,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert!(sound, "{payload:?}");
+        let recorded = reopen(root.path());
+        (root, recorded)
+    }
+
+    fn invocation_record_with_value_digest(
+        record: &InvocationValuesRecord,
+        digest: giwri_domain::ContentDigest,
+    ) -> InvocationValuesRecord {
+        let original = record.arguments()[0].value().to_string();
+        let bytes = String::from_utf8(record.to_canonical_bytes()).unwrap();
+        assert_eq!(bytes.matches(&original).count(), 1);
+        InvocationValuesRecord::decode(bytes.replace(&original, &digest.to_string()).as_bytes())
+            .unwrap()
     }
 
     /// Reopens the project and reads back everything it recorded.
@@ -8262,33 +8305,8 @@ mod tests {
 
     #[test]
     fn graph_instance_question_reads_its_pinned_invocation_argument() {
-        const WITH_ARGUMENT: &str = concat!(
-            "giwri_schema = \"0.5.1\"\n\n",
-            "[ritual]\nruntime.local.capabilities = []\n",
-            "default-runtime = \"local\"\nname = \"argument\"\nentries = [\"build\"]\n\n",
-            "[ritual.argument.region]\nkind = \"json\"\n",
-            "shape = { type = \"string\", max_bytes = 64 }\ndefault = \"north\"\n\n",
-            "[ritual.summon.build]\ncommand = [\"true\"]\n",
-        );
-        let (root, ritual) = project(WITH_ARGUMENT);
-        let anchor = held(root.path());
-        let arguments = std::collections::BTreeMap::from([(
-            giwri_grammar::Name::new("region").unwrap(),
-            CanonicalJson::string("west"),
-        )]);
-        let (payload, sound) = crate::awaken_command::run_anchored_with_arguments(
-            &anchor,
-            &ritual,
-            &[],
-            &arguments,
-            true,
-            &[],
-            None,
-            &mut Vec::new(),
-        )
-        .unwrap();
-        assert!(sound, "{payload:?}");
-        let graph_instance = reopen(root.path()).graph_instances[0].id().to_string();
+        let (root, recorded) = recorded_with_invocation_argument();
+        let graph_instance = recorded.graph_instances[0].id().to_string();
 
         let machine = run(
             true,
@@ -8330,6 +8348,91 @@ mod tests {
             )
             .unwrap()
             .is_empty()
+        );
+    }
+
+    #[test]
+    fn absent_pinned_invocation_content_is_a_located_history_error() {
+        let (_root, mut recorded) = recorded_with_invocation_argument();
+        let original = recorded.invocation_values[0].clone();
+        let absent = giwri_domain::ContentDigest::compute(
+            giwri_domain::DigestDomain::JsonValue,
+            b"not preserved in this project",
+        );
+        recorded.invocation_values[0] = invocation_record_with_value_digest(&original, absent);
+
+        let error = load_graph_instance_invocation_arguments(
+            &recorded,
+            Some(&recorded.invocation_values[0]),
+            RecordedQuestion::GraphInstance.location(),
+        )
+        .unwrap_err();
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unreadable_recorded_history"
+        );
+        assert!(error.to_string().contains(&absent.to_string()), "{error}");
+    }
+
+    #[test]
+    fn malformed_pinned_invocation_json_is_a_located_history_error() {
+        let (root, mut recorded) = recorded_with_invocation_argument();
+        recorded.content = Arc::new(ContentStore::new(
+            LocalObjectStore::create(root.path()).unwrap(),
+        ));
+        let original = recorded.invocation_values[0].clone();
+        let malformed = b"not a JSON value";
+        let digest = recorded
+            .content
+            .preserve(giwri_domain::DigestDomain::JsonValue, malformed)
+            .unwrap()
+            .digest();
+        recorded.invocation_values[0] = invocation_record_with_value_digest(&original, digest);
+
+        let error = load_graph_instance_invocation_arguments(
+            &recorded,
+            Some(&recorded.invocation_values[0]),
+            RecordedQuestion::GraphInstance.location(),
+        )
+        .unwrap_err();
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unreadable_recorded_history"
+        );
+        assert!(error.to_string().contains("not canonical JSON"), "{error}");
+    }
+
+    #[test]
+    fn noncanonical_pinned_invocation_json_is_refused() {
+        let (root, mut recorded) = recorded_with_invocation_argument();
+        recorded.content = Arc::new(ContentStore::new(
+            LocalObjectStore::create(root.path()).unwrap(),
+        ));
+        let original = recorded.invocation_values[0].clone();
+        let noncanonical = b"\"west\" ";
+        let digest = recorded
+            .content
+            .preserve(giwri_domain::DigestDomain::JsonValue, noncanonical)
+            .unwrap()
+            .digest();
+        recorded.invocation_values[0] = invocation_record_with_value_digest(&original, digest);
+
+        let error = load_graph_instance_invocation_arguments(
+            &recorded,
+            Some(&recorded.invocation_values[0]),
+            RecordedQuestion::GraphInstance.location(),
+        )
+        .unwrap_err();
+
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unreadable_recorded_history"
+        );
+        assert!(
+            error.to_string().contains("not canonically encoded"),
+            "{error}"
         );
     }
 
@@ -8526,6 +8629,17 @@ mod tests {
             "unreadable_recorded_history"
         );
         assert!(error.to_string().contains(&absent.to_string()), "{error}");
+
+        let report_error = run_report_anchored(
+            true,
+            &held(root.path()),
+            &parent.graph_instance().to_string(),
+        )
+        .expect_err("the report outcome must reject the same incomplete branch history");
+        assert!(
+            report_error.to_string().contains(&absent.to_string()),
+            "{report_error}"
+        );
 
         let content = Arc::new(ContentStore::new(
             LocalObjectStore::create(root.path()).unwrap(),
