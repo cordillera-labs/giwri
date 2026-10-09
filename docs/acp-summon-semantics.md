@@ -1,5 +1,9 @@
 # ACP Summon semantics
 
+> **Historical / superseded proposal (2026-10-08).** This document is retained as design evidence, **not** an active normative direction. Its proposal for a fourth kernel-executed `acp` Summon kind, engine-owned ACP session observations, and ACP-specific lifecycle semantics has been superseded by the authoring-only Agent Summon direction. The successor documents are [Agent Summon elaboration](https://github.com/cordillera-labs/giwri/blob/docs/agent-summon-elaboration-proposal/docs/agent-summon-elaboration.md) and its [ACP reconciliation matrix](https://github.com/cordillera-labs/giwri/blob/docs/agent-summon-elaboration-proposal/docs/acp-summon-reconciliation.md). Their disposition of this document's sections is deliberate: preserve session/frontier/authority safety insights, move protocol handling to Runtime-contained harness adapters, reject agent-specific execution kernel paths.
+
+**Do not merge or implement the fourth-Summon-kind design in this file unchanged.**
+
 **Status:** architecture decision draft, 2026-09-13; not implemented  
 **Scope:** a first-class ACP Summon kind; ACP Waking lifecycle; session continuation; the separation of artifact context from conversational context; Runtime, effect-authority, resource, secret/profile, permission, evidence, retry/revenance, and remote-executor consequences  
 **Non-goals:** defining an agent-role ontology; choosing one ACP provider or adapter implementation; freezing an ACP protocol version globally; reimplementing Claude Code, Codex, or another agent harness; defining hosted-provider agent APIs that do not speak ACP; freezing exact TOML spelling; defining ACP session fork semantics before the external protocol and adapters can support them honestly; turning model tokens, provider credits, or dollar cost into generic GIWRI resources
