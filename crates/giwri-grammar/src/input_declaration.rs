@@ -47,6 +47,7 @@ impl TypedInput {
     ///
     /// Refuses absent or competing sources, absent or competing destinations,
     /// malformed source and target names, and `access` on environment delivery.
+    // clone-accepted: The input declaration has its own located public parser entrypoint, distinct from stdin despite their common ValueReader adapter.
     pub fn from_authored(
         value: &toml::Value,
         location: &str,
@@ -110,6 +111,7 @@ impl TypedStdin {
     /// # Errors
     ///
     /// Refuses retained failure evidence and unknown members.
+    // clone-accepted: The stdin declaration deliberately uses the same located entrypoint shape but refuses evidence delivery and enforces a different contract.
     pub fn from_authored(
         value: &toml::Value,
         location: &str,
@@ -117,6 +119,7 @@ impl TypedStdin {
         Self::parse(&ValueReader::new(location, value))
     }
 
+    // clone-accepted: Typed stdin has a small independent closed-table reader; folding it into materialized input parsing would conflate incompatible delivery rules.
     pub(crate) fn parse(value: &ValueReader<'_>) -> std::result::Result<Self, DefinitionError> {
         let mut reader = value.table()?;
         if let Some(evidence) = reader.optional(stdin::EVIDENCE_FROM) {
