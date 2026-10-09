@@ -857,8 +857,6 @@ fn read_u32(reader: &BodyReader<'_>, member: &str) -> Result<u32, RecordDecodeEr
         .map_err(|_| BodyReader::wrong_shape(member, "a positive bounded whole number"))
 }
 
-
-
 #[cfg(test)]
 #[path = "loop_visit_record/tests.rs"]
 mod tests;
