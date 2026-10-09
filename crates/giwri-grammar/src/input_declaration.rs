@@ -4,9 +4,9 @@
 //! one delivery adapter: materialized view path, process environment, or (as
 //! a separate Summon-level declaration) immutable-file standard input.
 
-use crate::vocabulary::ritual_document::{input, stdin};
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::ValueReader;
+use crate::vocabulary::ritual_document::{input, stdin};
 use crate::{AccessMode, EnvironmentVariableName, SlotRef, ValueSource, ViewPath};
 
 /// A successful semantic value or explicitly retained failure evidence.
