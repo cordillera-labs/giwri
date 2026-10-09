@@ -6279,6 +6279,61 @@ command = ["true"]
 }
 
 #[test]
+fn a_forked_skip_records_its_disposition_before_writing_the_optional_event() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "routed-skip-event"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            engine.events = Some(Box::leak(Box::new(std::io::sink())));
+            let build = Name::new("build").unwrap();
+            let mut scheduler = ScheduledOrigins::default();
+            giwri_engine::traverse(
+                engine.graph,
+                &BTreeSet::from([build.clone()]),
+                &mut scheduler,
+            )
+            .unwrap();
+            let context = scheduler.contexts.get(&build).unwrap().clone();
+            engine.visit(&context).unwrap();
+            engine.activation_fork_roots.insert(
+                context.activation(),
+                Some(RecordId::generate(RecordKind::EdgeObligation)),
+            );
+            engine.skip(&build, context.activation()).unwrap();
+            engine.events = None;
+            assert!(engine.route_sources.contains_key(&context.activation()));
+        },
+    );
+}
+
+#[test]
+fn completion_poll_with_no_pending_workers_is_empty() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "empty-completion-poll"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            assert!(matches!(engine.receive_completion(), Ok(None)));
+        },
+    );
+}
+
+#[test]
 fn route_decision_constructors_keep_legacy_policy_outcomes_typed_and_keyed() {
     let review = Name::new("review").unwrap();
     let ritual = crate::document_loading::load_text(
