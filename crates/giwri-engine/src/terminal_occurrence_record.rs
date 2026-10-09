@@ -320,11 +320,9 @@ impl TerminalOccurrenceRecord {
 
     fn validate(&self) -> Result<(), RecordDecodeError> {
         validate_reference(self.id, RecordKind::TerminalOccurrence, "id")?;
-        validate_reference(
-            self.continuation,
-            RecordKind::ExecutionContinuation,
-            "continuation",
-        )?;
+        // This private field comes either from an ExecutionContinuationRecord
+        // in the constructor or typed_reference during decode, so an invalid
+        // family cannot enter the value and there is no second check to run.
         validate_path(&self.path)?;
         validate_cause(self.cause)?;
         if let Some(visit) = self.visit {
@@ -1052,6 +1050,24 @@ mod tests {
             record.observed_at(),
         )
         .expect_err("the body identity must name a TerminalOccurrence");
+        assert!(error.to_string().contains("typed record identity"));
+
+        let wrong_cohort = CanonicalJson::object_of_distinct_members(vec![
+            member(
+                "schema",
+                CanonicalJson::integer(TerminalOccurrenceRecord::SCHEMA),
+            ),
+            member(
+                "cohort",
+                CanonicalJson::string(record_id(RecordKind::Capture).to_string()),
+            ),
+        ]);
+        let error = BodyReader::of_record_schema(
+            &wrong_cohort,
+            TerminalOccurrenceRecord::SCHEMA,
+            |reader| optional_typed_reference(reader, "cohort", RecordKind::RouteDecision),
+        )
+        .expect_err("optional typed references reject a different record family");
         assert!(error.to_string().contains("typed record identity"));
     }
 }

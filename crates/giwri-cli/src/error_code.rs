@@ -535,6 +535,10 @@ mod tests {
                 "invalid_typed_input",
             ),
             (
+                DefinitionErrorKind::ShapeOnNonJsonSlot,
+                "shape_on_non_json_slot",
+            ),
+            (
                 DefinitionErrorKind::ConflictingInputSource,
                 "conflicting_input_source",
             ),
