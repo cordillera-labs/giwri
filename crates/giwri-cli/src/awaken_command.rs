@@ -3597,8 +3597,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
             .map(Some)
     }
 
-    // clone-accepted: Acyclic policy routing uses the same recorded target recovery as visit routing while deliberately never creating a next-visit continuation.
-    fn policy_targets(
+        fn policy_targets(
         &mut self,
         summon: &Name,
         activation: ActivationId,
@@ -3606,14 +3605,8 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         targets: BTreeSet<Name>,
     ) -> Result<Option<RouteTargetSelection>, Self::Error> {
         let Some(route_source) = self.route_sources.get(&activation).cloned() else {
-            let Some(targets) = self
-                .prior_route_targets
-                .get(&(summon.clone(), activation))
-                .cloned()
-            else {
-                return Ok(None);
-            };
-            return Ok(Some(RouteTargetSelection::without_next_visit(targets)));
+            return Ok(prior_route_targets(&self.prior_route_targets, summon, activation)
+                .map(RouteTargetSelection::without_next_visit));
         };
         self.policy_targets_for(summon, activation, disposition, &targets, &route_source)
             .map(Some)
@@ -3804,13 +3797,21 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
     }
 }
 
+fn prior_route_targets(
+    targets_by_activation: &BTreeMap<(Name, ActivationId), BTreeSet<Name>>,
+    summon: &Name,
+    activation: ActivationId,
+) -> Option<BTreeSet<Name>> {
+    targets_by_activation.get(&(summon.clone(), activation)).cloned()
+}
+
 fn restored_visit_selection(
     targets_by_activation: &BTreeMap<(Name, ActivationId), BTreeSet<Name>>,
     next_visits: &BTreeMap<ActivationId, LoopVisitRecord>,
     summon: &Name,
     activation: ActivationId,
 ) -> Option<RouteTargetSelection> {
-    let targets = targets_by_activation.get(&(summon.clone(), activation))?.clone();
+    let targets = prior_route_targets(targets_by_activation, summon, activation)?;
     Some(match next_visits.get(&activation) {
         Some(next) => RouteTargetSelection::with_next_visit(targets, next.clone()),
         None => RouteTargetSelection::without_next_visit(targets),
