@@ -985,6 +985,7 @@ pub fn traverse_bounded_routed<D: ActivationDecider>(
 /// [`traverse_routed`], plus a refusal for an unknown prior Activation, an
 /// origin/fate mismatch, or bounded-cycle resume when the decider does not
 /// explicitly support it.
+// clone-accepted: Bounded routed resume must perform the same prior-Activation admission check as acyclic replay, but dispatches into the visit-aware coordinator.
 pub fn traverse_bounded_routed_resuming<D: ActivationDecider>(
     graph: &ValidatedRitual,
     selected: &BTreeSet<Name>,
@@ -1026,6 +1027,7 @@ pub fn traverse_bounded_routed_resuming<D: ActivationDecider>(
 /// Returns the same selection, ordering, producer, and decider failures as
 /// [`traverse`], plus a refusal for unknown prior Activations or an origin or
 /// fate inconsistent with the pinned graph.
+// clone-accepted: Acyclic legacy resume intentionally repeats the prior-Activation admission guard before invoking the non-routed coordinator.
 pub fn traverse_resuming<D: ActivationDecider>(
     graph: &ValidatedRitual,
     selected: &BTreeSet<Name>,
@@ -1052,6 +1054,7 @@ pub fn traverse_resuming<D: ActivationDecider>(
 /// # Errors
 ///
 /// Returns the same failures as [`traverse_routed`] and [`traverse_resuming`].
+// clone-accepted: Acyclic routed resume shares the unknown-prior guard with bounded routing while enabling routed rather than legacy control decisions.
 pub fn traverse_routed_resuming<D: ActivationDecider>(
     graph: &ValidatedRitual,
     selected: &BTreeSet<Name>,
@@ -1327,6 +1330,7 @@ struct PendingRecurrentDecision<'graph> {
     visit: PreparedVisit<'graph>,
 }
 
+// clone-accepted: The standalone batch finish path and recurrent visit batch path both enforce identical settled/skipped consistency checks at their respective admission boundaries.
 fn finish_prepared_visit<'graph, D: ActivationDecider>(
     graph: &'graph ValidatedRitual,
     visit: &PreparedVisit<'graph>,
@@ -1455,6 +1459,7 @@ fn enqueue_admitted_next_visit<'graph>(
     clippy::too_many_lines,
     reason = "one coordinator loop owns ready batches, worker completions, and cycle cursor advancement"
 )]
+// clone-accepted: Both worker-completion paths advance the same cursor state, but one handles immediate decisions and the other asynchronous completions; each must check for ready and finished batches.
 fn traverse_recurrent_evented<'scope, 'env, 'graph, D>(
     scope: &'scope std::thread::Scope<'scope, 'env>,
     graph: &'graph ValidatedRitual,
@@ -1652,6 +1657,7 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
+// clone-accepted: The scoped visit executor and prepared-batch finisher independently enforce skip and replay consistency; their duplicated checks protect two scheduling entry paths.
 fn visit_summons_in_scope<'graph, D: ActivationDecider>(
     graph: &'graph ValidatedRitual,
     summons: &[&'graph Name],
