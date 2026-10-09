@@ -1,4 +1,5 @@
 //! Typed record-reference parsing shared by durable record families.
+
 use super::{BodyReader, RecordDecodeError};
 use giwri_domain::{RecordId, RecordKind};
 
@@ -15,7 +16,10 @@ pub(crate) fn typed_reference(
 }
 
 pub(crate) fn validate_reference_kind(
-    id: RecordId, expected: RecordKind, member: &str, description: &'static str,
+    id: RecordId,
+    expected: RecordKind,
+    member: &str,
+    description: &'static str,
 ) -> Result<(), RecordDecodeError> {
     if id.kind() == expected {
         Ok(())
@@ -25,11 +29,17 @@ pub(crate) fn validate_reference_kind(
 }
 
 pub(crate) fn validate_record_kind(
-    id: RecordId, expected: RecordKind, member: &str,
+    id: RecordId,
+    expected: RecordKind,
+    member: &str,
 ) -> Result<(), RecordDecodeError> {
-    validate_reference_kind(id, expected, member, "a typed reference to the required record family")
+    validate_reference_kind(
+        id,
+        expected,
+        member,
+        "a typed reference to the required record family",
+    )
 }
-
 
 /// Decode an optional reference; each owning family chooses its historical
 /// malformed-member error without duplicating the structural kind check.
