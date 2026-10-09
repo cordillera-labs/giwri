@@ -280,7 +280,27 @@ Separate, not prerequisites for A1: future typed JSON slots/results, generic ser
 
 The independent [Hellion repository](https://github.com/cordillera-labs/hellion) owns its runtime/checkpoint design. GIWRI should neither prescribe Hellion's internal format nor make it the mandatory model for other ACP agents.
 
-## 14. Open decisions (must be answered before normative changes)
+## 14. Reconciliation with existing unmerged branches (2026-10-08)
+
+**A separate, older proposal already exists:** [`agent/acp-summon-architecture` / `docs/acp-summon-semantics.md`](https://github.com/cordillera-labs/giwri/blob/agent/acp-summon-architecture/docs/acp-summon-semantics.md), dated 2026-09-13. It explicitly advocates `acp` as a **fourth kernel-recognized Summon kind**, dedicated ACP session observations, and custom session continuation authority. That architecture and the current authoring-only proposal **cannot both be accepted as written**. This document deliberately prefers the user-selected stricter invariant: agent/ACP conveniences are source-level elaboration and harness adapters, **never new agent-specific execution-kernel semantics**. A reconciled plan must resolve the conflict openly, not silently cherry-pick compatible paragraphs.
+
+The older proposal contains important design truths to preserve at the *harness integration* boundary:
+
+- Artifact/workspace inputs and conversational state are independent choices; execution ancestry does not automatically provide either.
+- A provider-native remote session may be mutable, unavailable or non-forkable; a retained transcript does not prove native resumability.
+- Requested native resume must fail closed when the exact source cannot be established; an explicit prior-state choice is required, never a guessed most-recent session.
+- Resuming one previously advanced session frontier in two parallel Wakings is **not** equivalent to copying an immutable checkpoint. A harness must prove fork/snapshot semantics before advertising that ability, and operator-visible ambiguity must survive interruption.
+- ACP protocol events, tool operations, credentials and permissions need careful isolation and evidence handling; ACP permission approval cannot widen the Runtime's granted authority.
+
+The following older-proposal commitments are **not** carried forward as kernel requirements: a fourth executed Summon variant; an engine-owned ACP session-observation record family; a mandatory protected native-session storage subsystem in the kernel; ACP-only retry/reuse policy branches; ACP protocol/permission state as a new authoritative Waking lifecycle. Where a harness requires external session authority that cannot be packaged as ordinary declared inputs and effective Runtime/service authority, the authoring sugar should refuse or defer that native-resume feature, rather than relaxing the kernel invariant. An integration may expose non-secret event evidence through ordinary declared outputs and apply generic effect/ambiguity policy.
+
+**Do not confuse two meanings of continuation.** The implemented [`feat/m3-resume-continuation` work / PR #126](https://github.com/cordillera-labs/giwri/pull/126) resumes a *pinned GraphInstance* from an exact `ExecutionContinuation` leaf, preserving its previously resolved immutable inputs and Activation identity. Its implementation is already present on `main`. It does **not** implement Milestone-5 **semantic recurrence/revenance**, which revisits a Summon as a *new Activation* with newly resolved causal inputs. The current `main` roadmap still schedules bounded recurrence under M5. M3's exact-frontier/branch-proof ideas are valuable prior art, but **cannot** be used as a substitute for a generic prior-visit artifact selector.
+
+**Reconciliation gate:** before any Agent Summon semantics are declared normative, audit the old ACP document and this proposal together, explicitly classify each old invariant as retained, translated into a harness adapter, rejected, or needing a purpose-neutral infrastructure design. Then establish whether a separate, current recurrence implementation branch exists and inspect its actual graph/dataflow code and tests. Neither a 700-line draft nor the pinned-GraphInstance resume facility proves automatic Agent Summon recurrence state routing.
+
+---
+
+## 15. Open decisions (must be answered before normative changes)
 
 1. **Profile package and identity:** where exactly do profiles live, how are names pinned to content, and how does their source map enter the canonical normalized/elaborated identity without introducing a new authority oracle?
 2. **Adapter process mechanism:** can ordinary Runtime-packaged one-shot/ACP client adapters supply lifecycle integration efficiently, or is a general-purpose supervised bidirectional I/O interface independently justified?
