@@ -34,6 +34,8 @@
 //! `decode` sits beside the `to_canonical_bytes` it inverts, so a member can
 //! never be written in one module and interpreted in another.
 
+pub(crate) mod typed_references;
+
 use giwri_domain::{
     ActivationId, ClockQuality, ContentDigest, DigestDomain, ExecutionContinuationId,
     ObservationTimestamp, RecordId, RecordKind,
