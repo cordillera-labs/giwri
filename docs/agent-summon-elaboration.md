@@ -74,7 +74,7 @@ Profiles advertise only tested features, for example:
 
 These are descriptive/capability checks, **not** new GIWRI effect grants or resource dimensions. "Portable" must be qualified by harness version, provider/session assumptions, architecture and required artifacts. An adapter unable to resume must refuse a Ritual that requires resumption; it must not silently restart a fresh session.
 
-A profile may define default output *contracts*, but outputs only become harvestable via explicit generated generic slots and eligible capture mechanisms in the effective graph. Private scratch is not magically preserved.
+A profile may define default output *contracts*, but outputs only become harvestable via explicit generated generic slots and eligible capture mechanisms in the effective graph. Private scratch is not magically preserved. **A profile must also distinguish ordinary deliverables from internal continuation artifacts** (session transcripts, checkpoint trees, harness state and optional diagnostic events); the two may be physically stored in the same CAS but must not share a publishable output tree or default publication policy. See §6.1.
 
 ## 4. Proposed authored experience (illustrative, NOT accepted TOML)
 
@@ -150,6 +150,29 @@ This expansion is *conceptual*, not directly pasteable: the execution-view seman
 A profile must not simply run a command and have GIWRI scan all new files afterward. The destinations, output kinds, retention and failure-evidence behavior must be statically inspectable.
 
 **Failure output is not successful output.** A checkpoint or workspace available after an unsuccessful Waking remains subject to GIWRI's existing retained-evidence rules and explicit downstream evidence routing. An adapter cannot turn partial stdout into authoritative success by asserting that it is a valid session.
+
+### 6.1 Internal continuation state is not a publication artifact
+
+**Default:** Preserve just enough agent state for declared continuation, without publishing it to a mutable project root, Git, a named project-state lineage or any other user-facing release surface. A CAS write, an immutable slot output, a provenance reference and a retention reason are **not** publication, selection or endorsement. Existing [project-state lineage semantics](project-state-lineage-and-selection.md) already distinguish Record, Promotion, Publish and retention; this proposal must not collapse them. Named *Ritual-definition* history (Grimoire/Bloodline) is another separate domain and must not absorb agent transcripts as incidental definition content.
+
+The authored Agent Summon should lower to at least **two disjoint output families**, both inspectable in the expanded graph:
+
+| Family | Example generic slots | Default handling |
+| --- | --- | --- |
+| **Deliverables** | `workspace: tree`, `result: file` | Routable to graders, declared follow-on work and explicitly authored Publish/selection |
+| **Internal continuation/evidence** | `session: tree`, optional bounded `events: file` | Routable only where specifically declared for continuation/diagnosis; excluded from default export, workspace Publish and named-state promotion |
+
+The `session` output remains an ordinary file/tree value in CAS. **Internal** describes *exposure and export intent attached to the output reference*, not a new CAS digest domain, agent-specific kernel object, or guarantee of confidentiality. The same physical CAS bytes may be deduplicated and observed through several references with different provenance; any future generic export restriction must therefore apply to the **effective provenance/slot reference and export action**, not infer sensitivity from a content hash.
+
+The harness must stage checkpoint/transcript files in a dedicated `create` namespace **outside** the deliverable workspace, its editable descendants and any tree slot intended for Publish. Configure agent HOME/XDG/session directories accordingly; provider config, tokens and transient credentials are not automatically checkpoint outputs. Do not rely on `.gitignore` to protect state: Git can force-add ignored files and nested session directories may enter a captured tree. A profile that cannot separate continuation state from the workspace must either perform an explicit, deterministic generic projection into a clean deliverable tree or refuse the ordinary publication-safe profile contract.
+
+**No accidental sinks:** A high-level Agent Summon may generate ordinary dataflow to a subsequent Agent Summon from the internal slot, but must not automatically generate Publish, Git export/commit/push, named project-state Promotion/Advance, or a generic "export every output" command for that slot. An author choosing the normal `workspace` output must never implicitly select `session`. Expanded inspection must show all state destinations, retention, default diagnostic capture and eligibility for external publication.
+
+**Intentional release requires an explicit declassification/export action.** Publishing a transcript for audit or research can be legitimate, but should require the operator to select the exact continuation artifact, destination and explicit override of the internal designation, ideally with a second deliberate export/projection step. A profile must not silently reclassify the source because a consumer happens to want a `tree`. A broadly reusable *generic* sensitivity/export-eligibility policy is an appropriate place for enforcement and could also protect secret-bearing test results or crash dumps. **This generic boundary policy is not present in the current Publish schema**: currently an explicit low-level Publish can consume any otherwise eligible file/tree slot, and an operator with access to a CAS digest can deliberately export its bytes. Therefore an authoring-only prohibition and separate paths provide strong default ergonomics, **not a proven kernel-enforced nonpublication guarantee**. Do not advertise that stronger guarantee until the purpose-neutral Publish/selection/CLI sink policy is designed, implemented and tested.
+
+Defense in depth also requires (a) detecting accidental internal paths in would-be deliverable trees before acceptance/publication, (b) explicit override on any generalized output bundling, (c) no raw ACP event dump as the default, and (d) conscious retention policy for potentially sensitive state. These are design/adapter checks unless/until general enforcement exists. Ordinary execution evidence may still reference internal CAS objects for recovery and provenance; storing them does not provide secrecy, isolation from authorized CAS readers, or automatic erasure after completion. Encryption, replication and retention are independent policies.
+
+**Safety target:** "hard to publish by accident" rather than "impossible for an authorized user to export." Prevent the common failure mode of a session directory riding along with a modified source tree, while making intentional publication available and visible.
 
 ## 7. Continuation, retry, revenance and workspace state
 
@@ -247,21 +270,24 @@ Required before acceptance:
 3. **Authority refusal:** reject a profile requiring unavailable broker/service/secret authority, illegal writable target or unpinned/untrusted executable; no privilege or host-secret resolution from a profile.
 4. **Harness state:** verify Hellion and one independent ACP-capable agent produce the contracted state and result under fake/mock inference; verify continuation refusal when unsupported and when a checkpoint is missing or incompatible.
 5. **Recurrence semantics:** first entry, uniquely selected predecessor, branch divergence, nested recurrence, mapped instances, failure-evidence and restart cases. No hidden latest-state selection. Until the generic state-edge law exists, reject profile shorthand requiring it.
-6. **Crash/ambiguity:** kill process before/between tool completion, artifact writing and authoritative WakingResult. Assert generic history does not invent success or enable effect-unsafe replay. Failed output artifacts remain evidence when supported, not resolved slots.
-7. **Scale:** measure extra process count, cold startup, RSS, file/FD count, checkpoint bytes and terminal time at 1/16/64/256 workers; compare native one-shot, generic ACP adapter and hand-authored command baseline.
-8. **Inspectable graph:** expansion listings/source maps and rejected-input diagnostics name the same canonical graph used for execution, with no post-admission topology variation.
+6. **Internal artifact nonpublication:** a profile staging HOME/XDG/checkpoint content cannot leak it into a `workspace` slot; normal Publish, Git export and named-history routing select deliverables alone; intentional transcript export must require a distinct, inspectable opt-in. Test direct Publish of the internal slot separately to reveal that current low-level schema does **not** yet enforce a generic sink restriction.
+7. **Crash/ambiguity:** kill process before/between tool completion, artifact writing and authoritative WakingResult. Assert generic history does not invent success or enable effect-unsafe replay. Failed output artifacts remain evidence when supported, not resolved slots.
+8. **Scale:** measure extra process count, cold startup, RSS, file/FD count, checkpoint bytes and terminal time at 1/16/64/256 workers; compare native one-shot, generic ACP adapter and hand-authored command baseline.
+9. **Inspectable graph:** expansion listings/source maps and rejected-input diagnostics name the same canonical graph used for execution, with no post-admission topology variation.
 
 ## 12. Staged delivery
 
 **A0 — Design reconciliation (this proposal).** Decide profile identity/source and deterministic lowering contract; map older reviewer-harness precedent; enumerate exact current grammar/runtime limitations and future generic dataflow prerequisites. No normative change until reviewed.
 
-**A1 — First-class authoring for fresh/explicit-state work.** Introduce a versioned authoring-surface addition that elaborates a simple Agent Summon to **one ordinary command Summon**. Support Hellion native one-shot first. Profile outputs are ordinary file/tree/collection slots, using current admissible binding/capture semantics. Provide expanded inspection.
+**A1 — First-class authoring for fresh/explicit-state work.** Introduce a versioned authoring-surface addition that elaborates a simple Agent Summon to **one ordinary command Summon**. Support Hellion native one-shot first. Profile outputs are ordinary file/tree/collection slots, using current admissible binding/capture semantics. Provide expanded inspection. **Separate internal continuation state from publishable workspace paths, and never include it in autogenerated release/Promotion edges.** Label this as an authoring safeguard, not a low-level publication restriction.
 
 **A2 — ACP harness adapter and interoperability.** Add one independently tested ACP-capable agent profile. Validate session lifecycle, explicit unsupported capabilities, completion and output capture. Decide process overhead on evidence; don't move agent logic into the execution kernel to win a microbenchmark.
 
 **A3 — Generic recurrence state routing prerequisite.** Reconcile the prior-visit relation with the normative generic bounded-recurrence and input-resolution model. If needed, propose a **purpose-neutral**, statically checkable dataflow extension *separately*; no agent-specific backdoor. Only then implement ergonomic "resume on recurrence" lowering.
 
 **A4 — Broader profiles, usability and audit.** Demonstrate at least two harness implementations under one authoring contract, validate fallback/refusal and deterministic identity, and add graph visualization/diff/diagnostic support. Quantify boilerplate saved versus hand authoring.
+
+**Independent generic export-safety follow-up (not an agent-kernel milestone).** Define how a sensitivity/export-eligibility declaration follows a reference through ordinary routing and how Publish, named project-state selection, direct CLI export and future Git sinks demand explicit acknowledgement/declassification. This must be purpose-neutral and separately reviewed; until it lands, profiles must honestly document the low-level bypass and enforce only their authoring-level defaults.
 
 Separate, not prerequisites for A1: future typed JSON slots/results, generic service broker, typed Ritual parameters, in-executor bidirectional process controllers, richer composition facilities. Integrate them only after their own semantic acceptance.
 
@@ -272,7 +298,8 @@ Separate, not prerequisites for A1: future typed JSON slots/results, generic ser
 | [technical-spec.md](technical-spec.md) | Add a short authoring-vs-kernel boundary statement, without weakening purpose opacity |
 | [authored-surface-schema.md](authored-surface-schema.md) | Versioned Agent Summon/profile grammar **after** identity and lowering are accepted; no present-tense claim that the sketch is valid |
 | [workflow-definition-lineage.md](workflow-definition-lineage.md) | Define pinned effective profile/elaborator identity and reconstruction of authored and expanded graphs |
-| [semantic-value-and-slot-model.md](semantic-value-and-slot-model.md) | Clarify opaque native checkpoint as an ordinary file/tree output and producer-specific capture adapter |
+| [semantic-value-and-slot-model.md](semantic-value-and-slot-model.md) | Clarify opaque native checkpoint as an ordinary file/tree output and producer-specific capture adapter; clarify non-publication is about reference/sink policy, not CAS membership |
+| [boundary-summon-semantics.md](boundary-summon-semantics.md) and [project-state-lineage-and-selection.md](project-state-lineage-and-selection.md) | Scope a **separate generic** export-safety policy so ordinary Publish, CLI export/Git and named-state Promotion cannot unintentionally select internal continuation slots; do not claim this restriction is implemented |
 | [control-execution-semantics.md](control-execution-semantics.md) | Only amend if a **generic** recurrence-source/input law is separately designed and accepted |
 | [roadmap.md](roadmap.md) | Track A1 independently of optional A3; no agent-specific kernel milestone |
 | [static-analysis-and-workflow-verification.md](static-analysis-and-workflow-verification.md) | Verify compiled graph and report source-mapped witnesses; no agent-specific tool/node category |
@@ -311,5 +338,6 @@ The following older-proposal commitments are **not** carried forward as kernel r
 5. **Profile customization:** which parameters may vary per authored agent without duplicating the whole profile? Constraints cannot override Runtime capability/secret/source contracts.
 6. **Output contract and completion:** how do agent-native success, timeout, refusal, partial work and protocol failure map to generic process status, declared slots and optional typed result values without inventing an engine agent-status family?
 7. **Performance:** is native one-shot sufficient for the high-concurrency Hellion target, and what is the observable cost of generic ACP wrapping? A broker in the executor does not answer that question.
+8. **Publication safety:** what is the minimum *generic* source-label/sink-eligibility rule needed to make accidental publication or named-state promotion of internal session artifacts fail closed, including direct low-level Publish and CLI export, without turning the kernel into an agent-aware classifier? Until accepted, do not promise more than default isolation/explicit opt-in at the authoring layer.
 
 **Acceptance thesis:** A ritual author can express an ordinary agent task, state handoff and recurrence intent without reproducing harness plumbing; the compiled, inspectable definition uses only generic GIWRI machinery and is behaviorally indistinguishable from hand-authored lower-level commands. Any capability that cannot satisfy that equivalence must be redesigned as a general semantic facility or deferred.
