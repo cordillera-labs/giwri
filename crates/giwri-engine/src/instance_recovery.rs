@@ -1904,16 +1904,12 @@ fn validate_route_obligation_cohort(
     obligation: &crate::EdgeObligationRecord,
     decisions: &HashMap<RecordId, &crate::RouteDecisionRecord>,
 ) -> Result<(), RecoveryFailure> {
+    // Initial-entry obligations are constructed and decoded with no cohort;
+    // only routed obligations participate in fork-cohort lineage validation.
     let crate::EdgeObligationOrigin::RouteDecision {
         decision: decision_id,
     } = obligation.origin()
     else {
-        if obligation.cohort().is_some() {
-            return Err(invalid_branch(format!(
-                "initial EdgeObligation {} unexpectedly carries a fork cohort",
-                obligation.id()
-            )));
-        }
         return Ok(());
     };
     let decision = decisions.get(&decision_id).ok_or_else(|| {
