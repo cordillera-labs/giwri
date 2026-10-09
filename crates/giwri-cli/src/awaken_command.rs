@@ -2208,14 +2208,18 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         let record = visit.id();
         let max_visits = i64::from(giwri_engine::MAX_LOOP_VISITS);
         match visit_source {
-            VisitValue::Number | VisitValue::MaxVisits => {
-                let integer = match visit_source {
-                    VisitValue::Number => i128::from(visit.ordinal()),
-                    VisitValue::MaxVisits => i128::from(visit.budget()),
-                    VisitValue::Carry(_) => unreachable!("matched visit scalar"),
-                };
-                self.verified_visit_integer_value(source, record, integer, max_visits)
-            }
+            VisitValue::Number => self.verified_visit_integer_value(
+                source,
+                record,
+                i128::from(visit.ordinal()),
+                max_visits,
+            ),
+            VisitValue::MaxVisits => self.verified_visit_integer_value(
+                source,
+                record,
+                i128::from(visit.budget()),
+                max_visits,
+            ),
             VisitValue::Carry(carry_name) => {
                 let carry = self
                     .graph
