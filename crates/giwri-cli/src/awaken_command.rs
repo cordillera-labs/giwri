@@ -676,6 +676,38 @@ struct PreparedRouteFacts {
     uses_own_output: bool,
 }
 
+fn successful_route_output_for_resolution(
+    content: &ContentStore<LocalObjectStore>,
+    graph: &ValidatedRitual,
+    name: &Name,
+    resolution: &ActivationResolution,
+) -> Result<SuccessfulJsonOutput, ExecError> {
+    let summon = &graph.ritual().summons[name];
+    let mut slots = BTreeMap::new();
+    for candidate in resolution.slots() {
+        if summon
+            .slots
+            .get(candidate.slot())
+            .is_some_and(|slot| slot.kind == SlotKind::Json)
+        {
+            let bytes = content.load(&candidate.value()).map_err(|error| {
+                ExecError::new(
+                    format!("ritual.summon.{name}"),
+                    ExecErrorKind::ExecutionProvenance(error.to_string()),
+                )
+            })?;
+            let value = CanonicalJson::parse(&bytes).map_err(|error| {
+                ExecError::new(
+                    format!("ritual.summon.{name}"),
+                    ExecErrorKind::ExecutionProvenance(error.to_string()),
+                )
+            })?;
+            slots.insert(candidate.slot().clone(), value);
+        }
+    }
+    Ok(SuccessfulJsonOutput::new(slots))
+}
+
 fn route_fact_inputs<'a>(
     source: &'a RouteSourceFacts,
     own_output: Option<&'a SuccessfulJsonOutput>,
@@ -1200,30 +1232,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         let Some(resolution) = route_source.fate.resolution() else {
             return Ok(None);
         };
-        let summon = &self.graph.ritual().summons[name];
-        let mut slots = BTreeMap::new();
-        for candidate in resolution.slots() {
-            if summon
-                .slots
-                .get(candidate.slot())
-                .is_some_and(|slot| slot.kind == SlotKind::Json)
-            {
-                let bytes = self.content.load(&candidate.value()).map_err(|error| {
-                    ExecError::new(
-                        format!("ritual.summon.{name}"),
-                        ExecErrorKind::ExecutionProvenance(error.to_string()),
-                    )
-                })?;
-                let value = CanonicalJson::parse(&bytes).map_err(|error| {
-                    ExecError::new(
-                        format!("ritual.summon.{name}"),
-                        ExecErrorKind::ExecutionProvenance(error.to_string()),
-                    )
-                })?;
-                slots.insert(candidate.slot().clone(), value);
-            }
-        }
-        Ok(Some(SuccessfulJsonOutput::new(slots)))
+        successful_route_output_for_resolution(self.content, self.graph, name, resolution).map(Some)
     }
 
     fn activation_cohort(

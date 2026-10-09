@@ -2008,6 +2008,68 @@ fn an_output_predicate_routes_from_the_exact_successful_resolution() {
 }
 
 #[test]
+fn successful_route_output_refuses_missing_or_malformed_json_slot_content() {
+    let project = project();
+    let content = giwri_store::ContentStore::new(
+        giwri_store::LocalObjectStore::create(project.path()).expect("the fixture store opens"),
+    );
+    let graph = crate::document_loading::load_text(
+        concat!(
+            "giwri_schema = \"0.5.1\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\n",
+            "default-runtime = \"local\"\nname = \"json-output\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"true\"]\n",
+            "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+            "slots.result = { path = \"/out/result.json\", kind = \"json\" }\n",
+        )
+        .to_owned(),
+    )
+    .expect("the JSON-output Ritual is valid");
+    let build = Name::new("build").unwrap();
+    let result = Name::new("result").unwrap();
+    let resolution = |value| {
+        ActivationResolution::new(
+            RecordId::generate(RecordKind::ActivationResolution),
+            giwri_domain::ActivationId::generate(),
+            giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+            vec![giwri_engine::SlotCandidate::new(
+                result.clone(),
+                SlotKind::Json,
+                value,
+            )],
+        )
+    };
+
+    let missing = giwri_domain::ContentDigest::compute(
+        giwri_domain::DigestDomain::JsonValue,
+        b"missing JSON content",
+    );
+    let error = super::successful_route_output_for_resolution(
+        &content,
+        &graph.graph,
+        &build,
+        &resolution(missing),
+    )
+    .expect_err("a missing successful output cannot be read for routing");
+    assert!(error.to_string().contains("no preserved value"), "{error}");
+
+    let malformed = content
+        .preserve(giwri_domain::DigestDomain::JsonValue, b"not JSON")
+        .expect("malformed bytes still have a valid content identity");
+    let error = super::successful_route_output_for_resolution(
+        &content,
+        &graph.graph,
+        &build,
+        &resolution(malformed.digest()),
+    )
+    .expect_err("a typed JSON output must contain canonical JSON");
+    assert!(
+        error.to_string().contains("not one JSON document"),
+        "{error}"
+    );
+}
+
+#[test]
 fn an_attempt_predicate_routes_using_the_governing_waking_result() {
     const ROUTED: &str = concat!(
         "giwri_schema = \"0.5.1\"\n\n",
