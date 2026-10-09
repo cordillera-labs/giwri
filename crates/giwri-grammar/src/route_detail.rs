@@ -1,9 +1,9 @@
 //! Closed terminal-detail predicates validated against the shared registry.
 
-use crate::vocabulary::ritual_document::route_detail;
 use crate::Name;
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::ValueReader;
+use crate::vocabulary::ritual_document::route_detail;
 use giwri_domain::{DetailCode, EvidenceShape};
 
 /// A detail code, optionally narrowed by one scalar member its registry owns.
