@@ -2386,12 +2386,13 @@ fn decode_rule_identities(
     identities
         .iter()
         .map(|identity| {
-            serde_json::from_slice(identity.as_bytes()).map_err(|_| {
-                corrupt_provenance(
-                    "why.activation",
-                    "RouteDecision has an invalid rule identity",
-                )
-            })
+            // `CanonicalRouteRuleIdentity` has private bytes and every
+            // constructor parses, canonicalizes, and validates them. A
+            // decode failure here would mean that type's invariant was
+            // broken inside this process, not malformed persisted history;
+            // the record decoder already refuses malformed bytes.
+            Ok(serde_json::from_slice(identity.as_bytes())
+                .expect("a canonical route-rule identity is valid JSON"))
         })
         .collect()
 }
@@ -4266,6 +4267,100 @@ mod tests {
         let decoded = decode_rule_identities(&identities).unwrap();
         assert_eq!(decoded.len(), 2);
         assert!(decoded.iter().all(serde_json::Value::is_object));
+    }
+
+    #[test]
+    fn route_decision_explanation_retains_its_optional_waking_result() {
+        let (root, ritual) = project(CROSSINGS);
+        fs::create_dir(root.path().join("incoming")).unwrap();
+        fs::write(root.path().join("incoming/note.txt"), b"note\n").unwrap();
+        assert!(awaken(root.path(), &ritual, &[]));
+        let recorded = reopen(root.path());
+        let source = recorded
+            .activations
+            .iter()
+            .find(|activation| activation.summon().as_str() == "observe")
+            .expect("the Capture Summon was activated");
+        let capture = recorded
+            .captures
+            .iter()
+            .find(|capture| {
+                matches!(
+                    capture.authority().invocation(),
+                    InvocationCause::Boundary { activation, .. }
+                        if *activation == source.activation_id()
+                )
+            })
+            .expect("the Capture observation belongs to the source Activation")
+            .clone();
+        let fate = giwri_engine::ActivationFate::Capture {
+            activation: source.activation_id(),
+            record: Box::new(capture),
+        };
+        let waking_result = RecordId::generate(RecordKind::WakingResult);
+        let decision = RouteDecisionRecord::new(
+            RecordId::generate(RecordKind::RouteDecision),
+            source,
+            &fate,
+            None,
+            None,
+            Some(waking_result),
+            vec![EvaluatedRouteFact::Attempt { waking_result }],
+            RouteDecisionMatch::NoMatch,
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+
+        let explanation = why_route_decision(&decision).unwrap();
+        assert_eq!(explanation.waking_result, Some(waking_result.to_string()));
+        assert_eq!(explanation.evaluated_facts[0].kind, "attempt");
+    }
+
+    #[test]
+    fn activation_provenance_renders_optional_route_fact_member() {
+        let provenance = WhyActivationProvenance {
+            graph_instance: "graph".to_owned(),
+            continuation: "continuation".to_owned(),
+            summon: "summon".to_owned(),
+            origin: "incoming_edges".to_owned(),
+            selected: None,
+            selection: None,
+            incoming_edges: Vec::new(),
+            obligations: vec![WhyActivationObligation {
+                record: "obligation".to_owned(),
+                source: Some("source".to_owned()),
+                target: "target".to_owned(),
+                visit: None,
+                cohort: None,
+                bindings: Vec::new(),
+                route_decision: Some(WhyRouteDecision {
+                    record: "decision".to_owned(),
+                    route_site: "route".to_owned(),
+                    terminal_fate: "terminal".to_owned(),
+                    matching: "all_match".to_owned(),
+                    disposition: None,
+                    matched_rules: Vec::new(),
+                    evaluated_facts: vec![WhyEvaluatedRouteFact {
+                        kind: "terminal_detail".to_owned(),
+                        source: "fate".to_owned(),
+                        member: Some("Signal".to_owned()),
+                        selector: None,
+                    }],
+                    requested_targets: Vec::new(),
+                    admitted_targets: Vec::new(),
+                    waking_result: None,
+                }),
+            }],
+            join_decision: None,
+            loop_visit: None,
+            exhaustions: Vec::new(),
+        };
+        let mut lines = Vec::new();
+
+        render_activation_provenance(&provenance, &mut lines);
+
+        assert!(lines.iter().any(|line| line.contains("member Signal")));
     }
 
     #[test]
@@ -6939,7 +7034,7 @@ mod tests {
         );
         let (root, ritual) = project(BOUNDED);
         let _ = awaken(root.path(), &ritual, &[]);
-        let recorded = reopen(root.path());
+        let mut recorded = reopen(root.path());
         let graph_instance = recorded.graph_instances[0].id().to_string();
         let instance = run(
             true,
@@ -7068,6 +7163,103 @@ mod tests {
         assert_eq!(provenance.exhaustions[0].cycle_entry, "review");
         assert_eq!(provenance.exhaustions[0].visit, 2);
         assert_eq!(provenance.exhaustions[0].max_visits, 2);
+
+        // Persisted record decoders check each fact's shape, while the query
+        // still fails closed if a selected history is missing the typed link
+        // that gives an exhaustion its cycle scope.
+        let exhaustion_occurrence = recorded
+            .terminal_occurrences
+            .iter()
+            .find(|occurrence| {
+                occurrence.category() == giwri_engine::TerminalOccurrenceCategory::Exhausted
+            })
+            .expect("the refused back edge has an exhaustion occurrence")
+            .clone();
+        let continuation = recorded
+            .continuations
+            .iter()
+            .find(|continuation| continuation.id() == exhaustion_occurrence.continuation())
+            .expect("the exhaustion belongs to the root continuation")
+            .clone();
+
+        // Competing durable claims for one source/site key are rejected
+        // before selecting an exhaustion, even when one claim looks usable.
+        let exhausted_decision = match exhaustion_occurrence.cause() {
+            TerminalOccurrenceCause::ExhaustedRoute { decision } => decision,
+            _ => unreachable!("the selected occurrence is exhausted"),
+        };
+        let decision = recorded
+            .route_decisions
+            .iter()
+            .find(|decision| decision.id() == exhausted_decision)
+            .expect("the occurrence names its governing route decision")
+            .clone();
+        recorded.route_decisions.push(decision.clone());
+        let error = why_route_exhaustions(&recorded, exhausted_source.activation_id()).unwrap_err();
+        assert!(error.to_string().contains("competing RouteDecision claims"));
+        recorded.route_decisions.pop();
+
+        let without_visit = TerminalOccurrenceRecord::new(
+            exhaustion_occurrence.id(),
+            &continuation,
+            exhaustion_occurrence.path().clone(),
+            exhaustion_occurrence.cause(),
+            None,
+            exhaustion_occurrence.cohort(),
+            exhaustion_occurrence.category(),
+        )
+        .unwrap();
+        recorded.terminal_occurrences = vec![without_visit];
+        let error = why_route_exhaustions(&recorded, exhausted_source.activation_id()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("exhaustion occurrence has no LoopVisit")
+        );
+
+        let unknown_visit = RecordId::generate(RecordKind::LoopVisit);
+        let with_unknown_visit = TerminalOccurrenceRecord::new(
+            exhaustion_occurrence.id(),
+            &continuation,
+            exhaustion_occurrence.path().clone(),
+            exhaustion_occurrence.cause(),
+            Some(unknown_visit),
+            exhaustion_occurrence.cohort(),
+            exhaustion_occurrence.category(),
+        )
+        .unwrap();
+        recorded.terminal_occurrences = vec![with_unknown_visit];
+        let error = why_route_exhaustions(&recorded, exhausted_source.activation_id()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("exhaustion occurrence names no LoopVisit")
+        );
+
+        let wrong_target = TerminalOccurrenceRecord::new(
+            exhaustion_occurrence.id(),
+            &continuation,
+            TerminalOccurrencePath::RequestedEdge {
+                decision: decision.id(),
+                target: giwri_grammar::Name::new("not-review").unwrap(),
+            },
+            exhaustion_occurrence.cause(),
+            exhaustion_occurrence.visit(),
+            exhaustion_occurrence.cohort(),
+            exhaustion_occurrence.category(),
+        )
+        .unwrap();
+        recorded.terminal_occurrences = vec![wrong_target];
+        let error = why_route_exhaustions(&recorded, exhausted_source.activation_id()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("disagrees with its RouteDecision or visit ceiling")
+        );
+
+        let error = why_loop_visit(&recorded, unknown_visit).unwrap_err();
+        assert!(error.to_string().contains("Activation names no LoopVisit"));
+
         let rendered = render_activation(&exhaustion);
         assert!(
             rendered.contains("requested back edge to 'review' on visit 2 of 2"),
@@ -8715,6 +8907,47 @@ mod tests {
             error
                 .to_string()
                 .contains("incoming edge names no predecessor Activation")
+        );
+    }
+
+    #[test]
+    fn activation_obligation_explanation_refuses_missing_obligation_and_route_decision() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let mut recorded = reopen(root.path());
+        let missing_obligation = RecordId::generate(RecordKind::EdgeObligation);
+        let error = why_activation_obligation(&recorded, missing_obligation).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Activation names no EdgeObligation")
+        );
+
+        let continuation = recorded
+            .continuations
+            .first()
+            .expect("the run admitted a root continuation")
+            .clone();
+        let missing_decision = RecordId::generate(RecordKind::RouteDecision);
+        let obligation = EdgeObligationRecord::new(
+            missing_obligation,
+            &continuation,
+            giwri_engine::EdgeObligationOrigin::RouteDecision {
+                decision: missing_decision,
+            },
+            Some(giwri_grammar::Name::new("build").unwrap()),
+            giwri_grammar::Name::new("report").unwrap(),
+            None,
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+        recorded.edge_obligations.push(obligation);
+        let error = why_activation_obligation(&recorded, missing_obligation).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("EdgeObligation names no RouteDecision")
         );
     }
 
