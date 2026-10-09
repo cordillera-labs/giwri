@@ -553,6 +553,7 @@ pub(super) fn summary_line(payload: &AwakenPayload) -> String {
     summary_line_for_visits(payload)
 }
 
+// clone-accepted: The compact summary repeats terminal rendering from detailed reporting but adds aggregate counts and a different ambiguity explanation for operators.
 pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
     if let Some(outcome) = &payload.outcome {
         let mut summary = if outcome.frontier == OutcomeFrontier::Open {
@@ -658,6 +659,7 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
     }
 }
 
+// clone-accepted: Structured terminal details retain their own rendering and Publish ambiguity advisory so callers do not depend on parsing the human summary string.
 fn terminal_visit_details(payload: &AwakenPayload) -> Vec<String> {
     payload
         .visits
