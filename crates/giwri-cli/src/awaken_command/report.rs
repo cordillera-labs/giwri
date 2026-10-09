@@ -749,6 +749,9 @@ mod tests {
     use giwri_engine::{EdgeObligationOrigin, EdgeObligationRecord, ExecutionContinuationRecord};
     use giwri_grammar::Name;
     use std::collections::{BTreeMap, HashSet};
+    use std::fs;
+    use std::sync::Arc;
+    use tempfile::TempDir;
 
     fn outcome(
         frontier: OutcomeFrontier,
@@ -984,5 +987,61 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn branch_outcome_counts_pending_activation_records() {
+        let root = TempDir::new().unwrap();
+        fs::write(
+            root.path().join("giwri.toml"),
+            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"coverage\"\n[capture]\ninclude = [\"ritual.toml\"]\n",
+        )
+        .unwrap();
+        let ritual = root.path().join("ritual.toml");
+        fs::write(
+            &ritual,
+            concat!(
+                "giwri_schema = \"0.5.1\"\n\n",
+                "[ritual]\nruntime.local.capabilities = []\n",
+                "default-runtime = \"local\"\nname = \"coverage\"\nentries = [\"build\"]\n\n",
+                "[ritual.summon.build]\ncommand = [\"true\"]\n",
+            ),
+        )
+        .unwrap();
+        let (payload, sound) =
+            crate::awaken_command::run(root.path(), &ritual, &[], true, &[], None, &mut Vec::new())
+                .unwrap();
+        assert!(sound, "{payload:?}");
+
+        let objects = giwri_store::LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(giwri_store::ContentStore::new(objects));
+        let registry =
+            giwri_store::DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let roots = giwri_engine::recorded_family(
+            content.as_ref(),
+            &registry,
+            RecordKind::ExecutionContinuation,
+            ExecutionContinuationRecord::decode,
+        )
+        .unwrap();
+        let root_continuation = roots
+            .into_iter()
+            .find(|continuation| continuation.parent().is_none())
+            .expect("the invocation admitted one root continuation");
+        let id = giwri_domain::ExecutionContinuationId::from_uuid(root_continuation.id().as_uuid())
+            .unwrap();
+        let branch = giwri_engine::reconstruct_branch(
+            content.as_ref(),
+            &registry,
+            id,
+            &giwri_store::Promised::nothing(),
+        )
+        .unwrap();
+        assert!(!branch.activation_records().is_empty());
+
+        let report = OutcomeReport::from_branch(&branch);
+
+        assert_eq!(report.successes, 1);
+        assert_eq!(report.pending, 0);
     }
 }
