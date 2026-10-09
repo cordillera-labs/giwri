@@ -291,3 +291,90 @@ pub mod gather {
     /// Every key one gather admits.
     pub const KEYS: &[&str] = &[EXPANSION, MEMBER_SLOT, SLOTS];
 }
+
+
+/// A named non-secret invocation argument.
+pub mod argument {
+    pub const KIND: &str = "kind";
+    pub const SHAPE: &str = "shape";
+    pub const DEFAULT: &str = "default";
+    pub const KEYS: &[&str] = &[KIND, SHAPE, DEFAULT];
+}
+
+/// The pinned, closed semantic JSON-shape grammar.
+pub mod json_shape {
+    pub const TYPE: &str = "type";
+    pub const MIN: &str = "min";
+    pub const MAX: &str = "max";
+    pub const MAX_BYTES: &str = "max_bytes";
+    pub const VALUES: &str = "values";
+    pub const FIELDS: &str = "fields";
+    pub const KEYS: &[&str] = &[TYPE, MIN, MAX, MAX_BYTES, VALUES, FIELDS];
+}
+
+/// A bounded recurrence's invocation-sourced visit budget.
+pub mod max_visits {
+    pub const FROM: &str = super::input::FROM;
+    pub const KEYS: &[&str] = &[FROM];
+}
+
+/// The immutable value handed from one visit to its successor.
+pub mod carry {
+    pub const KIND: &str = super::summon_slot::KIND;
+    pub const SHAPE: &str = super::summon_slot::SHAPE;
+    pub const FIRST: &str = "first";
+    pub const NEXT: &str = "next";
+    pub const KEYS: &[&str] = &[KIND, SHAPE, FIRST, NEXT];
+}
+
+/// A physical Waking-attempt predicate. Its numeric exit_code is distinct
+/// from the symbolic detail.code in the terminal-detail registry.
+pub mod route_attempt {
+    pub const KIND: &str = "kind";
+    pub const EXIT_CODE: &str = "exit_code";
+    pub const SIGNAL: &str = "signal";
+    pub const CATEGORY: &str = "category";
+    pub const REASON: &str = "reason";
+    pub const STAGE: &str = "stage";
+    pub const STEP: &str = "step";
+    pub const KEYS: &[&str] = &[KIND, EXIT_CODE, SIGNAL, CATEGORY, REASON, STAGE, STEP];
+}
+
+/// A registered terminal-detail code, optionally narrowed by typed evidence.
+pub mod route_detail {
+    pub const CODE: &str = "code";
+    pub const EXIT_CODE: &str = super::route_attempt::EXIT_CODE;
+    pub const SIGNAL: &str = super::route_attempt::SIGNAL;
+    pub const SLOT: &str = "slot";
+    pub const KEYS: &[&str] = &[CODE, EXIT_CODE, SIGNAL, SLOT];
+}
+
+/// One unordered routing rule.
+pub mod route_rule {
+    pub const WHEN: &str = "when";
+    pub const TO: &str = "to";
+    pub const KEYS: &[&str] = &[WHEN, TO];
+}
+
+/// One routing condition: an own-output predicate, or a classified fact.
+/// The named source is a reference, not a comparison literal.
+pub mod route_when {
+    pub const OUTPUT: &str = "output";
+    pub const DISPOSITION: &str = "disposition";
+    pub const SOURCE: &str = "source";
+    pub const DETAIL: &str = "detail";
+    pub const ATTEMPT: &str = "attempt";
+    pub const OTHERWISE: &str = "otherwise";
+    pub const KEYS: &[&str] = &[OUTPUT, DISPOSITION, SOURCE, DETAIL, ATTEMPT];
+}
+
+/// Scalar comparison operators used inside a route condition.
+pub mod route_comparison {
+    pub const EQ: &str = "eq";
+    pub const IN: &str = "in";
+    pub const LT: &str = "lt";
+    pub const LE: &str = "le";
+    pub const GT: &str = "gt";
+    pub const GE: &str = "ge";
+    pub const KEYS: &[&str] = &[EQ, IN, LT, LE, GT, GE];
+}
