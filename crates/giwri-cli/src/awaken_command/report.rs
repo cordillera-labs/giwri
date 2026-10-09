@@ -553,7 +553,6 @@ pub(super) fn summary_line(payload: &AwakenPayload) -> String {
     summary_line_for_visits(payload)
 }
 
-// clone-accepted: The compact summary repeats terminal rendering from detailed reporting but adds aggregate counts and a different ambiguity explanation for operators.
 pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
     if let Some(outcome) = &payload.outcome {
         let mut summary = if outcome.frontier == OutcomeFrontier::Open {
@@ -633,24 +632,7 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
             .visits
             .iter()
             .filter(|visit| visit.attempted && visit.disposition != "resolved")
-            .map(|visit| {
-                let mut rendered = match &visit.diagnostic {
-                    Some(diagnostic) => {
-                        format!("{} ({}: {diagnostic})", visit.summon, visit.disposition)
-                    }
-                    None => format!("{} ({})", visit.summon, visit.disposition),
-                };
-                // An ambiguous Publish is the one disposition whose meaning an
-                // operator cannot act on without being told what it implies:
-                // the destination moved, and nothing may replay it.
-                if visit.disposition == disposition_keyword(Disposition::PublishAmbiguous) {
-                    rendered.push_str(
-                        " [the destination may have changed; no automatic replay — route \
-                         diagnosis, Capture, notification, or review]",
-                    );
-                }
-                rendered
-            })
+            .map(render_unresolved_visit)
             .collect();
         format!(
             "awakened: {resolved}/{attempted} summon(s) resolved; not resolved: {}",
@@ -659,26 +641,28 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
     }
 }
 
-// clone-accepted: Structured terminal details retain their own rendering and Publish ambiguity advisory so callers do not depend on parsing the human summary string.
+fn render_unresolved_visit(visit: &AwakenVisit) -> String {
+    let mut rendered = match &visit.diagnostic {
+        Some(diagnostic) => format!(
+            "{} ({}: {diagnostic})",
+            visit.summon, visit.disposition
+        ),
+        None => format!("{} ({})", visit.summon, visit.disposition),
+    };
+    if visit.disposition == disposition_keyword(Disposition::PublishAmbiguous) {
+        rendered.push_str(
+            " [the destination may have changed; no automatic replay — route diagnosis, Capture, notification, or review]",
+        );
+    }
+    rendered
+}
+
 fn terminal_visit_details(payload: &AwakenPayload) -> Vec<String> {
     payload
         .visits
         .iter()
         .filter(|visit| visit.attempted && visit.disposition != "resolved")
-        .map(|visit| {
-            let mut rendered = match &visit.diagnostic {
-                Some(diagnostic) => {
-                    format!("{} ({}: {diagnostic})", visit.summon, visit.disposition)
-                }
-                None => format!("{} ({})", visit.summon, visit.disposition),
-            };
-            if visit.disposition == disposition_keyword(Disposition::PublishAmbiguous) {
-                rendered.push_str(
-                    " [the destination may have changed; no automatic replay — route diagnosis, Capture, notification, or review]",
-                );
-            }
-            rendered
-        })
+        .map(render_unresolved_visit)
         .collect()
 }
 
