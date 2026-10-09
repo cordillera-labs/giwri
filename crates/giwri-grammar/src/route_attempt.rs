@@ -3,6 +3,7 @@
 //! This is intentionally standalone until the 0.5.1 Ritual cutover. The
 //! predicate carries typed categories, never a diagnostic string.
 
+use crate::vocabulary::ritual_document::route_attempt;
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::{Result, ValueReader};
 use giwri_domain::{
@@ -91,25 +92,25 @@ impl RouteAttempt {
     ) -> std::result::Result<Self, DefinitionError> {
         let value = ValueReader::new(location, value);
         let mut reader = value.table()?;
-        let kind_entry = reader.required("kind")?;
+        let kind_entry = reader.required(route_attempt::KIND)?;
         let kind = AttemptKind::of_keyword(kind_entry.string()?).ok_or_else(|| {
             kind_entry.error(DefinitionErrorKind::InvalidRouteAttempt(
                 "kind must be exited, signalled, timed_out, or never_launched".to_owned(),
             ))
         })?;
         let attempt = match kind {
-            AttemptKind::Exited => Self::Exited(narrow(&reader.required("code")?, "exit code")?),
+            AttemptKind::Exited => Self::Exited(narrow(&reader.required(route_attempt::EXIT_CODE)?, "exit code")?),
             AttemptKind::Signalled => {
-                Self::Signalled(narrow(&reader.required("signal")?, "signal")?)
+                Self::Signalled(narrow(&reader.required(route_attempt::SIGNAL)?, "signal")?)
             }
             AttemptKind::TimedOut => Self::TimedOut,
             AttemptKind::NeverLaunched => {
-                let category = reader.required("category")?;
+                let category = reader.required(route_attempt::CATEGORY)?;
                 match category.string()? {
                     "sandbox_unavailable" => {
                         Self::NeverLaunched(PreLaunchMatch::SandboxUnavailable(
                             reader
-                                .optional("reason")
+                                .optional(route_attempt::REASON)
                                 .map(|value| {
                                     UnavailableReason::from_keyword(value.string()?).ok_or_else(
                                         || {
@@ -125,7 +126,7 @@ impl RouteAttempt {
                     "sandbox_refused" => Self::NeverLaunched(PreLaunchMatch::SandboxRefused),
                     "sandbox_setup_failed" => {
                         let stage = reader
-                            .optional("stage")
+                            .optional(route_attempt::STAGE)
                             .map(|value| {
                                 SetupStage::from_keyword(value.string()?).ok_or_else(|| {
                                     value.error(DefinitionErrorKind::InvalidRouteAttempt(
@@ -135,7 +136,7 @@ impl RouteAttempt {
                             })
                             .transpose()?;
                         let step = reader
-                            .optional("step")
+                            .optional(route_attempt::STEP)
                             .map(|value| {
                                 SetupStep::from_keyword(value.string()?).ok_or_else(|| {
                                     value.error(DefinitionErrorKind::InvalidRouteAttempt(
@@ -162,7 +163,7 @@ impl RouteAttempt {
                     }
                     "secret_unresolved" => Self::NeverLaunched(PreLaunchMatch::SecretUnavailable(
                         reader
-                            .optional("reason")
+                            .optional(route_attempt::REASON)
                             .map(|value| {
                                 SecretUnavailable::of_keyword(value.string()?).ok_or_else(|| {
                                     value.error(DefinitionErrorKind::InvalidRouteAttempt(
@@ -208,7 +209,7 @@ mod tests {
     #[test]
     fn parses_numeric_attempts_and_closed_prelaunch_subtypes() {
         assert_eq!(
-            parse("kind = 'exited'\ncode = 2").unwrap(),
+            parse("kind = 'exited'\nexit_code = 2").unwrap(),
             RouteAttempt::Exited(2)
         );
         assert_eq!(
@@ -289,8 +290,8 @@ mod tests {
             "kind = 'exited'",
             "kind = 'signalled'",
             "kind = 'exited'\nsignal = 1",
-            "kind = 'timed_out'\ncode = 0",
-            "kind = 'exited'\ncode = 2147483648",
+            "kind = 'timed_out'\nexit_code = 0",
+            "kind = 'exited'\nexit_code = 2147483648",
             "kind = 'never_launched'",
             "kind = 'never_launched'\ncategory = 'sandbox_refused'\nreason = 'x'",
             "kind = 'never_launched'\ncategory = 'sandbox_setup_failed'\nstage = 'namespace-creation'\nstep = 'pivot-root'",
