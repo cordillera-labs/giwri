@@ -355,30 +355,8 @@ fn load_pinned_invocation(
     }
     let mut pinned = BTreeMap::new();
     for argument in arguments {
-        let bytes = content
-            .load(&argument.value())
-            .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
-        let value = giwri_domain::CanonicalJson::parse(&bytes).map_err(|error| {
-            graph_instance_admission_error(
-                project_root,
-                format!(
-                    "pinned invocation value '{}' is not canonical JSON: {error}",
-                    argument.name()
-                ),
-            )
-        })?;
-        if value.to_canonical_bytes() != bytes
-            || giwri_domain::ContentDigest::compute(giwri_domain::DigestDomain::JsonValue, &bytes)
-                != argument.value()
-        {
-            return Err(graph_instance_admission_error(
-                project_root,
-                format!(
-                    "pinned invocation value '{}' does not match its digest",
-                    argument.name()
-                ),
-            ));
-        }
+        let value =
+            load_pinned_argument_value(content, argument.name(), argument.value(), project_root)?;
         if pinned
             .insert(argument.name().clone(), (argument.origin(), value))
             .is_some()
@@ -389,9 +367,64 @@ fn load_pinned_invocation(
             ));
         }
     }
-    let values = giwri_engine::InvocationValues::from_pinned(&declarations, &pinned)
-        .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
+    let values = invocation_values_from_pinned(&declarations, &pinned, project_root)?;
     Ok((values, Some(record.clone())))
+}
+
+fn load_pinned_argument_value(
+    content: &ContentStore<LocalObjectStore>,
+    name: &Name,
+    digest: ContentDigest,
+    project_root: &Path,
+) -> Result<giwri_domain::CanonicalJson, GiwriError> {
+    let bytes = content
+        .load(&digest)
+        .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
+    decode_pinned_argument_bytes(name, digest, &bytes, project_root)
+}
+
+fn decode_pinned_argument_bytes(
+    name: &Name,
+    digest: ContentDigest,
+    bytes: &[u8],
+    project_root: &Path,
+) -> Result<giwri_domain::CanonicalJson, GiwriError> {
+    let value = giwri_domain::CanonicalJson::parse(bytes).map_err(|error| {
+        graph_instance_admission_error(
+            project_root,
+            format!("pinned invocation value '{name}' is not canonical JSON: {error}"),
+        )
+    })?;
+    if value.to_canonical_bytes() != bytes
+        || giwri_domain::ContentDigest::compute(giwri_domain::DigestDomain::JsonValue, bytes)
+            != digest
+    {
+        return Err(graph_instance_admission_error(
+            project_root,
+            format!("pinned invocation value '{name}' does not match its digest"),
+        ));
+    }
+    Ok(value)
+}
+
+fn invocation_values_from_pinned(
+    declarations: &BTreeMap<Name, giwri_engine::ArgumentDeclaration>,
+    pinned: &BTreeMap<
+        Name,
+        (
+            giwri_engine::InvocationValueOrigin,
+            giwri_domain::CanonicalJson,
+        ),
+    >,
+    project_root: &Path,
+) -> Result<giwri_engine::InvocationValues, GiwriError> {
+    match giwri_engine::InvocationValues::from_pinned(declarations, pinned) {
+        Ok(values) => Ok(values),
+        Err(error) => Err(graph_instance_admission_error(
+            project_root,
+            error.to_string(),
+        )),
+    }
 }
 
 pub(super) fn project_resumable_branch(
@@ -547,13 +580,10 @@ pub(super) fn execute_resumed_branch_with(
         sandbox_kind,
         has_work: _,
     } = prepared;
-    let prior_route_targets = prior_route_targets(&branch).map_err(|error| {
-        ExecError::new("resume.route", ExecErrorKind::ExecutionProvenance(error))
-    })?;
+    let prior_route_targets = prior_route_targets(&branch).map_err(resume_route_error)?;
     let recovered_route_sources =
-        prior_route_sources(content, &branch, &projection, &prior_route_targets).map_err(
-            |error| ExecError::new("resume.route", ExecErrorKind::ExecutionProvenance(error)),
-        )?;
+        prior_route_sources(content, &branch, &projection, &prior_route_targets)
+            .map_err(resume_route_error)?;
     let decisions_by_id: HashMap<_, _> = branch
         .route_decisions()
         .iter()
@@ -567,22 +597,14 @@ pub(super) fn execute_resumed_branch_with(
         else {
             continue;
         };
-        let source = decisions_by_id.get(&decision).ok_or_else(|| {
-            ExecError::new(
-                "resume.route",
-                ExecErrorKind::ExecutionProvenance(
-                    "a route-created edge obligation has no admitted RouteDecision".to_owned(),
-                ),
-            )
-        })?;
-        let obligation_source = obligation.source().ok_or_else(|| {
-            ExecError::new(
-                "resume.route",
-                ExecErrorKind::ExecutionProvenance(
-                    "a route-created edge obligation has no source Summon".to_owned(),
-                ),
-            )
-        })?;
+        let source = require_resume_route_value(
+            decisions_by_id.get(&decision).copied(),
+            "a route-created edge obligation has no admitted RouteDecision",
+        )?;
+        let obligation_source = require_resume_route_value(
+            obligation.source(),
+            "a route-created edge obligation has no source Summon",
+        )?;
         if source.route_site() != obligation_source {
             return Err(ExecError::new(
                 "resume.route",
@@ -838,13 +860,15 @@ pub(super) fn execute_resumed_branch_with(
         &engine.diagnostics,
         &engine.boundaries,
     );
-    let recovered = giwri_engine::reconstruct_branch(
-        content,
-        registry,
-        child_id,
-        &giwri_store::Promised::nothing(),
-    )
-    .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
+    let recovered = map_resume_branch_reconstruction(
+        project_root,
+        giwri_engine::reconstruct_branch(
+            content,
+            registry,
+            child_id,
+            &giwri_store::Promised::nothing(),
+        ),
+    )?;
     result.outcome = Some(outcome_report(&recovered));
     result.resume = Some(ResumeReport {
         parent: parent.to_string(),
@@ -854,6 +878,21 @@ pub(super) fn execute_resumed_branch_with(
     let sound = is_sound(&result);
     drop(invocation);
     Ok((result, sound))
+}
+
+fn resume_route_error(detail: String) -> ExecError {
+    ExecError::new("resume.route", ExecErrorKind::ExecutionProvenance(detail))
+}
+
+fn require_resume_route_value<T>(value: Option<T>, detail: &str) -> Result<T, ExecError> {
+    value.ok_or_else(|| resume_route_error(detail.to_owned()))
+}
+
+fn map_resume_branch_reconstruction<T, E: std::fmt::Display>(
+    project_root: &Path,
+    result: Result<T, E>,
+) -> Result<T, GiwriError> {
+    result.map_err(|error| graph_instance_admission_error(project_root, error.to_string()))
 }
 
 fn create_resume_workspace(
@@ -2230,6 +2269,36 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
+    #[test]
+    fn resume_route_value_errors_preserve_execution_provenance() {
+        let detail = "missing route decision";
+        assert_eq!(require_resume_route_value(Some(7), detail).unwrap(), 7);
+        let error = require_resume_route_value::<u8>(None, detail)
+            .expect_err("missing route facts must be reported");
+        assert_eq!(error.location(), "resume.route");
+        assert_eq!(
+            error.kind(),
+            &ExecErrorKind::ExecutionProvenance(detail.to_owned())
+        );
+    }
+
+    #[test]
+    fn resume_branch_reconstruction_errors_are_located_at_the_project() {
+        let project_root = Path::new("/fixture/project");
+        assert_eq!(
+            map_resume_branch_reconstruction(project_root, Ok::<_, &str>(7)).unwrap(),
+            7
+        );
+        let error = map_resume_branch_reconstruction(
+            project_root,
+            Err::<(), _>("injected reconstruction failure"),
+        )
+        .expect_err("reconstruction failure must be an admission error");
+        let rendered = error.to_string();
+        assert!(rendered.contains("fixture/project"));
+        assert!(rendered.contains("injected reconstruction failure"));
+    }
+
     fn activation_record() -> giwri_engine::ActivationRecord {
         let graph = graph();
         let mut scheduled = crate::awaken_command::tests::ScheduledOrigins::default();
@@ -2350,6 +2419,51 @@ mod tests {
             Vec::new(),
         )
         .expect("the synthetic first visit is valid")
+    }
+
+    #[test]
+    fn pinned_invocation_value_loading_reports_missing_and_malformed_content() {
+        let root = tempfile::TempDir::new().unwrap();
+        let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
+        let project_root = Path::new("/fixture/project");
+        let name = Name::new("rounds").unwrap();
+        let missing = ContentDigest::compute(giwri_domain::DigestDomain::JsonValue, b"2");
+        let missing_error = load_pinned_argument_value(&content, &name, missing, project_root)
+            .expect_err("missing pinned content is a located admission error");
+        assert!(missing_error.to_string().contains("fixture/project"));
+
+        let malformed = content
+            .preserve(giwri_domain::DigestDomain::JsonValue, b"not json")
+            .unwrap()
+            .digest();
+        let malformed_error = load_pinned_argument_value(&content, &name, malformed, project_root)
+            .expect_err("non-JSON pinned content cannot become an invocation value");
+        assert!(malformed_error.to_string().contains("not canonical JSON"));
+    }
+
+    #[test]
+    fn pinned_invocation_value_shape_failure_is_a_located_admission_error() {
+        let name = Name::new("rounds").unwrap();
+        let declarations = BTreeMap::from([(
+            name.clone(),
+            giwri_engine::ArgumentDeclaration::new(
+                Some(giwri_grammar::JsonShape::Integer { min: 1, max: 3 }),
+                None,
+            )
+            .unwrap(),
+        )]);
+        let pinned = BTreeMap::from([(
+            name,
+            (
+                giwri_engine::InvocationValueOrigin::Provided,
+                giwri_domain::CanonicalJson::integer(4),
+            ),
+        )]);
+
+        let error =
+            invocation_values_from_pinned(&declarations, &pinned, Path::new("/fixture/project"))
+                .expect_err("a pinned value outside its authored shape is refused");
+        assert!(error.to_string().contains("shape"));
     }
 
     #[test]
