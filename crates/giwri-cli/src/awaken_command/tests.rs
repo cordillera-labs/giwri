@@ -872,6 +872,51 @@ command = ["true"]
 }
 
 #[test]
+fn route_attempt_predicates_refuse_a_terminal_source_without_a_waking_result() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "attempt-route-without-waking"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+route = [
+  { when = { disposition = "execution_failed", attempt = { kind = "exited", code = 2 } }, to = [] },
+  { when = "otherwise", to = [] },
+]
+"#,
+        |engine| {
+            let build = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            let disposition = TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                activation,
+                Disposition::ExecutionFailed,
+            );
+            let source = RouteSourceFacts {
+                fate: ActivationFate::Terminal(disposition),
+                disposition: Disposition::ExecutionFailed,
+                classification: None,
+                waking_result: None,
+                input_conflict: None,
+            };
+
+            let error = engine
+                .route_targets_for(&build, activation, &source)
+                .expect_err("an attempt predicate cannot invent a missing WakingResult");
+            assert!(matches!(
+                error.kind(),
+                ExecErrorKind::ExecutionProvenance(detail)
+                    if detail.contains("no governing WakingResult")
+            ));
+        },
+    );
+}
+
+#[test]
 fn route_admission_refuses_missing_activation_and_invalid_waking_reference() {
     with_engine(
         r#"
@@ -1096,7 +1141,10 @@ name = "typed-secret-reservation"
 entries = ["build"]
 default-runtime = "local"
 [ritual.runtime.local]
-secrets = [{ ref = "agent-token", env = "AGENT_TOKEN" }]
+secrets = [
+  { ref = "agent-token", env = "AGENT_TOKEN" },
+  { ref = "upload-token", file = "upload-token" },
+]
 [ritual.argument.tier]
 kind = "json"
 shape = { type = "enum", values = ["high"] }
@@ -1251,6 +1299,87 @@ after = ["left", "right"]
                 giwri_engine::JoinBranchEvidence::Satisfied {
                     fate: resolution.id()
                 }
+            );
+        },
+    );
+}
+
+#[test]
+fn inactive_join_closure_requires_a_consistent_retained_cause() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "join-closure-cause"
+entries = ["left", "right"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.left]
+command = ["true"]
+[ritual.summon.right]
+command = ["true"]
+[ritual.summon.join]
+command = ["true"]
+after = ["left", "right"]
+"#,
+        |engine| {
+            let selected =
+                BTreeSet::from([Name::new("left").unwrap(), Name::new("right").unwrap()]);
+            let mut scheduler = ScheduledOrigins {
+                failure: Some(Name::new("right").unwrap()),
+                ..ScheduledOrigins::default()
+            };
+            giwri_engine::traverse(engine.graph, &selected, &mut scheduler).unwrap();
+            let join = scheduler.contexts[&Name::new("join").unwrap()].clone();
+            let edge = match join.origin() {
+                giwri_engine::ActivationOrigin::IncomingEdges(edges) => edges
+                    .iter()
+                    .find(|edge| edge.producer() == &Name::new("right").unwrap())
+                    .unwrap(),
+                giwri_engine::ActivationOrigin::Entry { .. } => panic!("join is not an entry"),
+            };
+            let source = edge.source_activation().unwrap();
+
+            assert!(
+                engine
+                    .join_branch_closure("test", edge.producer(), source, join.summon())
+                    .is_err()
+            );
+
+            let source_context = scheduler.contexts[edge.producer()].clone();
+            let source_record = ActivationRecord::new(&source_context, engine.continuation);
+            let disposition = TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                source,
+                Disposition::ExecutionFailed,
+            );
+            let fate = ActivationFate::Terminal(disposition.clone());
+            let targets = vec![join.summon().clone()];
+            let decision = RouteDecisionRecord::new(
+                RecordId::generate(RecordKind::RouteDecision),
+                &source_record,
+                &fate,
+                None,
+                None,
+                None,
+                vec![EvaluatedRouteFact::Disposition {
+                    fate: disposition.id(),
+                }],
+                RouteDecisionMatch::PolicyDisposition {
+                    disposition: Disposition::ExecutionFailed,
+                    targets: targets.clone(),
+                },
+                targets.clone(),
+                targets,
+            )
+            .unwrap();
+            engine
+                .route_decisions_by_activation
+                .insert(source, decision);
+            assert!(
+                engine
+                    .join_branch_closure("test", edge.producer(), source, join.summon())
+                    .is_err()
             );
         },
     );

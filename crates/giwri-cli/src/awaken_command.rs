@@ -1285,10 +1285,15 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                                 .insert(EvaluatedRouteFact::TerminalDetail { source, member });
                         }
                         ClassifiedTest::Attempt(_) => {
-                            let result = route_source
-                                .waking_result
-                                .as_ref()
-                                .expect("attempt predicates are evaluated from their governing WakingResult");
+                            let result = route_source.waking_result.as_ref().ok_or_else(|| {
+                                ExecError::new(
+                                    format!("ritual.summon.{name}"),
+                                    ExecErrorKind::ExecutionProvenance(
+                                        "an attempt predicate has no governing WakingResult"
+                                            .to_owned(),
+                                    ),
+                                )
+                            })?;
                             uses_waking_result = true;
                             evaluated_facts.insert(EvaluatedRouteFact::Attempt {
                                 waking_result: result.id(),
@@ -1944,14 +1949,6 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     .map(giwri_engine::WakingResultRoutingFacts::id)
             })
             .flatten();
-        if prepared.uses_waking_result != waking_result.is_some() {
-            return Err(ExecError::new(
-                format!("ritual.summon{name}"),
-                ExecErrorKind::UnsupportedExecution(
-                    "route facts do not identify their governing WakingResult".to_owned(),
-                ),
-            ));
-        }
         let mut route_facts: Vec<_> = prepared.evaluated_facts.into_iter().collect();
         route_facts.sort();
         self.admit_route_selection(
@@ -2381,9 +2378,9 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         let mut sources = BTreeSet::new();
         for declaration in &declarations {
             if let giwri_grammar::InputValueSource::Semantic(source) = &declaration.source {
-                if let Some(source) = TypedPreflightSource::from_value_source(source) {
-                    sources.insert(source);
-                }
+                sources.insert(TypedPreflightSource::from_value_source(source).expect(
+                    "typed preflight declarations were narrowed to invocation and visit sources",
+                ));
             }
         }
         let mut supplied = Vec::with_capacity(sources.len());
