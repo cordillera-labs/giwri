@@ -4318,6 +4318,20 @@ mod tests {
     }
 
     #[test]
+    fn evaluated_terminal_detail_retains_its_typed_member() {
+        let fact = EvaluatedRouteFact::TerminalDetail {
+            source: RecordId::generate(RecordKind::WakingResult),
+            member: Some(giwri_engine::RouteDetailEvidenceMember::Slot),
+        };
+
+        let explanation = why_evaluated_route_fact(&fact);
+
+        assert_eq!(explanation.kind, "terminal_detail");
+        assert_eq!(explanation.member.as_deref(), Some("Slot"));
+        assert_eq!(explanation.selector, None);
+    }
+
+    #[test]
     fn activation_provenance_renders_optional_route_fact_member() {
         let provenance = WhyActivationProvenance {
             graph_instance: "graph".to_owned(),
