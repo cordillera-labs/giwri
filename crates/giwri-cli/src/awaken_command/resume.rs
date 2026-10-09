@@ -597,11 +597,11 @@ pub(super) fn execute_resumed_branch_with(
         else {
             continue;
         };
-        let source = require_resume_route_value(
+        let source = require_resume_route_decision(
             decisions_by_id.get(&decision).copied(),
             "a route-created edge obligation has no admitted RouteDecision",
         )?;
-        let obligation_source = require_resume_route_value(
+        let obligation_source = require_resume_route_source(
             obligation.source(),
             "a route-created edge obligation has no source Summon",
         )?;
@@ -884,14 +884,24 @@ fn resume_route_error(detail: String) -> ExecError {
     ExecError::new("resume.route", ExecErrorKind::ExecutionProvenance(detail))
 }
 
-fn require_resume_route_value<T>(value: Option<T>, detail: &str) -> Result<T, ExecError> {
+fn require_resume_route_decision<'a>(
+    value: Option<&'a giwri_engine::RouteDecisionRecord>,
+    detail: &str,
+) -> Result<&'a giwri_engine::RouteDecisionRecord, ExecError> {
     value.ok_or_else(|| resume_route_error(detail.to_owned()))
 }
 
-fn map_resume_branch_reconstruction<T, E: std::fmt::Display>(
+fn require_resume_route_source<'a>(
+    value: Option<&'a Name>,
+    detail: &str,
+) -> Result<&'a Name, ExecError> {
+    value.ok_or_else(|| resume_route_error(detail.to_owned()))
+}
+
+fn map_resume_branch_reconstruction(
     project_root: &Path,
-    result: Result<T, E>,
-) -> Result<T, GiwriError> {
+    result: Result<giwri_engine::BranchRecovery, giwri_engine::RecoveryFailure>,
+) -> Result<giwri_engine::BranchRecovery, GiwriError> {
     result.map_err(|error| graph_instance_admission_error(project_root, error.to_string()))
 }
 
@@ -2272,26 +2282,30 @@ mod tests {
     #[test]
     fn resume_route_value_errors_preserve_execution_provenance() {
         let detail = "missing route decision";
-        assert_eq!(require_resume_route_value(Some(7), detail).unwrap(), 7);
-        let error = require_resume_route_value::<u8>(None, detail)
+        let error = require_resume_route_decision(None, detail)
             .expect_err("missing route facts must be reported");
         assert_eq!(error.location(), "resume.route");
         assert_eq!(
             error.kind(),
             &ExecErrorKind::ExecutionProvenance(detail.to_owned())
         );
+
+        let error = require_resume_route_source(None, "missing source Summon")
+            .expect_err("an obligation without its source must be rejected");
+        assert_eq!(
+            error.kind(),
+            &ExecErrorKind::ExecutionProvenance("missing source Summon".to_owned())
+        );
     }
 
     #[test]
     fn resume_branch_reconstruction_errors_are_located_at_the_project() {
         let project_root = Path::new("/fixture/project");
-        assert_eq!(
-            map_resume_branch_reconstruction(project_root, Ok::<_, &str>(7)).unwrap(),
-            7
-        );
         let error = map_resume_branch_reconstruction(
             project_root,
-            Err::<(), _>("injected reconstruction failure"),
+            Err(giwri_engine::RecoveryFailure::InvalidBranch {
+                detail: "injected reconstruction failure".to_owned(),
+            }),
         )
         .expect_err("reconstruction failure must be an admission error");
         let rendered = error.to_string();
