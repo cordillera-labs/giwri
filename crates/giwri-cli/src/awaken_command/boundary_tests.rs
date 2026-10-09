@@ -6181,6 +6181,99 @@ fn pinned_automatic_entry_selection_refuses_ambiguous_or_inconsistent_history() 
 }
 
 #[test]
+fn resume_pinned_selection_refuses_unavailable_or_malformed_configuration_values() {
+    let project = project();
+    let content = giwri_store::ContentStore::new(
+        giwri_store::LocalObjectStore::create(project.path()).expect("the fixture store opens"),
+    );
+    let graph = crate::document_loading::load_text(LINEAR.to_owned())
+        .expect("the single-entry Ritual is valid")
+        .graph;
+    let digest = |domain| giwri_domain::ContentDigest::compute(domain, b"pinned selection fixture");
+    let instance = |effective_configuration| {
+        GraphInstanceRecord::new(
+            RecordId::generate(RecordKind::GraphInstance),
+            digest(giwri_domain::DigestDomain::DefinitionText),
+            digest(giwri_domain::DigestDomain::NormalizedDefinition),
+            None,
+            None,
+            digest(giwri_domain::DigestDomain::ElaboratedGraph),
+            effective_configuration,
+            RecordId::generate(RecordKind::Capture),
+            digest(giwri_domain::DigestDomain::Tree),
+            GraphInstanceSource::ExternalLocalPath(std::path::PathBuf::from(
+                "/fixture/ritual.toml",
+            )),
+            giwri_domain::ObservationTimestamp::new(1, giwri_domain::ClockQuality::Unknown),
+            "fixture-executor",
+            "0.1.0",
+            None,
+        )
+        .expect("the synthetic instance pins valid typed identities")
+    };
+
+    let missing_configuration = digest(giwri_domain::DigestDomain::EffectiveConfiguration);
+    let error = super::resume::load_pinned_selection(
+        &content,
+        &instance(missing_configuration),
+        &graph,
+        project.path(),
+    )
+    .expect_err("the selected GraphInstance's pinned configuration must be present");
+    assert!(error.to_string().contains("no preserved value"), "{error}");
+
+    let malformed_configuration = content
+        .preserve(
+            giwri_domain::DigestDomain::EffectiveConfiguration,
+            b"not an effective configuration",
+        )
+        .expect("the malformed fixture bytes are preserved under their digest");
+    let error = super::resume::load_pinned_selection(
+        &content,
+        &instance(malformed_configuration.digest()),
+        &graph,
+        project.path(),
+    )
+    .expect_err("a digest-valid but malformed selection is refused");
+    assert!(error.to_string().contains("not canonical JSON"), "{error}");
+
+    let argument = Name::new("tier").expect("the invocation name is valid");
+    let declarations = BTreeMap::from([(
+        argument.clone(),
+        giwri_engine::ArgumentDeclaration::new(None, None)
+            .expect("the argument declaration is valid"),
+    )]);
+    let pinned = BTreeMap::from([(
+        argument,
+        (
+            giwri_engine::InvocationValueOrigin::Provided,
+            CanonicalJson::string("high"),
+        ),
+    )]);
+    let values = giwri_engine::InvocationValues::from_pinned(&declarations, &pinned)
+        .expect("the invocation value is valid");
+    let configuration = EffectiveConfigurationSnapshot::with_invocation_values(
+        &[Name::new("build").unwrap()],
+        giwri_engine::EntrySelectionSource::Explicit,
+        &values,
+    );
+    let configuration = content
+        .preserve(
+            giwri_domain::DigestDomain::EffectiveConfiguration,
+            configuration.canonical_bytes(),
+        )
+        .expect("the configuration is preserved but its JSON value is not");
+    let error = super::resume::load_pinned_selection(
+        &content,
+        &instance(configuration.digest()),
+        &graph,
+        project.path(),
+    )
+    .expect_err("resume validates invocation value content before selecting entries");
+    assert!(error.to_string().contains("required JSON value"), "{error}");
+}
+
+#[test]
 fn resume_resolution_restore_validates_slot_names_domains_and_legacy_ownership() {
     let project = project();
     let content = giwri_store::ContentStore::new(
