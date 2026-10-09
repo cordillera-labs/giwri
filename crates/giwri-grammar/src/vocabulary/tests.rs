@@ -15,8 +15,14 @@ const CLOSED_TABLES: &[(&str, &[&str])] = &[
     ("json shape", ritual_document::json_shape::KEYS),
     ("max_visits declaration", ritual_document::max_visits::KEYS),
     ("carry declaration", ritual_document::carry::KEYS),
-    ("route attempt predicate", ritual_document::route_attempt::KEYS),
-    ("route detail predicate", ritual_document::route_detail::KEYS),
+    (
+        "route attempt predicate",
+        ritual_document::route_attempt::KEYS,
+    ),
+    (
+        "route detail predicate",
+        ritual_document::route_detail::KEYS,
+    ),
     ("route rule", ritual_document::route_rule::KEYS),
     ("route when predicate", ritual_document::route_when::KEYS),
     ("route comparison", ritual_document::route_comparison::KEYS),
