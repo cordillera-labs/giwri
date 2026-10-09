@@ -1842,25 +1842,25 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         source: &SemanticValueSource,
         visit: Option<&giwri_engine::LoopVisitRecord>,
     ) -> Result<CanonicalJson, ExecError> {
-        if matches!(source, SemanticValueSource::Visit(_)) {
-            let visit = visit.ok_or_else(|| {
-                ExecError::new(
-                    "ritual.route",
-                    ExecErrorKind::InputResolution(format!(
-                        "route value '{source}' has no bounded-cycle visit scope"
-                    )),
-                )
-            })?;
-            let carries = &self
-                .graph
-                .ritual()
-                .summons
-                .get(visit.cycle_entry())
-                .expect("the validated cycle entry is a declared Summon")
-                .carry;
-            return semantic_visit_route_value(self.content, source, visit, carries);
-        }
         let bytes = match source {
+            SemanticValueSource::Visit(_) => {
+                let visit = visit.ok_or_else(|| {
+                    ExecError::new(
+                        "ritual.route",
+                        ExecErrorKind::InputResolution(format!(
+                            "route value '{source}' has no bounded-cycle visit scope"
+                        )),
+                    )
+                })?;
+                let carries = &self
+                    .graph
+                    .ritual()
+                    .summons
+                    .get(visit.cycle_entry())
+                    .expect("the validated cycle entry is a declared Summon")
+                    .carry;
+                return semantic_visit_route_value(self.content, source, visit, carries);
+            }
             SemanticValueSource::Invocation(argument) => self
                 .invocation_values
                 .get(argument)
@@ -1879,7 +1879,6 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                         ExecErrorKind::ExecutionProvenance(error.to_string()),
                     )
                 })?,
-            SemanticValueSource::Visit(_) => unreachable!("handled before source resolution"),
         }
         .ok_or_else(|| {
             ExecError::new(

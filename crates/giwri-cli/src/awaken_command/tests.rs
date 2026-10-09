@@ -1119,6 +1119,12 @@ input = [{ from = "invocation.tier", env = "MODEL_TIER" }]
 }
 
 #[test]
+fn typed_preflight_does_not_claim_resolved_outputs_as_invocation_sources() {
+    let source = giwri_grammar::ValueSource::parse("build.result").unwrap();
+    assert_eq!(TypedPreflightSource::from_value_source(&source), None);
+}
+
+#[test]
 fn typed_materialization_maps_a_local_cas_failure_to_input_resolution() {
     with_engine(
         r#"
