@@ -856,6 +856,7 @@ fn read_u32(reader: &BodyReader<'_>, member: &str) -> Result<u32, RecordDecodeEr
         .map_err(|_| BodyReader::wrong_shape(member, "a positive bounded whole number"))
 }
 
+// clone-accepted: The LoopVisit decoder locally validates its own record-family identity; the repeated typed-reference check remains at this schema boundary.
 fn validate_record_kind(
     id: RecordId,
     expected: RecordKind,
@@ -871,6 +872,7 @@ fn validate_record_kind(
     }
 }
 
+// clone-accepted: Typed LoopVisit references share decoding mechanics with other record families but remain scoped to this record's declared members.
 fn typed_reference(
     reader: &BodyReader<'_>,
     member: &str,
