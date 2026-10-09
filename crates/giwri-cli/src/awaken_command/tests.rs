@@ -50,6 +50,14 @@ fn with_engine<R>(
     ritual_text: &str,
     exercise: impl FnOnce(&mut Engine<'_, '_, AnySandbox>) -> R,
 ) -> R {
+    with_engine_and_sandbox(ritual_text, AnySandbox::None(Unsandboxed::new()), exercise)
+}
+
+fn with_engine_and_sandbox<R>(
+    ritual_text: &str,
+    sandbox: AnySandbox,
+    exercise: impl FnOnce(&mut Engine<'_, '_, AnySandbox>) -> R,
+) -> R {
     let project = TempDir::new().unwrap();
     let anchor = held(project.path());
     let config = ProjectConfig::parse(
@@ -80,7 +88,6 @@ include = []
     let registry =
         DurableRecordRegistry::observed_by_with_content_index(content.clone(), observation, &index);
     let cache = MaterializationCache::under_anchored(&anchor);
-    let sandbox = AnySandbox::None(Unsandboxed::new());
     let executor_instance = ExecutorInstanceId::generate();
     let executor = std::sync::Arc::new(Executor::new(
         content.as_ref(),
@@ -2890,6 +2897,36 @@ fn execute_worker_batch_maps_a_panicked_worker_into_scheduler_error() {
         .expect_err("a panicked worker cannot return a batch result");
 
     assert!(error.to_string().contains("worker panicked"));
+}
+
+#[test]
+fn decide_batch_propagates_a_panicked_sandbox_worker() {
+    with_engine_and_sandbox(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "sandbox-worker-panic"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        AnySandbox::PanicsOnLaunch,
+        |engine| {
+            let name = Name::new("build").unwrap();
+            let mut scheduler = ScheduledOrigins::default();
+            giwri_engine::traverse(engine.graph, &BTreeSet::new(), &mut scheduler).unwrap();
+            let context = scheduler.contexts[&name].clone();
+            engine.visit(&context).unwrap();
+
+            let error = engine
+                .decide_batch(&[(name, context.activation())])
+                .expect_err("a panicked sandbox worker is a scheduler error");
+
+            assert!(error.to_string().contains("worker panicked"), "{error}");
+        },
+    );
 }
 
 #[test]

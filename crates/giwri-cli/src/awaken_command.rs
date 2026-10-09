@@ -193,6 +193,8 @@ fn unresolvable_helper(error: &HelperResolutionError) -> GiwriError {
 enum AnySandbox {
     Real(LinuxNamespaceSandbox),
     None(Unsandboxed),
+    #[cfg(test)]
+    PanicsOnLaunch,
 }
 
 impl Sandbox for AnySandbox {
@@ -200,6 +202,8 @@ impl Sandbox for AnySandbox {
         match self {
             Self::Real(sandbox) => sandbox.kind(),
             Self::None(sandbox) => sandbox.kind(),
+            #[cfg(test)]
+            Self::PanicsOnLaunch => SandboxKind::Unsandboxed,
         }
     }
 
@@ -207,6 +211,8 @@ impl Sandbox for AnySandbox {
         match self {
             Self::Real(sandbox) => sandbox.launch(spec),
             Self::None(sandbox) => sandbox.launch(spec),
+            #[cfg(test)]
+            Self::PanicsOnLaunch => panic!("simulated sandbox worker panic"),
         }
     }
 }
