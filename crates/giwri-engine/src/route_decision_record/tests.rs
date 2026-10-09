@@ -367,6 +367,98 @@ fn route_decision_validator_rejects_incoherent_typed_facts_and_scopes() {
 }
 
 #[test]
+fn route_decision_validator_accepts_scoped_visit_and_skipped_detail_facts() {
+    let base = fixture();
+
+    let visit = record_id(RecordKind::LoopVisit);
+    let mut scoped = base.clone();
+    scoped.visit = Some(visit);
+    scoped.evaluated_facts = vec![EvaluatedRouteFact::Value(RouteValueSelector::Visit {
+        visit,
+        value: VisitValueSelector::Number,
+        fields: vec![],
+    })];
+    assert!(scoped.validate(None).is_ok());
+
+    let skipped = TerminalDisposition::new(
+        record_id(RecordKind::TerminalDisposition),
+        base.source_activation(),
+        Disposition::Skipped,
+    );
+    let mut detail = base;
+    detail.terminal_fate = skipped.id();
+    detail.evaluated_facts = vec![EvaluatedRouteFact::TerminalDetail {
+        source: skipped.id(),
+        member: None,
+    }];
+    assert!(detail.validate(None).is_ok());
+}
+
+#[test]
+fn route_decision_validator_refuses_missing_or_wrong_typed_physical_facts() {
+    let base = fixture();
+
+    let mut wrong_continuation = base.clone();
+    wrong_continuation.continuation = record_id(RecordKind::InvocationValues);
+    assert!(wrong_continuation.validate(None).is_err());
+
+    let mut missing_physical_result = base.clone();
+    missing_physical_result.waking_result = Some(record_id(RecordKind::WakingResult));
+    assert!(missing_physical_result.validate(None).is_err());
+
+    let mut wrong_attempt_family = base;
+    wrong_attempt_family.evaluated_facts = vec![EvaluatedRouteFact::Attempt {
+        waking_result: record_id(RecordKind::InvocationValues),
+    }];
+    assert!(wrong_attempt_family.validate(None).is_err());
+
+    assert!(validate_matching(&RouteDecisionMatch::Rules(vec![fallback_rule()])).is_err());
+    assert!(validate_matching(&RouteDecisionMatch::Fallback(ordinary_rule("report"))).is_err());
+}
+
+#[test]
+fn classified_route_codec_accepts_each_typed_test_and_signal_evidence() {
+    let comparison = object(&[
+        ("operator", CanonicalJson::string("eq")),
+        ("value", CanonicalJson::string("high")),
+    ]);
+    let value_test = object(&[
+        ("kind", CanonicalJson::string("value")),
+        ("source", CanonicalJson::string("invocation.tier")),
+        ("comparison", comparison),
+    ]);
+    let detail_test = object(&[
+        ("kind", CanonicalJson::string("detail")),
+        (
+            "detail",
+            object(&[
+                ("code", CanonicalJson::string("signalled")),
+                ("signal", CanonicalJson::integer(9)),
+            ]),
+        ),
+    ]);
+    let attempt_test = object(&[
+        ("kind", CanonicalJson::string("attempt")),
+        (
+            "attempt",
+            object(&[("kind", CanonicalJson::string("timed_out"))]),
+        ),
+    ]);
+    for (disposition, test) in [
+        ("resolved", value_test),
+        ("execution_failed", detail_test),
+        ("execution_failed", attempt_test),
+    ] {
+        let predicate = object(&[
+            ("kind", CanonicalJson::string("classified")),
+            ("disposition", CanonicalJson::string(disposition)),
+            ("test", test),
+        ]);
+        assert!(validate_classified_predicate(&predicate).is_ok());
+    }
+}
+
+#[test]
 fn route_decision_decoder_rejects_tampering_and_unknown_members() {
     let record = fixture();
     let value = CanonicalJson::parse(&record.to_canonical_bytes()).unwrap();
@@ -504,6 +596,18 @@ fn route_decision_decoder_refuses_noncanonical_bytes_and_wrong_optional_families
         .1 = CanonicalJson::string(record_id(RecordKind::InvocationValues).to_string());
     let malformed = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
     assert!(RouteDecisionRecord::decode(&malformed).is_err());
+
+    let mut members = root.members().unwrap().to_vec();
+    members
+        .iter_mut()
+        .find(|(name, _)| name == "matching")
+        .expect("the canonical body has a matching member")
+        .1 = object(&[("kind", CanonicalJson::string("future_match"))]);
+    let malformed = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+    assert!(matches!(
+        RouteDecisionRecord::decode(&malformed),
+        Err(RecordDecodeError::UnreadableValue { member, .. }) if member == "matching.kind"
+    ));
 }
 
 #[test]

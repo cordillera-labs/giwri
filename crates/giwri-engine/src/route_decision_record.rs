@@ -1104,31 +1104,29 @@ fn validate_detail_predicate(
         .and_then(DetailCode::of_keyword)
         .ok_or_else(|| BodyReader::wrong_shape(member, "a registered detail code"))?;
     let scalar_member = match code.evidence_shape() {
-        EvidenceShape::ExitCode => Some("exit_code"),
-        EvidenceShape::Signal => Some("signal"),
-        EvidenceShape::Slot => Some("slot"),
+        EvidenceShape::ExitCode => Some(("exit_code", true)),
+        EvidenceShape::Signal => Some(("signal", true)),
+        EvidenceShape::Slot => Some(("slot", false)),
         EvidenceShape::Absent | EvidenceShape::Bindings => None,
     };
     let mut expected = vec!["code"];
-    if let Some(scalar_member) = scalar_member
+    if let Some((scalar_member, is_integer)) = scalar_member
         && object_member(value, scalar_member).is_some()
     {
         expected.push(scalar_member);
-        match scalar_member {
-            "exit_code" | "signal" => {
-                if object_member(value, scalar_member)
-                    .and_then(CanonicalJson::integral)
-                    .and_then(|number| i32::try_from(number).ok())
-                    .is_none()
-                {
-                    return Err(BodyReader::wrong_shape(
-                        member,
-                        "typed scalar detail evidence",
-                    ));
-                }
+        if is_integer {
+            if object_member(value, scalar_member)
+                .and_then(CanonicalJson::integral)
+                .and_then(|number| i32::try_from(number).ok())
+                .is_none()
+            {
+                return Err(BodyReader::wrong_shape(
+                    member,
+                    "typed scalar detail evidence",
+                ));
             }
-            "slot" => require_name(object_member(value, scalar_member), member)?,
-            _ => unreachable!(),
+        } else {
+            require_name(object_member(value, scalar_member), member)?;
         }
     }
     require_exact_object(value, member, &expected)?;
