@@ -326,7 +326,7 @@ pub mod carry {
     pub const KEYS: &[&str] = &[KIND, SHAPE, FIRST, NEXT];
 }
 
-/// A physical Waking-attempt predicate. Its numeric exit_code is distinct
+/// A physical Waking-attempt predicate. Its numeric `exit_code` is distinct
 /// from the symbolic detail.code in the terminal-detail registry.
 pub mod route_attempt {
     pub const KIND: &str = "kind";
