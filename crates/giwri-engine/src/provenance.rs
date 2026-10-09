@@ -3197,6 +3197,33 @@ mod tests {
             crate::TerminalOccurrenceCategory::Success,
         )
         .unwrap();
+        let unrelated_decision = record_id(RecordKind::RouteDecision);
+        let mismatched_closed = crate::TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation,
+            crate::TerminalOccurrencePath::ClosedRoute {
+                decision: unrelated_decision,
+            },
+            crate::TerminalOccurrenceCause::ClosedRoute {
+                decision: unrelated_decision,
+            },
+            None,
+            None,
+            crate::TerminalOccurrenceCategory::Success,
+        )
+        .unwrap();
+        assert!(
+            super::record_route_admission_with_outcome(
+                &content,
+                &registry,
+                &empty,
+                &[],
+                None,
+                Some(&mismatched_closed),
+            )
+            .is_err()
+        );
+        assert!(registry.is_empty());
         super::record_route_admission_with_outcome(
             &content,
             &registry,
@@ -3232,6 +3259,50 @@ mod tests {
             Vec::new(),
         )
         .unwrap();
+        let mismatched_obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::RouteDecision {
+                decision: decision.id(),
+            },
+            Some(decision.route_site().clone()),
+            Name::new("other").unwrap(),
+            None,
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(
+            super::record_route_admission(
+                &content,
+                &registry,
+                &decision,
+                std::slice::from_ref(&mismatched_obligation),
+            )
+            .is_err()
+        );
+        let duplicate_obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::RouteDecision {
+                decision: decision.id(),
+            },
+            Some(decision.route_site().clone()),
+            target.clone(),
+            None,
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(
+            super::record_route_admission(
+                &content,
+                &registry,
+                &decision,
+                &[obligation.clone(), duplicate_obligation],
+            )
+            .is_err()
+        );
         super::record_route_admission(
             &content,
             &registry,
@@ -3281,6 +3352,119 @@ mod tests {
                 second_id,
             )
             .unwrap()
+        );
+    }
+
+    #[test]
+    fn route_admission_pins_only_the_exact_next_loop_visit_from_its_back_edge() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(PathBuf::from(
+            "/fixture/ritual.toml",
+        )));
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            instance.id(),
+        )
+        .unwrap();
+        let prior = LoopVisitRecord::first(
+            record_id(RecordKind::LoopVisit),
+            &instance,
+            &continuation,
+            Name::new("iterate").unwrap(),
+            2,
+            Vec::new(),
+        )
+        .unwrap();
+        let context = one_context().with_loop_visit(&prior);
+        let continuation_id =
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+        let activation = ActivationRecord::new(&context, continuation_id);
+        let fate = crate::ActivationFate::Terminal(crate::TerminalDisposition::new(
+            record_id(RecordKind::TerminalDisposition),
+            activation.activation_id(),
+            Disposition::Resolved,
+        ));
+        let target = prior.cycle_entry().clone();
+        let decision = crate::RouteDecisionRecord::new(
+            record_id(RecordKind::RouteDecision),
+            &activation,
+            &fate,
+            Some(&prior),
+            None,
+            None,
+            Vec::new(),
+            crate::RouteDecisionMatch::PolicyDisposition {
+                disposition: Disposition::Resolved,
+                targets: vec![target.clone()],
+            },
+            vec![target.clone()],
+            vec![target.clone()],
+        )
+        .unwrap();
+        let next = LoopVisitRecord::next(
+            record_id(RecordKind::LoopVisit),
+            &prior,
+            decision.id(),
+            Vec::new(),
+        )
+        .unwrap();
+        let other_prior = LoopVisitRecord::first(
+            record_id(RecordKind::LoopVisit),
+            &instance,
+            &continuation,
+            target.clone(),
+            2,
+            Vec::new(),
+        )
+        .unwrap();
+        let unrelated_next = LoopVisitRecord::next(
+            record_id(RecordKind::LoopVisit),
+            &other_prior,
+            decision.id(),
+            Vec::new(),
+        )
+        .unwrap();
+        let obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::RouteDecision {
+                decision: decision.id(),
+            },
+            Some(decision.route_site().clone()),
+            target,
+            Some(prior.id()),
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+
+        assert!(
+            super::record_route_admission_with_next_visit(
+                &content,
+                &registry,
+                &decision,
+                std::slice::from_ref(&obligation),
+                Some((&prior, &unrelated_next)),
+            )
+            .is_err()
+        );
+        assert!(registry.is_empty());
+
+        super::record_route_admission_with_next_visit(
+            &content,
+            &registry,
+            &decision,
+            &[obligation],
+            Some((&prior, &next)),
+        )
+        .expect("the admitted back edge and its exact next visit are finalized together");
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::LoopVisit))
+                .unwrap()
+                .len(),
+            1
         );
     }
 
