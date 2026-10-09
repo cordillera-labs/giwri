@@ -53,7 +53,6 @@ fn with_engine<R>(
     with_engine_and_sandbox(ritual_text, AnySandbox::None(Unsandboxed::new()), exercise)
 }
 
-// clone-accepted: The isolated CLI harness constructs the same empty recovery maps as live admission so test execution observes the real initial continuation state.
 fn with_engine_and_sandbox<R>(
     ritual_text: &str,
     sandbox: AnySandbox,
@@ -136,49 +135,27 @@ include = []
         warnings: Vec::new(),
     };
     let (completion_sender, completion_receiver) = std::sync::mpsc::channel();
-    let mut engine = Engine {
+    let mut engine = new_empty_engine! {
         graph: &graph,
-        executor,
-        continuation,
+        executor: executor,
+        continuation: continuation,
         continuation_record: &continuation_record,
         invocation_values: &invocation_values,
         invocation_record: Some(&invocation_record),
         graph_instance: graph_instance.id(),
         graph_instance_record: &graph_instance,
-        prior_activations: BTreeSet::new(),
-        prior_inputs: BTreeMap::new(),
-        retry_coordinates: BTreeMap::new(),
-        resolutions: BTreeMap::new(),
-        activation_resolutions: BTreeMap::new(),
-        activation_by_summon_scope: BTreeMap::new(),
-        scoped_prior_activations: BTreeMap::new(),
-        recorded_loop_visits: Vec::new(),
-        prior_next_loop_visits: BTreeMap::new(),
-        activation_records: BTreeMap::new(),
-        activation_visits: BTreeMap::new(),
-        activation_fork_roots: HashMap::new(),
-        route_sources: BTreeMap::new(),
-        prior_route_targets: BTreeMap::new(),
-        route_decisions_by_activation: BTreeMap::new(),
-        obligations_by_source_and_target: BTreeMap::new(),
-        obligation_cohorts: HashMap::new(),
-        obligation_fork_roots: HashMap::new(),
-        captures: BTreeMap::new(),
         content: content.as_ref(),
         registry: &registry,
         project_root: project.path(),
         anchor: &anchor,
         config: &config,
         cache: &cache,
-        executor_instance,
-        admission,
+        executor_instance: executor_instance,
+        admission: admission,
         events: None,
         max_in_flight: 1,
-        completion_sender,
-        completion_receiver,
-        pending_workers: 0,
-        diagnostics: BTreeMap::new(),
-        boundaries: BTreeMap::new(),
+        completion_sender: completion_sender,
+        completion_receiver: completion_receiver,
     };
     exercise(&mut engine)
 }
