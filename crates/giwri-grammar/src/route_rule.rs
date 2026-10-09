@@ -3,6 +3,7 @@
 //! Graph validation later proves slot shape, visit scope, and target edges.
 //! This parser refuses contradictory or malformed local authoring first.
 
+use crate::vocabulary::ritual_document::{route_rule, route_when};
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::{Result, ValueReader};
 use crate::{Name, RouteAttempt, RouteComparison, RouteDetail, ValuePath};
@@ -118,11 +119,11 @@ impl RouteRule {
         value: &toml::Value,
         location: &str,
     ) -> std::result::Result<Self, DefinitionError> {
-        let value = ValueReader::new(location, value);
+        let source = ValueReader::new(location, value);
         let mut reader = value.table()?;
-        let when = RouteWhen::parse(&reader.required("when")?)?;
+        let when = RouteWhen::parse(&reader.required(route_rule::WHEN)?)?;
         let targets = reader
-            .required("to")?
+            .required(route_rule::TO)?
             .array()?
             .into_iter()
             .map(|entry| entry.name())
@@ -135,7 +136,7 @@ impl RouteRule {
 impl RouteWhen {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         if let Ok(text) = value.string() {
-            return if text == "otherwise" {
+            return if text == route_when::OTHERWISE {
                 Ok(Self::Otherwise)
             } else {
                 Err(value.error(DefinitionErrorKind::InvalidRouteRule(
@@ -144,15 +145,15 @@ impl RouteWhen {
             };
         }
         let mut reader = value.table()?;
-        let output = reader.optional("output");
-        let disposition = reader.optional("disposition");
-        let source = reader.optional("value");
-        let detail = reader.optional("detail");
-        let attempt = reader.optional("attempt");
+        let output = reader.optional(route_when::OUTPUT);
+        let disposition = reader.optional(route_when::DISPOSITION);
+        let source = reader.optional(route_when::SOURCE);
+        let detail = reader.optional(route_when::DETAIL);
+        let attempt = reader.optional(route_when::ATTEMPT);
         let predicate = if let Some(output) = output {
             if disposition.is_some() || source.is_some() || detail.is_some() || attempt.is_some() {
                 return Err(value.error(DefinitionErrorKind::InvalidRouteRule(
-                    "output cannot be combined with disposition, value, detail, or attempt"
+                    "output cannot be combined with disposition, source, detail, or attempt"
                         .to_owned(),
                 )));
             }
@@ -177,7 +178,7 @@ impl RouteWhen {
                 + usize::from(attempt.is_some());
             if count != 1 {
                 return Err(value.error(DefinitionErrorKind::InvalidRouteRule(
-                    "disposition requires exactly one of value, detail, or attempt".to_owned(),
+                    "disposition requires exactly one of source, detail, or attempt".to_owned(),
                 )));
             }
             let test = if let Some(source) = source {
@@ -195,7 +196,7 @@ impl RouteWhen {
                 }
                 ClassifiedTest::Detail(detail)
             } else {
-                let attempt = attempt.expect("one of value, detail, or attempt is present");
+                let attempt = attempt.expect("one of source, detail, or attempt is present");
                 let attempt = RouteAttempt::from_authored(attempt.value(), attempt.location())?;
                 if !attempt.permits_disposition(disposition) {
                     return Err(value.error(DefinitionErrorKind::InvalidRouteRule(
@@ -216,7 +217,7 @@ mod tests {
     use super::*;
 
     fn parse(text: &str) -> std::result::Result<RouteRule, DefinitionError> {
-        let value = toml::Value::Table(toml::from_str(text).unwrap());
+        let source = toml::Value::Table(toml::from_str(text).unwrap());
         RouteRule::from_authored(&value, "ritual.summon.review.route[0]")
     }
 
@@ -236,8 +237,8 @@ mod tests {
                 ..
             }
         ));
-        let value = parse(
-            "when = { disposition = 'resolved', value = 'invocation.tier', eq = 'high' }\nto = []",
+        let source = parse(
+            "when = { disposition = 'resolved', source = 'invocation.tier', eq = 'high' }\nto = []",
         )
         .unwrap();
         assert!(matches!(
@@ -249,7 +250,7 @@ mod tests {
         ));
         assert!(value.targets.is_empty());
         let attempt = parse(
-            "when = { disposition = 'execution_failed', attempt = { kind = 'exited', code = 2 } }\nto = ['recover']",
+            "when = { disposition = 'execution_failed', attempt = { kind = 'exited', exit_code = 2 } }\nto = ['recover']",
         )
         .unwrap();
         assert!(matches!(
@@ -271,13 +272,13 @@ mod tests {
             "when = { output = 'bad..path', eq = 1 }\nto = []",
             "when = { output = 'score', unknown = 1 }\nto = []",
             "when = { output = 'score', eq = 1 }\nextra = true",
-            "when = { disposition = 'not_a_disposition', value = 'invocation.tier', eq = 1 }\nto = []",
-            "when = { disposition = 'resolved', value = 'bad..path', eq = 1 }\nto = []",
+            "when = { disposition = 'not_a_disposition', source = 'invocation.tier', eq = 1 }\nto = []",
+            "when = { disposition = 'resolved', source = 'bad..path', eq = 1 }\nto = []",
             "when = { disposition = 'resolved', detail = { code = 'not_a_detail' } }\nto = []",
             "when = { output = 'score', eq = 1, disposition = 'resolved' }\nto = []",
             "when = { disposition = 'resolved' }\nto = []",
             "when = { disposition = 'resolved', detail = { code = 'slot_missing' } }\nto = []",
-            "when = { disposition = 'resolved', value = 'invocation.tier', detail = { code = 'timeout' }, eq = 1 }\nto = []",
+            "when = { disposition = 'resolved', source = 'invocation.tier', detail = { code = 'timeout' }, eq = 1 }\nto = []",
             "when = { disposition = 'resolved', attempt = { kind = 'timed_out' }, eq = 1 }\nto = []",
             "when = { disposition = 'resolved', attempt = { kind = 'timed_out' } }\nto = []",
             "when = 'other'\nto = []",
@@ -292,7 +293,7 @@ mod tests {
         for text in [
             "when = {}\nto = []",
             "when = 'anything-else'\nto = []",
-            "when = { disposition = 'resolved', value = 'invocation.tier' }\nto = []",
+            "when = { disposition = 'resolved', source = 'invocation.tier' }\nto = []",
             "when = { output = 1 }\nto = []",
         ] {
             assert!(parse(text).is_err(), "{text}");
