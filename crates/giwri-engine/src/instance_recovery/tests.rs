@@ -2247,6 +2247,32 @@ fn branch_ownership_decodes_every_control_record_family() {
 }
 
 #[test]
+fn selected_control_record_decoder_propagates_each_family_error() {
+    let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+    let body = content
+        .preserve(DigestDomain::FileContent, b"not a control record")
+        .expect("the malformed fixture body is durably addressable");
+
+    for kind in [
+        RecordKind::LoopVisit,
+        RecordKind::RouteDecision,
+        RecordKind::EdgeObligation,
+        RecordKind::JoinDecision,
+        RecordKind::TerminalOccurrence,
+        RecordKind::ActivationResolution,
+        RecordKind::TerminalDisposition,
+        RecordKind::Capture,
+    ] {
+        let registered = RegisteredRecord::new(RecordId::generate(kind), body.digest());
+        let error = match decode_selected_control_records(&content, &[registered]) {
+            Err(error) => error,
+            Ok(_) => panic!("a selected malformed control record must fail its family decoder"),
+        };
+        assert!(!error.to_string().is_empty());
+    }
+}
+
+#[test]
 fn recovery_requires_route_fate_and_attempt_facts_to_belong_to_the_source_activation() {
     let fixture = BranchFixture::new();
     let (_graph, root) = fixture.graph_and_root();
