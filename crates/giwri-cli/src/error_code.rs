@@ -491,8 +491,48 @@ mod tests {
                 "unknown_value",
             ),
             (
+                DefinitionErrorKind::InvalidJsonShape(String::new()),
+                "invalid_json_shape",
+            ),
+            (
+                DefinitionErrorKind::InvalidArgumentDefault(String::new()),
+                "invalid_argument_default",
+            ),
+            (
+                DefinitionErrorKind::InvalidValueSource(
+                    giwri_grammar::ValueSourceError::Malformed(
+                        giwri_grammar::SlotRefError::MissingSeparator,
+                    ),
+                ),
+                "invalid_value_source",
+            ),
+            (
+                DefinitionErrorKind::InvalidRecurrenceAnnotation(String::new()),
+                "invalid_recurrence_annotation",
+            ),
+            (
+                DefinitionErrorKind::InvalidRouteComparison(String::new()),
+                "invalid_route_comparison",
+            ),
+            (
+                DefinitionErrorKind::InvalidRouteAttempt(String::new()),
+                "invalid_route_attempt",
+            ),
+            (
+                DefinitionErrorKind::InvalidRouteDetail(String::new()),
+                "invalid_route_detail",
+            ),
+            (
+                DefinitionErrorKind::InvalidRouteRule(String::new()),
+                "invalid_route_rule",
+            ),
+            (
                 DefinitionErrorKind::ConflictingSummonRouting,
                 "conflicting_summon_routing",
+            ),
+            (
+                DefinitionErrorKind::InvalidTypedInput(String::new()),
+                "invalid_typed_input",
             ),
             (
                 DefinitionErrorKind::ConflictingInputSource,
@@ -763,6 +803,25 @@ mod tests {
                     slot: name("b"),
                 },
                 "undeclared_member_slot",
+            ),
+            (
+                GraphErrorKind::InvalidTypedControl {
+                    reason: "test".to_owned(),
+                },
+                "invalid_typed_control",
+            ),
+            (
+                GraphErrorKind::RouteTargetHasNoDerivedEdge {
+                    source: name("a"),
+                    target: name("b"),
+                },
+                "route_target_has_no_derived_edge",
+            ),
+            (
+                GraphErrorKind::InvalidRecurrence {
+                    reason: "test".to_owned(),
+                },
+                "invalid_recurrence",
             ),
         ];
         for (kind, expected) in cases {
