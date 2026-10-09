@@ -422,7 +422,6 @@ fn validate_reference(
     )
 }
 
-
 fn optional_typed_reference(
     reader: &BodyReader<'_>,
     member: &str,
