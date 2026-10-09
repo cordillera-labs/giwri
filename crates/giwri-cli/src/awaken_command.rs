@@ -2804,70 +2804,62 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 ),
             ));
         }
+        // `expected_typed` is the exact descriptor set prepared above; the
+        // current preflight only derives Invocation and Visit descriptors.
+        // Therefore a Resolution descriptor cannot survive the equality
+        // check, and needs no unreachable defensive arm here.
         for delivery in resolved_set.typed_deliveries() {
-            match delivery.source() {
-                giwri_grammar::ValueSource::Invocation(argument) => {
-                    // `resolved_set` was just required to equal these exact,
-                    // definition-derived descriptors; their sources were
-                    // already read while preparing `expected_typed` above.
-                    let effective = self
-                        .invocation_values
-                        .get(argument)
-                        .expect("a prepared invocation descriptor has its effective argument");
-                    let record = self
-                        .invocation_record
-                        .expect("a prepared invocation descriptor has its durable record");
-                    let recorded = record
-                        .arguments()
-                        .iter()
-                        .find(|recorded| recorded.name() == argument);
-                    if record.graph_instance() != self.graph_instance
-                        || delivery.record() != record.id()
-                        || recorded.is_none_or(|recorded| recorded.value() != effective.digest())
-                        || delivery.semantic_content() != effective.digest()
-                    {
-                        return Err(ExecError::new(
-                            format!("ritual.summon.{name}"),
-                            ExecErrorKind::InputResolution(format!(
-                                "the resolved input set does not match pinned invocation source '{argument}'"
-                            )),
-                        ));
-                    }
+            if let giwri_grammar::ValueSource::Invocation(argument) = delivery.source() {
+                // `resolved_set` was just required to equal these exact,
+                // definition-derived descriptors; their sources were
+                // already read while preparing `expected_typed` above.
+                let effective = self
+                    .invocation_values
+                    .get(argument)
+                    .expect("a prepared invocation descriptor has its effective argument");
+                let record = self
+                    .invocation_record
+                    .expect("a prepared invocation descriptor has its durable record");
+                let recorded = record
+                    .arguments()
+                    .iter()
+                    .find(|recorded| recorded.name() == argument);
+                if record.graph_instance() != self.graph_instance
+                    || delivery.record() != record.id()
+                    || recorded.is_none_or(|recorded| recorded.value() != effective.digest())
+                    || delivery.semantic_content() != effective.digest()
+                {
+                    return Err(ExecError::new(
+                        format!("ritual.summon.{name}"),
+                        ExecErrorKind::InputResolution(format!(
+                            "the resolved input set does not match pinned invocation source '{argument}'"
+                        )),
+                    ));
                 }
-                giwri_grammar::ValueSource::Visit(_) => {
-                    let visit = self
-                        .activation_visits
-                        .get(&activation)
-                        .expect("a prepared visit descriptor has its Activation's LoopVisit");
-                    // A resumed child Activation may deliberately inherit a
-                    // LoopVisit owned by an ancestor continuation. Recovery
-                    // validates that continuation ancestry, while the
-                    // ActivationRecord pins the exact visit used by this
-                    // Activation. Requiring the visit's owner to equal the
-                    // current continuation would reject the approved
-                    // cross-continuation recurrence lineage.
-                    let activation_uses_visit = self
-                        .activation_records
-                        .get(&activation)
-                        .is_some_and(|record| record.loop_visit() == Some(visit.id()));
-                    let inherited_activation = self.prior_activations.contains(&activation);
-                    if delivery.record() != visit.id()
-                        || (!activation_uses_visit && !inherited_activation)
-                    {
-                        return Err(ExecError::new(
-                            format!("ritual.summon.{name}"),
-                            ExecErrorKind::InputResolution(
-                                "the resolved input set does not match this Activation's LoopVisit"
-                                    .to_owned(),
-                            ),
-                        ));
-                    }
-                }
-                giwri_grammar::ValueSource::Resolution(_) => {
+            } else if let giwri_grammar::ValueSource::Visit(_) = delivery.source() {
+                let visit = self
+                    .activation_visits
+                    .get(&activation)
+                    .expect("a prepared visit descriptor has its Activation's LoopVisit");
+                // A resumed child Activation may deliberately inherit a
+                // LoopVisit owned by an ancestor continuation. Recovery
+                // validates that continuation ancestry, while the
+                // ActivationRecord pins the exact visit used by this
+                // Activation. Requiring the visit's owner to equal the
+                // current continuation would reject the approved
+                // cross-continuation recurrence lineage.
+                let activation_uses_visit = self
+                    .activation_records
+                    .get(&activation)
+                    .is_some_and(|record| record.loop_visit() == Some(visit.id()));
+                let inherited_activation = self.prior_activations.contains(&activation);
+                if delivery.record() != visit.id()
+                    || (!activation_uses_visit && !inherited_activation)
+                {
                     return Err(ExecError::new(
                         format!("ritual.summon.{name}"),
                         ExecErrorKind::InputResolution(
-                            "resolved-output typed inputs are not materialized by this execution path"
+                            "the resolved input set does not match this Activation's LoopVisit"
                                 .to_owned(),
                         ),
                     ));

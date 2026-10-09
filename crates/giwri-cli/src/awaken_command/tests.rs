@@ -1072,6 +1072,322 @@ command = ["true"]
                     .decide_inner(&Name::new("build").unwrap(), ActivationId::generate())
                     .is_err()
             );
+            engine.max_in_flight = 2;
+            assert!(
+                engine
+                    .decide_batch(&[(Name::new("build").unwrap(), ActivationId::generate())])
+                    .is_err()
+            );
+        },
+    );
+}
+
+#[test]
+fn prepare_refuses_typed_descriptors_that_disagree_with_the_summon_contract() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "typed-descriptor-mismatch"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.settings]
+kind = "json"
+default = { enabled = true }
+[ritual.summon.build]
+command = ["true"]
+input = [{ from = "invocation.settings", target = "/in/settings.json", access = "read" }]
+"#,
+        |engine| {
+            let name = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            let empty = match resolve_inputs(engine.content, activation, &[], None).unwrap() {
+                Resolution::Coherent(set) => set.in_continuation(engine.continuation),
+                Resolution::Conflicted(_) => panic!("no external inputs cannot conflict"),
+            };
+            engine.prior_inputs.insert(activation, empty);
+
+            let error = engine
+                .prepare_inner(&name, activation)
+                .err()
+                .expect("the resolved set must carry its declared invocation descriptor");
+
+            assert!(error.to_string().contains("typed descriptors do not match"));
+        },
+    );
+}
+
+#[test]
+fn prepare_refuses_a_typed_invocation_record_from_another_graph_instance() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "typed-invocation-instance-mismatch"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.settings]
+kind = "json"
+default = { enabled = true }
+[ritual.summon.build]
+command = ["true"]
+input = [{ from = "invocation.settings", target = "/in/settings.json", access = "read" }]
+"#,
+        |engine| {
+            let name = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            let summon = &engine.graph.ritual().summons[&name];
+            let prepared = engine
+                .prepare_typed_inputs_for_activation(activation, &name, summon)
+                .expect("the default invocation input is well typed");
+            let set = match resolve_inputs(engine.content, activation, &[], None).unwrap() {
+                Resolution::Coherent(set) => set
+                    .with_typed_deliveries(prepared.provenance().to_vec())
+                    .in_continuation(engine.continuation),
+                Resolution::Conflicted(_) => panic!("no external inputs cannot conflict"),
+            };
+            engine.prior_inputs.insert(activation, set);
+            engine.graph_instance = RecordId::generate(RecordKind::GraphInstance);
+
+            let error = engine
+                .prepare_inner(&name, activation)
+                .err()
+                .expect("an invocation record cannot cross GraphInstance identity");
+
+            assert!(error.to_string().contains("pinned invocation source"));
+        },
+    );
+}
+
+#[test]
+fn prepare_reports_missing_cas_for_a_recorded_typed_invocation_value() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "typed-invocation-cas-missing"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.settings]
+kind = "json"
+default = { enabled = true }
+[ritual.summon.build]
+command = ["true"]
+input = [{ from = "invocation.settings", target = "/in/settings.json", access = "read" }]
+"#,
+        |engine| {
+            let name = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            let summon = &engine.graph.ritual().summons[&name];
+            let prepared = engine
+                .prepare_typed_inputs_for_activation(activation, &name, summon)
+                .expect("the default invocation input is well typed");
+            let set = match resolve_inputs(engine.content, activation, &[], None).unwrap() {
+                Resolution::Coherent(set) => set
+                    .with_typed_deliveries(prepared.provenance().to_vec())
+                    .in_continuation(engine.continuation),
+                Resolution::Conflicted(_) => panic!("no external inputs cannot conflict"),
+            };
+            engine.prior_inputs.insert(activation, set);
+            let objects = engine.project_root.join(".giwri/store/objects");
+            std::fs::remove_dir_all(&objects).unwrap();
+            std::fs::write(&objects, b"not an object directory").unwrap();
+
+            let error = engine
+                .prepare_inner(&name, activation)
+                .err()
+                .expect("materialization must refuse a typed value absent from the CAS");
+
+            assert!(
+                error
+                    .to_string()
+                    .contains("could not preserve typed input content"),
+                "{error}"
+            );
+        },
+    );
+}
+
+#[test]
+fn prepare_refuses_a_visit_descriptor_not_owned_by_the_activation() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "typed-visit-owner-mismatch"
+entries = ["review"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.review]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+policy.resolved = ["fold"]
+input = [{ from = "visit.number", env = "VISIT_NUMBER" }]
+[ritual.summon.fold]
+command = ["true"]
+after = ["review"]
+policy.resolved = ["review"]
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 2 }
+default = 2
+"#,
+        |engine| {
+            let name = Name::new("review").unwrap();
+            let activation = ActivationId::generate();
+            let visit = giwri_engine::LoopVisitRecord::first(
+                RecordId::generate(RecordKind::LoopVisit),
+                engine.graph_instance_record,
+                engine.continuation_record,
+                name.clone(),
+                2,
+                Vec::new(),
+            )
+            .unwrap();
+            engine.activation_visits.insert(activation, visit);
+            let summon = &engine.graph.ritual().summons[&name];
+            let prepared = engine
+                .prepare_typed_inputs_for_activation(activation, &name, summon)
+                .expect("the recorded visit number has the declared integer shape");
+            let set = match resolve_inputs(engine.content, activation, &[], None).unwrap() {
+                Resolution::Coherent(set) => set
+                    .with_typed_deliveries(prepared.provenance().to_vec())
+                    .in_continuation(engine.continuation),
+                Resolution::Conflicted(_) => panic!("no external inputs cannot conflict"),
+            };
+            engine.prior_inputs.insert(activation, set);
+
+            let error = engine
+                .prepare_inner(&name, activation)
+                .err()
+                .expect("only the Activation record or prior lineage can claim its visit");
+
+            assert!(
+                error
+                    .to_string()
+                    .contains("does not match this Activation's LoopVisit")
+            );
+        },
+    );
+}
+
+#[test]
+fn input_conflicts_settle_immediately_through_decide_and_parallel_dispatch() {
+    const CONFLICTING_INPUTS: &str = r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "input-conflict-immediate"
+entries = ["a", "b"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.a]
+command = ["true"]
+slots.result = { path = "/out.txt", kind = "file" }
+policy.resolved = ["consume"]
+[ritual.summon.b]
+command = ["true"]
+slots.result = { path = "/out.txt", kind = "file" }
+policy.resolved = ["consume"]
+[ritual.summon.consume]
+command = ["true"]
+input = [
+  { from = "a.result", target = "/shared.txt", access = "read" },
+  { from = "b.result", target = "/shared.txt", access = "read" },
+]
+"#;
+
+    let seed_conflict = |engine: &mut Engine<'_, '_, AnySandbox>| {
+        let consume = Name::new("consume").unwrap();
+        for (producer_text, bytes) in [("a", b"a".as_slice()), ("b", b"b".as_slice())] {
+            let producer = Name::new(producer_text).unwrap();
+            let activation = ActivationId::generate();
+            let resolution = ActivationResolution::new(
+                RecordId::generate(RecordKind::ActivationResolution),
+                activation,
+                giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+                vec![giwri_engine::SlotCandidate::new(
+                    Name::new("result").unwrap(),
+                    SlotKind::File,
+                    ContentDigest::compute(DigestDomain::FileContent, bytes),
+                )],
+            );
+            engine
+                .activation_by_summon_scope
+                .insert((producer, None), activation);
+            engine.activation_resolutions.insert(activation, resolution);
+        }
+        (consume, ActivationId::generate())
+    };
+
+    with_engine(CONFLICTING_INPUTS, |engine| {
+        let (consume, activation) = seed_conflict(engine);
+        let decided = engine
+            .decide_inner(&consume, activation)
+            .expect("contradictory immutable input values are an Activation outcome");
+        assert_eq!(decided.disposition, Disposition::InputConflicted);
+    });
+
+    with_engine(CONFLICTING_INPUTS, |engine| {
+        engine.max_in_flight = 2;
+        let (consume, activation) = seed_conflict(engine);
+        let dispatch = std::thread::scope(|scope| engine.dispatch(scope, &consume, activation))
+            .expect("a conflicted Activation settles without dispatching a worker");
+        assert!(matches!(
+            dispatch,
+            giwri_engine::DecisionDispatch::Settled(Disposition::InputConflicted)
+        ));
+    });
+}
+
+#[test]
+fn settle_execution_projects_a_substituted_resolution_as_the_route_fate() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "substituted-route-fate"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let name = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            let resolution = ActivationResolution::of_substitution(
+                RecordId::generate(RecordKind::ActivationResolution),
+                activation,
+                RecordId::generate(RecordKind::ActivationResolution),
+                Vec::new(),
+            );
+            let outcome = giwri_engine::ActivationOutcome::Substituted {
+                decision: Box::new(giwri_engine::ReuseDecision::new(
+                    RecordId::generate(RecordKind::ReuseDecision),
+                    activation,
+                    None,
+                    giwri_engine::ReuseAnswer::Hit {
+                        source: RecordId::generate(RecordKind::ActivationResolution),
+                        witnesses: 1,
+                    },
+                )),
+                resolution: resolution.clone(),
+            };
+
+            let decided = engine
+                .settle_execution(&name, activation, &outcome)
+                .expect("substitution settles without a physical attempt");
+
+            assert_eq!(decided.disposition, Disposition::Resolved);
+            assert!(
+                engine
+                    .route_sources
+                    .get(&activation)
+                    .is_some_and(|source| source.fate.resolution() == Some(&resolution))
+            );
         },
     );
 }
@@ -1280,6 +1596,35 @@ after = ["left", "right"]
                 .insert(obligation, Some(fork_root));
             assert!(engine.eligible_join_branch(&context, edge, None).is_err());
 
+            let source_context = &scheduler.contexts[edge.producer()];
+            let source_record = ActivationRecord::new(source_context, engine.continuation);
+            let terminal = TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                source_activation,
+                Disposition::ExecutionFailed,
+            );
+            let invalid_fate = giwri_engine::ActivationFate::Terminal(terminal);
+            let decision = giwri_engine::RouteDecisionRecord::new(
+                RecordId::generate(RecordKind::RouteDecision),
+                &source_record,
+                &invalid_fate,
+                None,
+                None,
+                None,
+                Vec::new(),
+                giwri_engine::RouteDecisionMatch::NoMatch,
+                Vec::new(),
+                Vec::new(),
+            )
+            .expect("the synthetic terminal route decision is well formed");
+            engine
+                .route_decisions_by_activation
+                .insert(source_activation, decision);
+            assert!(engine.eligible_join_branch(&context, edge, None).is_err());
+            engine
+                .route_decisions_by_activation
+                .remove(&source_activation);
+
             let resolution = ActivationResolution::new(
                 RecordId::generate(RecordKind::ActivationResolution),
                 source_activation,
@@ -1300,6 +1645,78 @@ after = ["left", "right"]
                     fate: resolution.id()
                 }
             );
+        },
+    );
+}
+
+#[test]
+fn activation_visit_rejects_a_second_activation_for_the_same_unscoped_summon() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "duplicate-unscoped-activation"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let build = Name::new("build").unwrap();
+            let mut first = ScheduledOrigins::default();
+            giwri_engine::traverse(engine.graph, &BTreeSet::new(), &mut first).unwrap();
+            let mut second = ScheduledOrigins::default();
+            giwri_engine::traverse(engine.graph, &BTreeSet::new(), &mut second).unwrap();
+            let first = first.contexts[&build].clone();
+            let second = second.contexts[&build].clone();
+            assert_ne!(first.activation(), second.activation());
+
+            engine.visit(&first).unwrap();
+            assert!(engine.visit(&second).is_err());
+        },
+    );
+}
+
+#[test]
+fn activation_visit_rejects_competing_loop_visits_for_one_activation() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "duplicate-loop-visit"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let build = Name::new("build").unwrap();
+            let mut scheduler = ScheduledOrigins::default();
+            giwri_engine::traverse(engine.graph, &BTreeSet::new(), &mut scheduler).unwrap();
+            let context = scheduler.contexts[&build].clone();
+            let first = giwri_engine::LoopVisitRecord::first(
+                RecordId::generate(RecordKind::LoopVisit),
+                engine.graph_instance_record,
+                engine.continuation_record,
+                build.clone(),
+                2,
+                Vec::new(),
+            )
+            .unwrap();
+            let second = giwri_engine::LoopVisitRecord::next(
+                RecordId::generate(RecordKind::LoopVisit),
+                &first,
+                RecordId::generate(RecordKind::RouteDecision),
+                Vec::new(),
+            )
+            .unwrap();
+
+            engine
+                .visit(&context.clone().with_loop_visit(&first))
+                .unwrap();
+            assert!(engine.visit(&context.with_loop_visit(&second)).is_err());
         },
     );
 }
