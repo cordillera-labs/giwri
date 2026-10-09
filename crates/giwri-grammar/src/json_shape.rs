@@ -4,6 +4,7 @@
 //! Control predicates may inspect only fields proven to exist by this shape,
 //! never arbitrary bytes or a loosely interpreted `JSONPath`.
 
+use crate::vocabulary::ritual_document::json_shape;
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::name::Name;
 use crate::reader::{Result, ValueReader};
@@ -80,13 +81,13 @@ impl JsonShape {
             )));
         }
         let mut reader = value.table()?;
-        let kind = reader.required("type")?.string()?;
+        let kind = reader.required(json_shape::TYPE)?.string()?;
         let shape = match kind {
             "any" => Self::Any,
             "boolean" => Self::Boolean,
             "integer" => {
-                let min_entry = reader.required("min")?;
-                let max_entry = reader.required("max")?;
+                let min_entry = reader.required(json_shape::MIN)?;
+                let max_entry = reader.required(json_shape::MAX)?;
                 let min = min_entry.integer()?;
                 let max = max_entry.integer()?;
                 if min < -MAX_EXACT_INTEGER || max > MAX_EXACT_INTEGER || min > max {
@@ -98,7 +99,7 @@ impl JsonShape {
                 Self::Integer { min, max }
             }
             "string" => {
-                let entry = reader.required("max_bytes")?;
+                let entry = reader.required(json_shape::MAX_BYTES)?;
                 let raw = entry.integer()?;
                 let Ok(max_bytes) = usize::try_from(raw) else {
                     return Err(entry.error(DefinitionErrorKind::InvalidJsonShape(
@@ -118,7 +119,7 @@ impl JsonShape {
                 Self::String { max_bytes }
             }
             "enum" => {
-                let entry = reader.required("values")?;
+                let entry = reader.required(json_shape::VALUES)?;
                 let mut values = BTreeSet::new();
                 for candidate in entry.non_empty_array()? {
                     let text = candidate.string()?.to_owned();
@@ -131,7 +132,7 @@ impl JsonShape {
                 Self::Enum { values }
             }
             "object" => {
-                let entry = reader.required("fields")?;
+                let entry = reader.required(json_shape::FIELDS)?;
                 let mut fields = BTreeMap::new();
                 for (key, field) in entry.table()?.entries() {
                     let name = Name::new(key)
