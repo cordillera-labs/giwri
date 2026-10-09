@@ -71,10 +71,33 @@ fn frontier_views_are_total_ordered_and_resume_only_unresolved_activations() {
             .to_string()
             .contains("no physical attempt")
     );
+    let rendered = frontier.to_string();
+    assert!(rendered.contains(&pending.to_string()));
+    assert!(rendered.contains(&resolved.to_string()));
 
     let resumed = frontier.resume();
     assert_ne!(resumed.continuation(), frontier.resume().continuation());
     assert_eq!(resumed.activations(), &[pending]);
+}
+
+#[test]
+fn project_frontier_reconstructs_from_the_live_registry() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    let activation = fixture.activation(root);
+
+    let frontier = reconstruct(&fixture.content, &fixture.registry, &Promised::nothing())
+        .expect("the live registry has a valid project frontier");
+
+    assert_eq!(frontier.activations().len(), 1);
+    assert_eq!(
+        frontier.activations()[0].activation(),
+        ActivationId::from_uuid(activation.as_uuid()).unwrap()
+    );
+    assert_eq!(
+        frontier.of(ActivationId::from_uuid(activation.as_uuid()).unwrap()),
+        &FrontierState::NoAttemptAuthorized
+    );
 }
 
 #[test]
