@@ -1,6 +1,7 @@
 //! Durable execution-provenance records and their canonical codecs.
 
 use crate::invocation_values::{InvocationValueOrigin, InvocationValues};
+use crate::record_encoding::typed_references::{typed_reference, validate_record_kind};
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, current_timestamp, decode_timestamp, member,
     optional_timestamp, optional_timestamp_member, parsed, path_member, path_value,
@@ -2123,34 +2124,7 @@ impl ActivationRecord {
     }
 }
 
-// clone-accepted: This provenance record validates the same typed-reference invariant as other durable records, with errors located at its own schema member.
-fn validate_record_kind(
-    id: RecordId,
-    expected: RecordKind,
-    member: &str,
-) -> Result<(), RecordDecodeError> {
-    if id.kind() == expected {
-        Ok(())
-    } else {
-        Err(BodyReader::wrong_shape(
-            member,
-            "a typed reference to the required record family",
-        ))
-    }
-}
 
-fn typed_reference(
-    reader: &BodyReader<'_>,
-    member: &str,
-    expected: RecordKind,
-) -> Result<RecordId, RecordDecodeError> {
-    reader.named(member, |value| {
-        value
-            .parse::<RecordId>()
-            .ok()
-            .filter(|id| id.kind() == expected)
-    })
-}
 
 fn parse_reference(
     value: &str,
