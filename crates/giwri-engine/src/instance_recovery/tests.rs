@@ -3367,6 +3367,211 @@ fn join_lineage_refuses_a_route_closure_without_its_activation() {
     );
 }
 
+#[test]
+fn join_lineage_refuses_missing_terminal_closure_records() {
+    let fixture = join_fork_fixture();
+    let missing_disposition = RecordId::generate(RecordKind::TerminalDisposition);
+    let disposition_join = skipped_join_with_left_closure(
+        &fixture,
+        crate::JoinPathClosure::TerminalDisposition {
+            disposition: missing_disposition,
+        },
+    );
+    let records = join_lineage_records(&fixture, &disposition_join, &[], &[], &[], &[], &[]);
+    let error = validate_join_decision_lineage(
+        &records,
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+    )
+    .expect_err("a terminal closure must name its TerminalDisposition");
+    assert!(
+        error
+            .to_string()
+            .contains("references missing TerminalDisposition")
+    );
+
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        ActivationId::generate(),
+        Disposition::ExecutionFailed,
+    );
+    let disposition_join = skipped_join_with_left_closure(
+        &fixture,
+        crate::JoinPathClosure::TerminalDisposition {
+            disposition: disposition.id(),
+        },
+    );
+    let records = join_lineage_records(
+        &fixture,
+        &disposition_join,
+        &[],
+        &[],
+        &[],
+        std::slice::from_ref(&disposition),
+        &[],
+    );
+    let error = validate_join_decision_lineage(
+        &records,
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+    )
+    .expect_err("a terminal disposition must retain its source Activation");
+    assert!(
+        error
+            .to_string()
+            .contains("terminal branch lacks its Activation")
+    );
+
+    let missing_resolution = RecordId::generate(RecordKind::ActivationResolution);
+    let resolution_join = skipped_join_with_left_closure(
+        &fixture,
+        crate::JoinPathClosure::ResolvedTerminal {
+            resolution: missing_resolution,
+        },
+    );
+    let records = join_lineage_records(&fixture, &resolution_join, &[], &[], &[], &[], &[]);
+    let error = validate_join_decision_lineage(
+        &records,
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+    )
+    .expect_err("a resolved closure must name its ActivationResolution");
+    assert!(
+        error
+            .to_string()
+            .contains("references missing terminal ActivationResolution")
+    );
+
+    let resolution = activation_resolution_facts(
+        RecordId::generate(RecordKind::ActivationResolution),
+        ActivationId::generate(),
+        &fixture.continuation,
+    );
+    let resolution_join = skipped_join_with_left_closure(
+        &fixture,
+        crate::JoinPathClosure::ResolvedTerminal {
+            resolution: resolution.id(),
+        },
+    );
+    let records = join_lineage_records(
+        &fixture,
+        &resolution_join,
+        &[],
+        &[],
+        std::slice::from_ref(&resolution),
+        &[],
+        &[],
+    );
+    let error = validate_join_decision_lineage(
+        &records,
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+    )
+    .expect_err("a terminal resolution must retain its source Activation");
+    assert!(
+        error
+            .to_string()
+            .contains("terminal resolution lacks its Activation")
+    );
+}
+
+#[test]
+fn eligible_join_lineage_checks_boundary_fate_and_activation_admission() {
+    let fixture = join_fork_fixture();
+    let [left_path, right_path] = &fixture.paths;
+    let join_name = Name::new("join").unwrap();
+    let mut activations = Vec::new();
+    let mut routes = vec![fixture.fork.clone()];
+    let mut obligations = fixture.paths.to_vec();
+    let mut captures = Vec::new();
+    let mut required_branches = Vec::new();
+
+    for (path, source_name) in [(left_path, "left"), (right_path, "right")] {
+        let source = ActivationRecord::decode(&activation_origin_body(
+            RecordId::generate(RecordKind::Activation),
+            fixture.continuation.id(),
+            source_name,
+            &[path.id()],
+        ))
+        .unwrap();
+        let capture = boundary_capture(&fixture.continuation, &source);
+        let fate = crate::ActivationFate::Capture {
+            activation: source.activation_id(),
+            record: Box::new(capture.clone()),
+        };
+        let targets = vec![join_name.clone()];
+        let route = RouteDecisionRecord::new_in_continuation(
+            RecordId::generate(RecordKind::RouteDecision),
+            fixture.continuation.id(),
+            &source,
+            &fate,
+            None,
+            Some(fixture.fork.id()),
+            None,
+            vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+            RouteDecisionMatch::PolicyDisposition {
+                disposition: Disposition::Resolved,
+                targets: targets.clone(),
+            },
+            targets.clone(),
+            targets,
+        )
+        .unwrap();
+        let join_edge = EdgeObligationRecord::new(
+            RecordId::generate(RecordKind::EdgeObligation),
+            &fixture.continuation,
+            EdgeObligationOrigin::RouteDecision {
+                decision: route.id(),
+            },
+            Some(Name::new(source_name).unwrap()),
+            join_name.clone(),
+            None,
+            Some(fixture.fork.id()),
+            Vec::new(),
+        )
+        .unwrap();
+        required_branches.push(crate::JoinRequiredBranch::satisfied(
+            path.id(),
+            Name::new(source_name).unwrap(),
+            join_edge.id(),
+            fate.id(),
+        ));
+        activations.push(source);
+        routes.push(route);
+        obligations.push(join_edge);
+        captures.push(capture);
+    }
+
+    let missing_join_activation = ActivationId::generate();
+    let join = crate::JoinDecisionRecord::new(
+        RecordId::generate(RecordKind::JoinDecision),
+        &fixture.continuation,
+        join_name,
+        fixture.fork.id(),
+        None,
+        required_branches,
+        crate::JoinDecisionOutcome::Eligible {
+            activation: missing_join_activation,
+        },
+    )
+    .unwrap();
+    let records = JoinLineageRecords {
+        activations: &activations,
+        route_decisions: &routes,
+        obligations: &obligations,
+        joins: std::slice::from_ref(&join),
+        occurrences: &[],
+        resolutions: &[],
+        dispositions: &[],
+        captures: &captures,
+    };
+
+    let error = validate_join_decision_lineage(
+        &records,
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation)]),
+    )
+    .expect_err("an eligible JoinDecision must name its admitted Activation");
+
+    assert!(error.to_string().contains("eligible JoinDecision"));
+    assert!(error.to_string().contains("references missing Activation"));
+}
+
 struct JoinForkFixture {
     continuation: ExecutionContinuationRecord,
     fork: RouteDecisionRecord,
@@ -3464,6 +3669,113 @@ fn no_match_route_decision(
         Vec::new(),
     )
     .unwrap()
+}
+
+fn skipped_join_with_left_closure(
+    fixture: &JoinForkFixture,
+    closure: crate::JoinPathClosure,
+) -> crate::JoinDecisionRecord {
+    let [left_path, right_path] = &fixture.paths;
+    crate::JoinDecisionRecord::new(
+        RecordId::generate(RecordKind::JoinDecision),
+        &fixture.continuation,
+        Name::new("join").unwrap(),
+        fixture.fork.id(),
+        None,
+        vec![
+            crate::JoinRequiredBranch::closed(
+                left_path.id(),
+                Name::new("left").unwrap(),
+                None,
+                closure,
+            ),
+            crate::JoinRequiredBranch::blocked(
+                right_path.id(),
+                Name::new("right").unwrap(),
+                None,
+                left_path.id(),
+            ),
+        ],
+        crate::JoinDecisionOutcome::Skipped {
+            blocked_paths: vec![right_path.id()],
+        },
+    )
+    .unwrap()
+}
+
+fn join_lineage_records<'a>(
+    fixture: &'a JoinForkFixture,
+    join: &'a crate::JoinDecisionRecord,
+    activations: &'a [ActivationRecord],
+    routes: &'a [RouteDecisionRecord],
+    resolutions: &'a [crate::ActivationResolutionFacts],
+    dispositions: &'a [TerminalDisposition],
+    captures: &'a [CaptureRecord],
+) -> JoinLineageRecords<'a> {
+    let route_decisions = if routes.is_empty() {
+        std::slice::from_ref(&fixture.fork)
+    } else {
+        routes
+    };
+    JoinLineageRecords {
+        activations,
+        route_decisions,
+        obligations: &fixture.paths,
+        joins: std::slice::from_ref(join),
+        occurrences: &[],
+        resolutions,
+        dispositions,
+        captures,
+    }
+}
+
+fn activation_resolution_facts(
+    id: RecordId,
+    activation: ActivationId,
+    continuation: &ExecutionContinuationRecord,
+) -> crate::ActivationResolutionFacts {
+    let continuation_id =
+        giwri_domain::ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+    let resolution = ActivationResolution::new(
+        id,
+        activation,
+        crate::Basis::Waking(WakingId::generate()),
+        Vec::new(),
+    )
+    .in_continuation(continuation_id);
+    crate::ActivationResolutionFacts::decode(&resolution.to_canonical_bytes()).unwrap()
+}
+
+fn boundary_capture(
+    continuation: &ExecutionContinuationRecord,
+    activation: &ActivationRecord,
+) -> CaptureRecord {
+    let project = giwri_grammar::ProjectConfig::parse(
+        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n[capture]\ninclude = [\"ritual.toml\"]\n",
+    )
+    .unwrap();
+    let source = crate::capture::SourceRootEvidence::new(
+        "/fixture",
+        &project,
+        &giwri_grammar::ReservedPaths::from(&project),
+    );
+    let continuation =
+        giwri_domain::ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+    CaptureRecord::new(
+        CaptureObservationId::generate(),
+        ContentDigest::compute(DigestDomain::Tree, b"join boundary capture"),
+        source,
+        None,
+        giwri_domain::AuthorityContext::new(
+            ObservationTimestamp::new(1, ClockQuality::Unknown),
+            PrincipalCandidates::none().select(),
+            InvocationCause::Boundary {
+                continuation,
+                activation: activation.activation_id(),
+            },
+            fixture_project(),
+        ),
+    )
 }
 
 #[test]
