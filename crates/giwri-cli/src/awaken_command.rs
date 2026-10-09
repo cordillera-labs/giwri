@@ -3754,29 +3754,13 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         self.max_in_flight
     }
 
-    // clone-accepted: The two skip branches emit identical operator events, but only route/fork skips need durable terminal provenance; keeping both sends preserves those different obligations.
-    fn skip(&mut self, summon: &Name, activation: ActivationId) -> Result<(), Self::Error> {
+        fn skip(&mut self, summon: &Name, activation: ActivationId) -> Result<(), Self::Error> {
         let belongs_to_authored_route = self
             .graph
             .policy(summon)
             .is_some_and(|policy| policy.route().is_some());
-        if !belongs_to_authored_route && self.activation_fork_root(summon, activation)?.is_none() {
-            if let Some(out) = self.events.as_deref_mut() {
-                write_event(
-                    out,
-                    &EventFact {
-                        kind: "activation_skipped",
-                        summon: summon.as_str().to_owned(),
-                        activation,
-                        disposition: Disposition::Skipped,
-                        waking: None,
-                        boundary: None,
-                    },
-                )?;
-            }
-            return Ok(());
-        }
-        let disposition = TerminalDisposition::new(
+        if belongs_to_authored_route || self.activation_fork_root(summon, activation)?.is_some() {
+            let disposition = TerminalDisposition::new(
             RecordId::generate(RecordKind::TerminalDisposition),
             activation,
             Disposition::Skipped,
@@ -3802,6 +3786,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                 input_conflict: None,
             },
         );
+        }
         if let Some(out) = self.events.as_deref_mut() {
             write_event(
                 out,
