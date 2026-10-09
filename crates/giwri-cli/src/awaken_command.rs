@@ -867,6 +867,41 @@ where
     Ok(outputs)
 }
 
+fn worker_panic_error() -> ExecError {
+    ExecError::new(
+        "scheduler",
+        ExecErrorKind::ExecutionProvenance(
+            "an Awakening worker panicked before returning its outcome".to_owned(),
+        ),
+    )
+}
+
+fn worker_batch_result<T>(result: Result<T, ()>) -> Result<T, ExecError> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(()) => Err(worker_panic_error()),
+    }
+}
+
+fn catch_worker_execution<T>(operation: impl FnOnce() -> T) -> Result<T, ExecError> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation)) {
+        Ok(result) => Ok(result),
+        Err(_) => Err(worker_panic_error()),
+    }
+}
+
+fn receive_worker_completion<T>(receiver: &std::sync::mpsc::Receiver<T>) -> Result<T, ExecError> {
+    match receiver.recv() {
+        Ok(completion) => Ok(completion),
+        Err(error) => Err(ExecError::new(
+            "scheduler",
+            ExecErrorKind::ExecutionProvenance(format!(
+                "the worker completion channel closed unexpectedly: {error}"
+            )),
+        )),
+    }
+}
+
 fn canonical_obligation_ids(mut ids: Vec<RecordId>) -> Vec<RecordId> {
     ids.sort_by_key(ToString::to_string);
     ids
@@ -1071,12 +1106,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             budget,
             carries,
         )
-        .map_err(|error| {
-            ExecError::new(
-                format!("ritual.summon.{entry}"),
-                ExecErrorKind::ExecutionProvenance(error.to_string()),
-            )
-        })?;
+        .expect("validated cycle budgets and first-carry sources form a valid ordinal-one visit");
         record_loop_visit(self.content, self.registry, &visit).map_err(|error| {
             ExecError::new(
                 format!("ritual.summon.{entry}"),
@@ -1429,14 +1459,9 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         let mut projections = Vec::with_capacity(edges.len());
         let mut cohort = None;
         for edge in edges {
-            let source_activation = edge.source_activation().ok_or_else(|| {
-                ExecError::new(
-                    &location,
-                    ExecErrorKind::ExecutionProvenance(
-                        "a structured join edge has no source Activation".to_owned(),
-                    ),
-                )
-            })?;
+            let source_activation = edge
+                .source_activation()
+                .expect("selected scheduler paths exclude Gather producers before join admission");
             let root = self
                 .activation_fork_roots
                 .get(&source_activation)
@@ -1649,14 +1674,9 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         scope: Option<[u8; 16]>,
     ) -> Result<(RecordId, JoinRequiredBranch), ExecError> {
         let location = format!("ritual.summon.{}", context.summon());
-        let source_activation = edge.source_activation().ok_or_else(|| {
-            ExecError::new(
-                &location,
-                ExecErrorKind::ExecutionProvenance(
-                    "an eligible join edge has no source Activation".to_owned(),
-                ),
-            )
-        })?;
+        let source_activation = edge
+            .source_activation()
+            .expect("selected scheduler paths exclude Gather producers before join admission");
         let join_obligation = self
             .obligations_by_source_and_target
             .get(&(source_activation, context.summon().clone()))
@@ -1765,29 +1785,15 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                             && input.source.slot_ref().producer == *source_name
                             && input.source.slot_ref().slot == edge_binding.slot
                     })
-                    .ok_or_else(|| {
-                        ExecError::new(
-                            format!("ritual.summon.{target}"),
-                            ExecErrorKind::UnsupportedExecution(
-                                "the routed edge binding has no matching consumer input".to_owned(),
-                            ),
-                        )
-                    })?;
-                bindings.push(
-                    self.route_one_input(
-                        target,
-                        input,
-                        self.activation_scope_key(source_activation),
-                    )
-                    .and_then(|input| {
-                        input.edge_binding_reference().map_err(|error| {
-                            ExecError::new(
-                                format!("ritual.summon.{target}"),
-                                ExecErrorKind::ExecutionProvenance(error.to_string()),
-                            )
-                        })
-                    })?,
-                );
+                    .expect("validated graph edge bindings are derived from consumer inputs");
+                let routed = self.route_one_input(
+                    target,
+                    input,
+                    self.activation_scope_key(source_activation),
+                )?;
+                bindings.push(routed.edge_binding_reference().expect(
+                    "route_one_input pairs a validated view binding with typed record provenance",
+                ));
             }
             obligations.push(
                 EdgeObligationRecord::new(
@@ -1800,12 +1806,9 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     cohort,
                     bindings,
                 )
-                .map_err(|error| {
-                    ExecError::new(
-                        format!("ritual.summon.{target}"),
-                        ExecErrorKind::ExecutionProvenance(error.to_string()),
-                    )
-                })?,
+                .expect(
+                    "validated targets, typed cohorts, and binding references form an obligation",
+                ),
             );
         }
         Ok(obligations)
@@ -1890,12 +1893,8 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             None
         };
         let facts = route_fact_inputs(route_source, own_output.as_ref(), &prepared.semantic_values);
-        let evaluation = evaluate_route(rules, facts).map_err(|error| {
-            ExecError::new(
-                format!("ritual.summon.{name}"),
-                ExecErrorKind::UnsupportedExecution(error.to_string()),
-            )
-        })?;
+        let evaluation = evaluate_route(rules, facts)
+            .expect("validated route predicates receive shape-checked typed source facts");
         let matching = evaluation.decision_match(rules);
         let waking_result = prepared
             .uses_waking_result
@@ -2011,14 +2010,8 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             )
         })?;
         let next_visit = if back_edge_requested && !at_ceiling {
-            let prior = visit.ok_or_else(|| {
-                ExecError::new(
-                    format!("ritual.summon.{name}"),
-                    ExecErrorKind::ExecutionProvenance(
-                        "a recurrent back edge has no source LoopVisit".to_owned(),
-                    ),
-                )
-            })?;
+            let prior =
+                visit.expect("the bounded scheduler scopes every recurrent back-edge Activation");
             let carries =
                 self.next_loop_carries(&cycle.expect("back edge requires a cycle").entry, prior)?;
             Some(
@@ -2029,12 +2022,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     decision.id(),
                     carries,
                 )
-                .map_err(|error| {
-                    ExecError::new(
-                        format!("ritual.summon.{name}"),
-                        ExecErrorKind::ExecutionProvenance(error.to_string()),
-                    )
-                })?,
+                .expect("next_loop_carries preserves declared names and immediate-visit lineage"),
             )
         } else {
             None
@@ -2056,12 +2044,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     None,
                     TerminalOccurrenceCategory::Exhausted,
                 )
-                .map_err(|error| {
-                    ExecError::new(
-                        format!("ritual.summon.{name}"),
-                        ExecErrorKind::ExecutionProvenance(error.to_string()),
-                    )
-                })?,
+                .expect("the exhausted occurrence names the generated decision and typed visit"),
             )
         } else if requested_set.is_empty() && route_source.disposition != Disposition::Skipped {
             Some(
@@ -2082,12 +2065,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                         TerminalOccurrenceCategory::Failure
                     },
                 )
-                .map_err(|error| {
-                    ExecError::new(
-                        format!("ritual.summon.{name}"),
-                        ExecErrorKind::ExecutionProvenance(error.to_string()),
-                    )
-                })?,
+                .expect("the terminal occurrence names its generated closed route decision"),
             )
         } else {
             None
@@ -2807,23 +2785,16 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         for delivery in resolved_set.typed_deliveries() {
             match delivery.source() {
                 giwri_grammar::ValueSource::Invocation(argument) => {
-                    let effective = self.invocation_values.get(argument).ok_or_else(|| {
-                        ExecError::new(
-                            format!("ritual.summon.{name}"),
-                            ExecErrorKind::InputResolution(format!(
-                                "the resolved input set names absent invocation source '{argument}'"
-                            )),
-                        )
-                    })?;
-                    let record = self.invocation_record.ok_or_else(|| {
-                        ExecError::new(
-                            format!("ritual.summon.{name}"),
-                            ExecErrorKind::InputResolution(
-                                "invocation typed input has no pinned InvocationValues fact"
-                                    .to_owned(),
-                            ),
-                        )
-                    })?;
+                    // `resolved_set` was just required to equal these exact,
+                    // definition-derived descriptors; their sources were
+                    // already read while preparing `expected_typed` above.
+                    let effective = self
+                        .invocation_values
+                        .get(argument)
+                        .expect("a prepared invocation descriptor has its effective argument");
+                    let record = self
+                        .invocation_record
+                        .expect("a prepared invocation descriptor has its durable record");
                     let recorded = record
                         .arguments()
                         .iter()
@@ -2842,15 +2813,10 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     }
                 }
                 giwri_grammar::ValueSource::Visit(_) => {
-                    let visit = self.activation_visits.get(&activation).ok_or_else(|| {
-                        ExecError::new(
-                            format!("ritual.summon.{name}"),
-                            ExecErrorKind::InputResolution(
-                                "visit-sourced typed input has no LoopVisit for this Activation"
-                                    .to_owned(),
-                            ),
-                        )
-                    })?;
+                    let visit = self
+                        .activation_visits
+                        .get(&activation)
+                        .expect("a prepared visit descriptor has its Activation's LoopVisit");
                     // A resumed child Activation may deliberately inherit a
                     // LoopVisit owned by an ancestor continuation. Recovery
                     // validates that continuation ancestry, while the
@@ -2981,12 +2947,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 if let Some(fate) = attempt.fate() {
                     let waking_result =
                         WakingResultRoutingFacts::decode(&attempt.result().to_canonical_bytes())
-                            .map_err(|error| {
-                                ExecError::new(
-                                    format!("ritual.summon.{name}"),
-                                    ExecErrorKind::ExecutionProvenance(error.to_string()),
-                                )
-                            })?;
+                            .expect("an Attempt stores the canonical WakingResult it just encoded");
                     Some(RouteSourceFacts {
                         fate: fate.clone(),
                         disposition: attempt.result().classification().disposition(),
@@ -3700,7 +3661,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
 
         let limit = self.max_in_flight.clamp(1, 64);
         let executor = &self.executor;
-        let outcomes = bounded_parallel_map(
+        let outcomes = worker_batch_result(bounded_parallel_map(
             &executable,
             limit,
             |(index, name, activation, plan, runtime)| {
@@ -3711,15 +3672,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                     executor.execute(plan, *runtime),
                 )
             },
-        )
-        .map_err(|()| {
-            ExecError::new(
-                "scheduler",
-                ExecErrorKind::ExecutionProvenance(
-                    "an Awakening worker panicked before returning its outcome".to_owned(),
-                ),
-            )
-        })?;
+        ))?;
         for (index, name, activation, outcome) in outcomes {
             let outcome = outcome.map_err(|error| map_execution_failure(&name, &error))?;
             decided[index] = Some(self.settle_execution(&name, activation, &outcome)?);
@@ -3766,21 +3719,10 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                 let executor = std::sync::Arc::clone(&self.executor);
                 let sender = self.completion_sender.clone();
                 scope.spawn(move || {
-                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        executor.execute(&plan, runtime)
-                    }))
-                    .map_err(|_| {
-                        ExecError::new(
-                            "scheduler",
-                            ExecErrorKind::ExecutionProvenance(
-                                "an Awakening worker panicked before returning its outcome"
-                                    .to_owned(),
-                            ),
-                        )
-                    })
-                    .and_then(|result| {
-                        result.map_err(|error| map_execution_failure(&name, &error))
-                    });
+                    let outcome = catch_worker_execution(|| executor.execute(&plan, runtime))
+                        .and_then(|result| {
+                            result.map_err(|error| map_execution_failure(&name, &error))
+                        });
                     let _ = sender.send(WorkerCompletion {
                         summon: name,
                         activation,
@@ -3803,14 +3745,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
             summon,
             activation,
             outcome,
-        } = self.completion_receiver.recv().map_err(|error| {
-            ExecError::new(
-                "scheduler",
-                ExecErrorKind::ExecutionProvenance(format!(
-                    "the worker completion channel closed unexpectedly: {error}"
-                )),
-            )
-        })?;
+        } = receive_worker_completion(&self.completion_receiver)?;
         self.pending_workers -= 1;
         let outcome = outcome?;
         let decided = self.settle_execution(&summon, activation, &outcome)?;
@@ -4709,7 +4644,7 @@ fn run_observed_with_local_config(
         &continuation_record,
         &effective_configuration,
     )
-    .map_err(|error| graph_instance_admission_error(ritual_path, error.to_string()))?;
+    .expect("the invocation fact is built from the exact configuration pinned by its instance");
     let admission_result = giwri_engine::admit_execution_root_with_invocation(
         content.as_ref(),
         &registry,
