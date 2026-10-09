@@ -4061,6 +4061,7 @@ fn unlinked_association_answer(
 /// association decision into the pre-Capture admission stage.
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
+// clone-accepted: The older test-facing association adapter mirrors the pool-aware entrypoint's explicit parameters, preserving its default pool behavior.
 pub(crate) fn run_anchored_with_association(
     anchored: &ProjectAnchor,
     ritual_path: &Path,
