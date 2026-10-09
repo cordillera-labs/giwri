@@ -762,9 +762,31 @@ command = ["true"]
                 waking_result: None,
                 input_conflict: None,
             };
-            engine
-                .prepare_route_facts(&name, &skipped, &rules, None)
+            let skipped_fate = skipped.fate.id();
+            let skipped_rules = giwri_grammar::RouteRules(vec![giwri_grammar::RouteRule {
+                when: RouteWhen::Classified {
+                    disposition: Disposition::Skipped,
+                    test: ClassifiedTest::Detail(details[0].clone()),
+                },
+                targets: BTreeSet::new(),
+            }]);
+            let prepared = engine
+                .prepare_route_facts(&name, &skipped, &skipped_rules, None)
                 .expect("a skipped activation uses its own TerminalDisposition as the source");
+            assert!(
+                prepared
+                    .evaluated_facts
+                    .contains(&EvaluatedRouteFact::TerminalDetail {
+                        source: skipped_fate,
+                        member: Some(RouteDetailEvidenceMember::ExitCode),
+                    })
+            );
+            assert!(
+                engine
+                    .successful_route_output(&name, &skipped)
+                    .expect("a non-resolved fate has no successful output")
+                    .is_none()
+            );
 
             let untyped_failure = RouteSourceFacts {
                 fate: ActivationFate::Terminal(terminal),
