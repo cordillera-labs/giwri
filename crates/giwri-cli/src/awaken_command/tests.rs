@@ -53,6 +53,7 @@ fn with_engine<R>(
     with_engine_and_sandbox(ritual_text, AnySandbox::None(Unsandboxed::new()), exercise)
 }
 
+// clone-accepted: The isolated CLI harness constructs the same empty recovery maps as live admission so test execution observes the real initial continuation state.
 fn with_engine_and_sandbox<R>(
     ritual_text: &str,
     sandbox: AnySandbox,
