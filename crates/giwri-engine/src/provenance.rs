@@ -1536,6 +1536,10 @@ where
         TerminalOccurrencePath::ClosedRoute {
             decision: path_decision,
         } => {
+            let category_matches = matches!(
+                occurrence.category(),
+                TerminalOccurrenceCategory::Success | TerminalOccurrenceCategory::Failure
+            );
             *path_decision == decision.id()
                 && decision.requested_targets().is_empty()
                 && decision.admitted_targets().is_empty()
@@ -1543,10 +1547,7 @@ where
                     == (TerminalOccurrenceCause::ClosedRoute {
                         decision: decision.id(),
                     })
-                && matches!(
-                    occurrence.category(),
-                    TerminalOccurrenceCategory::Success | TerminalOccurrenceCategory::Failure
-                )
+                && category_matches
         }
         TerminalOccurrencePath::Obligation { .. } | TerminalOccurrencePath::Joined { .. } => false,
     });
@@ -2406,8 +2407,9 @@ mod tests {
     use crate::record_encoding::member;
     use crate::{
         ActivationContext, ActivationDecider, ActivationEdgeOrigin, ActivationOrigin,
-        EdgeObligationOrigin, EdgeObligationRecord, EntrySelectionSource, JoinDecisionOutcome,
-        JoinDecisionRecord, JoinRequiredBranch, record_join_activation, traverse,
+        EdgeObligationOrigin, EdgeObligationRecord, EntrySelectionSource, InvocationValueOrigin,
+        JoinDecisionOutcome, JoinDecisionRecord, JoinRequiredBranch, record_join_activation,
+        traverse,
     };
     use giwri_domain::{
         ActivationId, CanonicalJson, ClockQuality, ContentDigest, DigestDomain,
@@ -2755,6 +2757,31 @@ mod tests {
             crate::TerminalOccurrenceCategory::Blocked,
         )
         .unwrap();
+        let unrelated_decision = record_id(RecordKind::RouteDecision);
+        let unrelated_path = crate::TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation,
+            crate::TerminalOccurrencePath::ClosedRoute {
+                decision: unrelated_decision,
+            },
+            crate::TerminalOccurrenceCause::ClosedRoute {
+                decision: unrelated_decision,
+            },
+            None,
+            None,
+            crate::TerminalOccurrenceCategory::Success,
+        )
+        .unwrap();
+        assert!(
+            super::record_skipped_join_activation(
+                &content,
+                &registry,
+                &activation,
+                &decision,
+                &[occurrence.clone(), unrelated_path],
+            )
+            .is_err()
+        );
         super::record_skipped_join_activation(
             &content,
             &registry,
@@ -3463,6 +3490,60 @@ mod tests {
         )
         .expect("a canonical empty route can be finalized with its terminal occurrence");
 
+        let empty_failure = make_decision(Vec::new());
+        let failed_closed = crate::TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation,
+            crate::TerminalOccurrencePath::ClosedRoute {
+                decision: empty_failure.id(),
+            },
+            crate::TerminalOccurrenceCause::ClosedRoute {
+                decision: empty_failure.id(),
+            },
+            None,
+            None,
+            crate::TerminalOccurrenceCategory::Failure,
+        )
+        .unwrap();
+        super::record_route_admission_with_outcome(
+            &content,
+            &registry,
+            &empty_failure,
+            &[],
+            None,
+            Some(&failed_closed),
+        )
+        .expect("a failed empty route is a valid terminal occurrence");
+
+        let blocked_join = record_id(RecordKind::JoinDecision);
+        let blocked_path = record_id(RecordKind::EdgeObligation);
+        let non_route_occurrence = crate::TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation,
+            crate::TerminalOccurrencePath::Obligation {
+                obligation: blocked_path,
+            },
+            crate::TerminalOccurrenceCause::BlockedJoin {
+                decision: blocked_join,
+                blocked_path,
+            },
+            None,
+            None,
+            crate::TerminalOccurrenceCategory::Blocked,
+        )
+        .unwrap();
+        assert!(
+            super::record_route_admission_with_outcome(
+                &content,
+                &registry,
+                &make_decision(Vec::new()),
+                &[],
+                None,
+                Some(&non_route_occurrence),
+            )
+            .is_err()
+        );
+
         let target = Name::new("next").unwrap();
         let decision = make_decision(vec![target.clone()]);
         assert!(super::record_route_admission(&content, &registry, &decision, &[]).is_err());
@@ -3471,7 +3552,7 @@ mod tests {
                 .enumerate(Some(RecordKind::RouteDecision))
                 .unwrap()
                 .len(),
-            1,
+            2,
             "a route missing its admitted edge is not partially recorded"
         );
 
@@ -3544,7 +3625,7 @@ mod tests {
                 .enumerate(Some(RecordKind::RouteDecision))
                 .unwrap()
                 .len(),
-            2
+            3
         );
         assert_eq!(
             registry
@@ -3579,6 +3660,102 @@ mod tests {
                 obligation,
                 unrelated_owner,
                 second_id,
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn descendant_cut_requires_a_registered_matching_child_with_the_exact_frontier() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let graph = record_id(RecordKind::GraphInstance);
+        let owner =
+            ExecutionContinuationRecord::root(record_id(RecordKind::ExecutionContinuation), graph)
+                .unwrap();
+        let owner_id = owner.id();
+        let child_id = record_id(RecordKind::ExecutionContinuation);
+        let obligation = record_id(RecordKind::EdgeObligation);
+        let child = ExecutionContinuationRecord::child(child_id, graph, owner_id, vec![obligation])
+            .unwrap();
+        let admit_identity = |record: &ExecutionContinuationRecord| {
+            let preserved = content
+                .preserve(
+                    ExecutionContinuationRecord::DOMAIN,
+                    &record.to_canonical_bytes(),
+                )
+                .unwrap();
+            let mut transaction = registry.begin().unwrap();
+            transaction.admit(record.id(), preserved).unwrap();
+            transaction.finalize().unwrap();
+        };
+        admit_identity(&owner);
+        admit_identity(&child);
+
+        assert!(
+            super::obligation_is_in_descendant_cut(
+                &content, &registry, obligation, owner_id, child_id,
+            )
+            .unwrap()
+        );
+        assert!(
+            !super::obligation_is_in_descendant_cut(
+                &content,
+                &registry,
+                obligation,
+                owner_id,
+                record_id(RecordKind::ExecutionContinuation),
+            )
+            .unwrap()
+        );
+        assert!(
+            !super::obligation_is_in_descendant_cut(
+                &content, &registry, obligation, child_id, owner_id,
+            )
+            .unwrap()
+        );
+        assert!(
+            !super::obligation_is_in_descendant_cut(
+                &content, &registry, obligation, owner_id, owner_id,
+            )
+            .unwrap()
+        );
+
+        let second_root =
+            ExecutionContinuationRecord::root(record_id(RecordKind::ExecutionContinuation), graph)
+                .unwrap();
+        admit_identity(&second_root);
+        assert!(
+            !super::obligation_is_in_descendant_cut(
+                &content,
+                &registry,
+                obligation,
+                owner_id,
+                second_root.id(),
+            )
+            .unwrap()
+        );
+
+        let mismatched_identity = record_id(RecordKind::ExecutionContinuation);
+        let other_body =
+            ExecutionContinuationRecord::root(record_id(RecordKind::ExecutionContinuation), graph)
+                .unwrap();
+        let preserved = content
+            .preserve(
+                ExecutionContinuationRecord::DOMAIN,
+                &other_body.to_canonical_bytes(),
+            )
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(mismatched_identity, preserved).unwrap();
+        transaction.finalize().unwrap();
+        assert!(
+            !super::obligation_is_in_descendant_cut(
+                &content,
+                &registry,
+                obligation,
+                owner_id,
+                mismatched_identity,
             )
             .unwrap()
         );
@@ -3661,7 +3838,7 @@ mod tests {
                 decision: decision.id(),
             },
             Some(decision.route_site().clone()),
-            target,
+            target.clone(),
             Some(prior.id()),
             None,
             Vec::new(),
@@ -3694,6 +3871,64 @@ mod tests {
                 .unwrap()
                 .len(),
             1
+        );
+
+        let exhausted_activation = ActivationRecord::new(&context, continuation_id);
+        let exhausted_fate = crate::ActivationFate::Terminal(crate::TerminalDisposition::new(
+            record_id(RecordKind::TerminalDisposition),
+            exhausted_activation.activation_id(),
+            Disposition::Resolved,
+        ));
+        let exhausted_decision = crate::RouteDecisionRecord::new(
+            record_id(RecordKind::RouteDecision),
+            &exhausted_activation,
+            &exhausted_fate,
+            Some(&prior),
+            None,
+            None,
+            Vec::new(),
+            crate::RouteDecisionMatch::PolicyDisposition {
+                disposition: Disposition::Resolved,
+                targets: vec![target.clone()],
+            },
+            vec![target.clone()],
+            Vec::new(),
+        )
+        .unwrap();
+        let exhaustion = crate::TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation,
+            crate::TerminalOccurrencePath::RequestedEdge {
+                decision: exhausted_decision.id(),
+                target: target.clone(),
+            },
+            crate::TerminalOccurrenceCause::ExhaustedRoute {
+                decision: exhausted_decision.id(),
+            },
+            Some(prior.id()),
+            None,
+            crate::TerminalOccurrenceCategory::Exhausted,
+        )
+        .unwrap();
+        super::record_route_admission_with_outcome(
+            &content,
+            &registry,
+            &exhausted_decision,
+            &[],
+            None,
+            Some(&exhaustion),
+        )
+        .expect("an unadmitted requested back edge closes as an exhaustion");
+        assert!(
+            super::record_route_admission_with_outcome(
+                &content,
+                &registry,
+                &exhausted_decision,
+                &[],
+                Some((&prior, &next)),
+                Some(&exhaustion),
+            )
+            .is_err()
         );
     }
 
@@ -4282,6 +4517,14 @@ mod tests {
         assert_eq!(
             v2_defaulted.arguments().unwrap()[0].value(),
             defaulted.values()[0].digest()
+        );
+        assert_eq!(
+            v2_defaulted.arguments().unwrap()[0].origin(),
+            InvocationValueOrigin::Default
+        );
+        assert_eq!(
+            v2_provided.arguments().unwrap()[0].origin(),
+            InvocationValueOrigin::Provided
         );
         assert_eq!(
             EffectiveConfigurationSnapshot::decode(v2_defaulted.canonical_bytes()).unwrap(),
