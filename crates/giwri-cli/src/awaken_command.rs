@@ -4381,14 +4381,9 @@ fn resolve_invocation_arguments(
 
     let mut declarations = BTreeMap::new();
     for (name, definition) in &graph.ritual().arguments {
-        let declaration = ArgumentDeclaration::try_from(definition).map_err(|error| {
-            GiwriError::from(ExecError::new(
-                "Ritual",
-                ExecErrorKind::InvocationArgument(format!(
-                    "argument '{name}' has an invalid declaration: {error:?}"
-                )),
-            ))
-        })?;
+        let declaration =
+            ArgumentDeclaration::new(definition.shape.clone(), definition.default.clone())
+                .expect("ValidatedRitual arguments have shape-compatible defaults");
         declarations.insert(name.clone(), declaration);
     }
     let values = InvocationValues::resolve(&declarations, &provided).map_err(|error| {

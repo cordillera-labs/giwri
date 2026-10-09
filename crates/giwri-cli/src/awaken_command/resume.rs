@@ -346,12 +346,11 @@ fn load_pinned_invocation(
     for (name, definition) in &graph.ritual().arguments {
         declarations.insert(
             name.clone(),
-            giwri_engine::ArgumentDeclaration::try_from(definition).map_err(|error| {
-                graph_instance_admission_error(
-                    project_root,
-                    format!("pinned argument '{name}' has an invalid declaration: {error:?}"),
-                )
-            })?,
+            giwri_engine::ArgumentDeclaration::new(
+                definition.shape.clone(),
+                definition.default.clone(),
+            )
+            .expect("the pinned ValidatedRitual has shape-compatible argument defaults"),
         );
     }
     let mut pinned = BTreeMap::new();
