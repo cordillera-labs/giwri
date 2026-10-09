@@ -1117,9 +1117,25 @@ fn prior_route_source(
     waking_results: &BTreeMap<ActivationId, (u32, giwri_engine::WakingResultRoutingFacts)>,
     activation: &giwri_engine::ActivationRecord,
 ) -> Result<Option<RouteSourceFacts>, String> {
+    prior_route_source_for_frontier(
+        branch.frontier().of(activation.activation_id()),
+        projection,
+        terminal_dispositions,
+        waking_results,
+        activation,
+    )
+}
+
+fn prior_route_source_for_frontier(
+    frontier: &giwri_engine::FrontierState,
+    projection: &ResumeProjection,
+    terminal_dispositions: &BTreeMap<ActivationId, giwri_engine::TerminalDisposition>,
+    waking_results: &BTreeMap<ActivationId, (u32, giwri_engine::WakingResultRoutingFacts)>,
+    activation: &giwri_engine::ActivationRecord,
+) -> Result<Option<RouteSourceFacts>, String> {
     use giwri_engine::{ActivationFate, Basis, FrontierState};
     let activation_id = activation.activation_id();
-    let source = match branch.frontier().of(activation_id) {
+    let source = match frontier {
         FrontierState::Resolved { .. } | FrontierState::SubstitutionResolved { .. } => {
             let resolution = projection
                 .activation_resolutions
@@ -2195,6 +2211,68 @@ pub(super) fn continuation_record_id(continuation: ExecutionContinuationId) -> R
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    fn activation_record() -> giwri_engine::ActivationRecord {
+        let graph = graph();
+        let mut scheduled = crate::awaken_command::tests::ScheduledOrigins::default();
+        giwri_engine::traverse(&graph, &BTreeSet::new(), &mut scheduled)
+            .expect("the resume test graph traverses");
+        let context = scheduled
+            .contexts
+            .get(&Name::new("build").unwrap())
+            .expect("the graph entry is visited");
+        giwri_engine::ActivationRecord::new(context, ExecutionContinuationId::generate())
+    }
+
+    #[test]
+    fn prior_route_source_refuses_frontier_rows_without_their_required_durable_source() {
+        use giwri_engine::FrontierState;
+
+        let activation = activation_record();
+        let projection = ResumeProjection::default();
+        let terminal_dispositions = BTreeMap::new();
+        let waking_results = BTreeMap::new();
+        let cases = [
+            (
+                FrontierState::Resolved {
+                    basis: giwri_domain::WakingId::generate(),
+                },
+                "has no restored resolution",
+            ),
+            (
+                FrontierState::InputConflicted {
+                    conflict: RecordId::generate(RecordKind::InputConflict),
+                },
+                "has no terminal disposition",
+            ),
+            (
+                FrontierState::TerminalWithoutValue {
+                    disposition: Disposition::ExecutionFailed,
+                },
+                "has no TerminalDisposition",
+            ),
+            (
+                FrontierState::BoundaryResolved {
+                    observation: RecordId::generate(RecordKind::Capture),
+                },
+                "has no restored observation",
+            ),
+        ];
+
+        for (frontier, expected) in cases {
+            let error = match prior_route_source_for_frontier(
+                &frontier,
+                &projection,
+                &terminal_dispositions,
+                &waking_results,
+                &activation,
+            ) {
+                Err(error) => error,
+                Ok(_) => panic!("incomplete recovered facts cannot become route sources"),
+            };
+            assert!(error.contains(expected), "{error}");
+        }
+    }
 
     #[test]
     fn resume_refuses_a_json_identity_paired_with_different_projected_bytes() {
