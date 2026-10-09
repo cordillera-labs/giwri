@@ -2134,6 +2134,14 @@ fn recovery_requires_route_fate_and_attempt_facts_to_belong_to_the_source_activa
     validate_route_fact_ownership(std::slice::from_ref(&decision), None, &ownership)
         .expect("the exact source Activation owns its fate and governing attempt");
 
+    ownership.records.remove(&disposition.id());
+    assert!(matches!(
+        validate_route_fact_ownership(std::slice::from_ref(&decision), None, &ownership),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("references missing terminal fate")
+    ));
+    ownership.records.insert(disposition.id(), owned(source_id));
+
     ownership
         .records
         .insert(disposition.id(), owned(other_activation));
@@ -2796,6 +2804,210 @@ fn route_decision_recovery_refuses_a_missing_source_activation() {
         ),
         Err(RecoveryFailure::InvalidBranch { detail })
             if detail.contains("references missing source Activation")
+    ));
+}
+
+#[test]
+fn route_decision_lineage_refuses_a_missing_loop_visit() {
+    let fixture = BranchFixture::new();
+    let (graph_id, root_id) = fixture.graph_and_root();
+    let recovered = fixture.recover(root_id).unwrap();
+    let graph_admission = fixture
+        .registry
+        .enumerate(Some(RecordKind::GraphInstance))
+        .unwrap()
+        .into_iter()
+        .find(|record| record.id() == graph_id)
+        .unwrap();
+    let graph = crate::GraphInstanceRecord::decode(
+        &fixture.content.load(&graph_admission.digest()).unwrap(),
+    )
+    .unwrap();
+    let visit = crate::LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        &graph,
+        recovered.root_continuation_record(),
+        Name::new("review").unwrap(),
+        2,
+        Vec::new(),
+    )
+    .unwrap();
+    let source = loop_scoped_activation(root_id, "review", visit.id());
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        source.activation_id(),
+        Disposition::Resolved,
+    );
+    let fate = crate::ActivationFate::Terminal(disposition);
+    let decision = RouteDecisionRecord::new_in_continuation(
+        RecordId::generate(RecordKind::RouteDecision),
+        root_id,
+        &source,
+        &fate,
+        Some(&visit),
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::NoMatch,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        validate_route_decision_lineage(
+            std::slice::from_ref(&source),
+            &[],
+            &[decision],
+            &[],
+            &[],
+            &HashMap::from([(root_id, recovered.root_continuation_record().clone())]),
+        ),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("references missing LoopVisit")
+    ));
+}
+
+#[test]
+fn route_decision_lineage_refuses_an_activation_with_a_missing_incoming_edge() {
+    let fixture = BranchFixture::new();
+    let (_, root) = fixture.graph_and_root();
+    let recovered = fixture.recover(root).unwrap();
+    let missing_edge = RecordId::generate(RecordKind::EdgeObligation);
+    let source = ActivationRecord::decode(&activation_origin_body(
+        RecordId::generate(RecordKind::Activation),
+        root,
+        "review",
+        &[missing_edge],
+    ))
+    .unwrap();
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        source.activation_id(),
+        Disposition::Resolved,
+    );
+    let fate = crate::ActivationFate::Terminal(disposition);
+    let decision = RouteDecisionRecord::new_in_continuation(
+        RecordId::generate(RecordKind::RouteDecision),
+        root,
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::NoMatch,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        validate_route_decision_lineage(
+            std::slice::from_ref(&source),
+            &[],
+            &[decision],
+            &[],
+            &[],
+            &HashMap::from([(root, recovered.root_continuation_record().clone())]),
+        ),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("claims missing EdgeObligation")
+    ));
+}
+
+#[test]
+fn route_decision_lineage_refuses_a_missing_fork_cohort_decision() {
+    let fixture = BranchFixture::new();
+    let (_, root) = fixture.graph_and_root();
+    let recovered = fixture.recover(root).unwrap();
+    let missing_cohort = RecordId::generate(RecordKind::RouteDecision);
+    let incoming = EdgeObligationRecord::new(
+        RecordId::generate(RecordKind::EdgeObligation),
+        recovered.root_continuation_record(),
+        EdgeObligationOrigin::RouteDecision {
+            decision: missing_cohort,
+        },
+        Some(Name::new("parent").unwrap()),
+        Name::new("review").unwrap(),
+        None,
+        Some(missing_cohort),
+        Vec::new(),
+    )
+    .unwrap();
+    let source = ActivationRecord::decode(&activation_origin_body(
+        RecordId::generate(RecordKind::Activation),
+        root,
+        "review",
+        &[incoming.id()],
+    ))
+    .unwrap();
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        source.activation_id(),
+        Disposition::Resolved,
+    );
+    let fate = crate::ActivationFate::Terminal(disposition);
+    let decision = RouteDecisionRecord::new_in_continuation(
+        RecordId::generate(RecordKind::RouteDecision),
+        root,
+        &source,
+        &fate,
+        None,
+        Some(missing_cohort),
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::NoMatch,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        validate_route_decision_lineage(
+            std::slice::from_ref(&source),
+            &[],
+            &[decision],
+            &[incoming],
+            &[],
+            &HashMap::from([(root, recovered.root_continuation_record().clone())]),
+        ),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("references missing fork-cohort decision")
+    ));
+}
+
+#[test]
+fn route_obligation_lineage_refuses_a_missing_source_decision() {
+    let fixture = BranchFixture::new();
+    let (_, root) = fixture.graph_and_root();
+    let recovered = fixture.recover(root).unwrap();
+    let missing_decision = RecordId::generate(RecordKind::RouteDecision);
+    let obligation = EdgeObligationRecord::new(
+        RecordId::generate(RecordKind::EdgeObligation),
+        recovered.root_continuation_record(),
+        EdgeObligationOrigin::RouteDecision {
+            decision: missing_decision,
+        },
+        Some(Name::new("review").unwrap()),
+        Name::new("next").unwrap(),
+        None,
+        None,
+        Vec::new(),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        validate_route_decision_lineage(
+            &[],
+            &[],
+            &[],
+            &[obligation],
+            &[],
+            &HashMap::from([(root, recovered.root_continuation_record().clone())]),
+        ),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("references missing RouteDecision")
     ));
 }
 
