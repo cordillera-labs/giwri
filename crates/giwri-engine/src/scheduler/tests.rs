@@ -178,6 +178,44 @@ command = ["true"]
     );
 }
 
+#[test]
+fn bounded_visit_order_keeps_an_acyclic_graph_in_the_once_only_prefix() {
+    let ritual = graph(
+        r#"
+[ritual]
+name = "acyclic"
+entries = ["start"]
+default-runtime = "offline"
+
+[ritual.runtime.offline]
+
+[ritual.summon.start]
+command = ["true"]
+policy.resolved = ["finish"]
+
+[ritual.summon.finish]
+command = ["true"]
+"#,
+    );
+    let selected = BTreeSet::from([name("start")]);
+    let reached = routed_reach(&ritual, selected.iter().collect());
+    let visitable: BTreeSet<_> = ritual
+        .summons()
+        .iter()
+        .filter(|summon| !ritual.templates().contains(*summon))
+        .collect();
+
+    let (once, recurrent) =
+        bounded_visit_orders::<std::convert::Infallible>(&ritual, &reached, &visitable)
+            .expect("an acyclic graph has only a once-only artifact order");
+
+    assert_eq!(
+        once.into_iter().map(Name::as_str).collect::<Vec<_>>(),
+        ["start", "finish"]
+    );
+    assert!(recurrent.is_empty());
+}
+
 fn first_cycle_visit() -> LoopVisitRecord {
     let instance = GraphInstanceRecord::new(
         RecordId::generate(RecordKind::GraphInstance),
