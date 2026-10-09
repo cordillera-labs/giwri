@@ -3558,6 +3558,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
             .map(|selection| Some(selection.targets().clone()))
     }
 
+    // clone-accepted: The authored-route visit path and policy visit path intentionally share immutable recorded-decision replay; each implements a different decider callback without reevaluation.
     fn route_targets_in_visit(
         &mut self,
         summon: &Name,
@@ -3583,6 +3584,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
             .map(Some)
     }
 
+    // clone-accepted: Policy routing and authored routing preserve the same recorded successor and next-visit decision on resume, but have distinct live evaluation contracts.
     fn policy_targets_in_visit(
         &mut self,
         summon: &Name,
@@ -3609,6 +3611,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
             .map(Some)
     }
 
+    // clone-accepted: Acyclic policy routing uses the same recorded target recovery as visit routing while deliberately never creating a next-visit continuation.
     fn policy_targets(
         &mut self,
         summon: &Name,
@@ -3765,6 +3768,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         self.max_in_flight
     }
 
+    // clone-accepted: The two skip branches emit identical operator events, but only route/fork skips need durable terminal provenance; keeping both sends preserves those different obligations.
     fn skip(&mut self, summon: &Name, activation: ActivationId) -> Result<(), Self::Error> {
         let belongs_to_authored_route = self
             .graph
@@ -4087,6 +4091,7 @@ pub(crate) fn run_anchored_with_association(
 }
 
 #[allow(clippy::too_many_arguments)]
+// clone-accepted: The pool-aware entrypoint mirrors the older test adapter's explicit parameters to keep the public admission boundary observable without hiding arguments in mutable context.
 pub(crate) fn run_anchored_with_association_and_pool(
     anchored: &ProjectAnchor,
     ritual_path: &Path,
@@ -4431,6 +4436,7 @@ fn run_observed(
     clippy::too_many_lines,
     reason = "this is the linear preflight-to-Capture-to-root-to-traversal state machine; +              keeping its ordered refusal and durability boundaries visible in one place +              makes it harder to accidentally preserve or execute before authority"
 )]
+// clone-accepted: Real admission and its isolated test harness initialize the same explicit durable continuation state; this copy is kept at the authoritative admission boundary.
 fn run_observed_with_local_config(
     anchored: &ProjectAnchor,
     ritual_path: &Path,
