@@ -2546,6 +2546,17 @@ mod tests {
             .expect("the synthetic WakingResult is internally consistent")
     }
 
+    #[test]
+    fn an_unresolved_attempt_has_no_route_source() {
+        let activation = activation_record();
+        let result = terminal_waking_result_record(&activation);
+
+        assert!(
+            super::super::route_source_from_attempt(&result, None).is_none(),
+            "an observed attempt without a semantic fate cannot authorize routing"
+        );
+    }
+
     fn boundary_capture(activation: &giwri_engine::ActivationRecord) -> BoundaryCapture {
         let config = ProjectConfig::parse(
             "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"resume-tests\"\n[capture]\ninclude = []\n",

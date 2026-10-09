@@ -2928,6 +2928,14 @@ fn bounded_worker_map_reports_panics_after_joining_every_worker() {
 }
 
 #[test]
+fn execute_worker_batch_maps_a_panicked_worker_into_scheduler_error() {
+    let error = execute_worker_batch(&[1], 1, |_| -> () { panic!("simulated worker panic") })
+        .expect_err("a panicked worker cannot return a batch result");
+
+    assert!(error.to_string().contains("worker panicked"));
+}
+
+#[test]
 fn coordinator_maps_panicked_workers_and_closed_completion_channels() {
     assert!(worker_batch_result::<()>(Err(())).is_err());
     assert!(catch_worker_execution(|| panic!("worker panic fixture")).is_err());
@@ -6895,6 +6903,50 @@ command = ["true"]
             engine.skip(&build, context.activation()).unwrap();
             engine.events = None;
             assert!(engine.route_sources.contains_key(&context.activation()));
+        },
+    );
+}
+
+#[test]
+fn a_forked_skip_event_refusal_keeps_its_durable_disposition() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "routed-skip-event-refusal"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let sink = Box::leak(Box::new(FailOnSkip {
+                buffered: String::new(),
+            }));
+            engine.events = Some(sink);
+            let build = Name::new("build").unwrap();
+            let mut scheduler = ScheduledOrigins::default();
+            giwri_engine::traverse(
+                engine.graph,
+                &BTreeSet::from([build.clone()]),
+                &mut scheduler,
+            )
+            .unwrap();
+            let context = scheduler.contexts.get(&build).unwrap().clone();
+            engine.visit(&context).unwrap();
+            engine.activation_fork_roots.insert(
+                context.activation(),
+                Some(RecordId::generate(RecordKind::EdgeObligation)),
+            );
+
+            let error = engine
+                .skip(&build, context.activation())
+                .expect_err("refusal to write a forked skip event propagates");
+
+            assert!(error.to_string().contains("closed at the skip"));
+            assert!(engine.route_sources.contains_key(&context.activation()));
+            engine.events = None;
         },
     );
 }

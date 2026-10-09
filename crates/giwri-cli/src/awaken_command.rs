@@ -883,6 +883,15 @@ fn worker_batch_result<T>(result: Result<T, ()>) -> Result<T, ExecError> {
     }
 }
 
+fn execute_worker_batch<T, O, F>(items: &[T], limit: usize, execute: F) -> Result<Vec<O>, ExecError>
+where
+    T: Sync,
+    O: Send,
+    F: Fn(&T) -> O + Sync,
+{
+    worker_batch_result(bounded_parallel_map(items, limit, execute))
+}
+
 fn catch_worker_execution<T>(operation: impl FnOnce() -> T) -> Result<T, ExecError> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation)) {
         Ok(result) => Ok(result),
@@ -2954,20 +2963,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         }
         let route_source = match &outcome {
             giwri_engine::ActivationOutcome::Attempted(attempt) => {
-                if let Some(fate) = attempt.fate() {
-                    let waking_result =
-                        WakingResultRoutingFacts::decode(&attempt.result().to_canonical_bytes())
-                            .expect("an Attempt stores the canonical WakingResult it just encoded");
-                    Some(RouteSourceFacts {
-                        fate: fate.clone(),
-                        disposition: attempt.result().classification().disposition(),
-                        classification: Some(attempt.result().classification().clone()),
-                        waking_result: Some(waking_result),
-                        input_conflict: None,
-                    })
-                } else {
-                    None
-                }
+                route_source_from_attempt(attempt.result(), attempt.fate())
             }
             giwri_engine::ActivationOutcome::Substituted { resolution, .. } => {
                 Some(RouteSourceFacts {
@@ -3671,7 +3667,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
 
         let limit = self.max_in_flight.clamp(1, 64);
         let executor = &self.executor;
-        let outcomes = worker_batch_result(bounded_parallel_map(
+        let outcomes = execute_worker_batch(
             &executable,
             limit,
             |(index, name, activation, plan, runtime)| {
@@ -3682,7 +3678,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
                     executor.execute(plan, *runtime),
                 )
             },
-        ))?;
+        )?;
         for (index, name, activation, outcome) in outcomes {
             let outcome = outcome.map_err(|error| map_execution_failure(&name, &error))?;
             decided[index] = Some(self.settle_execution(&name, activation, &outcome)?);
@@ -3829,6 +3825,22 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         }
         Ok(())
     }
+}
+
+fn route_source_from_attempt(
+    result: &giwri_engine::WakingResult,
+    fate: Option<&ActivationFate>,
+) -> Option<RouteSourceFacts> {
+    let fate = fate?;
+    let waking_result = WakingResultRoutingFacts::decode(&result.to_canonical_bytes())
+        .expect("an Attempt stores the canonical WakingResult it just encoded");
+    Some(RouteSourceFacts {
+        fate: fate.clone(),
+        disposition: result.classification().disposition(),
+        classification: Some(result.classification().clone()),
+        waking_result: Some(waking_result),
+        input_conflict: None,
+    })
 }
 
 /// The located refusal one execution failure is, in this surface's vocabulary.
