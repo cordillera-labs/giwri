@@ -380,6 +380,27 @@ mod tests {
     }
 
     #[test]
+    fn an_otherwise_route_is_not_proof_of_resolved_input_availability() {
+        let error = validate(concat!(
+            "entries = [\"a\"]\n",
+            "[ritual.summon.a]\n",
+            "command = [\"true\"]\n",
+            "slots.out = { path = \"/out\", kind = \"file\" }\n",
+            "route = [{ when = \"otherwise\", to = [\"b\"] }]\n",
+            "[ritual.summon.b]\n",
+            "command = [\"true\"]\n",
+            "input = [{ from = \"a.out\", target = \"/in\", access = \"read\" }]\n",
+        ))
+        .expect_err("otherwise can match any disposition, including failure");
+
+        assert!(matches!(
+            error.kind(),
+            GraphErrorKind::ResolutionInputUnavailable { reference, .. }
+                if reference == &SlotRef::parse("a.out").unwrap()
+        ));
+    }
+
+    #[test]
     fn evidence_inputs_are_failure_recovery_only() {
         assert!(
             validate(&routed_input(
