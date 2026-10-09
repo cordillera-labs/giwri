@@ -184,6 +184,7 @@ fn graph_instance(source: GraphInstanceSource) -> GraphInstanceRecord {
 }
 
 #[test]
+// clone-accepted: Each record-family reclamation test constructs its own independent graph instance so a family-specific traversal failure cannot be concealed by another test's fixtures.
 fn edge_obligation_is_decoded_by_its_typed_family_traversal() {
     let (_root, content) = local_store();
     let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(
@@ -217,6 +218,7 @@ fn edge_obligation_is_decoded_by_its_typed_family_traversal() {
 }
 
 #[test]
+// clone-accepted: This isolated LoopVisit reclamation witness repeats the common instance fixture but inspects a different typed record reference family.
 fn loop_visit_is_decoded_by_its_typed_family_traversal() {
     let (_root, content) = local_store();
     let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(
@@ -246,6 +248,7 @@ fn loop_visit_is_decoded_by_its_typed_family_traversal() {
 }
 
 #[test]
+// clone-accepted: The TerminalOccurrence witness repeats only instance setup; independent assertions pin this family's specific references.
 fn terminal_occurrence_is_decoded_by_its_typed_family_traversal() {
     let (_root, content) = local_store();
     let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(
@@ -281,6 +284,7 @@ fn terminal_occurrence_is_decoded_by_its_typed_family_traversal() {
 }
 
 #[test]
+// clone-accepted: This JoinDecision test repeats common instance creation to establish an independent reference-traversal witness for this family.
 fn join_decision_is_decoded_by_its_typed_family_traversal() {
     let (_root, content) = local_store();
     let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(
