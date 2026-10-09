@@ -1034,6 +1034,9 @@ mod tests {
         };
         let routed = EdgeObligationOrigin::RouteDecision { decision };
 
+        assert!(validate_invocation_binding_scope(invocation, initial).is_ok());
+        assert!(validate_invocation_binding_scope(invocation, routed).is_ok());
+
         assert!(validate_identity(RecordId::generate(RecordKind::Capture)).is_err());
         for (origin, source, visit, cohort) in [
             (

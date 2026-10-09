@@ -433,6 +433,40 @@ fn route_decision_decoder_rejects_tampering_and_unknown_members() {
         Err(RecordDecodeError::UnreadableValue { member, .. })
             if member == "evaluated_facts.member"
     ));
+
+    for (fact, expected_member) in [
+        (
+            object(&[("kind", CanonicalJson::string("future_fact"))]),
+            "evaluated_facts.kind",
+        ),
+        (
+            object(&[
+                ("kind", CanonicalJson::string("visit_value")),
+                (
+                    "visit",
+                    CanonicalJson::string(record_id(RecordKind::LoopVisit).to_string()),
+                ),
+                (
+                    "selector",
+                    object(&[("kind", CanonicalJson::string("future_value"))]),
+                ),
+                ("fields", CanonicalJson::array([])),
+            ]),
+            "evaluated_facts.selector.kind",
+        ),
+    ] {
+        let mut members = value.members().unwrap().to_vec();
+        members
+            .iter_mut()
+            .find(|(name, _)| name == "evaluated_facts")
+            .unwrap()
+            .1 = CanonicalJson::array([fact]);
+        let malformed = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+        assert!(matches!(
+            RouteDecisionRecord::decode(&malformed),
+            Err(RecordDecodeError::UnreadableValue { member, .. }) if member == expected_member
+        ));
+    }
 }
 
 #[test]
@@ -843,9 +877,59 @@ fn normalized_route_identity_decoder_refuses_every_malformed_shape() {
             ),
         ])),
         rule(object(&[
+            ("kind", CanonicalJson::string("output")),
+            (
+                "path",
+                object(&[
+                    ("slot", CanonicalJson::string("result")),
+                    ("fields", CanonicalJson::null()),
+                ]),
+            ),
+            (
+                "comparison",
+                object(&[
+                    ("operator", CanonicalJson::string("eq")),
+                    ("value", CanonicalJson::string("ok")),
+                ]),
+            ),
+        ])),
+        rule(object(&[
+            ("kind", CanonicalJson::string("output")),
+            (
+                "path",
+                object(&[
+                    ("slot", CanonicalJson::string("result")),
+                    ("fields", CanonicalJson::array([])),
+                ]),
+            ),
+            ("comparison", object(&[])),
+        ])),
+        rule(object(&[
+            ("kind", CanonicalJson::string("output")),
+            (
+                "path",
+                object(&[
+                    ("slot", CanonicalJson::string("result")),
+                    ("fields", CanonicalJson::array([])),
+                ]),
+            ),
+            (
+                "comparison",
+                object(&[
+                    ("operator", CanonicalJson::string("in")),
+                    ("values", CanonicalJson::null()),
+                ]),
+            ),
+        ])),
+        rule(object(&[
             ("kind", CanonicalJson::string("classified")),
             ("disposition", CanonicalJson::string("unknown")),
             ("test", CanonicalJson::null()),
+        ])),
+        rule(object(&[
+            ("kind", CanonicalJson::string("classified")),
+            ("disposition", CanonicalJson::string("resolved")),
+            ("test", object(&[])),
         ])),
         rule(object(&[
             ("kind", CanonicalJson::string("classified")),
@@ -1224,7 +1308,7 @@ fn route_record_and_rule_identity_accessors_preserve_the_decision_key() {
     assert_eq!(record.content_references().count(), 0);
 
     let ordinary = ordinary_rule("report");
-    assert!(!ordinary.is_otherwise().unwrap());
+    assert!(!ordinary.is_otherwise());
     assert_eq!(
         CanonicalRouteRuleIdentity::from_canonical_bytes(ordinary.as_bytes()).unwrap(),
         ordinary
@@ -1249,7 +1333,7 @@ fn route_record_and_rule_identity_accessors_preserve_the_decision_key() {
         CanonicalRouteRuleIdentity::from_rule_identity(&normalized).unwrap(),
         ordinary
     );
-    assert!(fallback_rule().is_otherwise().unwrap());
+    assert!(fallback_rule().is_otherwise());
 
     for member in [
         RouteDetailEvidenceMember::ExitCode,

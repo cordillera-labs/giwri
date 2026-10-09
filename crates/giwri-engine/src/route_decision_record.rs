@@ -171,13 +171,17 @@ impl CanonicalRouteRuleIdentity {
         CanonicalJson::parse(&self.0).map_err(Into::into)
     }
 
-    fn is_otherwise(&self) -> Result<bool, RecordDecodeError> {
-        let value = CanonicalJson::parse(&self.0)?;
-        let when = object_member(&value, "when").ok_or_else(|| {
-            BodyReader::wrong_shape("matching.rule.when", "a normalized predicate object")
-        })?;
+    fn is_otherwise(&self) -> bool {
+        // Construction validates and privately retains a complete normalized
+        // route rule, so these members cannot be absent without memory
+        // corruption. Keep this internal projection infallible rather than
+        // carrying unreachable decode branches into every decision.
+        let value = CanonicalJson::parse(&self.0)
+            .expect("a canonical route-rule identity retains valid JSON");
+        let when = object_member(&value, "when")
+            .expect("a canonical route-rule identity retains its predicate");
         let kind = object_member(when, "kind").and_then(CanonicalJson::text);
-        Ok(kind == Some("otherwise"))
+        kind == Some("otherwise")
     }
 }
 
@@ -683,7 +687,7 @@ impl RouteDecisionRecord {
         validate_matching(&self.matching)?;
         validate_names(&self.requested_targets, "requested_targets")?;
         validate_names(&self.admitted_targets, "admitted_targets")?;
-        let matched_targets = matching_targets(&self.matching)?;
+        let matched_targets = matching_targets(&self.matching);
         if self.requested_targets != matched_targets {
             return Err(BodyReader::wrong_shape(
                 "requested_targets",
@@ -842,7 +846,7 @@ fn validate_matching(matching: &RouteDecisionMatch) -> Result<(), RecordDecodeEr
                 ));
             }
             for rule in rules {
-                if rule.is_otherwise()? {
+                if rule.is_otherwise() {
                     return Err(BodyReader::wrong_shape(
                         "matching.rules",
                         "ordinary matched rules without an otherwise fallback",
@@ -851,7 +855,7 @@ fn validate_matching(matching: &RouteDecisionMatch) -> Result<(), RecordDecodeEr
             }
         }
         RouteDecisionMatch::Fallback(rule) => {
-            if !rule.is_otherwise()? {
+            if !rule.is_otherwise() {
                 return Err(BodyReader::wrong_shape(
                     "matching.rule",
                     "the normalized otherwise fallback rule",
@@ -866,30 +870,29 @@ fn validate_matching(matching: &RouteDecisionMatch) -> Result<(), RecordDecodeEr
     Ok(())
 }
 
-fn matching_targets(matching: &RouteDecisionMatch) -> Result<Vec<Name>, RecordDecodeError> {
+fn matching_targets(matching: &RouteDecisionMatch) -> Vec<Name> {
     let identities = match matching {
         RouteDecisionMatch::Rules(rules) => rules.iter().collect::<Vec<_>>(),
         RouteDecisionMatch::Fallback(rule) => vec![rule],
-        RouteDecisionMatch::NoMatch => return Ok(Vec::new()),
-        RouteDecisionMatch::PolicyDisposition { targets, .. } => return Ok(targets.clone()),
+        RouteDecisionMatch::NoMatch => return Vec::new(),
+        RouteDecisionMatch::PolicyDisposition { targets, .. } => return targets.clone(),
     };
     let mut targets = BTreeSet::new();
     for identity in identities {
-        let rule = CanonicalJson::parse(identity.as_bytes())?;
+        let rule = CanonicalJson::parse(identity.as_bytes())
+            .expect("a canonical route-rule identity retains valid JSON");
         let values = object_member(&rule, "to")
             .and_then(CanonicalJson::items)
-            .ok_or_else(|| {
-                BodyReader::wrong_shape("matching.rule.to", "an array of target names")
-            })?;
+            .expect("a canonical route-rule identity retains its target array");
         for target in values {
             let name = target
                 .text()
                 .and_then(|text| text.parse::<Name>().ok())
-                .ok_or_else(|| BodyReader::wrong_shape("matching.rule.to", "Summon names"))?;
+                .expect("a canonical route-rule identity retains valid target names");
             targets.insert(name);
         }
     }
-    Ok(targets.into_iter().collect())
+    targets.into_iter().collect()
 }
 
 fn validate_names(names: &[Name], member: &str) -> Result<(), RecordDecodeError> {
@@ -929,9 +932,7 @@ fn validate_rule_identity(value: &CanonicalJson) -> Result<(), RecordDecodeError
         }
         previous = Some(name);
     }
-    let when = object_member(value, "when").ok_or_else(|| {
-        BodyReader::wrong_shape("matching.rule.when", "a normalized route predicate")
-    })?;
+    let when = object_member(value, "when").expect("the exact member set was checked above");
     let kind = object_member(when, "kind")
         .and_then(CanonicalJson::text)
         .ok_or_else(|| {
