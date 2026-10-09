@@ -389,10 +389,10 @@ fn overlapping_rules_union_targets_and_are_independent_of_declaration_order() {
     ]);
     let terminal = resolved_facts();
     let a = rules(
-        r#"[{ when = { disposition = "resolved", value = "invocation.tier", eq = "gold" }, to = ["left"] }, { when = { disposition = "resolved", value = "visit.number", ge = 2 }, to = ["right", "shared"] }]"#,
+        r#"[{ when = { disposition = "resolved", source = "invocation.tier", eq = "gold" }, to = ["left"] }, { when = { disposition = "resolved", source = "visit.number", ge = 2 }, to = ["right", "shared"] }]"#,
     );
     let b = rules(
-        r#"[{ when = { disposition = "resolved", value = "visit.number", ge = 2 }, to = ["right", "shared"] }, { when = { disposition = "resolved", value = "invocation.tier", eq = "gold" }, to = ["left"] }]"#,
+        r#"[{ when = { disposition = "resolved", source = "visit.number", ge = 2 }, to = ["right", "shared"] }, { when = { disposition = "resolved", source = "invocation.tier", eq = "gold" }, to = ["left"] }]"#,
     );
     let a = evaluate_route(
         &a,
@@ -489,7 +489,7 @@ fn detail_evidence_and_attempt_subtypes_use_durable_route_facts() {
         AttemptOutcome::Ended(TerminalOutcome::Exited { code: 3 }),
     );
     let attempt_route = rules(
-        r#"[{ when = { disposition = "execution_failed", attempt = { kind = "exited", code = 2 } }, to = ["two"] }, { when = { disposition = "execution_failed", attempt = { kind = "exited", code = 3 } }, to = ["three"] }]"#,
+        r#"[{ when = { disposition = "execution_failed", attempt = { kind = "exited", exit_code = 2 } }, to = ["two"] }, { when = { disposition = "execution_failed", attempt = { kind = "exited", exit_code = 3 } }, to = ["three"] }]"#,
     );
     let result = evaluate_route(
         &attempt_route,
@@ -517,7 +517,7 @@ fn output_and_value_paths_compare_scalars_without_coercion() {
         json(r#"{"verdict":"accept"}"#),
     )]);
     let route = rules(
-        r#"[{ when = { output = "assessment.score", ge = 80 }, to = ["publish"] }, { when = { disposition = "resolved", value = "review.result.verdict", eq = "accept" }, to = ["advance"] }, { when = { output = "assessment.passed", eq = true }, to = ["report"] }]"#,
+        r#"[{ when = { output = "assessment.score", ge = 80 }, to = ["publish"] }, { when = { disposition = "resolved", source = "review.result.verdict", eq = "accept" }, to = ["advance"] }, { when = { output = "assessment.passed", eq = true }, to = ["report"] }]"#,
     );
     let result = evaluate_route(
         &route,
@@ -577,7 +577,7 @@ fn membership_and_each_integer_boundary_operator_use_exact_scalars() {
         ),
     ]);
     let route = rules(
-        r#"[{ when = { disposition = "resolved", value = "visit.number", lt = 4 }, to = ["lt"] }, { when = { disposition = "resolved", value = "visit.number", le = 3 }, to = ["le"] }, { when = { disposition = "resolved", value = "visit.number", gt = 2 }, to = ["gt"] }, { when = { disposition = "resolved", value = "visit.number", ge = 3 }, to = ["ge"] }, { when = { disposition = "resolved", value = "invocation.tier", in = ["gold", "silver"] }, to = ["in"] }]"#,
+        r#"[{ when = { disposition = "resolved", source = "visit.number", lt = 4 }, to = ["lt"] }, { when = { disposition = "resolved", source = "visit.number", le = 3 }, to = ["le"] }, { when = { disposition = "resolved", source = "visit.number", gt = 2 }, to = ["gt"] }, { when = { disposition = "resolved", source = "visit.number", ge = 3 }, to = ["ge"] }, { when = { disposition = "resolved", source = "invocation.tier", in = ["gold", "silver"] }, to = ["in"] }]"#,
     );
     let result = evaluate_route(
         &route,
@@ -594,7 +594,7 @@ fn membership_and_each_integer_boundary_operator_use_exact_scalars() {
 fn absent_declared_value_and_required_field_fail_closed() {
     let terminal = resolved_facts();
     let source_route = rules(
-        r#"[{ when = { disposition = "resolved", value = "invocation.mode", eq = "safe" }, to = ["safe"] }]"#,
+        r#"[{ when = { disposition = "resolved", source = "invocation.mode", eq = "safe" }, to = ["safe"] }]"#,
     );
     assert!(matches!(
         evaluate_route(
@@ -630,7 +630,7 @@ fn absent_declared_value_and_required_field_fail_closed() {
 
     let resolved = TerminalClassification::resolved();
     let absent_terminal = rules(
-        r#"[{ when = { disposition = "resolved", attempt = { kind = "exited", code = 0 } }, to = ["next"] }]"#,
+        r#"[{ when = { disposition = "resolved", attempt = { kind = "exited", exit_code = 0 } }, to = ["next"] }]"#,
     );
     assert!(matches!(
         evaluate_route(
@@ -728,7 +728,7 @@ fn ordering_requires_an_exact_integer_and_disposition_mismatch_is_a_nonmatch() {
     let terminal = resolved_facts();
     let fractional = BTreeMap::from([(ValueSource::parse("visit.number").unwrap(), json("3.5"))]);
     let integer_route = rules(
-        r#"[{ when = { disposition = "resolved", value = "visit.number", ge = 2 }, to = ["next"] }]"#,
+        r#"[{ when = { disposition = "resolved", source = "visit.number", ge = 2 }, to = ["next"] }]"#,
     );
     assert!(matches!(
         evaluate_route(
