@@ -263,6 +263,7 @@ impl TerminalOccurrenceRecord {
 
     /// The one closed canonical V2 body for this terminal leaf.
     #[must_use]
+    // clone-accepted: TerminalOccurrence and RouteDecision deliberately repeat path/visit/cohort serialization because their canonical records have separate versioned identity contracts.
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
         let mut members = vec![
             member("category", CanonicalJson::string(self.category.keyword())),
@@ -407,6 +408,7 @@ impl TerminalOccurrenceRecord {
     }
 }
 
+// clone-accepted: TerminalOccurrence validates a required record-family link locally to preserve errors in this record's member namespace.
 fn validate_reference(
     id: RecordId,
     expected: RecordKind,
@@ -419,6 +421,7 @@ fn validate_reference(
     }
 }
 
+// clone-accepted: The required TerminalOccurrence reference path mirrors other record decoders but requires a concrete member and exact family.
 fn typed_reference(
     reader: &BodyReader<'_>,
     member: &str,
@@ -432,6 +435,7 @@ fn typed_reference(
     })
 }
 
+// clone-accepted: Optional TerminalOccurrence references share family checking with required references but must distinguish missing members from malformed ones.
 fn optional_typed_reference(
     reader: &BodyReader<'_>,
     member: &str,
