@@ -1625,12 +1625,7 @@ fn validate_join_decision_lineage(
                             }
                             crate::EdgeObligationOrigin::InitialEntry { .. } => None,
                         })
-                        .ok_or_else(|| {
-                            invalid_branch(format!(
-                                "JoinDecision {} satisfied branch has no source RouteDecision",
-                                join.id()
-                            ))
-                        })?;
+                        .expect("a satisfied join edge was resolved to its RouteDecision above");
                     if source_decision.terminal_fate() != fate {
                         return Err(invalid_branch(format!(
                             "JoinDecision {} satisfied branch fate differs from its source RouteDecision",

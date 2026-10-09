@@ -3117,7 +3117,7 @@ fn join_lineage_refuses_a_missing_fork_obligation() {
 
     let error = validate_join_decision_lineage(
         &records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation)]),
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
     )
     .expect_err("every required join branch must resolve its fork obligation");
 
@@ -3480,6 +3480,7 @@ fn eligible_join_lineage_checks_boundary_fate_and_activation_admission() {
     let mut routes = vec![fixture.fork.clone()];
     let mut obligations = fixture.paths.to_vec();
     let mut captures = Vec::new();
+    let mut resolutions = Vec::new();
     let mut required_branches = Vec::new();
 
     for (path, source_name) in [(left_path, "left"), (right_path, "right")] {
@@ -3490,10 +3491,35 @@ fn eligible_join_lineage_checks_boundary_fate_and_activation_admission() {
             &[path.id()],
         ))
         .unwrap();
-        let capture = boundary_capture(&fixture.continuation, &source);
-        let fate = crate::ActivationFate::Capture {
-            activation: source.activation_id(),
-            record: Box::new(capture.clone()),
+        let (fate, capture, resolution) = if source_name == "left" {
+            let capture = boundary_capture(&fixture.continuation, &source);
+            (
+                crate::ActivationFate::Capture {
+                    activation: source.activation_id(),
+                    record: Box::new(capture.clone()),
+                },
+                Some(capture),
+                None,
+            )
+        } else {
+            let continuation_id = giwri_domain::ExecutionContinuationId::from_uuid(
+                fixture.continuation.id().as_uuid(),
+            )
+            .unwrap();
+            let resolution = ActivationResolution::new(
+                RecordId::generate(RecordKind::ActivationResolution),
+                source.activation_id(),
+                crate::Basis::Waking(WakingId::generate()),
+                Vec::new(),
+            )
+            .in_continuation(continuation_id);
+            let facts =
+                crate::ActivationResolutionFacts::decode(&resolution.to_canonical_bytes()).unwrap();
+            (
+                crate::ActivationFate::Resolved(resolution),
+                None,
+                Some(facts),
+            )
         };
         let targets = vec![join_name.clone()];
         let route = RouteDecisionRecord::new_in_continuation(
@@ -3535,7 +3561,8 @@ fn eligible_join_lineage_checks_boundary_fate_and_activation_admission() {
         activations.push(source);
         routes.push(route);
         obligations.push(join_edge);
-        captures.push(capture);
+        captures.extend(capture);
+        resolutions.extend(resolution);
     }
 
     let missing_join_activation = ActivationId::generate();
@@ -3557,7 +3584,7 @@ fn eligible_join_lineage_checks_boundary_fate_and_activation_admission() {
         obligations: &obligations,
         joins: std::slice::from_ref(&join),
         occurrences: &[],
-        resolutions: &[],
+        resolutions: &resolutions,
         dispositions: &[],
         captures: &captures,
     };
@@ -3570,6 +3597,201 @@ fn eligible_join_lineage_checks_boundary_fate_and_activation_admission() {
 
     assert!(error.to_string().contains("eligible JoinDecision"));
     assert!(error.to_string().contains("references missing Activation"));
+}
+
+#[test]
+fn skipped_join_lineage_reconstructs_exactly_one_unclaimed_join_activation() {
+    let fixture = join_fork_fixture();
+    let [left_path, _right_path] = &fixture.paths;
+    let left = ActivationRecord::decode(&activation_origin_body(
+        RecordId::generate(RecordKind::Activation),
+        fixture.continuation.id(),
+        "left",
+        &[],
+    ))
+    .unwrap();
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        left.activation_id(),
+        Disposition::ExecutionFailed,
+    );
+    let join = skipped_join_with_left_closure(
+        &fixture,
+        crate::JoinPathClosure::TerminalDisposition {
+            disposition: disposition.id(),
+        },
+    );
+    let join_activation = ActivationRecord::decode(&activation_origin_body(
+        RecordId::generate(RecordKind::Activation),
+        fixture.continuation.id(),
+        "join",
+        &[],
+    ))
+    .unwrap();
+    let activations = [left, join_activation];
+    let records = join_lineage_records(
+        &fixture,
+        &join,
+        &activations,
+        &[],
+        &[],
+        std::slice::from_ref(&disposition),
+        &[],
+    );
+
+    validate_join_decision_lineage(
+        &records,
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+    )
+    .expect("a skipped join must identify its unique unclaimed Activation");
+    assert!(
+        join.required_branches()
+            .iter()
+            .any(|branch| branch.fork_obligation() == left_path.id())
+    );
+}
+
+#[test]
+fn route_decision_lineage_rejects_mixed_incoming_fork_cohorts() {
+    let fixture = BranchFixture::new();
+    let (_, root) = fixture.graph_and_root();
+    let recovered = fixture.recover(root).unwrap();
+    let first_cohort = RecordId::generate(RecordKind::RouteDecision);
+    let second_cohort = RecordId::generate(RecordKind::RouteDecision);
+    let incoming = [first_cohort, second_cohort].map(|cohort| {
+        EdgeObligationRecord::new(
+            RecordId::generate(RecordKind::EdgeObligation),
+            recovered.root_continuation_record(),
+            EdgeObligationOrigin::RouteDecision { decision: cohort },
+            Some(Name::new("parent").unwrap()),
+            Name::new("review").unwrap(),
+            None,
+            Some(cohort),
+            Vec::new(),
+        )
+        .unwrap()
+    });
+    let source = ActivationRecord::decode(&activation_origin_body(
+        RecordId::generate(RecordKind::Activation),
+        root,
+        "review",
+        &[incoming[0].id(), incoming[1].id()],
+    ))
+    .unwrap();
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        source.activation_id(),
+        Disposition::Resolved,
+    );
+    let fate = crate::ActivationFate::Terminal(disposition);
+    let decision = RouteDecisionRecord::new_in_continuation(
+        RecordId::generate(RecordKind::RouteDecision),
+        root,
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::NoMatch,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        validate_route_decision_lineage(
+            std::slice::from_ref(&source),
+            &[],
+            &[decision],
+            &incoming,
+            &[],
+            &HashMap::from([(root, recovered.root_continuation_record().clone())]),
+        ),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("combines obligations from different cohorts")
+    ));
+}
+
+#[test]
+fn route_decision_lineage_drops_the_fork_cohort_after_a_join() {
+    let fixture = join_fork_fixture();
+    let [left_path, right_path] = &fixture.paths;
+    let fork_source = ActivationRecord::decode(&activation_origin_body(
+        RecordId::new(
+            RecordKind::Activation,
+            fixture.fork.source_activation().as_uuid(),
+        )
+        .unwrap(),
+        fixture.continuation.id(),
+        "fork",
+        &[],
+    ))
+    .unwrap();
+    let joined_source = ActivationRecord::decode(&activation_origin_body(
+        RecordId::generate(RecordKind::Activation),
+        fixture.continuation.id(),
+        "left",
+        &[left_path.id()],
+    ))
+    .unwrap();
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        joined_source.activation_id(),
+        Disposition::Resolved,
+    );
+    let fate = crate::ActivationFate::Terminal(disposition.clone());
+    let decision = RouteDecisionRecord::new_in_continuation(
+        RecordId::generate(RecordKind::RouteDecision),
+        fixture.continuation.id(),
+        &joined_source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::NoMatch,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let join = crate::JoinDecisionRecord::new(
+        RecordId::generate(RecordKind::JoinDecision),
+        &fixture.continuation,
+        Name::new("join").unwrap(),
+        fixture.fork.id(),
+        None,
+        vec![
+            crate::JoinRequiredBranch::satisfied(
+                left_path.id(),
+                Name::new("left").unwrap(),
+                RecordId::generate(RecordKind::EdgeObligation),
+                RecordId::generate(RecordKind::ActivationResolution),
+            ),
+            crate::JoinRequiredBranch::satisfied(
+                right_path.id(),
+                Name::new("right").unwrap(),
+                RecordId::generate(RecordKind::EdgeObligation),
+                RecordId::generate(RecordKind::ActivationResolution),
+            ),
+        ],
+        crate::JoinDecisionOutcome::Eligible {
+            activation: joined_source.activation_id(),
+        },
+    )
+    .unwrap();
+    let activations = [fork_source, joined_source];
+    let decisions = [fixture.fork.clone(), decision];
+
+    validate_route_decision_lineage(
+        &activations,
+        &[],
+        &decisions,
+        &fixture.paths,
+        std::slice::from_ref(&join),
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+    )
+    .expect("a joined Activation starts a fresh route lineage outside the old cohort");
 }
 
 struct JoinForkFixture {
@@ -4989,6 +5211,54 @@ fn branch_recovery_requires_admitted_continuation_and_matching_instance_pins() {
         ),
         Err(RecoveryFailure::InvalidBranch { .. })
     ));
+
+    let malformed_configuration = fixture
+        .content
+        .preserve(DigestDomain::EffectiveConfiguration, b"not canonical json")
+        .expect("the malformed configuration bytes are still immutable content");
+    let graph_with_malformed_configuration = GraphInstanceRecord::new(
+        graph.id(),
+        graph.definition_text(),
+        graph.normalized_ritual(),
+        graph.normalized_fault_overlay(),
+        graph.normalized_run_metadata(),
+        graph.elaborated_graph(),
+        malformed_configuration.digest(),
+        graph.admission_capture(),
+        graph.admission_tree(),
+        graph.source().clone(),
+        graph.started_at(),
+        graph.executor_profile(),
+        graph.giwri_version(),
+        graph.ritual_revision(),
+    )
+    .expect("the GraphInstance can pin malformed configuration bytes");
+    let preserved = fixture
+        .content
+        .preserve(
+            GraphInstanceRecord::DOMAIN,
+            &graph_with_malformed_configuration.to_canonical_bytes(),
+        )
+        .expect("the malformed pin is an immutable GraphInstance body");
+    let mut malformed_configuration_snapshot: Vec<_> = snapshot
+        .iter()
+        .copied()
+        .filter(|record| record.id() != graph.id())
+        .collect();
+    malformed_configuration_snapshot.push(RegisteredRecord::new(graph.id(), preserved.digest()));
+    malformed_configuration_snapshot.sort_by_key(RegisteredRecord::key);
+    let error = reconstruct_branch_from_snapshot(
+        &fixture.content,
+        &malformed_configuration_snapshot,
+        root_id,
+        &Promised::nothing(),
+    )
+    .expect_err("branch recovery must refuse malformed pinned configuration bytes");
+    assert!(
+        error
+            .to_string()
+            .contains("invalid effective configuration")
+    );
 }
 
 #[test]
