@@ -234,6 +234,7 @@ impl TypedDeliveryProvenance {
         self.encoding
     }
 
+    // clone-accepted: The durable descriptor includes observation provenance; it intentionally repeats identity fields from the reuse form, which omits that historical UUID.
     pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
         let (target_kind, target) = match &self.target {
             TypedDeliveryTarget::View(path) => ("view", path.as_node()),
@@ -272,6 +273,7 @@ impl TypedDeliveryProvenance {
     /// The reuse contract observes semantic source selection, immutable value
     /// content, destination, and encoding — never the UUID of the historical
     /// `InvocationValues` observation that happened to name the same value.
+    // clone-accepted: The reuse descriptor omits recorded-observation provenance while preserving source, immutable content, encoding, and delivery destination for exact reuse.
     pub(crate) fn to_reuse_key_value(&self) -> CanonicalJson {
         let (target_kind, target) = match &self.target {
             TypedDeliveryTarget::View(path) => ("view", path.as_node()),
