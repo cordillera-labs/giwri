@@ -2550,6 +2550,235 @@ mod tests {
         );
     }
 
+    #[test]
+    fn join_activation_refuses_empty_mismatched_and_terminalized_claims() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let graph = record_id(RecordKind::GraphInstance);
+        let continuation =
+            ExecutionContinuationRecord::root(record_id(RecordKind::ExecutionContinuation), graph)
+                .unwrap();
+        let continuation_id =
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+        let join_paths = [
+            record_id(RecordKind::EdgeObligation),
+            record_id(RecordKind::EdgeObligation),
+        ];
+        let fork_paths = [
+            record_id(RecordKind::EdgeObligation),
+            record_id(RecordKind::EdgeObligation),
+        ];
+        let sources = [Name::new("left").unwrap(), Name::new("right").unwrap()];
+        let mut obligations = join_paths.to_vec();
+        obligations.sort_by_key(ToString::to_string);
+        let context = consumer_context()
+            .with_obligations(obligations.clone())
+            .unwrap();
+        let activation = ActivationRecord::new(&context, continuation_id);
+        let cohort = record_id(RecordKind::RouteDecision);
+        let mut branches = (0..2)
+            .map(|index| {
+                JoinRequiredBranch::satisfied(
+                    fork_paths[index],
+                    sources[index].clone(),
+                    join_paths[index],
+                    record_id(RecordKind::ActivationResolution),
+                )
+            })
+            .collect::<Vec<_>>();
+        branches.sort_by_key(|branch| branch.fork_obligation().to_string());
+        let decision = JoinDecisionRecord::new(
+            record_id(RecordKind::JoinDecision),
+            &continuation,
+            Name::new("second").unwrap(),
+            cohort,
+            None,
+            branches,
+            JoinDecisionOutcome::Eligible {
+                activation: activation.activation_id(),
+            },
+        )
+        .unwrap();
+
+        let empty_activation = ActivationRecord::new(&consumer_context(), continuation_id);
+        assert!(
+            super::record_obligation_activation_with_join(
+                &content,
+                &registry,
+                &empty_activation,
+                Some(&decision),
+                &[],
+            )
+            .is_err()
+        );
+
+        let wrong_context = consumer_context()
+            .with_obligations(vec![record_id(RecordKind::EdgeObligation)])
+            .unwrap();
+        let wrong_activation = ActivationRecord::new(&wrong_context, continuation_id);
+        assert!(
+            super::record_obligation_activation_with_join(
+                &content,
+                &registry,
+                &wrong_activation,
+                Some(&decision),
+                &[],
+            )
+            .is_err()
+        );
+
+        let route = record_id(RecordKind::RouteDecision);
+        let terminal = crate::TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation,
+            crate::TerminalOccurrencePath::ClosedRoute { decision: route },
+            crate::TerminalOccurrenceCause::ClosedRoute { decision: route },
+            None,
+            None,
+            crate::TerminalOccurrenceCategory::Success,
+        )
+        .unwrap();
+        assert!(
+            super::record_obligation_activation_with_join(
+                &content,
+                &registry,
+                &activation,
+                Some(&decision),
+                &[terminal],
+            )
+            .is_err()
+        );
+
+        let missing_context = consumer_context()
+            .with_obligations(vec![record_id(RecordKind::EdgeObligation)])
+            .unwrap();
+        let missing_activation = ActivationRecord::new(&missing_context, continuation_id);
+        assert!(record_obligation_activation(&content, &registry, &missing_activation).is_err());
+        assert!(registry.is_empty());
+    }
+
+    #[test]
+    fn skipped_join_activation_requires_its_exact_blocked_path_occurrence() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let graph = record_id(RecordKind::GraphInstance);
+        let continuation =
+            ExecutionContinuationRecord::root(record_id(RecordKind::ExecutionContinuation), graph)
+                .unwrap();
+        let continuation_id =
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+        let cohort = record_id(RecordKind::RouteDecision);
+        let left_path = record_id(RecordKind::EdgeObligation);
+        let right_path = record_id(RecordKind::EdgeObligation);
+        let blocked_join_edge = record_id(RecordKind::EdgeObligation);
+        let mut branches = vec![
+            JoinRequiredBranch::closed(
+                left_path,
+                Name::new("left").unwrap(),
+                None,
+                crate::JoinPathClosure::TerminalDisposition {
+                    disposition: record_id(RecordKind::TerminalDisposition),
+                },
+            ),
+            JoinRequiredBranch::blocked(
+                right_path,
+                Name::new("right").unwrap(),
+                Some(blocked_join_edge),
+                left_path,
+            ),
+        ];
+        branches.sort_by_key(|branch| branch.fork_obligation().to_string());
+        let decision = JoinDecisionRecord::new(
+            record_id(RecordKind::JoinDecision),
+            &continuation,
+            Name::new("second").unwrap(),
+            cohort,
+            None,
+            branches,
+            JoinDecisionOutcome::Skipped {
+                blocked_paths: vec![right_path],
+            },
+        )
+        .unwrap();
+        let context = consumer_context()
+            .with_obligations(vec![blocked_join_edge])
+            .unwrap();
+        let activation = ActivationRecord::new(&context, continuation_id);
+        let obligation = EdgeObligationRecord::new(
+            blocked_join_edge,
+            &continuation,
+            EdgeObligationOrigin::RouteDecision { decision: cohort },
+            Some(Name::new("right").unwrap()),
+            Name::new("second").unwrap(),
+            None,
+            Some(cohort),
+            Vec::new(),
+        )
+        .unwrap();
+        let body = content
+            .preserve(
+                EdgeObligationRecord::DOMAIN,
+                &obligation.to_canonical_bytes(),
+            )
+            .unwrap();
+        let mut seed = registry.begin().unwrap();
+        seed.admit(obligation.id(), body).unwrap();
+        seed.finalize().unwrap();
+
+        assert!(super::record_skipped_join_activation(
+            &content,
+            &registry,
+            &activation,
+            &decision,
+            &[],
+        )
+        .is_err());
+        assert!(
+            registry
+                .enumerate(Some(RecordKind::JoinDecision))
+                .unwrap()
+                .is_empty()
+        );
+
+        let occurrence = crate::TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation,
+            crate::TerminalOccurrencePath::Obligation {
+                obligation: blocked_join_edge,
+            },
+            crate::TerminalOccurrenceCause::BlockedJoin {
+                decision: decision.id(),
+                blocked_path: blocked_join_edge,
+            },
+            None,
+            Some(cohort),
+            crate::TerminalOccurrenceCategory::Blocked,
+        )
+        .unwrap();
+        super::record_skipped_join_activation(
+            &content,
+            &registry,
+            &activation,
+            &decision,
+            std::slice::from_ref(&occurrence),
+        )
+        .expect("the exact blocked path occurrence and skipped join finalize together");
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::JoinDecision))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::TerminalOccurrence))
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
     fn graph(body: &str) -> ValidatedRitual {
         let document = format!("giwri_schema = \"0.5.1\"\n{body}");
         ValidatedRitual::validate(
