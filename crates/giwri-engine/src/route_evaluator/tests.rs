@@ -156,6 +156,33 @@ fn route_evaluation_rejects_inconsistent_waking_facts_and_duplicate_fallbacks() 
 }
 
 #[test]
+fn a_matched_direct_threshold_without_a_canonical_identity_is_located() {
+    let route = RouteRules(vec![RouteRule {
+        when: RouteWhen::Output {
+            path: OutputPath::parse("score").unwrap(),
+            comparison: RouteComparison::Ge(i64::MIN),
+        },
+        targets: BTreeSet::from([name("accepted")]),
+    }]);
+    let terminal = TerminalClassification::resolved();
+    let output = SuccessfulJsonOutput::new(BTreeMap::from([(
+        name("score"),
+        CanonicalJson::integer(0),
+    )]));
+
+    let error = evaluate_route(
+        &route,
+        inputs(&terminal, None, Some(&output), &BTreeMap::new()),
+    )
+    .expect_err("the matched predicate cannot be recorded as canonical rule identity");
+
+    assert!(matches!(
+        error,
+        RouteEvaluationError::UnrepresentableRuleIdentity(_)
+    ));
+}
+
+#[test]
 fn null_scalars_and_slot_detail_evidence_compare_without_coercion() {
     let terminal =
         TerminalClassification::detailed(DispositionDetail::slot_missing(name("result")));
