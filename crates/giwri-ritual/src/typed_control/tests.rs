@@ -1119,3 +1119,308 @@ fn carry_next_must_come_from_the_inferred_back_edge_source() {
         "{error}"
     );
 }
+
+#[test]
+fn defensive_contract_resolution_rejects_missing_semantic_sources() {
+    let graph = parse(BOUNDED_ROUTE).expect("the shared cycle fixture validates");
+    let cycle = graph.cycle().expect("the shared fixture has a cycle");
+    let entry = name("review");
+
+    let bad_first = BOUNDED_ROUTE.replace(
+        "first = \"project.capture\"",
+        "first = \"invocation.unknown\"",
+    );
+    let document = raw_document(&bad_first);
+    let carry = &document.ritual.summons[&entry].carry[&name("plan")];
+    assert!(
+        super::check_one_carry(&document.ritual, cycle, graph.edges(), &name("plan"), carry,)
+            .is_err()
+    );
+
+    let bad_next = BOUNDED_ROUTE.replace("next = \"fold.plan\"", "next = \"fold.missing\"");
+    let document = raw_document(&bad_next);
+    let carry = &document.ritual.summons[&entry].carry[&name("plan")];
+    assert!(
+        super::check_one_carry(&document.ritual, cycle, graph.edges(), &name("plan"), carry,)
+            .is_err()
+    );
+
+    let document = raw_document(BOUNDED_ROUTE);
+    let missing_argument = giwri_grammar::ValueSource::Invocation(name("missing"));
+    assert!(
+        super::semantic_source_contract(
+            &document.ritual,
+            &missing_argument,
+            &entry,
+            Some(cycle),
+            graph.edges(),
+            "test.invocation",
+        )
+        .is_err()
+    );
+
+    let visit_number = giwri_grammar::ValueSource::Visit(giwri_grammar::VisitValue::Number);
+    assert!(
+        super::semantic_source_contract(
+            &document.ritual,
+            &visit_number,
+            &entry,
+            None,
+            graph.edges(),
+            "test.no_cycle",
+        )
+        .is_err()
+    );
+    assert!(
+        super::semantic_source_contract(
+            &document.ritual,
+            &visit_number,
+            &name("outside"),
+            Some(cycle),
+            graph.edges(),
+            "test.outside_cycle",
+        )
+        .is_err()
+    );
+
+    let visit_max = giwri_grammar::ValueSource::Visit(giwri_grammar::VisitValue::MaxVisits);
+    assert!(
+        super::semantic_source_contract(
+            &document.ritual,
+            &visit_max,
+            &entry,
+            Some(cycle),
+            graph.edges(),
+            "test.max_visits",
+        )
+        .is_ok()
+    );
+
+    let missing_carry =
+        giwri_grammar::ValueSource::Visit(giwri_grammar::VisitValue::Carry(name("missing")));
+    assert!(
+        super::semantic_source_contract(
+            &document.ritual,
+            &missing_carry,
+            &entry,
+            Some(cycle),
+            graph.edges(),
+            "test.missing_carry",
+        )
+        .is_err()
+    );
+
+    assert!(
+        super::slot_value_contract(
+            &document.ritual,
+            &SlotRef::parse("project.unknown").unwrap(),
+            "test.reserved_slot",
+        )
+        .is_err()
+    );
+    assert!(
+        super::slot_value_contract(
+            &document.ritual,
+            &SlotRef::parse("missing.slot").unwrap(),
+            "test.missing_producer",
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn route_and_evidence_contracts_refuse_unprovable_sources() {
+    let graph = parse(BOUNDED_ROUTE).expect("the shared cycle fixture validates");
+    let decide = name("decide");
+
+    let unknown_value = BOUNDED_ROUTE
+        .replace(
+            "output = \"assessment.verdict\", eq = \"revise\"",
+            "disposition = \"resolved\", value = \"missing.value\", eq = \"revise\"",
+        )
+        .replace(
+            "output = \"assessment.verdict\", eq = \"done\"",
+            "disposition = \"resolved\", value = \"missing.value\", eq = \"done\"",
+        );
+    let document = raw_document(&unknown_value);
+    assert!(
+        super::check_route_predicates(
+            &document.ritual,
+            &decide,
+            &document.ritual.summons[&decide],
+            graph.cycle(),
+            graph.edges(),
+        )
+        .is_err()
+    );
+
+    let file_value = BOUNDED_ROUTE
+        .replace(
+            "output = \"assessment.verdict\", eq = \"revise\"",
+            "disposition = \"resolved\", value = \"summarize.summary\", eq = \"revise\"",
+        )
+        .replace(
+            "output = \"assessment.verdict\", eq = \"done\"",
+            "disposition = \"resolved\", value = \"summarize.summary\", eq = \"done\"",
+        );
+    let document = raw_document(&file_value);
+    assert!(
+        super::check_route_predicates(
+            &document.ritual,
+            &decide,
+            &document.ritual.summons[&decide],
+            graph.cycle(),
+            graph.edges(),
+        )
+        .is_err()
+    );
+
+    let evidence = r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "evidence-provenance-check"
+entries = ["consume"]
+default-runtime = "offline"
+[ritual.runtime.offline]
+[ritual.summon.consume]
+command = ["true"]
+input = [{ evidence-from = "project.capture", target = "/in/evidence", access = "read" }]
+"#;
+    let document = raw_document(evidence);
+    let consume = name("consume");
+    assert!(
+        super::check_typed_inputs(
+            &document.ritual,
+            &consume,
+            &document.ritual.summons[&consume],
+            None,
+            &[],
+        )
+        .is_err()
+    );
+
+    let evidence = evidence.replace("project.capture", "missing.slot");
+    let document = raw_document(&evidence);
+    assert!(
+        super::check_typed_inputs(
+            &document.ritual,
+            &consume,
+            &document.ritual.summons[&consume],
+            None,
+            &[],
+        )
+        .is_err()
+    );
+
+    let boundary_evidence = evidence.replace(
+        "missing.slot",
+        "observe.snapshot",
+    ).replace(
+        "[ritual.summon.consume]",
+        "[ritual.summon.observe]\ncapture = { source = \"incoming/\" }\nslots.snapshot = { kind = \"tree\" }\n[ritual.summon.consume]",
+    );
+    let document = raw_document(&boundary_evidence);
+    assert!(
+        super::check_typed_inputs(
+            &document.ritual,
+            &consume,
+            &document.ritual.summons[&consume],
+            None,
+            &[],
+        )
+        .is_err()
+    );
+
+    let boundary_route = boundary_evidence.replace(
+        "slots.snapshot = { kind = \"tree\" }",
+        "slots.snapshot = { kind = \"tree\" }\nroute = [{ when = { disposition = \"execution_failed\", attempt = { kind = \"timed_out\" } }, to = [] }]",
+    );
+    let document = raw_document(&boundary_route);
+    let observe = name("observe");
+    assert!(
+        super::check_route_predicates(
+            &document.ritual,
+            &observe,
+            &document.ritual.summons[&observe],
+            None,
+            &[],
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn predicate_shape_comparison_edges_and_reserved_environment_are_checked() {
+    use giwri_grammar::{JsonShape, RouteComparison};
+
+    let integer = JsonShape::Integer { min: 2, max: 8 };
+    assert!(super::comparison_can_match(
+        &RouteComparison::Lt(3),
+        &integer
+    ));
+    assert!(super::comparison_can_match(
+        &RouteComparison::Le(2),
+        &integer
+    ));
+    assert!(!super::comparison_can_match(
+        &RouteComparison::Le(1),
+        &integer
+    ));
+    assert!(super::comparison_can_match(
+        &RouteComparison::Gt(7),
+        &integer
+    ));
+    assert!(super::comparison_can_match(
+        &RouteComparison::Ge(8),
+        &integer
+    ));
+    assert!(!super::comparison_can_match(
+        &RouteComparison::Ge(9),
+        &integer
+    ));
+    assert!(super::comparison_can_match(
+        &RouteComparison::Eq(giwri_domain::CanonicalJson::integer(3)),
+        &integer,
+    ));
+    assert!(super::comparison_can_match(
+        &RouteComparison::In(vec![giwri_domain::CanonicalJson::integer(3)]),
+        &integer,
+    ));
+    assert!(!super::comparison_can_match(
+        &RouteComparison::Lt(3),
+        &JsonShape::Boolean,
+    ));
+    assert!(
+        super::validate_predicate_shape(
+            &JsonShape::Any,
+            &[name("field")],
+            &RouteComparison::Eq(giwri_domain::CanonicalJson::null()),
+            "test.shape",
+        )
+        .is_err()
+    );
+    assert!(
+        super::validate_predicate_shape(&integer, &[], &RouteComparison::Gt(8), "test.comparison",)
+            .is_err()
+    );
+
+    let reserved_environment =
+        BOUNDED_ROUTE.replace("env = \"MODEL_TIER\"", "env = \"GIWRI_ROUTE\"");
+    let document = raw_document(&reserved_environment);
+    let runtime_selection = document
+        .ritual
+        .summons
+        .keys()
+        .cloned()
+        .map(|consumer| (consumer, name("offline")))
+        .collect();
+    assert!(super::check_typed_input_deliveries(&document.ritual, &runtime_selection).is_err());
+}
+
+fn raw_document(text: &str) -> RitualDocument {
+    let staged = text.replace(
+        "giwri_schema = \"0.5.1\"",
+        &format!("giwri_schema = \"{}\"", giwri_grammar::SCHEMA_VERSION),
+    );
+    RitualDocument::parse(&staged).expect("the raw Ritual document parses")
+}
