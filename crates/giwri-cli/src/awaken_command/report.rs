@@ -1264,7 +1264,7 @@ mod tests {
                 giwri_store::RegistryFailPoint::BeforeTransaction,
                 nth,
             ));
-            if crate::awaken_command::run_observed(
+            let _ = crate::awaken_command::run_observed(
                 &anchor,
                 &ritual,
                 &[],
@@ -1274,11 +1274,7 @@ mod tests {
                 giwri_store::DurabilityObservation::by(observer),
                 &std::env::temp_dir(),
                 &mut Vec::new(),
-            )
-            .is_ok()
-            {
-                break;
-            }
+            );
 
             let objects = giwri_store::LocalObjectStore::create(root.path()).unwrap();
             let content = Arc::new(giwri_store::ContentStore::new(objects));

@@ -2580,16 +2580,15 @@ mod tests {
         ];
 
         for (frontier, expected) in cases {
-            let error = match prior_route_source_for_frontier(
+            let error = prior_route_source_for_frontier(
                 &frontier,
                 &projection,
                 &terminal_dispositions,
                 &waking_results,
                 &activation,
-            ) {
-                Err(error) => error,
-                Ok(_) => panic!("incomplete recovered facts cannot become route sources"),
-            };
+            )
+            .err()
+            .expect("incomplete recovered facts cannot become route sources");
             assert!(error.contains(expected), "{error}");
         }
     }
@@ -2632,7 +2631,7 @@ mod tests {
         projection
             .captures
             .insert(activation.summon().clone(), capture);
-        let mismatch = match prior_route_source_for_frontier(
+        let mismatch = prior_route_source_for_frontier(
             &FrontierState::BoundaryResolved {
                 observation: RecordId::generate(RecordKind::Capture),
             },
@@ -2640,10 +2639,9 @@ mod tests {
             &BTreeMap::new(),
             &BTreeMap::new(),
             &activation,
-        ) {
-            Err(error) => error,
-            Ok(_) => panic!("an unrelated Capture cannot resolve this Activation"),
-        };
+        )
+        .err()
+        .expect("an unrelated Capture cannot resolve this Activation");
         assert!(
             mismatch.contains("has no restored observation"),
             "{mismatch}"

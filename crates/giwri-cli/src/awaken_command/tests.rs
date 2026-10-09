@@ -6137,6 +6137,148 @@ fn table_decider_defaults_remain_non_recurrent_and_leave_durable_routing_unspeci
 }
 
 #[test]
+fn engine_replays_only_pinned_route_targets_and_their_next_visit() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "prior-route-targets"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let build = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            let disposition = Disposition::Resolved;
+            let visit = LoopVisitRecord::first(
+                RecordId::generate(RecordKind::LoopVisit),
+                engine.graph_instance_record,
+                engine.continuation_record,
+                build.clone(),
+                2,
+                Vec::new(),
+            )
+            .unwrap();
+
+            assert_eq!(
+                engine.route_targets(&build, activation, disposition),
+                Ok(None)
+            );
+            assert_eq!(
+                engine.route_targets_in_visit(&build, activation, disposition, &visit),
+                Ok(None)
+            );
+            assert_eq!(
+                engine.policy_targets_in_visit(
+                    &build,
+                    activation,
+                    disposition,
+                    BTreeSet::new(),
+                    &visit,
+                ),
+                Ok(None)
+            );
+            assert_eq!(
+                engine.policy_targets(&build, activation, disposition, BTreeSet::new()),
+                Ok(None)
+            );
+
+            let targets = BTreeSet::from([Name::new("finish").unwrap()]);
+            engine
+                .prior_route_targets
+                .insert((build.clone(), activation), targets.clone());
+            assert_eq!(
+                engine.route_targets(&build, activation, disposition),
+                Ok(Some(targets.clone()))
+            );
+            let without_next = engine
+                .route_targets_in_visit(&build, activation, disposition, &visit)
+                .unwrap()
+                .unwrap();
+            assert_eq!(without_next.targets(), &targets);
+            assert_eq!(without_next.next_loop_visit(), None);
+            let policy_without_next = engine
+                .policy_targets_in_visit(&build, activation, disposition, BTreeSet::new(), &visit)
+                .unwrap()
+                .unwrap();
+            assert_eq!(policy_without_next.targets(), &targets);
+            assert_eq!(
+                engine
+                    .policy_targets(&build, activation, disposition, BTreeSet::new())
+                    .unwrap()
+                    .unwrap()
+                    .targets(),
+                &targets
+            );
+
+            let next = LoopVisitRecord::next(
+                RecordId::generate(RecordKind::LoopVisit),
+                &visit,
+                RecordId::generate(RecordKind::RouteDecision),
+                Vec::new(),
+            )
+            .unwrap();
+            engine
+                .prior_next_loop_visits
+                .insert(activation, next.clone());
+            for selection in [
+                engine
+                    .route_targets_in_visit(&build, activation, disposition, &visit)
+                    .unwrap()
+                    .unwrap(),
+                engine
+                    .policy_targets_in_visit(
+                        &build,
+                        activation,
+                        disposition,
+                        BTreeSet::new(),
+                        &visit,
+                    )
+                    .unwrap()
+                    .unwrap(),
+            ] {
+                assert_eq!(selection.targets(), &targets);
+                assert_eq!(selection.next_loop_visit(), Some(&next));
+            }
+        },
+    );
+}
+
+#[test]
+fn an_unstructured_skip_supports_a_configured_event_sink_without_route_authority() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "skip-event"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+        "#,
+        |engine| {
+            engine.events = Some(Box::leak(Box::new(std::io::sink())));
+            let build = Name::new("build").unwrap();
+            let mut scheduler = ScheduledOrigins::default();
+            giwri_engine::traverse(
+                engine.graph,
+                &BTreeSet::from([build.clone()]),
+                &mut scheduler,
+            )
+            .unwrap();
+            let context = scheduler.contexts.get(&build).unwrap().clone();
+            engine.visit(&context).unwrap();
+            engine.skip(&build, context.activation()).unwrap();
+            engine.events = None;
+        },
+    );
+}
+
+#[test]
 fn route_decision_constructors_keep_legacy_policy_outcomes_typed_and_keyed() {
     let review = Name::new("review").unwrap();
     let ritual = crate::document_loading::load_text(
