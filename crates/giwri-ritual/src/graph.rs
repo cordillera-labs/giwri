@@ -277,6 +277,29 @@ mod tests {
         Name::new(value).unwrap()
     }
 
+    #[test]
+    fn validated_graph_exposes_its_structural_projection() {
+        let graph = validate(concat!(
+            "entries = [\"only\"]\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+        ))
+        .unwrap();
+        let only = name("only");
+
+        assert_eq!(graph.producer_kind(&only), Some(ProducerKind::Summon));
+        assert_eq!(graph.summons(), std::slice::from_ref(&only));
+        assert_eq!(graph.runtime_selection().get(&only), Some(&name("local")));
+        assert!(graph.runtime(&only).is_some());
+        assert!(graph.entries().contains(&only));
+        assert!(graph.templates().is_empty());
+        assert!(graph.edges().is_empty());
+        assert!(graph.relations().is_empty());
+        assert!(graph.policies().contains_key(&only));
+        assert!(graph.policy(&only).is_some());
+        assert!(graph.cycle().is_none());
+        assert!(graph.successors().is_empty());
+    }
+
     fn validate(body: &str) -> Result<ValidatedRitual, GraphError> {
         let text = format!(
             "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"

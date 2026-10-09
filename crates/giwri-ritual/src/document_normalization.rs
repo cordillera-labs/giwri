@@ -208,17 +208,12 @@ pub fn normalized_ritual_record(document: &RitualDocument) -> CanonicalJson {
         &ritual.runtimes,
         runtime_definition_record,
     );
-    if !ritual.summons.is_empty() {
-        let summons = ritual
-            .summons
-            .iter()
-            .map(|(name, summon)| member(name.as_str(), summon_record(summon)))
-            .collect();
-        members.push(member(
-            record_members::SUMMON,
-            CanonicalJson::object_of_distinct_members(summons),
-        ));
-    }
+    push_keyed_constructs(
+        &mut members,
+        record_members::SUMMON,
+        &ritual.summons,
+        summon_record,
+    );
     push_keyed_constructs(&mut members, "expansion", &ritual.expansions, |expansion| {
         expansion_record(expansion, PathSpelling::Authored)
     });
@@ -1031,6 +1026,22 @@ mod tests {
                 r#""only":{"command":["true"]}}}"#
             )
         );
+    }
+
+    #[test]
+    fn a_json_slot_records_its_shape() {
+        let record = ritual_record(concat!(
+            "giwri_schema = \"0.5.1\"\n",
+            "[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "default-runtime = \"local\"\nruntime.local.capabilities = []\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+            "slots.state = { path = \"/state.json\", kind = \"json\", ",
+            "shape = { type = \"integer\", min = 1, max = 5 } }\n",
+        ));
+
+        assert!(record.contains(
+            r#""slots":{"state":{"kind":"json","path":"/state.json","shape":{"max":5,"min":1,"type":"integer"}}}"#
+        ));
     }
 
     /// Authored order survives only where order is semantic.

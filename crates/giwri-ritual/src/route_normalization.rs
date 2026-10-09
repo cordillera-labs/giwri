@@ -318,6 +318,8 @@ mod tests {
             normalized_route_rule_identity(authored_rule).unwrap(),
             normalized_route_rule_identity(permuted_rule).unwrap()
         );
+        let identity = normalized_route_rule_identity(authored_rule).unwrap();
+        assert!(identity.as_bytes().starts_with(b"{"));
     }
 
     #[test]
@@ -344,6 +346,7 @@ mod tests {
                 { when = { disposition = "execution_failed", detail = { code = "nonzero_exit", exit_code = 2 } }, to = ["h"] },
                 { when = { disposition = "execution_failed", detail = { code = "signalled", signal = 9 } }, to = ["i"] },
                 { when = { disposition = "contract_failed", detail = { code = "slot_missing", slot = "report" } }, to = ["j"] },
+                { when = { disposition = "execution_failed", detail = { code = "timeout" } }, to = ["j2"] },
                 { when = { disposition = "execution_failed", attempt = { kind = "exited", code = 2 } }, to = ["k"] },
                 { when = { disposition = "execution_failed", attempt = { kind = "signalled", signal = 9 } }, to = ["l"] },
                 { when = { disposition = "execution_failed", attempt = { kind = "timed_out" } }, to = ["m"] },
