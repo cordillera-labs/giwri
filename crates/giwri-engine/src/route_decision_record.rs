@@ -6,6 +6,7 @@
 //! predicate to learn what was admitted.
 
 use crate::exec_records::ActivationFate;
+use crate::record_encoding::typed_references::{typed_reference, validate_record_kind};
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body_with_schema, current_timestamp, decode_timestamp, member,
     parsed, record_identity, timestamp_value,
@@ -1565,18 +1566,6 @@ fn decode_visit_selector(reader: &BodyReader<'_>) -> Result<VisitValueSelector, 
     }
 }
 
-// clone-accepted: Required RouteDecision links are validated against the local record schema; sharing a generic parser would erase the member-specific decoder boundary.
-fn typed_reference(
-    reader: &BodyReader<'_>,
-    member: &str,
-    expected: RecordKind,
-) -> Result<RecordId, RecordDecodeError> {
-    reader.named(member, |text| {
-        text.parse::<RecordId>()
-            .ok()
-            .filter(|id| id.kind() == expected)
-    })
-}
 
 // clone-accepted: Optional RouteDecision links preserve distinct malformed-reference errors from required links, despite identical typed record parsing.
 fn optional_typed_reference(
@@ -1596,21 +1585,6 @@ fn optional_typed_reference(
     }
 }
 
-// clone-accepted: This RouteDecision kind guard independently protects its schema's typed record references, mirroring the LoopVisit record-family invariant.
-fn validate_record_kind(
-    id: RecordId,
-    expected: RecordKind,
-    member: &str,
-) -> Result<(), RecordDecodeError> {
-    if id.kind() == expected {
-        Ok(())
-    } else {
-        Err(BodyReader::wrong_shape(
-            member,
-            "a typed reference to the required record family",
-        ))
-    }
-}
 
 #[cfg(test)]
 #[path = "route_decision_record/tests.rs"]
