@@ -257,6 +257,127 @@ fn next_loop_carries_refuses_missing_resolution_or_output_slot() {
 }
 
 #[test]
+fn visit_typed_carries_refuse_missing_declarations_references_and_invalid_json() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "typed-carry-refusals"
+entries = ["review"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 2
+[ritual.summon.review]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+carry.state = { kind = "json", shape = { type = "integer", min = 1, max = 5 }, first = "invocation.rounds", next = "fold.state" }
+route = [
+  { when = { disposition = "resolved", value = "visit.number", lt = 2 }, to = ["fold"] },
+  { when = { disposition = "resolved", value = "visit.number", ge = 2 }, to = [] },
+]
+[ritual.summon.fold]
+command = ["true"]
+after = ["review"]
+policy.resolved = ["review"]
+slots.state = { path = "/state.json", kind = "json", shape = { type = "integer", min = 1, max = 5 } }
+"#,
+        |engine| {
+            let entry = Name::new("review").unwrap();
+            let prior = giwri_engine::LoopVisitRecord::first(
+                RecordId::generate(RecordKind::LoopVisit),
+                engine.graph_instance_record,
+                engine.continuation_record,
+                entry.clone(),
+                2,
+                Vec::new(),
+            )
+            .unwrap();
+            let source = giwri_grammar::ValueSource::Visit(giwri_grammar::VisitValue::Carry(
+                Name::new("state").unwrap(),
+            ));
+
+            let unknown_entry = giwri_engine::LoopVisitRecord::first(
+                RecordId::generate(RecordKind::LoopVisit),
+                engine.graph_instance_record,
+                engine.continuation_record,
+                Name::new("unknown").unwrap(),
+                2,
+                Vec::new(),
+            )
+            .unwrap();
+            assert!(
+                engine
+                    .verified_visit_typed_value(
+                        &giwri_grammar::ValueSource::Visit(giwri_grammar::VisitValue::Carry(
+                            Name::new("absent").unwrap()
+                        ),),
+                        &unknown_entry,
+                        &giwri_grammar::VisitValue::Carry(Name::new("absent").unwrap()),
+                    )
+                    .is_err()
+            );
+            assert!(
+                engine
+                    .verified_visit_typed_value(
+                        &source,
+                        &prior,
+                        &giwri_grammar::VisitValue::Carry(Name::new("state").unwrap()),
+                    )
+                    .is_err()
+            );
+
+            let next_visit = |digest| {
+                giwri_engine::LoopVisitRecord::next(
+                    RecordId::generate(RecordKind::LoopVisit),
+                    &prior,
+                    RecordId::generate(RecordKind::RouteDecision),
+                    vec![giwri_engine::LoopCarryValueReference::new(
+                        Name::new("state").unwrap(),
+                        digest,
+                        giwri_engine::LoopCarryOrigin::next(
+                            giwri_engine::LoopCarryValueOrigin::ActivationResolution {
+                                resolution: RecordId::generate(RecordKind::ActivationResolution),
+                                slot: Name::new("state").unwrap(),
+                                visit: prior.id(),
+                            },
+                        ),
+                    )],
+                )
+                .unwrap()
+            };
+            let absent = ContentDigest::compute(DigestDomain::JsonValue, b"absent carry value");
+            assert!(
+                engine
+                    .verified_visit_typed_value(
+                        &source,
+                        &next_visit(absent),
+                        &giwri_grammar::VisitValue::Carry(Name::new("state").unwrap()),
+                    )
+                    .is_err()
+            );
+
+            let malformed = engine
+                .content
+                .preserve(DigestDomain::JsonValue, b"not JSON")
+                .unwrap()
+                .digest();
+            assert!(
+                engine
+                    .verified_visit_typed_value(
+                        &source,
+                        &next_visit(malformed),
+                        &giwri_grammar::VisitValue::Carry(Name::new("state").unwrap()),
+                    )
+                    .is_err()
+            );
+        },
+    );
+}
+
+#[test]
 fn semantic_route_values_fail_closed_on_missing_scope_source_content_and_json() {
     with_engine(
         r#"
