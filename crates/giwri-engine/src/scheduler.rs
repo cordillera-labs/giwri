@@ -1321,7 +1321,6 @@ struct PendingRecurrentDecision<'graph> {
     visit: PreparedVisit<'graph>,
 }
 
-// clone-accepted: The standalone batch finish path and recurrent visit batch path both enforce identical settled/skipped consistency checks at their respective admission boundaries.
 fn finish_prepared_visit<'graph, D: ActivationDecider>(
     graph: &'graph ValidatedRitual,
     visit: &PreparedVisit<'graph>,
@@ -1648,7 +1647,6 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-// clone-accepted: The scoped visit executor and prepared-batch finisher independently enforce skip and replay consistency; their duplicated checks protect two scheduling entry paths.
 fn visit_summons_in_scope<'graph, D: ActivationDecider>(
     graph: &'graph ValidatedRitual,
     summons: &[&'graph Name],
@@ -1704,60 +1702,29 @@ fn visit_summons_in_scope<'graph, D: ActivationDecider>(
 
     let mut visits = Vec::with_capacity(prepared.len());
     for visit in prepared {
-        let disposition = if visit.eligible {
-            match visit
+        // Decisions were gathered for every eligible unsettled Activation above.
+        let decision = if visit.eligible
+            && visit
                 .resumed
                 .as_ref()
                 .and_then(ResumedActivation::disposition)
-            {
-                Some(Disposition::Skipped) => {
-                    return Err(TraversalError::ResumeDispositionMismatch(
-                        visit.summon.clone(),
-                    ));
-                }
-                Some(disposition) => {
-                    decider
-                        .replay(visit.summon, visit.activation, disposition)
-                        .map_err(TraversalError::Decision)?;
-                    disposition
-                }
-                None => new_dispositions
+                .is_none()
+        {
+            Some(
+                new_dispositions
                     .remove(&visit.activation)
                     .expect("the batch contains every eligible unsettled Activation"),
-            }
+            )
         } else {
-            if visit
-                .resumed
-                .as_ref()
-                .and_then(ResumedActivation::disposition)
-                .is_some_and(|disposition| disposition != Disposition::Skipped)
-            {
-                return Err(TraversalError::ResumeDispositionMismatch(
-                    visit.summon.clone(),
-                ));
-            }
-            decider
-                .skip(visit.summon, visit.activation)
-                .map_err(TraversalError::Decision)?;
-            Disposition::Skipped
+            None
         };
-        route_visit(
+        visits.push(finish_prepared_visit(
             graph,
-            visit.summon,
-            visit.activation,
-            visit.scope,
-            visit.loop_visit.as_ref(),
-            disposition,
+            &visit,
+            decision,
             state,
             decider,
-        )?;
-        visits.push(Visit {
-            summon: visit.summon.clone(),
-            activation: visit.activation,
-            loop_scope: visit.loop_scope,
-            disposition,
-            attempted: visit.eligible,
-        });
+        )?);
     }
     Ok(visits)
 }
