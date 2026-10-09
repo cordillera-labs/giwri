@@ -1106,4 +1106,92 @@ mod tests {
         assert_eq!(report.pending, 0);
         assert_eq!(report.blocked, 1);
     }
+
+    #[test]
+    fn branch_outcome_counts_a_durable_unclaimed_route_obligation() {
+        let mut reported = false;
+        for nth in 1..100 {
+            let root = TempDir::new().unwrap();
+            fs::write(
+                root.path().join("giwri.toml"),
+                "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"coverage\"\n[capture]\ninclude = [\"ritual.toml\"]\n",
+            )
+            .unwrap();
+            let ritual = root.path().join("ritual.toml");
+            fs::write(
+                &ritual,
+                concat!(
+                    "giwri_schema = \"0.5.1\"\n\n",
+                    "[ritual]\nruntime.local.capabilities = []\n",
+                    "default-runtime = \"local\"\nname = \"coverage\"\nentries = [\"fork\"]\n\n",
+                    "[ritual.summon.fork]\ncommand = [\"true\"]\n",
+                    "route = [{ when = \"otherwise\", to = [\"left\", \"right\"] }]\n\n",
+                    "[ritual.summon.left]\ncommand = [\"true\"]\nafter = [\"fork\"]\n\n",
+                    "[ritual.summon.right]\ncommand = [\"true\"]\nafter = [\"fork\"]\n",
+                ),
+            )
+            .unwrap();
+            let anchor = giwri_engine::ProjectAnchor::open(root.path()).unwrap();
+            let observer = Arc::new(crate::awaken_command::tests::StopAtNthTransaction::new(
+                giwri_store::RegistryFailPoint::BeforeTransaction,
+                nth,
+            ));
+            if crate::awaken_command::run_observed(
+                &anchor,
+                &ritual,
+                &[],
+                true,
+                &[],
+                None,
+                giwri_store::DurabilityObservation::by(observer),
+                &std::env::temp_dir(),
+                &mut Vec::new(),
+            )
+            .is_ok()
+            {
+                continue;
+            }
+
+            let objects = giwri_store::LocalObjectStore::create(root.path()).unwrap();
+            let content = Arc::new(giwri_store::ContentStore::new(objects));
+            let registry =
+                giwri_store::DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+            let continuations = giwri_engine::recorded_family(
+                content.as_ref(),
+                &registry,
+                RecordKind::ExecutionContinuation,
+                ExecutionContinuationRecord::decode,
+            )
+            .unwrap();
+            let Some(continuation) = continuations
+                .into_iter()
+                .find(|continuation| continuation.parent().is_none())
+            else {
+                continue;
+            };
+            let id = giwri_domain::ExecutionContinuationId::from_uuid(continuation.id().as_uuid())
+                .unwrap();
+            let branch = giwri_engine::reconstruct_branch(
+                content.as_ref(),
+                &registry,
+                id,
+                &giwri_store::Promised::nothing(),
+            )
+            .unwrap();
+            if branch.unclaimed_edge_obligations().next().is_none() {
+                continue;
+            }
+
+            let report = OutcomeReport::from_branch(&branch);
+            assert_eq!(report.frontier, OutcomeFrontier::Open);
+            assert!(report.pending > 0);
+            reported = true;
+            break;
+        }
+
+        assert!(
+            reported,
+            "one injected registry stop follows route admission but precedes target activation"
+        );
+    }
 }
