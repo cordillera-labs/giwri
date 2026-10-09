@@ -24,6 +24,7 @@ impl ArgumentDefinition {
     ///
     /// Refuses unknown keys/kinds, invalid JSON defaults, and defaults that
     /// violate their declared shape.
+    // clone-accepted: Each independent authored declaration keeps a located public TOML entrypoint; sharing this tiny adapter would obscure the specific parser's error location.
     pub fn from_authored(
         value: &toml::Value,
         location: &str,
