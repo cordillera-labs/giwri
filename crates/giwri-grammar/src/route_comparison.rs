@@ -1,9 +1,9 @@
 //! Closed scalar comparison operators for unordered route predicates.
 
-use crate::vocabulary::ritual_document::route_comparison;
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::json_shape::JsonShape;
 use crate::reader::{Result, TableReader, ValueReader};
+use crate::vocabulary::ritual_document::route_comparison;
 use giwri_domain::CanonicalJson;
 use std::collections::BTreeMap;
 
