@@ -2224,6 +2224,67 @@ mod tests {
         giwri_engine::ActivationRecord::new(context, ExecutionContinuationId::generate())
     }
 
+    fn terminal_waking_result(
+        activation: &giwri_engine::ActivationRecord,
+    ) -> giwri_engine::WakingResultRoutingFacts {
+        let waking = giwri_domain::WakingId::generate();
+        let result = giwri_engine::WakingResult::new(
+            RecordId::generate(RecordKind::WakingResult),
+            waking,
+            activation.activation_id(),
+            giwri_engine::TerminalClassification::detailed(
+                giwri_engine::DispositionDetail::nonzero_exit(1),
+            ),
+            giwri_engine::AttemptOutcome::Ended(giwri_sandbox::TerminalOutcome::Exited { code: 1 }),
+            Vec::new(),
+            giwri_engine::StdioFacts::undrained(),
+            giwri_engine::EvidenceRetention::Always,
+            Vec::new(),
+            giwri_engine::CleanupOutcome::Removed,
+            giwri_engine::SecretDeliveryProvenance::default(),
+            giwri_domain::ObservationTimestamp::observe(giwri_domain::ClockQuality::Unknown),
+            giwri_domain::ObservationDuration::from_millis(1),
+        );
+        giwri_engine::WakingResultRoutingFacts::decode(&result.to_canonical_bytes())
+            .expect("the synthetic WakingResult is internally consistent")
+    }
+
+    fn boundary_capture(activation: &giwri_engine::ActivationRecord) -> BoundaryCapture {
+        let config = ProjectConfig::parse(
+            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"resume-tests\"\n[capture]\ninclude = []\n",
+        )
+        .expect("the minimal project configuration parses");
+        let tree = ContentDigest::compute(giwri_domain::DigestDomain::Tree, b"captured tree");
+        let record = giwri_engine::CaptureRecord::new(
+            giwri_domain::CaptureObservationId::generate(),
+            tree,
+            giwri_engine::SourceRootEvidence::new(
+                "/fixture/source",
+                &config,
+                &giwri_grammar::ReservedPaths::from(&config),
+            ),
+            None,
+            giwri_domain::AuthorityContext::new(
+                giwri_domain::ObservationTimestamp::observe(giwri_domain::ClockQuality::Unknown),
+                giwri_domain::PrincipalUse::new(
+                    giwri_domain::PrincipalRef::unknown(),
+                    giwri_domain::SelectionSource::Unknown,
+                    giwri_domain::Assurance::Asserted,
+                ),
+                giwri_domain::InvocationCause::Boundary {
+                    continuation: ExecutionContinuationId::generate(),
+                    activation: activation.activation_id(),
+                },
+                giwri_domain::ProjectId::generate(),
+            ),
+        );
+        BoundaryCapture {
+            observation: record.id(),
+            record,
+            tree,
+        }
+    }
+
     #[test]
     fn prior_route_source_refuses_frontier_rows_without_their_required_durable_source() {
         use giwri_engine::FrontierState;
@@ -2272,6 +2333,76 @@ mod tests {
             };
             assert!(error.contains(expected), "{error}");
         }
+    }
+
+    #[test]
+    fn prior_route_source_projects_terminal_attempt_and_capture_facts() {
+        use giwri_engine::FrontierState;
+
+        let activation = activation_record();
+        let activation_id = activation.activation_id();
+        let terminal = giwri_engine::TerminalDisposition::new(
+            RecordId::generate(RecordKind::TerminalDisposition),
+            activation_id,
+            Disposition::ExecutionFailed,
+        );
+        let result = terminal_waking_result(&activation);
+        let waking_results = BTreeMap::from([(activation_id, (1, result.clone()))]);
+        let terminal_dispositions = BTreeMap::from([(activation_id, terminal)]);
+        let projection = ResumeProjection::default();
+        let terminal_source = prior_route_source_for_frontier(
+            &FrontierState::TerminalWithoutValue {
+                disposition: Disposition::ExecutionFailed,
+            },
+            &projection,
+            &terminal_dispositions,
+            &waking_results,
+            &activation,
+        )
+        .expect("terminal facts project")
+        .expect("terminal frontier is routable");
+        assert_eq!(terminal_source.waking_result, Some(result.clone()));
+        assert_eq!(
+            terminal_source.classification,
+            Some(result.classification().clone())
+        );
+
+        let mut projection = ResumeProjection::default();
+        let capture = boundary_capture(&activation);
+        let observation = capture.observation;
+        projection
+            .captures
+            .insert(activation.summon().clone(), capture);
+        let mismatch = match prior_route_source_for_frontier(
+            &FrontierState::BoundaryResolved {
+                observation: RecordId::generate(RecordKind::Capture),
+            },
+            &projection,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &activation,
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("an unrelated Capture cannot resolve this Activation"),
+        };
+        assert!(
+            mismatch.contains("has no restored observation"),
+            "{mismatch}"
+        );
+
+        let capture_source = prior_route_source_for_frontier(
+            &FrontierState::BoundaryResolved { observation },
+            &projection,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &activation,
+        )
+        .expect("matching capture facts project")
+        .expect("boundary frontier is routable");
+        assert!(matches!(
+            capture_source.fate,
+            giwri_engine::ActivationFate::Capture { activation: id, .. } if id == activation_id
+        ));
     }
 
     #[test]
