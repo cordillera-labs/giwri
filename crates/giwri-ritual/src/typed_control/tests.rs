@@ -553,7 +553,7 @@ fn invocation_value_routes_and_file_stdin_sources_have_static_contracts() {
     let document = BOUNDED_ROUTE
         .replace(
             "policy.resolved = [\"summarize\", \"check\"]",
-            "route = [{ when = { disposition = \"resolved\", value = \"invocation.model_tier\", eq = \"high\" }, to = [\"summarize\", \"check\"] }]",
+            "route = [{ when = { disposition = \"resolved\", source = \"invocation.model_tier\", eq = \"high\" }, to = [\"summarize\", \"check\"] }]",
         )
         .replace(
             "[ritual.summon.summarize]\ncommand = [\"true\"]",
@@ -568,7 +568,7 @@ fn invocation_value_routes_and_file_stdin_sources_have_static_contracts() {
 fn a_cycle_route_can_stop_on_its_scoped_visit_number() {
     let document = BOUNDED_ROUTE.replace(
         "policy.resolved = [\"review\"]",
-        "route = [{ when = { disposition = \"resolved\", value = \"visit.number\", lt = 10 }, to = [\"review\"] }]",
+        "route = [{ when = { disposition = \"resolved\", source = \"visit.number\", lt = 10 }, to = [\"review\"] }]",
     );
 
     parse(&document).expect("the recurrent body can test its own one-based visit number");
@@ -1073,7 +1073,7 @@ fn a_route_may_not_read_an_upstream_value_it_did_not_bind() {
         )
         .replace(
             "output = \"assessment.verdict\", eq = \"revise\"",
-            "disposition = \"resolved\", value = \"summarize.summary\", eq = true",
+            "disposition = \"resolved\", source = \"summarize.summary\", eq = true",
         );
     let error = parse(&document).expect_err("the route value must be an input binding");
     assert!(
@@ -1236,11 +1236,11 @@ fn route_and_evidence_contracts_refuse_unprovable_sources() {
     let unknown_value = BOUNDED_ROUTE
         .replace(
             "output = \"assessment.verdict\", eq = \"revise\"",
-            "disposition = \"resolved\", value = \"missing.value\", eq = \"revise\"",
+            "disposition = \"resolved\", source = \"missing.value\", eq = \"revise\"",
         )
         .replace(
             "output = \"assessment.verdict\", eq = \"done\"",
-            "disposition = \"resolved\", value = \"missing.value\", eq = \"done\"",
+            "disposition = \"resolved\", source = \"missing.value\", eq = \"done\"",
         );
     let document = raw_document(&unknown_value);
     assert!(
@@ -1257,11 +1257,11 @@ fn route_and_evidence_contracts_refuse_unprovable_sources() {
     let file_value = BOUNDED_ROUTE
         .replace(
             "output = \"assessment.verdict\", eq = \"revise\"",
-            "disposition = \"resolved\", value = \"summarize.summary\", eq = \"revise\"",
+            "disposition = \"resolved\", source = \"summarize.summary\", eq = \"revise\"",
         )
         .replace(
             "output = \"assessment.verdict\", eq = \"done\"",
-            "disposition = \"resolved\", value = \"summarize.summary\", eq = \"done\"",
+            "disposition = \"resolved\", source = \"summarize.summary\", eq = \"done\"",
         );
     let document = raw_document(&file_value);
     assert!(
