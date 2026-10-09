@@ -91,8 +91,11 @@ use std::sync::mpsc::{Receiver, Sender};
 #[cfg(test)]
 use giwri_engine::traverse;
 
+mod engine_initialization;
 mod report;
 mod resume;
+
+use engine_initialization::new_empty_engine;
 
 #[allow(unused_imports)]
 pub use report::AwakenVisit;
@@ -4682,49 +4685,27 @@ fn run_observed_with_local_config(
     }
 
     let (completion_sender, completion_receiver) = std::sync::mpsc::channel();
-    let mut engine = Engine {
+    let mut engine = new_empty_engine! {
         graph: &loaded.graph,
         executor: std::sync::Arc::new(executor),
-        continuation,
+        continuation: continuation,
         continuation_record: &continuation_record,
         invocation_values: &invocation_values,
         invocation_record: Some(&invocation),
         graph_instance: instance.id(),
         graph_instance_record: &instance,
-        prior_activations: std::collections::BTreeSet::new(),
-        prior_inputs: BTreeMap::new(),
-        retry_coordinates: BTreeMap::new(),
-        resolutions: BTreeMap::new(),
-        activation_resolutions: BTreeMap::new(),
-        activation_by_summon_scope: BTreeMap::new(),
-        scoped_prior_activations: BTreeMap::new(),
-        recorded_loop_visits: Vec::new(),
-        prior_next_loop_visits: BTreeMap::new(),
-        activation_records: BTreeMap::new(),
-        activation_visits: BTreeMap::new(),
-        activation_fork_roots: HashMap::new(),
-        route_sources: BTreeMap::new(),
-        prior_route_targets: BTreeMap::new(),
-        route_decisions_by_activation: BTreeMap::new(),
-        obligations_by_source_and_target: BTreeMap::new(),
-        obligation_cohorts: HashMap::new(),
-        obligation_fork_roots: HashMap::new(),
-        captures: BTreeMap::new(),
         content: content.as_ref(),
         registry: &registry,
-        project_root,
+        project_root: project_root,
         anchor: anchored,
         config: &config,
         cache: &cache,
-        executor_instance,
-        admission,
+        executor_instance: executor_instance,
+        admission: admission,
         events: events_out,
-        max_in_flight,
-        completion_sender,
-        completion_receiver,
-        pending_workers: 0,
-        diagnostics: BTreeMap::new(),
-        boundaries: BTreeMap::new(),
+        max_in_flight: max_in_flight,
+        completion_sender: completion_sender,
+        completion_receiver: completion_receiver,
     };
 
     let traversal_result = if loaded.graph.cycle().is_some() {
