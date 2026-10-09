@@ -1667,16 +1667,9 @@ fn validate_join_decision_lineage(
                         .get(&fate)
                         .map(|resolution| resolution.activation())
                         .or_else(|| {
-                            captures_by_id.get(&fate).and_then(|capture| {
-                                match capture.authority().invocation() {
-                                    giwri_domain::InvocationCause::Boundary {
-                                        activation, ..
-                                    } => Some(*activation),
-                                    giwri_domain::InvocationCause::Direct { .. }
-                                    | giwri_domain::InvocationCause::InstanceAdmission { .. }
-                                    | giwri_domain::InvocationCause::Workflow { .. } => None,
-                                }
-                            })
+                            captures_by_id
+                                .get(&fate)
+                                .and_then(|capture| boundary_activation(capture))
                         });
                     if fate_activation != Some(source_decision.source_activation()) {
                         return Err(invalid_branch(format!(
