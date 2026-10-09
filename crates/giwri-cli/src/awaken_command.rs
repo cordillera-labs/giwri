@@ -4075,10 +4075,9 @@ pub(crate) fn run_anchored(
     )
 }
 
-#[cfg(test)]
 #[expect(
     clippy::unnecessary_wraps,
-    reason = "this test adapter implements the fallible history chooser contract"
+    reason = "this adapter implements the fallible history chooser contract"
 )]
 fn unlinked_association_answer(
     _: &crate::history_association::AssociationQuestion,
@@ -4253,9 +4252,7 @@ pub fn run_anchored_with_arguments_and_policy(
             format!("{}={json}", name.as_str())
         })
         .collect::<Vec<_>>();
-    let mut choose = |_: &crate::history_association::AssociationQuestion| {
-        Ok(crate::history_association::AssociationAnswer::Unlinked)
-    };
+    let mut choose = unlinked_association_answer;
     run_anchored_with_association_and_pool(
         anchored,
         ritual_path,
