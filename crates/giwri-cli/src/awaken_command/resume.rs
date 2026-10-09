@@ -612,102 +612,12 @@ pub(super) fn execute_resumed_branch_with(
     let recovered_route_sources =
         prior_route_sources(content, &branch, &projection, &prior_route_targets)
             .map_err(resume_route_error)?;
-    let decisions_by_id: HashMap<_, _> = branch
-        .route_decisions()
-        .iter()
-        .map(|decision| (decision.id(), decision))
-        .collect();
-    let mut obligations_by_source_and_target = BTreeMap::new();
-    let mut obligation_cohorts = HashMap::new();
-    let mut obligation_fork_roots = HashMap::new();
-    for obligation in branch.edge_obligations() {
-        let giwri_engine::EdgeObligationOrigin::RouteDecision { decision } = obligation.origin()
-        else {
-            continue;
-        };
-        // BranchRecovery validates every route-created obligation against its
-        // unique decision, source, admitted target, visit, and cohort before
-        // exposing this snapshot. It also rejects competing obligations for
-        // one decision/target pair.
-        let source = decisions_by_id
-            .get(&decision)
-            .expect("BranchRecovery validates the RouteDecision reference");
-        obligations_by_source_and_target.insert(
-            (source.source_activation(), obligation.target().clone()),
-            obligation.id(),
-        );
-        obligation_cohorts.insert(obligation.id(), obligation.cohort());
-    }
-    let activation_records: HashMap<_, _> = branch
-        .activation_records()
-        .iter()
-        .map(|record| (record.activation_id(), record))
-        .collect();
-    // Rebuild path-token ancestry from immutable causal links. A multi-target
-    // RouteDecision creates one root token per admitted branch; later
-    // single-target decisions preserve that root. A join with distinct roots
-    // deliberately ends the old cohort's branch identity.
-    for obligation in branch.edge_obligations() {
-        let giwri_engine::EdgeObligationOrigin::RouteDecision { decision } = obligation.origin()
-        else {
-            continue;
-        };
-        if decisions_by_id
-            .get(&decision)
-            .is_some_and(|decision| decision.admitted_targets().len() > 1)
-        {
-            obligation_fork_roots.insert(obligation.id(), Some(obligation.id()));
-        }
-    }
-    let mut unresolved: Vec<_> = branch
-        .edge_obligations()
-        .iter()
-        .filter(|obligation| !obligation_fork_roots.contains_key(&obligation.id()))
-        .collect();
-    loop {
-        let prior_len = unresolved.len();
-        unresolved.retain(|obligation| {
-            let giwri_engine::EdgeObligationOrigin::RouteDecision { decision } =
-                obligation.origin()
-            else {
-                return true;
-            };
-            let Some(source) = decisions_by_id.get(&decision) else {
-                return true;
-            };
-            let Some(activation) = activation_records.get(&source.source_activation()) else {
-                return true;
-            };
-            let roots: Option<Vec<_>> = activation
-                .obligations()
-                .iter()
-                .map(|id| obligation_fork_roots.get(id).copied())
-                .collect();
-            let Some(roots) = roots else {
-                return true;
-            };
-            let root = roots
-                .first()
-                .copied()
-                .filter(|first| roots.iter().all(|candidate| candidate == first))
-                .flatten();
-            obligation_fork_roots.insert(obligation.id(), root);
-            false
-        });
-        if unresolved.is_empty() || unresolved.len() == prior_len {
-            break;
-        }
-    }
-    if let Some(obligation) = unresolved.first() {
-        return Err(ExecError::new(
-            "resume.route",
-            ExecErrorKind::ExecutionProvenance(format!(
-                "route obligation {} has no reconstructable fork-path identity",
-                obligation.id()
-            )),
-        )
-        .into());
-    }
+    let route_obligations = route_obligation_lineage(
+        branch.route_decisions(),
+        branch.edge_obligations(),
+        branch.activation_records(),
+    )
+    .map_err(resume_route_error)?;
     let launches_payload = launches_a_payload(&loaded.graph, &selected);
     let executor_instance = ExecutorInstanceId::generate();
     let invocation = create_workspace(executor_instance, project_root)?;
@@ -817,9 +727,9 @@ pub(super) fn execute_resumed_branch_with(
             .cloned()
             .map(|decision| (decision.source_activation(), decision))
             .collect(),
-        obligations_by_source_and_target,
-        obligation_cohorts,
-        obligation_fork_roots,
+        obligations_by_source_and_target: route_obligations.by_source_and_target,
+        obligation_cohorts: route_obligations.cohorts,
+        obligation_fork_roots: route_obligations.fork_roots,
         prior_route_targets,
         captures: projection.captures,
         content,
@@ -1033,6 +943,106 @@ fn prior_route_targets(
         targets.insert(key, decision.admitted_targets().iter().cloned().collect());
     }
     targets
+}
+
+#[derive(Debug)]
+struct RouteObligationLineage {
+    by_source_and_target: BTreeMap<(ActivationId, Name), RecordId>,
+    cohorts: HashMap<RecordId, Option<RecordId>>,
+    fork_roots: HashMap<RecordId, Option<RecordId>>,
+}
+
+/// Rebuilds fork-root identity from the exact obligations claimed by each
+/// Activation. Initial-entry obligations start outside any fork; a multi-target
+/// decision creates one root per branch; later decisions carry that root
+/// through single paths, while a join of distinct roots ends the old cohort.
+fn route_obligation_lineage(
+    decisions: &[giwri_engine::RouteDecisionRecord],
+    obligations: &[giwri_engine::EdgeObligationRecord],
+    activations: &[giwri_engine::ActivationRecord],
+) -> Result<RouteObligationLineage, String> {
+    let decisions_by_id: HashMap<_, _> = decisions
+        .iter()
+        .map(|decision| (decision.id(), decision))
+        .collect();
+    let activations_by_id: HashMap<_, _> = activations
+        .iter()
+        .map(|activation| (activation.activation_id(), activation))
+        .collect();
+    let mut by_source_and_target = BTreeMap::new();
+    let mut cohorts = HashMap::new();
+    let mut fork_roots = HashMap::new();
+    let mut unresolved = Vec::new();
+
+    for obligation in obligations {
+        cohorts.insert(obligation.id(), obligation.cohort());
+        match obligation.origin() {
+            giwri_engine::EdgeObligationOrigin::InitialEntry { .. } => {
+                fork_roots.insert(obligation.id(), None);
+            }
+            giwri_engine::EdgeObligationOrigin::RouteDecision { decision } => {
+                // BranchRecovery verifies these immutable cross-record links
+                // before a BranchRecovery can reach this projection.
+                let source = decisions_by_id
+                    .get(&decision)
+                    .expect("BranchRecovery validates the RouteDecision reference");
+                by_source_and_target.insert(
+                    (source.source_activation(), obligation.target().clone()),
+                    obligation.id(),
+                );
+                if source.admitted_targets().len() > 1 {
+                    fork_roots.insert(obligation.id(), Some(obligation.id()));
+                } else {
+                    unresolved.push((decision, obligation));
+                }
+            }
+        }
+    }
+
+    loop {
+        let prior_len = unresolved.len();
+        unresolved.retain(|(decision, obligation)| {
+            let source = decisions_by_id
+                .get(decision)
+                .expect("BranchRecovery validates the RouteDecision reference");
+            let activation = activations_by_id
+                .get(&source.source_activation())
+                .expect("BranchRecovery validates every RouteDecision source Activation");
+            let roots: Option<Vec<_>> = activation
+                .obligations()
+                .iter()
+                .map(|id| fork_roots.get(id).copied())
+                .collect();
+            let Some(roots) = roots else {
+                return true;
+            };
+            let root = roots
+                .first()
+                .copied()
+                .filter(|first| roots.iter().all(|candidate| candidate == first))
+                .flatten();
+            fork_roots.insert(obligation.id(), root);
+            false
+        });
+        if unresolved.is_empty() {
+            break;
+        }
+        if unresolved.len() == prior_len {
+            break;
+        }
+    }
+    if let Some((_, obligation)) = unresolved.first() {
+        return Err(format!(
+            "route obligation {} has no reconstructable fork-path identity",
+            obligation.id()
+        ));
+    }
+
+    Ok(RouteObligationLineage {
+        by_source_and_target,
+        cohorts,
+        fork_roots,
+    })
 }
 
 /// Reconstructs settled source facts whose atomic `RouteDecision` admission was
@@ -2260,6 +2270,196 @@ pub(super) fn continuation_record_id(continuation: ExecutionContinuationId) -> R
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    fn activation_for_route_lineage(
+        summon: &str,
+        continuation: &ExecutionContinuationRecord,
+        obligations: &[RecordId],
+    ) -> giwri_engine::ActivationRecord {
+        let mut body: serde_json::Value =
+            serde_json::from_slice(&activation_record().to_canonical_bytes()).unwrap();
+        body["id"] = serde_json::json!(RecordId::generate(RecordKind::Activation).to_string());
+        body["continuation"] = serde_json::json!(continuation.id().to_string());
+        body["summon"] = serde_json::json!(summon);
+        body["obligations"] = serde_json::json!(
+            obligations
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        );
+        giwri_engine::ActivationRecord::decode(&serde_json::to_vec(&body).unwrap()).unwrap()
+    }
+
+    fn route_decision_for_lineage(
+        continuation: &ExecutionContinuationRecord,
+        source: &giwri_engine::ActivationRecord,
+        targets: &[Name],
+        cohort: Option<RecordId>,
+    ) -> giwri_engine::RouteDecisionRecord {
+        let disposition = giwri_engine::TerminalDisposition::new(
+            RecordId::generate(RecordKind::TerminalDisposition),
+            source.activation_id(),
+            Disposition::Resolved,
+        );
+        let fate = giwri_engine::ActivationFate::Terminal(disposition);
+        giwri_engine::RouteDecisionRecord::new_in_continuation(
+            RecordId::generate(RecordKind::RouteDecision),
+            continuation.id(),
+            source,
+            &fate,
+            None,
+            cohort,
+            None,
+            vec![giwri_engine::EvaluatedRouteFact::Disposition { fate: fate.id() }],
+            giwri_engine::RouteDecisionMatch::PolicyDisposition {
+                disposition: Disposition::Resolved,
+                targets: targets.to_vec(),
+            },
+            targets.to_vec(),
+            targets.to_vec(),
+        )
+        .unwrap()
+    }
+
+    fn obligation_for_lineage(
+        continuation: &ExecutionContinuationRecord,
+        decision: &giwri_engine::RouteDecisionRecord,
+        source: &str,
+        target: &str,
+        cohort: Option<RecordId>,
+    ) -> giwri_engine::EdgeObligationRecord {
+        giwri_engine::EdgeObligationRecord::new(
+            RecordId::generate(RecordKind::EdgeObligation),
+            continuation,
+            giwri_engine::EdgeObligationOrigin::RouteDecision {
+                decision: decision.id(),
+            },
+            Some(Name::new(source).unwrap()),
+            Name::new(target).unwrap(),
+            None,
+            cohort,
+            Vec::new(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn route_obligation_lineage_preserves_fork_roots_and_ends_them_at_a_join() {
+        let continuation = ExecutionContinuationRecord::root(
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            RecordId::generate(RecordKind::GraphInstance),
+        )
+        .unwrap();
+        let invocation_values = RecordId::generate(RecordKind::InvocationValues);
+        let initial = giwri_engine::EdgeObligationRecord::new(
+            RecordId::generate(RecordKind::EdgeObligation),
+            &continuation,
+            giwri_engine::EdgeObligationOrigin::InitialEntry { invocation_values },
+            None,
+            Name::new("entry").unwrap(),
+            None,
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+        let entry = activation_for_route_lineage("entry", &continuation, &[initial.id()]);
+        let fork = route_decision_for_lineage(
+            &continuation,
+            &entry,
+            &[Name::new("left").unwrap(), Name::new("right").unwrap()],
+            None,
+        );
+        let left_path =
+            obligation_for_lineage(&continuation, &fork, "entry", "left", Some(fork.id()));
+        let right_path =
+            obligation_for_lineage(&continuation, &fork, "entry", "right", Some(fork.id()));
+        let left = activation_for_route_lineage("left", &continuation, &[left_path.id()]);
+        let right = activation_for_route_lineage("right", &continuation, &[right_path.id()]);
+        let left_route = route_decision_for_lineage(
+            &continuation,
+            &left,
+            &[Name::new("join").unwrap()],
+            Some(fork.id()),
+        );
+        let right_route = route_decision_for_lineage(
+            &continuation,
+            &right,
+            &[Name::new("join").unwrap()],
+            Some(fork.id()),
+        );
+        let left_join =
+            obligation_for_lineage(&continuation, &left_route, "left", "join", Some(fork.id()));
+        let right_join = obligation_for_lineage(
+            &continuation,
+            &right_route,
+            "right",
+            "join",
+            Some(fork.id()),
+        );
+        let join =
+            activation_for_route_lineage("join", &continuation, &[left_join.id(), right_join.id()]);
+        let join_route =
+            route_decision_for_lineage(&continuation, &join, &[Name::new("after").unwrap()], None);
+        let after_join = obligation_for_lineage(&continuation, &join_route, "join", "after", None);
+        let decisions = [fork, left_route, right_route, join_route];
+        let obligations = [
+            initial, left_path, right_path, left_join, right_join, after_join,
+        ];
+        let activations = [entry, left, right, join];
+
+        let lineage = route_obligation_lineage(&decisions, &obligations, &activations).unwrap();
+
+        assert_eq!(lineage.fork_roots[&obligations[0].id()], None);
+        assert_eq!(
+            lineage.fork_roots[&obligations[1].id()],
+            Some(obligations[1].id())
+        );
+        assert_eq!(
+            lineage.fork_roots[&obligations[2].id()],
+            Some(obligations[2].id())
+        );
+        assert_eq!(
+            lineage.fork_roots[&obligations[3].id()],
+            Some(obligations[1].id())
+        );
+        assert_eq!(
+            lineage.fork_roots[&obligations[4].id()],
+            Some(obligations[2].id())
+        );
+        assert_eq!(lineage.fork_roots[&obligations[5].id()], None);
+        assert_eq!(lineage.cohorts[&obligations[0].id()], None);
+    }
+
+    #[test]
+    fn route_obligation_lineage_refuses_an_unrooted_cycle_or_missing_parent_edge() {
+        let continuation = ExecutionContinuationRecord::root(
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            RecordId::generate(RecordKind::GraphInstance),
+        )
+        .unwrap();
+        let source = activation_for_route_lineage(
+            "build",
+            &continuation,
+            &[RecordId::generate(RecordKind::EdgeObligation)],
+        );
+        let decision = route_decision_for_lineage(
+            &continuation,
+            &source,
+            &[Name::new("report").unwrap()],
+            None,
+        );
+        let obligation = obligation_for_lineage(&continuation, &decision, "build", "report", None);
+
+        let error = route_obligation_lineage(&[decision], &[obligation], &[source])
+            .map_err(resume_route_error)
+            .expect_err("a parent activation with no matching edge cannot seed lineage");
+
+        assert!(
+            error
+                .to_string()
+                .contains("no reconstructable fork-path identity")
+        );
+    }
 
     #[test]
     fn resume_branch_reconstruction_errors_are_located_at_the_project() {
