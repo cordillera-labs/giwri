@@ -373,6 +373,36 @@ slots.state = { path = "/state.json", kind = "json", shape = { type = "integer",
                     )
                     .is_err()
             );
+
+            let wrong_domain = engine
+                .content
+                .preserve(DigestDomain::CollectionValue, b"[]")
+                .unwrap()
+                .digest();
+            assert!(
+                engine
+                    .verified_visit_typed_value(
+                        &source,
+                        &next_visit(wrong_domain),
+                        &giwri_grammar::VisitValue::Carry(Name::new("state").unwrap()),
+                    )
+                    .is_err()
+            );
+
+            let noncanonical = engine
+                .content
+                .preserve(DigestDomain::JsonValue, b"{ \"value\": 2 }")
+                .unwrap()
+                .digest();
+            assert!(
+                engine
+                    .verified_visit_typed_value(
+                        &source,
+                        &next_visit(noncanonical),
+                        &giwri_grammar::VisitValue::Carry(Name::new("state").unwrap()),
+                    )
+                    .is_err()
+            );
         },
     );
 }

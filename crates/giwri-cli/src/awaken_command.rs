@@ -2238,23 +2238,18 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     })?;
                 let digest = reference.value();
                 match carry.kind {
-                    SlotKind::File => {
-                        giwri_engine::VerifiedTypedValue::file(source.clone(), record, digest)
-                    }
                     SlotKind::Tree => {
                         giwri_engine::VerifiedTypedValue::tree(source.clone(), record, digest)
                     }
-                    SlotKind::Collection | SlotKind::Json => {
-                        let expected_domain = if carry.kind == SlotKind::Collection {
-                            giwri_domain::DigestDomain::CollectionValue
-                        } else {
-                            giwri_domain::DigestDomain::JsonValue
-                        };
-                        if digest.domain() != expected_domain {
+                    _ => {
+                        // Static carry analysis admits only invocation JSON
+                        // and project.capture trees as first values, so every
+                        // non-tree carry that reaches execution is JSON.
+                        if digest.domain() != giwri_domain::DigestDomain::JsonValue {
                             return Err(
                                 giwri_engine::TypedInputDeliveryError::IncompatibleValueKind {
                                     source: source.clone(),
-                                    expected: "content in the carry's declared semantic domain",
+                                    expected: "JSON content from the LoopVisit carry",
                                 },
                             );
                         }
@@ -2275,20 +2270,12 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                                 },
                             );
                         }
-                        if carry.kind == SlotKind::Collection {
-                            giwri_engine::VerifiedTypedValue::collection(
-                                source.clone(),
-                                record,
-                                value,
-                            )
-                        } else {
-                            giwri_engine::VerifiedTypedValue::json(
-                                source.clone(),
-                                record,
-                                value,
-                                carry.shape.clone().unwrap_or(JsonShape::Any),
-                            )
-                        }
+                        giwri_engine::VerifiedTypedValue::json(
+                            source.clone(),
+                            record,
+                            value,
+                            carry.shape.clone().unwrap_or(JsonShape::Any),
+                        )
                     }
                 }
             }
