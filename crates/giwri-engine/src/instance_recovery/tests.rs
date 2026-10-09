@@ -2972,6 +2972,189 @@ fn join_lineage_refuses_a_missing_join_obligation() {
     );
 }
 
+#[test]
+fn join_lineage_refuses_a_missing_source_route_for_a_join_edge() {
+    let fixture = join_fork_fixture();
+    let [left_path, right_path] = &fixture.paths;
+    let missing_source_route = RecordId::generate(RecordKind::RouteDecision);
+    let join_path = crate::EdgeObligationRecord::new(
+        RecordId::generate(RecordKind::EdgeObligation),
+        &fixture.continuation,
+        EdgeObligationOrigin::RouteDecision {
+            decision: missing_source_route,
+        },
+        Some(Name::new("left").unwrap()),
+        Name::new("join").unwrap(),
+        None,
+        Some(fixture.fork.id()),
+        Vec::new(),
+    )
+    .unwrap();
+    let join = crate::JoinDecisionRecord::new(
+        RecordId::generate(RecordKind::JoinDecision),
+        &fixture.continuation,
+        Name::new("join").unwrap(),
+        fixture.fork.id(),
+        None,
+        vec![
+            crate::JoinRequiredBranch::closed(
+                right_path.id(),
+                Name::new("right").unwrap(),
+                None,
+                crate::JoinPathClosure::TerminalDisposition {
+                    disposition: RecordId::generate(RecordKind::TerminalDisposition),
+                },
+            ),
+            crate::JoinRequiredBranch::blocked(
+                left_path.id(),
+                Name::new("left").unwrap(),
+                Some(join_path.id()),
+                right_path.id(),
+            ),
+        ],
+        crate::JoinDecisionOutcome::Skipped {
+            blocked_paths: vec![left_path.id()],
+        },
+    )
+    .unwrap();
+    let obligations = [left_path.clone(), right_path.clone(), join_path];
+    let records = JoinLineageRecords {
+        activations: &[],
+        route_decisions: std::slice::from_ref(&fixture.fork),
+        obligations: &obligations,
+        joins: std::slice::from_ref(&join),
+        occurrences: &[],
+        resolutions: &[],
+        dispositions: &[],
+        captures: &[],
+    };
+
+    let error = validate_join_decision_lineage(
+        &records,
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation)]),
+    )
+    .expect_err("a join edge must be owned by its source RouteDecision");
+
+    assert!(
+        error
+            .to_string()
+            .contains("branch edge references missing RouteDecision")
+    );
+}
+
+#[test]
+fn join_lineage_refuses_a_missing_route_that_closed_a_branch() {
+    let fixture = join_fork_fixture();
+    let [left_path, right_path] = &fixture.paths;
+    let missing_closing_route = RecordId::generate(RecordKind::RouteDecision);
+    let join = crate::JoinDecisionRecord::new(
+        RecordId::generate(RecordKind::JoinDecision),
+        &fixture.continuation,
+        Name::new("join").unwrap(),
+        fixture.fork.id(),
+        None,
+        vec![
+            crate::JoinRequiredBranch::closed(
+                left_path.id(),
+                Name::new("left").unwrap(),
+                None,
+                crate::JoinPathClosure::RouteDecision {
+                    decision: missing_closing_route,
+                },
+            ),
+            crate::JoinRequiredBranch::blocked(
+                right_path.id(),
+                Name::new("right").unwrap(),
+                None,
+                left_path.id(),
+            ),
+        ],
+        crate::JoinDecisionOutcome::Skipped {
+            blocked_paths: vec![right_path.id()],
+        },
+    )
+    .unwrap();
+    let records = JoinLineageRecords {
+        activations: &[],
+        route_decisions: std::slice::from_ref(&fixture.fork),
+        obligations: &fixture.paths,
+        joins: std::slice::from_ref(&join),
+        occurrences: &[],
+        resolutions: &[],
+        dispositions: &[],
+        captures: &[],
+    };
+
+    let error = validate_join_decision_lineage(
+        &records,
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation)]),
+    )
+    .expect_err("a closed branch must name its durable closing RouteDecision");
+
+    assert!(
+        error
+            .to_string()
+            .contains("references missing closing RouteDecision")
+    );
+}
+
+#[test]
+fn join_lineage_refuses_a_route_closure_without_its_activation() {
+    let fixture = join_fork_fixture();
+    let [left_path, right_path] = &fixture.paths;
+    let closing_route = no_match_route_decision(&fixture.continuation, "left");
+    let join = crate::JoinDecisionRecord::new(
+        RecordId::generate(RecordKind::JoinDecision),
+        &fixture.continuation,
+        Name::new("join").unwrap(),
+        fixture.fork.id(),
+        None,
+        vec![
+            crate::JoinRequiredBranch::closed(
+                left_path.id(),
+                Name::new("left").unwrap(),
+                None,
+                crate::JoinPathClosure::RouteDecision {
+                    decision: closing_route.id(),
+                },
+            ),
+            crate::JoinRequiredBranch::blocked(
+                right_path.id(),
+                Name::new("right").unwrap(),
+                None,
+                left_path.id(),
+            ),
+        ],
+        crate::JoinDecisionOutcome::Skipped {
+            blocked_paths: vec![right_path.id()],
+        },
+    )
+    .unwrap();
+    let routes = [fixture.fork.clone(), closing_route];
+    let records = JoinLineageRecords {
+        activations: &[],
+        route_decisions: &routes,
+        obligations: &fixture.paths,
+        joins: std::slice::from_ref(&join),
+        occurrences: &[],
+        resolutions: &[],
+        dispositions: &[],
+        captures: &[],
+    };
+
+    let error = validate_join_decision_lineage(
+        &records,
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation)]),
+    )
+    .expect_err("a closing RouteDecision must retain its source Activation");
+
+    assert!(
+        error
+            .to_string()
+            .contains("closing RouteDecision lacks its Activation")
+    );
+}
+
 struct JoinForkFixture {
     continuation: ExecutionContinuationRecord,
     fork: RouteDecisionRecord,
@@ -3036,6 +3219,39 @@ fn join_fork_fixture() -> JoinForkFixture {
         fork,
         paths,
     }
+}
+
+fn no_match_route_decision(
+    continuation: &ExecutionContinuationRecord,
+    route_site: &str,
+) -> RouteDecisionRecord {
+    let source = ActivationRecord::decode(&activation_origin_body(
+        RecordId::generate(RecordKind::Activation),
+        continuation.id(),
+        route_site,
+        &[],
+    ))
+    .unwrap();
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        source.activation_id(),
+        Disposition::Resolved,
+    );
+    let fate = crate::ActivationFate::Terminal(disposition);
+    RouteDecisionRecord::new_in_continuation(
+        RecordId::generate(RecordKind::RouteDecision),
+        continuation.id(),
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::NoMatch,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap()
 }
 
 #[test]
