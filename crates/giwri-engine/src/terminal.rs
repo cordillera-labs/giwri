@@ -771,16 +771,15 @@ impl RecordedAttempt {
             match kind {
                 AttemptKind::Exited => Ok(Self::Exited(
                     i32::try_from(outcome.integral("detail")?)
-                        .map_err(|_| BodyReader::wrong_shape("detail", "an i32 exit code"))?,
+                        .expect("validation above proved this is an encodable i32 exit code"),
                 )),
                 AttemptKind::Signalled => Ok(Self::Signalled(
                     i32::try_from(outcome.integral("detail")?)
-                        .map_err(|_| BodyReader::wrong_shape("detail", "an i32 signal"))?,
+                        .expect("validation above proved this is an encodable i32 signal"),
                 )),
                 AttemptKind::TimedOut => Ok(Self::TimedOut(
-                    u64::try_from(outcome.integral("detail")?).map_err(|_| {
-                        BodyReader::wrong_shape("detail", "a non-negative millisecond count")
-                    })?,
+                    u64::try_from(outcome.integral("detail")?)
+                        .expect("validation above proved this is non-negative milliseconds"),
                 )),
                 AttemptKind::NeverLaunched => {
                     outcome.text("detail")?;
@@ -1158,6 +1157,20 @@ mod tests {
             RecordedAttempt::decode(&exited.to_canonical_value())
                 .unwrap()
                 .matches(giwri_grammar::RouteAttempt::Exited(2))
+        );
+        let signalled = AttemptOutcome::Ended(TerminalOutcome::Signalled { signal: 9 });
+        assert!(
+            RecordedAttempt::decode(&signalled.to_canonical_value())
+                .unwrap()
+                .matches(giwri_grammar::RouteAttempt::Signalled(9))
+        );
+        let timed_out = AttemptOutcome::Ended(TerminalOutcome::TimedOut {
+            limit: Duration::from_millis(37),
+        });
+        assert!(
+            RecordedAttempt::decode(&timed_out.to_canonical_value())
+                .unwrap()
+                .matches(giwri_grammar::RouteAttempt::TimedOut)
         );
     }
 
