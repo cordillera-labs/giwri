@@ -710,3 +710,232 @@ fn branch_codec_covers_each_closed_evidence_and_path_closure() {
         assert_eq!(decode_branch(&reader).unwrap(), branch);
     }
 }
+
+#[test]
+fn join_decision_validation_rejects_invalid_record_ids_and_branch_invariants() {
+    let mut wrong_continuation = eligible_fixture();
+    wrong_continuation.continuation = record_id(RecordKind::Capture);
+    assert!(wrong_continuation.validate().is_err());
+
+    let mut wrong_cohort = eligible_fixture();
+    wrong_cohort.cohort = record_id(RecordKind::Capture);
+    assert!(wrong_cohort.validate().is_err());
+
+    let mut wrong_visit = eligible_fixture();
+    wrong_visit.visit = Some(record_id(RecordKind::Capture));
+    assert!(wrong_visit.validate().is_err());
+
+    let continuation = continuation();
+    assert!(
+        JoinDecisionRecord::new(
+            record_id(RecordKind::JoinDecision),
+            &continuation,
+            id_name("choose"),
+            record_id(RecordKind::RouteDecision),
+            None,
+            Vec::new(),
+            JoinDecisionOutcome::Eligible {
+                activation: giwri_domain::ActivationId::generate(),
+            },
+        )
+        .is_err()
+    );
+
+    let mut duplicate_join_edges = branches_satisfied();
+    duplicate_join_edges[1].join_obligation = duplicate_join_edges[0].join_obligation;
+    assert!(
+        JoinDecisionRecord::new(
+            record_id(RecordKind::JoinDecision),
+            &continuation,
+            id_name("choose"),
+            record_id(RecordKind::RouteDecision),
+            None,
+            duplicate_join_edges,
+            JoinDecisionOutcome::Eligible {
+                activation: giwri_domain::ActivationId::generate(),
+            },
+        )
+        .is_err()
+    );
+
+    let self_blocked = JoinRequiredBranch::blocked(
+        record_id(RecordKind::EdgeObligation),
+        id_name("blocked"),
+        None,
+        record_id(RecordKind::EdgeObligation),
+    );
+    let self_blocked = JoinRequiredBranch {
+        evidence: JoinBranchEvidence::Blocked {
+            blocked_by: self_blocked.fork_obligation(),
+        },
+        ..self_blocked
+    };
+    assert!(
+        JoinDecisionRecord::new(
+            record_id(RecordKind::JoinDecision),
+            &continuation,
+            id_name("choose"),
+            record_id(RecordKind::RouteDecision),
+            None,
+            vec![self_blocked],
+            JoinDecisionOutcome::Skipped {
+                blocked_paths: Vec::new(),
+            },
+        )
+        .is_err()
+    );
+
+    let closed = JoinRequiredBranch::closed(
+        record_id(RecordKind::EdgeObligation),
+        id_name("closed"),
+        None,
+        JoinPathClosure::RouteDecision {
+            decision: record_id(RecordKind::RouteDecision),
+        },
+    );
+    let blocked = JoinRequiredBranch::blocked(
+        record_id(RecordKind::EdgeObligation),
+        id_name("blocked"),
+        None,
+        record_id(RecordKind::EdgeObligation),
+    );
+    let blocked_path = blocked.fork_obligation();
+    assert!(
+        JoinDecisionRecord::new(
+            record_id(RecordKind::JoinDecision),
+            &continuation,
+            id_name("choose"),
+            record_id(RecordKind::RouteDecision),
+            None,
+            vec![closed, blocked],
+            JoinDecisionOutcome::Skipped {
+                blocked_paths: vec![blocked_path],
+            },
+        )
+        .is_err()
+    );
+
+    let rejected = |branch: JoinRequiredBranch| {
+        JoinDecisionRecord::new(
+            record_id(RecordKind::JoinDecision),
+            &continuation,
+            id_name("choose"),
+            record_id(RecordKind::RouteDecision),
+            None,
+            vec![branch],
+            JoinDecisionOutcome::Skipped {
+                blocked_paths: Vec::new(),
+            },
+        )
+        .is_err()
+    };
+    assert!(rejected(JoinRequiredBranch::satisfied(
+        record_id(RecordKind::EdgeObligation),
+        id_name("satisfied"),
+        record_id(RecordKind::EdgeObligation),
+        record_id(RecordKind::TerminalDisposition),
+    )));
+    let mut no_satisfied_edge = JoinRequiredBranch::satisfied(
+        record_id(RecordKind::EdgeObligation),
+        id_name("satisfied"),
+        record_id(RecordKind::EdgeObligation),
+        record_id(RecordKind::ActivationResolution),
+    );
+    no_satisfied_edge.join_obligation = None;
+    assert!(rejected(no_satisfied_edge));
+    assert!(rejected(JoinRequiredBranch::closed(
+        record_id(RecordKind::EdgeObligation),
+        id_name("route_closed"),
+        None,
+        JoinPathClosure::RouteDecision {
+            decision: record_id(RecordKind::Capture),
+        },
+    )));
+    assert!(rejected(JoinRequiredBranch::closed(
+        record_id(RecordKind::EdgeObligation),
+        id_name("disposition_closed"),
+        None,
+        JoinPathClosure::TerminalDisposition {
+            disposition: record_id(RecordKind::RouteDecision),
+        },
+    )));
+    assert!(rejected(JoinRequiredBranch::closed(
+        record_id(RecordKind::EdgeObligation),
+        id_name("resolution_closed"),
+        None,
+        JoinPathClosure::ResolvedTerminal {
+            resolution: record_id(RecordKind::TerminalDisposition),
+        },
+    )));
+    assert!(rejected(JoinRequiredBranch::blocked(
+        record_id(RecordKind::EdgeObligation),
+        id_name("blocked"),
+        None,
+        record_id(RecordKind::Capture),
+    )));
+}
+
+#[test]
+fn join_decision_decoder_rejects_unknown_branch_evidence_and_closure_kinds() {
+    let record = skipped_join_fixture();
+    let value = CanonicalJson::parse(&record.to_canonical_bytes()).unwrap();
+    let mutate_branch_state = |mutate: &dyn Fn(&mut Vec<(String, CanonicalJson)>)| {
+        let mut members = value.members().unwrap().to_vec();
+        let branches = members
+            .iter_mut()
+            .find(|(name, _)| name == "required_branches")
+            .unwrap();
+        let mut branch_values = branches.1.items().unwrap().to_vec();
+        let branch = branch_values
+            .iter_mut()
+            .find(|branch| {
+                let state = branch
+                    .members()
+                    .unwrap()
+                    .iter()
+                    .find(|(name, _)| name == "state")
+                    .unwrap()
+                    .1
+                    .members()
+                    .unwrap();
+                state
+                    .iter()
+                    .any(|(name, field)| name == "kind" && field.text() == Some("closed"))
+            })
+            .unwrap();
+        let mut branch_members = branch.members().unwrap().to_vec();
+        let state = branch_members
+            .iter_mut()
+            .find(|(name, _)| name == "state")
+            .unwrap();
+        let mut state_members = state.1.members().unwrap().to_vec();
+        mutate(&mut state_members);
+        state.1 = CanonicalJson::object_of_distinct_members(state_members);
+        *branch = CanonicalJson::object_of_distinct_members(branch_members);
+        branches.1 = CanonicalJson::array(branch_values);
+        CanonicalJson::object_of_distinct_members(members)
+    };
+
+    let unknown_cause = mutate_branch_state(&|state| {
+        state
+            .iter_mut()
+            .find(|(name, _)| name == "cause")
+            .unwrap()
+            .1 = CanonicalJson::string("future");
+    });
+    assert!(matches!(
+        JoinDecisionRecord::decode(&unknown_cause.to_canonical_bytes()),
+        Err(RecordDecodeError::UnreadableValue { member, value })
+            if member == "state.cause" && value == "future"
+    ));
+
+    let unknown_evidence = mutate_branch_state(&|state| {
+        state.iter_mut().find(|(name, _)| name == "kind").unwrap().1 =
+            CanonicalJson::string("future");
+    });
+    assert!(matches!(
+        JoinDecisionRecord::decode(&unknown_evidence.to_canonical_bytes()),
+        Err(RecordDecodeError::UnreadableValue { member, value })
+            if member == "state.kind" && value == "future"
+    ));
+}
