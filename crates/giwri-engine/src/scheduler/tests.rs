@@ -720,6 +720,7 @@ struct EventedBoundedDecider {
     report_completes_first: bool,
     completion_order: Vec<Name>,
     omit_completion: bool,
+    pending_summons: BTreeSet<Name>,
 }
 
 impl EventedBoundedDecider {
@@ -738,6 +739,7 @@ impl EventedBoundedDecider {
             report_completes_first: true,
             completion_order: Vec::new(),
             omit_completion: false,
+            pending_summons: BTreeSet::new(),
         }
     }
 
@@ -821,7 +823,8 @@ impl ActivationDecider for EventedBoundedDecider {
             .map(LoopVisitRecord::ordinal);
         let report_from_first_visit = summon.as_str() == "report" && visit_ordinal == Some(1);
         let check_from_second_visit = summon.as_str() == "check" && visit_ordinal == Some(2);
-        if !report_from_first_visit && !check_from_second_visit {
+        let queued_for_completion = self.pending_summons.contains(summon);
+        if !report_from_first_visit && !check_from_second_visit && !queued_for_completion {
             return Ok(DecisionDispatch::Settled(disposition));
         }
         if self.omit_completion {
@@ -839,7 +842,11 @@ impl ActivationDecider for EventedBoundedDecider {
         let report_completes_first = self.report_completes_first;
         scope.spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(3);
-            if report_from_first_visit {
+            if queued_for_completion {
+                // These fixture workers complete independently; the
+                // coordinator test needs multiple pending jobs in one
+                // recurrent batch, not another timing dependency.
+            } else if report_from_first_visit {
                 gate.report_started.store(true, Ordering::SeqCst);
                 while !gate.second_check_started.load(Ordering::SeqCst) && Instant::now() < deadline
                 {
@@ -1042,6 +1049,71 @@ command = ["true"]
         decider.gate.overlapped.load(Ordering::SeqCst),
         "the first-visit report was still pending when the second-visit check ran"
     );
+}
+
+#[test]
+fn recurrent_cursor_requeues_a_partially_dispatched_parallel_batch() {
+    let ritual = graph(
+        r#"
+[ritual]
+name = "bounded-parallel-batch"
+entries = ["review"]
+default-runtime = "offline"
+
+[ritual.runtime.offline]
+
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 2
+
+[ritual.summon.review]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+policy.resolved = ["left", "middle", "right"]
+
+[ritual.summon.left]
+command = ["true"]
+after = ["review"]
+policy.resolved = ["check"]
+
+[ritual.summon.middle]
+command = ["true"]
+after = ["review"]
+policy.resolved = ["check"]
+
+[ritual.summon.right]
+command = ["true"]
+after = ["review"]
+policy.resolved = ["check"]
+
+[ritual.summon.check]
+command = ["true"]
+after = ["left", "middle", "right"]
+policy.resolved = ["review", "report"]
+
+[ritual.summon.report]
+command = ["true"]
+"#,
+    );
+    let mut decider = EventedBoundedDecider::new(first_cycle_visit());
+    decider.pending_summons = BTreeSet::from([name("left"), name("middle"), name("right")]);
+
+    let traversal = traverse_bounded_routed(&ritual, &BTreeSet::new(), &mut decider)
+        .expect("the coordinator requeues and drains a partially dispatched batch");
+
+    for summon in ["left", "middle", "right"] {
+        assert_eq!(
+            traversal
+                .visits()
+                .iter()
+                .filter(|visit| visit.summon() == &name(summon))
+                .count(),
+            2,
+            "each recurrent batch member runs once per admitted visit"
+        );
+    }
+    assert!(decider.completion_order.len() >= 6);
 }
 
 #[test]
