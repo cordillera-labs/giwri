@@ -2037,6 +2037,26 @@ mod tests {
         assert!(resolve_routing(&predicate_publish_target, &BTreeSet::new()).is_ok());
     }
 
+    #[test]
+    fn typed_environment_delivery_retains_its_control_edge_and_source_vocabulary() {
+        for source in ValueSource::ALL {
+            assert_eq!(ValueSource::of_keyword(source.keyword()), Some(source));
+        }
+        assert_eq!(ValueSource::of_keyword("not-a-source"), None);
+
+        let graph = validate(concat!(
+            "entries = [\"producer\"]\n",
+            "[ritual.summon.producer]\ncommand = [\"true\"]\n",
+            "slots.value = { path = \"/out/value.json\", kind = \"json\", shape = { type = \"integer\", min = 0, max = 10 } }\n",
+            "[ritual.summon.consumer]\ncommand = [\"true\"]\n",
+            "input = [{ from = \"producer.value\", env = \"VALUE\" }]\n",
+        ))
+        .expect("a statically constrained producer value may be bound to an environment");
+        assert!(graph.edges().iter().any(|edge| {
+            edge.producer == name("producer") && edge.consumer == name("consumer")
+        }));
+    }
+
     /// A Publish Summon's `from` is an ordinary resolved-value reference and
     /// is resolved through the same path every `input.from` takes, so an
     /// undeclared producer or slot is refused identically — located at

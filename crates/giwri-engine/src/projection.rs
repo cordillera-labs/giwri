@@ -638,6 +638,46 @@ mod tests {
     }
 
     #[test]
+    fn value_errors_and_semantic_projection_domains_render_and_decode() {
+        let file = ContentDigest::compute(DigestDomain::FileContent, b"file");
+        let tree = ContentDigest::compute(DigestDomain::Tree, b"tree");
+        let json = ContentDigest::compute(DigestDomain::JsonValue, b"{}");
+
+        let child_domain = ImmutableValue::tree(file).expect_err("a tree requires tree content");
+        assert!(child_domain.to_string().contains("tree content identity"));
+        let semantic_domain = ImmutableValue::json_file(file, file)
+            .expect_err("a semantic JSON identity must use the JSON domain");
+        assert!(
+            semantic_domain
+                .to_string()
+                .contains("requires a JSON value")
+        );
+
+        let non_file_semantic = CanonicalJson::object_of_distinct_members(vec![
+            member(
+                "kind",
+                CanonicalJson::string(TreeEntryKind::Directory.as_str()),
+            ),
+            member("content", CanonicalJson::string(tree.to_string())),
+            member("semantic", CanonicalJson::string(json.to_string())),
+        ]);
+        assert!(matches!(
+            ImmutableValue::decode("value", &non_file_semantic),
+            Err(RecordDecodeError::UnexpectedShape { member, .. }) if member == "semantic"
+        ));
+
+        let wrong_semantic_domain = CanonicalJson::object_of_distinct_members(vec![
+            member("kind", CanonicalJson::string(TreeEntryKind::File.as_str())),
+            member("content", CanonicalJson::string(file.to_string())),
+            member("semantic", CanonicalJson::string(file.to_string())),
+        ]);
+        assert!(matches!(
+            ImmutableValue::decode("value", &wrong_semantic_domain),
+            Err(RecordDecodeError::UnexpectedShape { member, .. }) if member == "semantic"
+        ));
+    }
+
+    #[test]
     fn json_delivery_retains_semantic_identity_without_changing_view_coherence() {
         let (store, _) = fixture::store();
         let file = fixture::file(&store, b"{\"ok\":true}");
