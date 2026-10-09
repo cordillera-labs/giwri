@@ -1202,13 +1202,13 @@ where
             while let Some((loop_visit, previous_loop_visit, next_batch)) =
                 pending_visits.pop_front()
             {
-                if next_batch == recurrent_batches.len() {
-                    continue;
-                }
                 state.next_loop_visit = None;
+                let batch = recurrent_batches
+                    .get(next_batch)
+                    .expect("pending loop visits are admitted only for an existing batch");
                 let visits = visit_summons_in_scope(
                     graph,
-                    &recurrent_batches[next_batch],
+                    batch,
                     &selected,
                     selection_source,
                     prior,
@@ -1494,13 +1494,12 @@ where
             cursor.queued = false;
 
             if cursor.jobs.is_empty() {
-                if cursor.next_batch >= recurrent_batches.len() {
-                    cursors.remove(&key);
-                    continue;
-                }
                 let visit = cursor.visit.clone();
                 let previous = cursor.previous.clone();
-                for summon in &recurrent_batches[cursor.next_batch] {
+                let batch = recurrent_batches
+                    .get(cursor.next_batch)
+                    .expect("ready recurrent cursors are unfinished");
+                for summon in batch {
                     cursor.jobs.push_back(prepare_visit_in_scope(
                         graph,
                         summon,

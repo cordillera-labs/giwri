@@ -258,6 +258,7 @@ struct BoundedCycleDecider {
     contexts: Vec<ActivationContext>,
     policy_visits: Vec<(Name, Disposition)>,
     omit_check_policy_target: bool,
+    omit_check_next_visit: bool,
 }
 
 impl ActivationDecider for BoundedCycleDecider {
@@ -315,6 +316,9 @@ impl ActivationDecider for BoundedCycleDecider {
         }
         if visit.ordinal() == 1 {
             let targets = BTreeSet::from([name("review"), name("report")]);
+            if self.omit_check_next_visit {
+                return Ok(Some(RouteTargetSelection::without_next_visit(targets)));
+            }
             let next = if let Some(next) = &self.recorded_next_visit {
                 next.clone()
             } else {
@@ -334,6 +338,17 @@ impl ActivationDecider for BoundedCycleDecider {
                 BTreeSet::from([name("report")]),
             )))
         }
+    }
+
+    fn policy_targets(
+        &mut self,
+        summon: &Name,
+        _activation: ActivationId,
+        disposition: Disposition,
+        targets: BTreeSet<Name>,
+    ) -> Result<Option<RouteTargetSelection>, Self::Error> {
+        self.policy_visits.push((summon.clone(), disposition));
+        Ok(Some(RouteTargetSelection::without_next_visit(targets)))
     }
 
     fn skip(&mut self, _summon: &Name, _activation: ActivationId) -> Result<(), Self::Error> {
@@ -425,6 +440,60 @@ command = ["true"]
 }
 
 #[test]
+fn bounded_cycle_runs_an_acyclic_prefix_before_its_first_visit() {
+    let ritual = graph(
+        r#"
+[ritual]
+name = "bounded-prefix"
+entries = ["prepare", "review"]
+default-runtime = "offline"
+
+[ritual.runtime.offline]
+
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 2
+
+[ritual.summon.prepare]
+command = ["true"]
+
+[ritual.summon.review]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+policy.resolved = ["check"]
+
+[ritual.summon.check]
+command = ["true"]
+policy.resolved = ["review", "report"]
+
+[ritual.summon.report]
+command = ["true"]
+"#,
+    );
+    let mut decider = BoundedCycleDecider {
+        first: Some(first_cycle_visit()),
+        ..BoundedCycleDecider::default()
+    };
+
+    let selected = BTreeSet::from([name("prepare"), name("review")]);
+    let traversal = traverse_bounded_routed(&ritual, &selected, &mut decider)
+        .expect("an acyclic entry and recurrent entry are visited in their own scopes");
+
+    assert!(
+        traversal
+            .visits()
+            .iter()
+            .any(|visit| visit.summon() == &name("prepare"))
+    );
+    assert!(
+        decider.contexts.iter().any(|context| {
+            context.summon() == &name("review") && context.loop_visit().is_some()
+        })
+    );
+}
+
+#[test]
 fn bounded_cycle_visit_order_is_total_for_infallible_callers() {
     let ritual = bounded_cycle();
     let reached: BTreeSet<_> = ritual.ritual().summons.keys().collect();
@@ -498,6 +567,125 @@ fn conflicting_next_visit_state_refuses_the_second_route_selection() {
         result,
         Err(TraversalError::RouteDecisionUnavailable(name("check")))
     );
+}
+
+#[test]
+fn bounded_route_refuses_a_back_edge_without_its_next_visit() {
+    let ritual = bounded_cycle();
+    let mut decider = BoundedCycleDecider {
+        first: Some(first_cycle_visit()),
+        omit_check_next_visit: true,
+        ..BoundedCycleDecider::default()
+    };
+
+    let error = traverse_bounded_routed(&ritual, &BTreeSet::new(), &mut decider)
+        .expect_err("admitting the back edge requires a corresponding LoopVisit");
+
+    assert_eq!(
+        error,
+        TraversalError::RouteDecisionUnavailable(name("check"))
+    );
+}
+
+#[test]
+fn bounded_route_refuses_a_next_visit_that_does_not_follow_the_current_visit() {
+    let ritual = bounded_cycle();
+    let mut decider = BoundedCycleDecider {
+        first: Some(first_cycle_visit()),
+        recorded_next_visit: Some(first_cycle_visit()),
+        ..BoundedCycleDecider::default()
+    };
+
+    let error = traverse_bounded_routed(&ritual, &BTreeSet::new(), &mut decider)
+        .expect_err("a selected back edge cannot jump to an unrelated visit");
+
+    assert_eq!(
+        error,
+        TraversalError::RouteDecisionUnavailable(name("check"))
+    );
+}
+
+#[test]
+fn bounded_back_edge_refuses_a_next_visit_without_its_prior_visit() {
+    let ritual = bounded_cycle();
+    let mut state = TraversalState::default();
+    let result = apply_route_targets::<String>(
+        &ritual,
+        &name("check"),
+        loop_scope_key(None),
+        None,
+        RouteTargetSelection::with_next_visit(
+            BTreeSet::from([name("review"), name("report")]),
+            first_cycle_visit(),
+        ),
+        &mut state,
+    );
+
+    assert_eq!(
+        result,
+        Err(TraversalError::RouteDecisionUnavailable(name("check")))
+    );
+}
+
+#[test]
+fn an_acyclic_route_cannot_admit_a_recurrent_visit() {
+    let ritual = graph(
+        r#"
+[ritual]
+name = "acyclic"
+entries = ["build"]
+default-runtime = "offline"
+
+[ritual.runtime.offline]
+
+[ritual.summon.build]
+command = ["true"]
+policy.resolved = ["report"]
+
+[ritual.summon.report]
+command = ["true"]
+"#,
+    );
+    let mut state = TraversalState::default();
+
+    let result = apply_route_targets::<String>(
+        &ritual,
+        &name("build"),
+        loop_scope_key(None),
+        None,
+        RouteTargetSelection::with_next_visit(
+            BTreeSet::from([name("report")]),
+            first_cycle_visit(),
+        ),
+        &mut state,
+    );
+
+    assert_eq!(
+        result,
+        Err(TraversalError::RouteDecisionUnavailable(name("build")))
+    );
+}
+
+#[test]
+fn a_duplicate_loop_cursor_admission_is_idempotent() {
+    let visit = first_cycle_visit();
+    let mut cursors = BTreeMap::new();
+    let mut ready = VecDeque::new();
+    let mut known = BTreeSet::new();
+
+    enqueue_loop_cursor(
+        visit.clone(),
+        None,
+        &mut cursors,
+        &mut ready,
+        &mut known,
+        false,
+    );
+    enqueue_loop_cursor(visit, None, &mut cursors, &mut ready, &mut known, false);
+
+    assert_eq!(cursors.len(), 1);
+    assert_eq!(ready.len(), 1);
+    assert_eq!(known.len(), 1);
 }
 
 #[derive(Default)]
