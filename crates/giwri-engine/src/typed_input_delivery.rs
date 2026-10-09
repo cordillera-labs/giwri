@@ -234,21 +234,16 @@ impl TypedDeliveryProvenance {
         self.encoding
     }
 
-    // clone-accepted: The durable descriptor includes observation provenance; it intentionally repeats identity fields from the reuse form, which omits that historical UUID.
-    pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
+    fn reuse_descriptor_members(&self) -> Vec<(String, CanonicalJson)> {
         let (target_kind, target) = match &self.target {
             TypedDeliveryTarget::View(path) => ("view", path.as_node()),
             TypedDeliveryTarget::Environment(name) => ("environment", name.as_str()),
             TypedDeliveryTarget::Stdin => ("stdin", ""),
         };
-        CanonicalJson::object_of_distinct_members(vec![
+        vec![
             (
                 "encoding".to_owned(),
                 CanonicalJson::string(self.encoding.keyword()),
-            ),
-            (
-                "provenance".to_owned(),
-                CanonicalJson::string(self.record.to_string()),
             ),
             (
                 "semantic_content".to_owned(),
@@ -260,7 +255,16 @@ impl TypedDeliveryProvenance {
             ),
             ("target".to_owned(), CanonicalJson::string(target)),
             ("target_kind".to_owned(), CanonicalJson::string(target_kind)),
-        ])
+        ]
+    }
+
+    pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
+        let mut members = self.reuse_descriptor_members();
+        members.push((
+            "provenance".to_owned(),
+            CanonicalJson::string(self.record.to_string()),
+        ));
+        CanonicalJson::object_of_distinct_members(members)
     }
 
     /// Canonical durable descriptor bytes, for comparison with a pinned
@@ -273,29 +277,8 @@ impl TypedDeliveryProvenance {
     /// The reuse contract observes semantic source selection, immutable value
     /// content, destination, and encoding — never the UUID of the historical
     /// `InvocationValues` observation that happened to name the same value.
-    // clone-accepted: The reuse descriptor omits recorded-observation provenance while preserving source, immutable content, encoding, and delivery destination for exact reuse.
     pub(crate) fn to_reuse_key_value(&self) -> CanonicalJson {
-        let (target_kind, target) = match &self.target {
-            TypedDeliveryTarget::View(path) => ("view", path.as_node()),
-            TypedDeliveryTarget::Environment(name) => ("environment", name.as_str()),
-            TypedDeliveryTarget::Stdin => ("stdin", ""),
-        };
-        CanonicalJson::object_of_distinct_members(vec![
-            (
-                "encoding".to_owned(),
-                CanonicalJson::string(self.encoding.keyword()),
-            ),
-            (
-                "semantic_content".to_owned(),
-                CanonicalJson::string(self.semantic_content.to_string()),
-            ),
-            (
-                "source".to_owned(),
-                CanonicalJson::string(self.source.to_string()),
-            ),
-            ("target".to_owned(), CanonicalJson::string(target)),
-            ("target_kind".to_owned(), CanonicalJson::string(target_kind)),
-        ])
+        CanonicalJson::object_of_distinct_members(self.reuse_descriptor_members())
     }
 
     pub(crate) fn decode(
