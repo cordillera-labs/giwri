@@ -3835,6 +3835,85 @@ fn join_lineage_refuses_terminal_closures_from_another_branch() {
         Err(RecoveryFailure::InvalidBranch { detail })
             if detail.contains("terminal resolution does not close the expected branch")
     ));
+
+    let matching_resolution_source = ActivationRecord::decode(&activation_origin_body(
+        RecordId::generate(RecordKind::Activation),
+        fixture.continuation.id(),
+        "left",
+        &[],
+    ))
+    .unwrap();
+    let matching_resolution = activation_resolution_facts(
+        RecordId::generate(RecordKind::ActivationResolution),
+        matching_resolution_source.activation_id(),
+        &fixture.continuation,
+    );
+    let matching_join_activation = ActivationRecord::decode(&activation_origin_body(
+        RecordId::generate(RecordKind::Activation),
+        fixture.continuation.id(),
+        "join",
+        &[],
+    ))
+    .unwrap();
+    let matching_activations = [matching_resolution_source, matching_join_activation];
+    let matching_resolution_join = skipped_join_with_left_closure(
+        &fixture,
+        crate::JoinPathClosure::ResolvedTerminal {
+            resolution: matching_resolution.id(),
+        },
+    );
+    let matching_resolution_records = join_lineage_records(
+        &fixture,
+        &matching_resolution_join,
+        &matching_activations,
+        &[],
+        std::slice::from_ref(&matching_resolution),
+        &[],
+        &[],
+    );
+    validate_join_decision_lineage(
+        &matching_resolution_records,
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+    )
+    .expect("a matching terminal resolution closes the expected branch");
+}
+
+#[test]
+fn terminal_join_source_must_match_both_summon_and_visit() {
+    let continuation = ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        RecordId::generate(RecordKind::GraphInstance),
+    )
+    .unwrap();
+    let expected_summon = Name::new("left").unwrap();
+    let unscoped = ActivationRecord::decode(&activation_origin_body(
+        RecordId::generate(RecordKind::Activation),
+        continuation.id(),
+        "left",
+        &[],
+    ))
+    .unwrap();
+    assert!(terminal_join_source_matches(
+        &unscoped,
+        &expected_summon,
+        None
+    ));
+
+    let other_visit = loop_scoped_activation(
+        continuation.id(),
+        "left",
+        RecordId::generate(RecordKind::LoopVisit),
+    );
+    assert!(!terminal_join_source_matches(
+        &other_visit,
+        &expected_summon,
+        None
+    ));
+    assert!(!terminal_join_source_matches(
+        &unscoped,
+        &Name::new("right").unwrap(),
+        None
+    ));
 }
 
 #[test]

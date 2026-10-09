@@ -1891,64 +1891,55 @@ fn route_visit<'graph, D: ActivationDecider>(
         return Ok(());
     }
 
-    if let Some(policy) = graph.policy(summon) {
-        if state.routes_supported && state.route_sites.contains(summon) && policy.route().is_some()
+    let policy = graph
+        .policy(summon)
+        .expect("every validated Summon has an effective policy");
+    if state.routes_supported && state.route_sites.contains(summon) && policy.route().is_some() {
+        let selection = if let Some(loop_visit) = loop_visit {
+            decider
+                .route_targets_in_visit(summon, activation, disposition, loop_visit)
+                .map_err(TraversalError::Decision)?
+        } else {
+            decider
+                .route_targets(summon, activation, disposition)
+                .map(|targets| targets.map(RouteTargetSelection::without_next_visit))
+                .map_err(TraversalError::Decision)?
+        }
+        .ok_or_else(|| TraversalError::RouteDecisionUnavailable(summon.clone()))?;
+        apply_route_targets(graph, summon, scope, loop_visit, selection, state)?;
+    } else if let Some(routing_disposition) =
+        decider.disposition_for_routing(summon, activation, disposition)
+    {
+        if state.bounded_cycles_supported
+            && let Some(loop_visit) = loop_visit
         {
-            let selection = if let Some(loop_visit) = loop_visit {
-                decider
-                    .route_targets_in_visit(summon, activation, disposition, loop_visit)
-                    .map_err(TraversalError::Decision)?
-            } else {
-                decider
-                    .route_targets(summon, activation, disposition)
-                    .map(|targets| targets.map(RouteTargetSelection::without_next_visit))
-                    .map_err(TraversalError::Decision)?
-            }
-            .ok_or_else(|| TraversalError::RouteDecisionUnavailable(summon.clone()))?;
-            apply_route_targets(graph, summon, scope, loop_visit, selection, state)?;
-        } else if let Some(routing_disposition) =
-            decider.disposition_for_routing(summon, activation, disposition)
-        {
-            if state.bounded_cycles_supported
-                && let Some(loop_visit) = loop_visit
-            {
-                let targets = policy
-                    .successors(routing_disposition)
-                    .iter()
-                    .cloned()
-                    .collect();
-                let selection = decider
-                    .policy_targets_in_visit(
-                        summon,
-                        activation,
-                        routing_disposition,
-                        targets,
-                        loop_visit,
-                    )
-                    .map_err(TraversalError::Decision)?
-                    .ok_or_else(|| TraversalError::RouteDecisionUnavailable(summon.clone()))?;
-                apply_route_targets(graph, summon, scope, Some(loop_visit), selection, state)?;
-            } else if state.routes_supported {
-                let targets = policy
-                    .successors(routing_disposition)
-                    .iter()
-                    .cloned()
-                    .collect();
-                let selection = decider
-                    .policy_targets(summon, activation, routing_disposition, targets)
-                    .map_err(TraversalError::Decision)?;
-                if let Some(selection) = selection {
-                    apply_route_targets(graph, summon, scope, None, selection, state)?;
-                } else {
-                    record_activations(
-                        policy,
-                        routing_disposition,
-                        summon,
-                        graph.edges(),
-                        &mut state.activated,
-                        scope,
-                    );
-                }
+            let targets = policy
+                .successors(routing_disposition)
+                .iter()
+                .cloned()
+                .collect();
+            let selection = decider
+                .policy_targets_in_visit(
+                    summon,
+                    activation,
+                    routing_disposition,
+                    targets,
+                    loop_visit,
+                )
+                .map_err(TraversalError::Decision)?
+                .ok_or_else(|| TraversalError::RouteDecisionUnavailable(summon.clone()))?;
+            apply_route_targets(graph, summon, scope, Some(loop_visit), selection, state)?;
+        } else if state.routes_supported {
+            let targets = policy
+                .successors(routing_disposition)
+                .iter()
+                .cloned()
+                .collect();
+            let selection = decider
+                .policy_targets(summon, activation, routing_disposition, targets)
+                .map_err(TraversalError::Decision)?;
+            if let Some(selection) = selection {
+                apply_route_targets(graph, summon, scope, None, selection, state)?;
             } else {
                 record_activations(
                     policy,
@@ -1959,6 +1950,15 @@ fn route_visit<'graph, D: ActivationDecider>(
                     scope,
                 );
             }
+        } else {
+            record_activations(
+                policy,
+                routing_disposition,
+                summon,
+                graph.edges(),
+                &mut state.activated,
+                scope,
+            );
         }
     }
     Ok(())

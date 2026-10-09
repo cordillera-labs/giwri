@@ -6,11 +6,11 @@ use super::{
     DurabilityObservation, DurableRecordRegistry, EffectiveConfigurationSnapshot, Engine,
     ExecError, ExecErrorKind, ExecutionContinuationId, ExecutionContinuationRecord, Executor,
     ExecutorInstanceId, GiwriError, GraphInstanceRecord, LocalObjectStore, MachineWarning,
-    MaterializationCache, Name, Path, ProjectAnchor, ProjectConfig, RecordId, RecordKind,
-    ResumeReport, RouteSourceFacts, SandboxKind, SlotKind, Unsandboxed, ValidatedRitual, Write,
-    capture_config_with_pinned_grant, graph_instance_admission_error, is_sound, launches_a_payload,
-    open_content_substrate_anchored, outcome_report, payload, resolve_entry_selection,
-    secret_source, select_sandbox, traversal_error_to_giwri,
+    MaterializationCache, Name, OutcomeReport, Path, ProjectAnchor, ProjectConfig, RecordId,
+    RecordKind, ResumeReport, RouteSourceFacts, SandboxKind, SlotKind, Unsandboxed,
+    ValidatedRitual, Write, capture_config_with_pinned_grant, graph_instance_admission_error,
+    is_sound, launches_a_payload, open_content_substrate_anchored, outcome_report, payload,
+    resolve_entry_selection, secret_source, select_sandbox, traversal_error_to_giwri,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -764,7 +764,7 @@ pub(super) fn execute_resumed_branch_with(
         )
     }
     .map_err(traversal_error_to_giwri)?;
-    let mut result = payload(
+    let result = payload(
         &effective
             .entries()
             .iter()
@@ -775,24 +775,19 @@ pub(super) fn execute_resumed_branch_with(
         &engine.diagnostics,
         &engine.boundaries,
     );
-    let recovered = map_resume_branch_reconstruction(
+    finish_resumed_execution(
+        result,
         project_root,
+        parent,
+        child_id,
         giwri_engine::reconstruct_branch(
             content,
             registry,
             child_id,
             &giwri_store::Promised::nothing(),
         ),
-    )?;
-    result.outcome = Some(outcome_report(&recovered));
-    result.resume = Some(ResumeReport {
-        parent: parent.to_string(),
-        child: Some(continuation_record_id(child_id).to_string()),
-        no_work: false,
-    });
-    let sound = is_sound(&result);
-    drop(invocation);
-    Ok((result, sound))
+        invocation,
+    )
 }
 
 fn resume_route_error(detail: String) -> ExecError {
@@ -804,6 +799,42 @@ fn map_resume_branch_reconstruction(
     result: Result<giwri_engine::BranchRecovery, giwri_engine::RecoveryFailure>,
 ) -> Result<giwri_engine::BranchRecovery, GiwriError> {
     result.map_err(|error| graph_instance_admission_error(project_root, error.to_string()))
+}
+
+fn resumed_outcome_report(
+    project_root: &Path,
+    result: Result<giwri_engine::BranchRecovery, giwri_engine::RecoveryFailure>,
+) -> Result<OutcomeReport, GiwriError> {
+    let recovered = map_resume_branch_reconstruction(project_root, result)?;
+    Ok(outcome_report(&recovered))
+}
+
+fn attach_resumed_outcome_report(
+    payload: &mut AwakenPayload,
+    project_root: &Path,
+    result: Result<giwri_engine::BranchRecovery, giwri_engine::RecoveryFailure>,
+) -> Result<(), GiwriError> {
+    payload.outcome = Some(resumed_outcome_report(project_root, result)?);
+    Ok(())
+}
+
+fn finish_resumed_execution(
+    mut result: AwakenPayload,
+    project_root: &Path,
+    parent: RecordId,
+    child_id: ExecutionContinuationId,
+    reconstruction: Result<giwri_engine::BranchRecovery, giwri_engine::RecoveryFailure>,
+    invocation: tempfile::TempDir,
+) -> Result<(AwakenPayload, bool), GiwriError> {
+    attach_resumed_outcome_report(&mut result, project_root, reconstruction)?;
+    result.resume = Some(ResumeReport {
+        parent: parent.to_string(),
+        child: Some(continuation_record_id(child_id).to_string()),
+        no_work: false,
+    });
+    let sound = is_sound(&result);
+    drop(invocation);
+    Ok((result, sound))
 }
 
 fn create_resume_workspace(
@@ -999,8 +1030,9 @@ fn route_obligation_lineage(
         }
     }
 
-    loop {
-        let prior_len = unresolved.len();
+    let mut prior_len = usize::MAX;
+    while !unresolved.is_empty() && unresolved.len() < prior_len {
+        prior_len = unresolved.len();
         unresolved.retain(|(decision, obligation)| {
             let source = decisions_by_id
                 .get(decision)
@@ -1024,12 +1056,6 @@ fn route_obligation_lineage(
             fork_roots.insert(obligation.id(), root);
             false
         });
-        if unresolved.is_empty() {
-            break;
-        }
-        if unresolved.len() == prior_len {
-            break;
-        }
     }
     if let Some((_, obligation)) = unresolved.first() {
         return Err(format!(
@@ -1059,27 +1085,71 @@ fn prior_route_sources(
     let terminal_dispositions = prior_terminal_dispositions(content, branch)?;
     let waking_results = prior_waking_results(content, branch)?;
 
+    collect_prior_route_sources(
+        branch.activation_records(),
+        recorded_targets,
+        |activation| {
+            prior_route_source(
+                branch,
+                projection,
+                &terminal_dispositions,
+                &waking_results,
+                activation,
+            )
+        },
+    )
+}
+
+fn collect_prior_route_sources(
+    activations: &[giwri_engine::ActivationRecord],
+    recorded_targets: &BTreeMap<(Name, ActivationId), BTreeSet<Name>>,
+    mut project: impl FnMut(&giwri_engine::ActivationRecord) -> Result<Option<RouteSourceFacts>, String>,
+) -> Result<BTreeMap<ActivationId, RouteSourceFacts>, String> {
     let mut sources = BTreeMap::new();
-    for activation in branch.activation_records() {
+    for activation in activations {
         let activation_id = activation.activation_id();
         let key = (activation.summon().clone(), activation_id);
         if recorded_targets.contains_key(&key) {
             continue;
         }
 
-        let Some(source) = prior_route_source(
-            branch,
-            projection,
-            &terminal_dispositions,
-            &waking_results,
-            activation,
-        )?
-        else {
+        let Some(source) = project(activation)? else {
             continue;
         };
         sources.insert(activation_id, source);
     }
     Ok(sources)
+}
+
+fn validate_activation_summon(
+    graph: &ValidatedRitual,
+    activation: &giwri_engine::ActivationRecord,
+) -> Result<(), String> {
+    if graph.ritual().summons.contains_key(activation.summon()) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Activation {} names unknown Summon '{}'",
+            activation.activation_id(),
+            activation.summon()
+        ))
+    }
+}
+
+fn insert_scoped_prior_activation(
+    activations: &mut BTreeMap<(Name, [u8; 16]), giwri_engine::ResumedActivation>,
+    summon: &Name,
+    visit: RecordId,
+    resumed: giwri_engine::ResumedActivation,
+) -> Result<(), String> {
+    let key = (summon.clone(), *visit.as_uuid().as_bytes());
+    if activations.insert(key, resumed).is_some() {
+        Err(format!(
+            "the selected branch has multiple Activations for Summon '{summon}' in LoopVisit {visit}"
+        ))
+    } else {
+        Ok(())
+    }
 }
 
 fn prior_terminal_dispositions(
@@ -1345,11 +1415,7 @@ pub(super) fn prior_branch_activations(
     for record in branch.activation_records() {
         let activation = record.activation_id();
         let summon = record.summon();
-        if !graph.ritual().summons.contains_key(summon) {
-            return Err(format!(
-                "Activation {activation} names unknown Summon '{summon}'"
-            ));
-        }
+        validate_activation_summon(graph, record)?;
         let state = branch.frontier().of(activation);
         let disposition = match state {
             FrontierState::InputConflicted { .. } => Some(Disposition::InputConflicted),
@@ -1374,12 +1440,7 @@ pub(super) fn prior_branch_activations(
         let resumed =
             giwri_engine::ResumedActivation::new(activation, record.origin().clone(), disposition);
         if let Some(visit) = record.loop_visit() {
-            let key = (summon.clone(), *visit.as_uuid().as_bytes());
-            if scoped_activations.insert(key, resumed).is_some() {
-                return Err(format!(
-                    "the selected branch has multiple Activations for Summon '{summon}' in LoopVisit {visit}"
-                ));
-            }
+            insert_scoped_prior_activation(&mut scoped_activations, summon, visit, resumed)?;
         } else if prior_activations.insert(summon.clone(), resumed).is_some() {
             return Err(format!(
                 "the selected branch has multiple Activations for Summon '{summon}' outside a LoopVisit"
@@ -2462,13 +2523,74 @@ mod tests {
     }
 
     #[test]
+    fn route_source_collection_propagates_projection_failures() {
+        let activation = activation_record();
+        let result = collect_prior_route_sources(&[activation], &BTreeMap::new(), |_| {
+            Err("injected route source failure".to_owned())
+        });
+        let error = result.err().expect("the projection failure must propagate");
+
+        assert_eq!(error, "injected route source failure");
+    }
+
+    #[test]
+    fn prior_activation_projection_refuses_an_unknown_summon() {
+        let continuation = ExecutionContinuationRecord::root(
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            RecordId::generate(RecordKind::GraphInstance),
+        )
+        .unwrap();
+        let activation = activation_for_route_lineage("unknown", &continuation, &[]);
+
+        let error = validate_activation_summon(&graph(), &activation).unwrap_err();
+
+        assert!(error.contains("names unknown Summon 'unknown'"));
+    }
+
+    #[test]
+    fn prior_activation_projection_refuses_a_duplicate_scoped_activation() {
+        let origin = activation_record().origin().clone();
+        let summon = Name::new("build").unwrap();
+        let visit = RecordId::generate(RecordKind::LoopVisit);
+        let mut activations = BTreeMap::new();
+        insert_scoped_prior_activation(
+            &mut activations,
+            &summon,
+            visit,
+            giwri_engine::ResumedActivation::new(ActivationId::generate(), origin.clone(), None),
+        )
+        .unwrap();
+
+        let error = insert_scoped_prior_activation(
+            &mut activations,
+            &summon,
+            visit,
+            giwri_engine::ResumedActivation::new(ActivationId::generate(), origin, None),
+        )
+        .unwrap_err();
+
+        assert!(error.contains("multiple Activations for Summon 'build' in LoopVisit"));
+    }
+
+    #[test]
     fn resume_branch_reconstruction_errors_are_located_at_the_project() {
         let project_root = Path::new("/fixture/project");
-        let error = map_resume_branch_reconstruction(
+        let payload = AwakenPayload {
+            entries: Vec::new(),
+            sandbox: "test".to_owned(),
+            visits: Vec::new(),
+            outcome: None,
+            resume: None,
+        };
+        let error = finish_resumed_execution(
+            payload,
             project_root,
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            ExecutionContinuationId::generate(),
             Err(giwri_engine::RecoveryFailure::InvalidBranch {
                 detail: "injected reconstruction failure".to_owned(),
             }),
+            tempfile::tempdir().unwrap(),
         )
         .expect_err("reconstruction failure must be an admission error");
         let rendered = error.to_string();
@@ -2636,6 +2758,76 @@ mod tests {
                 .to_string()
                 .contains("does not match the pinned effective configuration")
         );
+    }
+
+    #[test]
+    fn pinned_invocation_facts_propagate_missing_content_as_admission_error() {
+        let root = tempfile::TempDir::new().unwrap();
+        let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
+        let graph = bounded_graph();
+        let entries = graph.ritual().entries.iter().cloned().collect::<Vec<_>>();
+        let declarations = graph
+            .ritual()
+            .arguments
+            .iter()
+            .map(|(name, definition)| {
+                (
+                    name.clone(),
+                    giwri_engine::ArgumentDeclaration::new(
+                        definition.shape.clone(),
+                        definition.default.clone(),
+                    )
+                    .expect("the bounded graph's argument declaration is valid"),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let values = giwri_engine::InvocationValues::resolve(&declarations, &BTreeMap::new())
+            .expect("the bounded graph has a valid default argument");
+        let effective = EffectiveConfigurationSnapshot::with_invocation_values(
+            &entries,
+            giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
+            &values,
+        );
+        let instance = GraphInstanceRecord::new(
+            RecordId::generate(RecordKind::GraphInstance),
+            ContentDigest::compute(giwri_domain::DigestDomain::DefinitionText, b"definition"),
+            ContentDigest::compute(
+                giwri_domain::DigestDomain::NormalizedDefinition,
+                b"normalized",
+            ),
+            None,
+            None,
+            ContentDigest::compute(giwri_domain::DigestDomain::ElaboratedGraph, b"graph"),
+            effective.digest(),
+            RecordId::generate(RecordKind::Capture),
+            ContentDigest::compute(giwri_domain::DigestDomain::Tree, b"admission tree"),
+            giwri_engine::GraphInstanceSource::ExternalLocalPath(std::path::PathBuf::from(
+                "/fixture/ritual.toml",
+            )),
+            giwri_domain::ObservationTimestamp::observe(giwri_domain::ClockQuality::Unknown),
+            "test",
+            "0.1.0",
+            None,
+        )
+        .unwrap();
+        let continuation = ExecutionContinuationRecord::root(
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            instance.id(),
+        )
+        .unwrap();
+        let record = giwri_engine::InvocationValuesRecord::new(
+            RecordId::generate(RecordKind::InvocationValues),
+            &instance,
+            &continuation,
+            &effective,
+        )
+        .unwrap();
+
+        let error =
+            load_pinned_invocation_facts(&content, Some(&record), &effective, &graph, root.path())
+                .expect_err("a matching InvocationValues pin still requires its immutable bytes");
+
+        assert!(error.to_string().contains(root.path().to_str().unwrap()));
     }
 
     fn activation_record() -> giwri_engine::ActivationRecord {
@@ -3280,6 +3472,7 @@ mod tests {
                 "default-runtime = \"local\"\n[ritual.runtime.local]\n",
                 "[ritual.summon.build]\ncommand = [\"true\"]\n",
                 "slots.results = { path = \"/results.json\", kind = \"collection\" }\n",
+                "slots.metadata = { path = \"/metadata.json\", kind = \"json\" }\n",
             )
             .to_owned(),
         )
@@ -3292,15 +3485,22 @@ mod tests {
             .preserve(giwri_domain::DigestDomain::CollectionValue, b"[]")
             .unwrap()
             .digest();
+        let metadata = content
+            .preserve(giwri_domain::DigestDomain::JsonValue, b"2")
+            .unwrap()
+            .digest();
         let resolution = ActivationResolution::new(
             RecordId::generate(RecordKind::ActivationResolution),
             activation,
             giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
-            vec![giwri_engine::SlotCandidate::new(
-                slot.clone(),
-                SlotKind::Collection,
-                collection,
-            )],
+            vec![
+                giwri_engine::SlotCandidate::new(slot.clone(), SlotKind::Collection, collection),
+                giwri_engine::SlotCandidate::new(
+                    Name::new("metadata").unwrap(),
+                    SlotKind::Json,
+                    metadata,
+                ),
+            ],
         );
         let bytes = resolution.to_canonical_bytes();
         let facts = giwri_engine::ActivationResolutionFacts::decode(&bytes).unwrap();
@@ -3311,6 +3511,10 @@ mod tests {
             );
 
         assert_eq!(restored.value(&slot), Some(collection));
+        assert_eq!(
+            restored.value(&Name::new("metadata").unwrap()),
+            Some(metadata)
+        );
     }
 
     const TWO_SUMMONS: &str = concat!(

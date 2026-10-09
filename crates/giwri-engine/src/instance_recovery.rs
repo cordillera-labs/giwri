@@ -1501,6 +1501,14 @@ fn validate_recovered_control_lineage(
     clippy::too_many_lines,
     reason = "a JoinDecision is valid only when its fork, branch edges, consumer, and terminal leaves agree"
 )]
+fn terminal_join_source_matches(
+    source: &ActivationRecord,
+    expected_source: &giwri_grammar::Name,
+    expected_visit: Option<RecordId>,
+) -> bool {
+    source.summon() == expected_source && source.loop_visit() == expected_visit
+}
+
 fn validate_join_decision_lineage(
     records: &JoinLineageRecords<'_>,
     continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
@@ -1721,9 +1729,11 @@ fn validate_join_decision_lineage(
                                         join.id()
                                     ))
                                 })?;
-                        if source.summon() != branch.expected_source()
-                            || source.loop_visit() != join.visit()
-                        {
+                        if !terminal_join_source_matches(
+                            source,
+                            branch.expected_source(),
+                            join.visit(),
+                        ) {
                             return Err(invalid_branch(format!(
                                 "JoinDecision {} terminal disposition does not close the expected branch",
                                 join.id()
@@ -1746,9 +1756,11 @@ fn validate_join_decision_lineage(
                                         join.id()
                                     ))
                                 })?;
-                        if source.summon() != branch.expected_source()
-                            || source.loop_visit() != join.visit()
-                        {
+                        if !terminal_join_source_matches(
+                            source,
+                            branch.expected_source(),
+                            join.visit(),
+                        ) {
                             return Err(invalid_branch(format!(
                                 "JoinDecision {} terminal resolution does not close the expected branch",
                                 join.id()
