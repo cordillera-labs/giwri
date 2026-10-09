@@ -274,6 +274,7 @@ impl RouteDecisionRecord {
     /// present in the requested set, or route match identities inconsistent
     /// with the match kind.
     #[allow(clippy::too_many_arguments)]
+    // clone-accepted: The compatibility constructor preserves the default continuation and timestamp contract; explicit parameters mirror other constructor variants without weakening validation.
     pub fn new(
         id: RecordId,
         source: &ActivationRecord,
@@ -313,6 +314,7 @@ impl RouteDecisionRecord {
     /// Returns an error when the source Activation, fate, visit, matching
     /// rules, evaluated facts, or admitted targets are inconsistent.
     #[allow(clippy::too_many_arguments)]
+    // clone-accepted: The timestamp-explicit constructor mirrors the compatibility signature to keep recorded observation time an explicit public choice.
     pub fn new_at(
         id: RecordId,
         source: &ActivationRecord,
@@ -355,6 +357,7 @@ impl RouteDecisionRecord {
     /// Refuses invalid record families, a fate or visit unrelated to the
     /// source Activation, malformed route facts, and inconsistent target sets.
     #[allow(clippy::too_many_arguments)]
+    // clone-accepted: This constructor exposes the continuation identity while retaining default timestamp behavior for existing call sites.
     pub fn new_in_continuation(
         id: RecordId,
         continuation: RecordId,
@@ -392,6 +395,7 @@ impl RouteDecisionRecord {
     /// Refuses invalid record families, a fate or visit unrelated to the
     /// source Activation, malformed route facts, and inconsistent target sets.
     #[allow(clippy::too_many_arguments)]
+    // clone-accepted: The full continuation-and-timestamp constructor is the canonical validated admission path; its explicit parameters mirror the other public adapters.
     pub fn new_in_continuation_at(
         id: RecordId,
         continuation: RecordId,
@@ -525,6 +529,7 @@ impl RouteDecisionRecord {
 
     /// The one closed canonical V2 body for this route decision.
     #[must_use]
+    // clone-accepted: RouteDecision and TerminalOccurrence encode common path/visit/cohort metadata into distinct versioned record schemas, so each retains its own field list.
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
         let mut members = vec![
             member("admitted_targets", names_value(&self.admitted_targets)),
@@ -1560,6 +1565,7 @@ fn decode_visit_selector(reader: &BodyReader<'_>) -> Result<VisitValueSelector, 
     }
 }
 
+// clone-accepted: Required RouteDecision links are validated against the local record schema; sharing a generic parser would erase the member-specific decoder boundary.
 fn typed_reference(
     reader: &BodyReader<'_>,
     member: &str,
@@ -1572,6 +1578,7 @@ fn typed_reference(
     })
 }
 
+// clone-accepted: Optional RouteDecision links preserve distinct malformed-reference errors from required links, despite identical typed record parsing.
 fn optional_typed_reference(
     reader: &BodyReader<'_>,
     member: &str,
@@ -1589,6 +1596,7 @@ fn optional_typed_reference(
     }
 }
 
+// clone-accepted: This RouteDecision kind guard independently protects its schema's typed record references, mirroring the LoopVisit record-family invariant.
 fn validate_record_kind(
     id: RecordId,
     expected: RecordKind,
