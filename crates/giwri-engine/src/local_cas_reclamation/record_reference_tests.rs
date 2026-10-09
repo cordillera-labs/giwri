@@ -183,10 +183,7 @@ fn graph_instance(source: GraphInstanceSource) -> GraphInstanceRecord {
     .expect("the typed GraphInstance fixture is valid")
 }
 
-#[test]
-// clone-accepted: Each record-family reclamation test constructs its own independent graph instance so a family-specific traversal failure cannot be concealed by another test's fixtures.
-fn edge_obligation_is_decoded_by_its_typed_family_traversal() {
-    let (_root, content) = local_store();
+fn graph_with_continuation() -> (GraphInstanceRecord, crate::ExecutionContinuationRecord) {
     let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(
         std::path::PathBuf::from("/outside/ritual"),
     ));
@@ -194,7 +191,14 @@ fn edge_obligation_is_decoded_by_its_typed_family_traversal() {
         RecordId::generate(RecordKind::ExecutionContinuation),
         instance.id(),
     )
-    .unwrap();
+    .expect("the fixture continuation is valid");
+    (instance, continuation)
+}
+
+#[test]
+fn edge_obligation_is_decoded_by_its_typed_family_traversal() {
+    let (_root, content) = local_store();
+    let (instance, continuation) = graph_with_continuation();
     let obligation = EdgeObligationRecord::new(
         RecordId::generate(RecordKind::EdgeObligation),
         &continuation,
@@ -218,17 +222,9 @@ fn edge_obligation_is_decoded_by_its_typed_family_traversal() {
 }
 
 #[test]
-// clone-accepted: This isolated LoopVisit reclamation witness repeats the common instance fixture but inspects a different typed record reference family.
 fn loop_visit_is_decoded_by_its_typed_family_traversal() {
     let (_root, content) = local_store();
-    let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(
-        std::path::PathBuf::from("/outside/ritual"),
-    ));
-    let continuation = crate::ExecutionContinuationRecord::root(
-        RecordId::generate(RecordKind::ExecutionContinuation),
-        instance.id(),
-    )
-    .unwrap();
+    let (instance, continuation) = graph_with_continuation();
     let visit = crate::LoopVisitRecord::first(
         RecordId::generate(RecordKind::LoopVisit),
         &instance,
@@ -248,17 +244,9 @@ fn loop_visit_is_decoded_by_its_typed_family_traversal() {
 }
 
 #[test]
-// clone-accepted: The TerminalOccurrence witness repeats only instance setup; independent assertions pin this family's specific references.
 fn terminal_occurrence_is_decoded_by_its_typed_family_traversal() {
     let (_root, content) = local_store();
-    let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(
-        std::path::PathBuf::from("/outside/ritual"),
-    ));
-    let continuation = crate::ExecutionContinuationRecord::root(
-        RecordId::generate(RecordKind::ExecutionContinuation),
-        instance.id(),
-    )
-    .unwrap();
+    let (instance, continuation) = graph_with_continuation();
     let occurrence = TerminalOccurrenceRecord::new(
         RecordId::generate(RecordKind::TerminalOccurrence),
         &continuation,
@@ -284,17 +272,9 @@ fn terminal_occurrence_is_decoded_by_its_typed_family_traversal() {
 }
 
 #[test]
-// clone-accepted: This JoinDecision test repeats common instance creation to establish an independent reference-traversal witness for this family.
 fn join_decision_is_decoded_by_its_typed_family_traversal() {
     let (_root, content) = local_store();
-    let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(
-        std::path::PathBuf::from("/outside/ritual"),
-    ));
-    let continuation = crate::ExecutionContinuationRecord::root(
-        RecordId::generate(RecordKind::ExecutionContinuation),
-        instance.id(),
-    )
-    .unwrap();
+    let (instance, continuation) = graph_with_continuation();
     let closed_path = RecordId::generate(RecordKind::EdgeObligation);
     let blocked_path = RecordId::generate(RecordKind::EdgeObligation);
     let mut branches = vec![
