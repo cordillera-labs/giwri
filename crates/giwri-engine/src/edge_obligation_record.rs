@@ -172,12 +172,8 @@ impl EdgeObligationRecord {
         observed_at: ObservationTimestamp,
     ) -> Result<Self, RecordDecodeError> {
         validate_identity(id)?;
-        if continuation.id().kind() != RecordKind::ExecutionContinuation {
-            return Err(BodyReader::wrong_shape(
-                "continuation",
-                "an ExecutionContinuation record identity",
-            ));
-        }
+        // `ExecutionContinuationRecord` has private, validated identity; its
+        // accessor cannot produce a different record family.
         validate_scope(origin, source.as_ref(), visit, cohort)?;
         validate_bindings(&bindings)?;
         validate_binding_scope(&bindings, origin, visit)?;
@@ -451,18 +447,7 @@ fn validate_binding_scope(
         match &binding.source {
             EdgeBindingSourceReference::InvocationArgument {
                 invocation_values, ..
-            } => {
-                if let EdgeObligationOrigin::InitialEntry {
-                    invocation_values: admission_values,
-                } = origin
-                    && *invocation_values != admission_values
-                {
-                    return Err(BodyReader::wrong_shape(
-                        "bindings.source.invocation_values",
-                        "the InvocationValues record pinned by initial entry admission",
-                    ));
-                }
-            }
+            } => validate_invocation_binding_scope(*invocation_values, origin)?,
             EdgeBindingSourceReference::VisitValue {
                 visit: source_visit,
                 ..
@@ -479,6 +464,28 @@ fn validate_binding_scope(
         }
     }
     Ok(())
+}
+
+fn validate_invocation_binding_scope(
+    source: RecordId,
+    origin: EdgeObligationOrigin,
+) -> Result<(), RecordDecodeError> {
+    match origin {
+        EdgeObligationOrigin::InitialEntry { invocation_values } => (source == invocation_values)
+            .then_some(())
+            .ok_or_else(wrong_invocation_binding_scope),
+        EdgeObligationOrigin::RouteDecision { .. } => Ok(()),
+    }
+}
+
+const INVOCATION_BINDING_SCOPE_EXPECTATION: &str =
+    "the InvocationValues record pinned by initial entry admission";
+
+fn wrong_invocation_binding_scope() -> RecordDecodeError {
+    BodyReader::wrong_shape(
+        "bindings.source.invocation_values",
+        INVOCATION_BINDING_SCOPE_EXPECTATION,
+    )
 }
 
 fn validate_source(source: &EdgeBindingSourceReference) -> Result<(), RecordDecodeError> {
@@ -735,6 +742,17 @@ mod tests {
             instance.id(),
         )
         .unwrap()
+    }
+
+    fn replace_body_member(bytes: &[u8], name: &str, replacement: CanonicalJson) -> Vec<u8> {
+        let body = CanonicalJson::parse(bytes).unwrap();
+        let mut members = body.members().unwrap().to_vec();
+        if let Some((_, value)) = members.iter_mut().find(|(member, _)| member == name) {
+            *value = replacement;
+        } else {
+            members.push((name.to_owned(), replacement));
+        }
+        CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
     }
 
     #[test]
@@ -1004,5 +1022,251 @@ mod tests {
         let value = CanonicalJson::parse(&invalid_environment).unwrap();
         let reader = BodyReader::test_item("binding", &value).unwrap();
         assert!(decode_binding(&reader).is_err());
+    }
+
+    #[test]
+    fn edge_scope_and_binding_validators_refuse_each_inconsistent_reference() {
+        let invocation = RecordId::generate(RecordKind::InvocationValues);
+        let decision = RecordId::generate(RecordKind::RouteDecision);
+        let visit = RecordId::generate(RecordKind::LoopVisit);
+        let initial = EdgeObligationOrigin::InitialEntry {
+            invocation_values: invocation,
+        };
+        let routed = EdgeObligationOrigin::RouteDecision { decision };
+
+        assert!(validate_identity(RecordId::generate(RecordKind::Capture)).is_err());
+        for (origin, source, visit, cohort) in [
+            (
+                EdgeObligationOrigin::InitialEntry {
+                    invocation_values: decision,
+                },
+                None,
+                None,
+                None,
+            ),
+            (initial, Some(&name("source")), None, None),
+            (initial, None, None, Some(decision)),
+            (routed, None, None, None),
+            (routed, Some(&name("source")), Some(invocation), None),
+            (routed, Some(&name("source")), None, Some(invocation)),
+        ] {
+            assert!(validate_scope(origin, source, visit, cohort).is_err());
+        }
+        assert!(validate_scope(routed, Some(&name("source")), Some(visit), Some(decision)).is_ok());
+
+        let source = EdgeBindingSourceReference::InvocationArgument {
+            invocation_values: RecordId::generate(RecordKind::InvocationValues),
+            argument: name("tier"),
+        };
+        let duplicate = EdgeBindingReference::new(
+            EdgeBindingDestination::Environment(
+                EnvironmentVariableName::new("TIER".to_owned()).unwrap(),
+            ),
+            source.clone(),
+        )
+        .unwrap();
+        assert!(validate_bindings(&[duplicate.clone(), duplicate]).is_err());
+
+        let mismatched_invocation = EdgeBindingReference::new(
+            EdgeBindingDestination::Stdin,
+            EdgeBindingSourceReference::InvocationArgument {
+                invocation_values: RecordId::generate(RecordKind::InvocationValues),
+                argument: name("tier"),
+            },
+        )
+        .unwrap();
+        assert!(validate_binding_scope(&[mismatched_invocation], initial, None).is_err());
+
+        let mismatched_visit = EdgeBindingReference::new(
+            EdgeBindingDestination::Stdin,
+            EdgeBindingSourceReference::VisitValue {
+                visit,
+                value: VisitValueReference::Number,
+            },
+        )
+        .unwrap();
+        assert!(validate_binding_scope(&[mismatched_visit], routed, None).is_err());
+
+        for source in [
+            EdgeBindingSourceReference::InvocationArgument {
+                invocation_values: decision,
+                argument: name("tier"),
+            },
+            EdgeBindingSourceReference::VisitValue {
+                visit: decision,
+                value: VisitValueReference::Number,
+            },
+            EdgeBindingSourceReference::ActivationResolution {
+                resolution: decision,
+                slot: name("plan"),
+            },
+            EdgeBindingSourceReference::Capture { capture: decision },
+            EdgeBindingSourceReference::Evidence {
+                waking_result: decision,
+                slot: name("stderr"),
+            },
+        ] {
+            assert!(EdgeBindingReference::new(EdgeBindingDestination::Stdin, source,).is_err());
+        }
+    }
+
+    #[test]
+    fn edge_decoder_refuses_unknown_shapes_and_noncanonical_origin_bytes() {
+        let continuation = continuation();
+        let record = EdgeObligationRecord::new(
+            RecordId::generate(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::InitialEntry {
+                invocation_values: RecordId::generate(RecordKind::InvocationValues),
+            },
+            None,
+            name("start"),
+            None,
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+
+        let mut noncanonical = record.to_canonical_bytes();
+        noncanonical.push(b' ');
+        assert!(matches!(
+            EdgeObligationRecord::decode(&noncanonical),
+            Err(RecordDecodeError::UnexpectedShape { member, .. })
+                if member == "edge_obligation"
+        ));
+
+        let mut members = CanonicalJson::parse(&record.to_canonical_bytes())
+            .unwrap()
+            .members()
+            .unwrap()
+            .to_vec();
+        members.retain(|(member, _)| member != "initial_entry");
+        let missing_origin =
+            CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+        assert!(matches!(
+            EdgeObligationRecord::decode(&missing_origin),
+            Err(RecordDecodeError::UnexpectedShape { member, .. }) if member == "origin"
+        ));
+
+        let unknown_destination = CanonicalJson::object_of_distinct_members(vec![member(
+            "kind",
+            CanonicalJson::string("future_destination"),
+        )]);
+        let reader = BodyReader::test_item("destination", &unknown_destination).unwrap();
+        assert!(matches!(
+            decode_destination(&reader),
+            Err(RecordDecodeError::UnreadableValue { member, value })
+                if member == "destination.kind" && value == "future_destination"
+        ));
+
+        let unknown_source = CanonicalJson::object_of_distinct_members(vec![member(
+            "kind",
+            CanonicalJson::string("future_source"),
+        )]);
+        let reader = BodyReader::test_item("source", &unknown_source).unwrap();
+        assert!(matches!(
+            decode_source(&reader),
+            Err(RecordDecodeError::UnreadableValue { member, value })
+                if member == "source.kind" && value == "future_source"
+        ));
+
+        let unknown_visit_value = CanonicalJson::object_of_distinct_members(vec![
+            member(
+                "visit",
+                CanonicalJson::string(RecordId::generate(RecordKind::LoopVisit).to_string()),
+            ),
+            member("kind", CanonicalJson::string("visit")),
+            member("value", CanonicalJson::string("future_value")),
+        ]);
+        let reader = BodyReader::test_item("source", &unknown_visit_value).unwrap();
+        assert!(matches!(
+            decode_source(&reader),
+            Err(RecordDecodeError::UnreadableValue { member, value })
+                if member == "value" && value == "future_value"
+        ));
+
+        let bad_initial_reference = replace_body_member(
+            &record.to_canonical_bytes(),
+            "initial_entry",
+            CanonicalJson::string(RecordId::generate(RecordKind::Capture).to_string()),
+        );
+        assert!(matches!(
+            EdgeObligationRecord::decode(&bad_initial_reference),
+            Err(RecordDecodeError::UnexpectedShape { member, .. })
+                if member == "initial_entry"
+        ));
+
+        let invalid_source_name = replace_body_member(
+            &record.to_canonical_bytes(),
+            "source",
+            CanonicalJson::string("not a valid name"),
+        );
+        assert!(matches!(
+            EdgeObligationRecord::decode(&invalid_source_name),
+            Err(RecordDecodeError::UnexpectedShape { member, .. }) if member == "source"
+        ));
+
+        let admitted_source = replace_body_member(
+            &record.to_canonical_bytes(),
+            "source",
+            CanonicalJson::string("producer"),
+        );
+        assert!(matches!(
+            EdgeObligationRecord::decode(&admitted_source),
+            Err(RecordDecodeError::UnexpectedShape { member, .. }) if member == "origin"
+        ));
+
+        let ambiguous_origin = {
+            let mut body = CanonicalJson::parse(&record.to_canonical_bytes())
+                .unwrap()
+                .members()
+                .unwrap()
+                .to_vec();
+            body.push((
+                "route_decision".to_owned(),
+                CanonicalJson::string(RecordId::generate(RecordKind::RouteDecision).to_string()),
+            ));
+            CanonicalJson::object_of_distinct_members(body).to_canonical_bytes()
+        };
+        assert!(matches!(
+            EdgeObligationRecord::decode(&ambiguous_origin),
+            Err(RecordDecodeError::UnexpectedShape { member, .. }) if member == "origin"
+        ));
+
+        let invalid_invocation_source = CanonicalJson::object_of_distinct_members(vec![
+            member("kind", CanonicalJson::string("invocation")),
+            member(
+                "invocation_values",
+                CanonicalJson::string(RecordId::generate(RecordKind::Capture).to_string()),
+            ),
+            member("argument", CanonicalJson::string("tier")),
+        ]);
+        let reader = BodyReader::test_item("source", &invalid_invocation_source).unwrap();
+        assert!(matches!(
+            decode_source(&reader),
+            Err(RecordDecodeError::UnexpectedShape { member, .. })
+                if member == "invocation_values"
+        ));
+    }
+
+    #[test]
+    fn stdin_destination_has_a_stable_sorting_key() {
+        let first = EdgeBindingReference::new(
+            EdgeBindingDestination::Environment(
+                EnvironmentVariableName::new("FIRST".to_owned()).unwrap(),
+            ),
+            EdgeBindingSourceReference::Capture {
+                capture: RecordId::generate(RecordKind::Capture),
+            },
+        )
+        .unwrap();
+        let stdin = EdgeBindingReference::new(
+            EdgeBindingDestination::Stdin,
+            EdgeBindingSourceReference::Capture {
+                capture: RecordId::generate(RecordKind::Capture),
+            },
+        )
+        .unwrap();
+        assert!(validate_bindings(&[first, stdin]).is_ok());
     }
 }

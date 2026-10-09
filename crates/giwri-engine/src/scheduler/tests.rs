@@ -219,6 +219,7 @@ struct BoundedCycleDecider {
     recorded_next_visit: Option<LoopVisitRecord>,
     contexts: Vec<ActivationContext>,
     policy_visits: Vec<(Name, Disposition)>,
+    omit_check_policy_target: bool,
 }
 
 impl ActivationDecider for BoundedCycleDecider {
@@ -268,6 +269,9 @@ impl ActivationDecider for BoundedCycleDecider {
         visit: &LoopVisitRecord,
     ) -> Result<Option<RouteTargetSelection>, Self::Error> {
         self.policy_visits.push((summon.clone(), disposition));
+        if self.omit_check_policy_target && summon.as_str() == "check" {
+            return Ok(None);
+        }
         if summon.as_str() != "check" {
             return Ok(Some(RouteTargetSelection::without_next_visit(targets)));
         }
@@ -349,6 +353,92 @@ policy.resolved = []
         !decider
             .policy_visits
             .contains(&(name("unused"), Disposition::Skipped))
+    );
+}
+
+fn bounded_cycle() -> ValidatedRitual {
+    graph(
+        r#"
+[ritual]
+name = "bounded"
+entries = ["review"]
+default-runtime = "offline"
+
+[ritual.runtime.offline]
+
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 2
+
+[ritual.summon.review]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+policy.resolved = ["check"]
+
+[ritual.summon.check]
+command = ["true"]
+policy.resolved = ["review", "report"]
+
+[ritual.summon.report]
+command = ["true"]
+"#,
+    )
+}
+
+#[test]
+fn bounded_traversal_refuses_a_missing_visit_scoped_policy_selection() {
+    let ritual = bounded_cycle();
+    let mut decider = BoundedCycleDecider {
+        first: Some(first_cycle_visit()),
+        omit_check_policy_target: true,
+        ..BoundedCycleDecider::default()
+    };
+
+    let error = traverse_bounded_routed(&ritual, &BTreeSet::from([name("review")]), &mut decider)
+        .expect_err("a bounded cycle cannot guess an absent persisted route decision");
+
+    assert_eq!(
+        error,
+        TraversalError::RouteDecisionUnavailable(name("check"))
+    );
+}
+
+#[test]
+fn conflicting_next_visit_state_refuses_the_second_route_selection() {
+    let ritual = bounded_cycle();
+    let previous = first_cycle_visit();
+    let next = || {
+        LoopVisitRecord::next(
+            RecordId::generate(RecordKind::LoopVisit),
+            &previous,
+            RecordId::generate(RecordKind::RouteDecision),
+            Vec::new(),
+        )
+        .unwrap()
+    };
+    let first_next = next();
+    let conflicting_next = next();
+    let mut state = TraversalState {
+        next_loop_visit: Some(first_next),
+        ..TraversalState::default()
+    };
+
+    let result = apply_route_targets::<String>(
+        &ritual,
+        &name("check"),
+        loop_scope_key(Some(&previous)),
+        Some(&previous),
+        RouteTargetSelection::with_next_visit(
+            BTreeSet::from([name("review"), name("report")]),
+            conflicting_next,
+        ),
+        &mut state,
+    );
+
+    assert_eq!(
+        result,
+        Err(TraversalError::RouteDecisionUnavailable(name("check")))
     );
 }
 
@@ -1818,7 +1908,7 @@ fn route_target_selection_accessors_report_targets_and_visit() {
 }
 
 #[test]
-fn activation_edge_state_is_isolated_by_loop_visit_identity() {
+fn activation_edge_state_is_scoped_and_falls_back_to_an_unscoped_source() {
     let ritual = graph(concat!(
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"scoped\"\nentries = [\"build\"]\n\n",
@@ -1835,11 +1925,14 @@ fn activation_edge_state_is_isolated_by_loop_visit_identity() {
     let selected = BTreeSet::new();
     let scope_one = Some([1; 16]);
     let scope_two = Some([2; 16]);
+    let scope_without_local_source = Some([3; 16]);
     let activation_one = ActivationId::generate();
     let activation_two = ActivationId::generate();
+    let activation_before_cycle = ActivationId::generate();
     let activations = BTreeMap::from([
         ((name("build"), scope_one), activation_one),
         ((name("build"), scope_two), activation_two),
+        ((name("build"), None), activation_before_cycle),
     ]);
     let activated = BTreeSet::from([(&edge.producer, &edge.consumer, scope_one)]);
     let state = TraversalState {
@@ -1877,6 +1970,29 @@ fn activation_edge_state_is_isolated_by_loop_visit_identity() {
     let second_edge = &incoming_edges(&second).unwrap()[0];
     assert!(!second_edge.activated());
     assert_eq!(second_edge.source_activation(), Some(activation_two));
+
+    let inherited_state = TraversalState {
+        activation_by_summon: state.activation_by_summon.clone(),
+        activated: BTreeSet::from([(&edge.producer, &edge.consumer, None)]),
+        ..TraversalState::default()
+    };
+    let inherited = activation_origin(
+        &ritual,
+        &name("check"),
+        &incoming,
+        &selected,
+        EntrySelectionSource::AutomaticSoleEntry,
+        &inherited_state,
+        scope_without_local_source,
+        None,
+        false,
+    );
+    let inherited_edge = &incoming_edges(&inherited).unwrap()[0];
+    assert!(inherited_edge.activated());
+    assert_eq!(
+        inherited_edge.source_activation(),
+        Some(activation_before_cycle)
+    );
 }
 
 #[test]

@@ -685,12 +685,9 @@ fn validate_carries(
                     "carries.origin.graph_instance",
                 )?;
                 validate_record_kind(*capture, RecordKind::Capture, "carries.origin.capture")?;
-                if ordinal != 1 {
-                    return Err(BodyReader::wrong_shape(
-                        "carries.origin.source",
-                        "a resolved output from the immediately previous visit",
-                    ));
-                }
+                (ordinal == 1)
+                    .then_some(())
+                    .ok_or_else(wrong_carry_source)?;
             }
             LoopCarryValueOrigin::InvocationArgument {
                 invocation_values, ..
@@ -700,12 +697,9 @@ fn validate_carries(
                     RecordKind::InvocationValues,
                     "carries.origin.invocation_values",
                 )?;
-                if ordinal != 1 {
-                    return Err(BodyReader::wrong_shape(
-                        "carries.origin.source",
-                        "a resolved output from the immediately previous visit",
-                    ));
-                }
+                (ordinal == 1)
+                    .then_some(())
+                    .ok_or_else(wrong_carry_source)?;
             }
             LoopCarryValueOrigin::ActivationResolution {
                 resolution, visit, ..
@@ -732,6 +726,13 @@ fn validate_carries(
         }
     }
     Ok(())
+}
+
+const WRONG_CARRY_SOURCE_EXPECTATION: &str =
+    "a resolved output from the immediately previous visit";
+
+fn wrong_carry_source() -> RecordDecodeError {
+    BodyReader::wrong_shape("carries.origin.source", WRONG_CARRY_SOURCE_EXPECTATION)
 }
 
 fn carry_value(carry: &LoopCarryValueReference) -> CanonicalJson {

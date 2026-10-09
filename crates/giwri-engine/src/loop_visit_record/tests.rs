@@ -75,6 +75,42 @@ fn first_visit() -> LoopVisitRecord {
     .unwrap()
 }
 
+fn replace_member(value: &CanonicalJson, name: &str, replacement: CanonicalJson) -> CanonicalJson {
+    let mut members = value.members().expect("a record object").to_vec();
+    if let Some((_, value)) = members.iter_mut().find(|(member, _)| member == name) {
+        *value = replacement;
+    } else {
+        members.push((name.to_owned(), replacement));
+    }
+    CanonicalJson::object_of_distinct_members(members)
+}
+
+fn rewrite_first_carry(
+    record: &LoopVisitRecord,
+    rewrite: impl FnOnce(&CanonicalJson) -> CanonicalJson,
+) -> Vec<u8> {
+    let body = CanonicalJson::parse(&record.to_canonical_bytes()).unwrap();
+    let carries = body
+        .members()
+        .unwrap()
+        .iter()
+        .find(|(name, _)| name == "carries")
+        .unwrap()
+        .1
+        .items()
+        .unwrap();
+    let mut carries = carries.to_vec();
+    carries[0] = rewrite(&carries[0]);
+    replace_member(&body, "carries", CanonicalJson::array(carries)).to_canonical_bytes()
+}
+
+fn assert_wrong_shape(bytes: &[u8], expected_member: &str) {
+    assert!(matches!(
+        LoopVisitRecord::decode(bytes),
+        Err(RecordDecodeError::UnexpectedShape { member, .. }) if member == expected_member
+    ));
+}
+
 #[test]
 fn first_visit_has_a_closed_canonical_v1_encoding() {
     let record = first_visit();
@@ -239,6 +275,286 @@ fn tampered_closed_body_is_refused() {
     assert!(matches!(
         LoopVisitRecord::decode(&unknown),
         Err(RecordDecodeError::UnclaimedMember(name)) if name == "future_member"
+    ));
+}
+
+#[test]
+fn decoder_rejects_incoherent_scope_lineage_and_carry_shapes() {
+    let first = first_visit();
+    let body = CanonicalJson::parse(&first.to_canonical_bytes()).unwrap();
+
+    let wrong_scope = replace_member(
+        &body,
+        "scope_continuation",
+        CanonicalJson::string(record_id(RecordKind::ExecutionContinuation, "25").to_string()),
+    );
+    assert_wrong_shape(&wrong_scope.to_canonical_bytes(), "scope_continuation");
+    let wrong_scope_family = replace_member(
+        &body,
+        "scope_continuation",
+        CanonicalJson::string(record_id(RecordKind::Capture, "25").to_string()),
+    );
+    assert!(matches!(
+        LoopVisitRecord::decode(&wrong_scope_family.to_canonical_bytes()),
+        Err(RecordDecodeError::UnreadableValue { member, .. })
+            if member == "scope_continuation"
+    ));
+
+    let previous = CanonicalJson::object_of_distinct_members(vec![
+        member(
+            "visit",
+            CanonicalJson::string(record_id(RecordKind::LoopVisit, "26").to_string()),
+        ),
+        member(
+            "back_edge_decision",
+            CanonicalJson::string(record_id(RecordKind::RouteDecision, "27").to_string()),
+        ),
+    ]);
+    let first_with_previous = replace_member(&body, "previous", previous);
+    assert_wrong_shape(&first_with_previous.to_canonical_bytes(), "previous");
+
+    let over_budget = replace_member(&body, "budget", CanonicalJson::integer(101));
+    assert_wrong_shape(&over_budget.to_canonical_bytes(), "budget");
+
+    let carry = body
+        .members()
+        .unwrap()
+        .iter()
+        .find(|(name, _)| name == "carries")
+        .unwrap()
+        .1
+        .items()
+        .unwrap()[0]
+        .clone();
+    let duplicate_carries = replace_member(
+        &body,
+        "carries",
+        CanonicalJson::array([carry.clone(), carry]),
+    );
+    assert_wrong_shape(&duplicate_carries.to_canonical_bytes(), "carries");
+
+    let wrong_value_domain = rewrite_first_carry(&first, |carry| {
+        replace_member(
+            carry,
+            "value",
+            CanonicalJson::string(
+                ContentDigest::compute(DigestDomain::DefinitionText, b"not a carry value")
+                    .to_string(),
+            ),
+        )
+    });
+    assert_wrong_shape(&wrong_value_domain, "carries.value");
+
+    let wrong_stage = rewrite_first_carry(&first, |carry| {
+        let origin = carry
+            .members()
+            .unwrap()
+            .iter()
+            .find_map(|(name, value)| (name == "origin").then_some(value))
+            .unwrap();
+        replace_member(
+            carry,
+            "origin",
+            replace_member(origin, "stage", CanonicalJson::string("next")),
+        )
+    });
+    assert_wrong_shape(&wrong_stage, "carries.origin.stage");
+
+    let wrong_invocation_family = rewrite_first_carry(&first, |carry| {
+        let source = CanonicalJson::object_of_distinct_members(vec![
+            member("kind", CanonicalJson::string("invocation_argument")),
+            member(
+                "invocation_values",
+                CanonicalJson::string(record_id(RecordKind::Capture, "43").to_string()),
+            ),
+            member("argument", CanonicalJson::string("tier")),
+        ]);
+        let origin = CanonicalJson::object_of_distinct_members(vec![
+            member("stage", CanonicalJson::string("first")),
+            member("source", source),
+        ]);
+        replace_member(carry, "origin", origin)
+    });
+    assert!(matches!(
+        LoopVisitRecord::decode(&wrong_invocation_family),
+        Err(RecordDecodeError::UnreadableValue { member, .. })
+            if member == "invocation_values"
+    ));
+
+    let unknown_source = rewrite_first_carry(&first, |carry| {
+        let origin = carry
+            .members()
+            .unwrap()
+            .iter()
+            .find_map(|(name, value)| (name == "origin").then_some(value))
+            .unwrap();
+        let source = origin
+            .members()
+            .unwrap()
+            .iter()
+            .find_map(|(name, value)| (name == "source").then_some(value))
+            .unwrap();
+        let unknown_source = replace_member(source, "kind", CanonicalJson::string("future_source"));
+        replace_member(
+            carry,
+            "origin",
+            replace_member(origin, "source", unknown_source),
+        )
+    });
+    assert!(matches!(
+        LoopVisitRecord::decode(&unknown_source),
+        Err(RecordDecodeError::UnreadableValue { member, value })
+            if member == "carries.origin.source.kind" && value == "future_source"
+    ));
+
+    let previous_visit = first_visit();
+    let next = LoopVisitRecord::next(
+        record_id(RecordKind::LoopVisit, "28"),
+        &previous_visit,
+        record_id(RecordKind::RouteDecision, "29"),
+        Vec::new(),
+    )
+    .unwrap();
+    let next_body = CanonicalJson::parse(&next.to_canonical_bytes()).unwrap();
+    let wrong_back_edge = CanonicalJson::object_of_distinct_members(vec![
+        member(
+            "visit",
+            CanonicalJson::string(previous_visit.id().to_string()),
+        ),
+        member(
+            "back_edge_decision",
+            CanonicalJson::string(record_id(RecordKind::Capture, "30").to_string()),
+        ),
+    ]);
+    let bad_back_edge = replace_member(&next_body, "previous", wrong_back_edge);
+    let error = LoopVisitRecord::decode(&bad_back_edge.to_canonical_bytes()).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            RecordDecodeError::UnreadableValue { ref member, .. }
+                if member == "back_edge_decision"
+        ),
+        "unexpected decode error: {error:?}"
+    );
+
+    let mut noncanonical = first.to_canonical_bytes();
+    noncanonical.push(b' ');
+    assert!(matches!(
+        LoopVisitRecord::decode(&noncanonical),
+        Err(RecordDecodeError::UnexpectedShape { member, .. }) if member == "loop_visit"
+    ));
+}
+
+#[test]
+fn carry_origins_refuse_wrong_record_families() {
+    let instance = graph_instance();
+    let continuation = continuation(instance.id());
+    let value = instance.admission_tree();
+    let capture_origin = |graph_instance, capture| {
+        LoopCarryValueReference::new(
+            Name::new("plan").unwrap(),
+            value,
+            LoopCarryOrigin::first(LoopCarryValueOrigin::ProjectCapture {
+                graph_instance,
+                capture,
+            }),
+        )
+    };
+    let invocation_origin = |invocation_values| {
+        LoopCarryValueReference::new(
+            Name::new("plan").unwrap(),
+            ContentDigest::compute(DigestDomain::JsonValue, b"tier"),
+            LoopCarryOrigin::first(LoopCarryValueOrigin::InvocationArgument {
+                invocation_values,
+                argument: Name::new("tier").unwrap(),
+            }),
+        )
+    };
+    let resolution_origin = |resolution| {
+        LoopCarryValueReference::new(
+            Name::new("plan").unwrap(),
+            value,
+            LoopCarryOrigin::next(LoopCarryValueOrigin::ActivationResolution {
+                resolution,
+                slot: Name::new("plan").unwrap(),
+                visit: record_id(RecordKind::LoopVisit, "31"),
+            }),
+        )
+    };
+
+    for invalid in [
+        capture_origin(
+            record_id(RecordKind::Capture, "32"),
+            instance.admission_capture(),
+        ),
+        capture_origin(instance.id(), record_id(RecordKind::GraphInstance, "33")),
+        invocation_origin(record_id(RecordKind::Capture, "34")),
+    ] {
+        assert!(
+            LoopVisitRecord::first(
+                record_id(RecordKind::LoopVisit, "35"),
+                &instance,
+                &continuation,
+                Name::new("review").unwrap(),
+                4,
+                vec![invalid],
+            )
+            .is_err()
+        );
+    }
+
+    let previous = first_visit();
+    let invalid_resolution = resolution_origin(record_id(RecordKind::Capture, "36"));
+    assert!(
+        LoopVisitRecord::next(
+            record_id(RecordKind::LoopVisit, "37"),
+            &previous,
+            record_id(RecordKind::RouteDecision, "38"),
+            vec![invalid_resolution],
+        )
+        .is_err()
+    );
+
+    let invocation_from_wrong_visit = LoopCarryValueReference::new(
+        Name::new("plan").unwrap(),
+        ContentDigest::compute(DigestDomain::JsonValue, b"next invocation argument"),
+        LoopCarryOrigin::next(LoopCarryValueOrigin::InvocationArgument {
+            invocation_values: record_id(RecordKind::InvocationValues, "44"),
+            argument: Name::new("tier").unwrap(),
+        }),
+    );
+    assert!(
+        LoopVisitRecord::next(
+            record_id(RecordKind::LoopVisit, "45"),
+            &previous,
+            record_id(RecordKind::RouteDecision, "46"),
+            vec![invocation_from_wrong_visit],
+        )
+        .is_err()
+    );
+
+    assert!(matches!(
+        validate_ordinal(
+            2,
+            4,
+            Some(PreviousLoopVisit {
+                visit: record_id(RecordKind::Capture, "39"),
+                back_edge_decision: record_id(RecordKind::RouteDecision, "40"),
+            }),
+        ),
+        Err(RecordDecodeError::UnexpectedShape { member, .. }) if member == "previous.visit"
+    ));
+    assert!(matches!(
+        validate_ordinal(
+            2,
+            4,
+            Some(PreviousLoopVisit {
+                visit: record_id(RecordKind::LoopVisit, "41"),
+                back_edge_decision: record_id(RecordKind::Capture, "42"),
+            }),
+        ),
+        Err(RecordDecodeError::UnexpectedShape { member, .. })
+            if member == "previous.back_edge_decision"
     ));
 }
 
