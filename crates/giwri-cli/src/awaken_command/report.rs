@@ -877,6 +877,27 @@ mod tests {
     }
 
     #[test]
+    fn empty_branch_aggregate_is_unfinished_and_has_a_human_summary() {
+        let report = OutcomeReport::from_branches(&[]);
+        assert_eq!(report.frontier, OutcomeFrontier::Unfinished);
+        assert_eq!(report.successes, 0);
+        assert_eq!(report.failures, 0);
+        assert_eq!(report.success_fraction, None);
+
+        let payload = AwakenPayload {
+            entries: Vec::new(),
+            sandbox: "linux".to_owned(),
+            visits: Vec::new(),
+            outcome: Some(report),
+            resume: None,
+        };
+        assert_eq!(
+            summary_line_for_visits(&payload),
+            "ritual unfinished: no terminal occurrence and no pending path recorded"
+        );
+    }
+
+    #[test]
     fn unresolved_physical_attempts_are_counted_by_waking_identity() {
         let first = AmbiguousPhysicalAttempt::Waking(WakingId::generate());
         let retry = AmbiguousPhysicalAttempt::Waking(WakingId::generate());

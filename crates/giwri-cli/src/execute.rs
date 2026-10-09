@@ -2251,6 +2251,27 @@ mod tests {
     }
 
     #[test]
+    fn report_dispatch_maps_unknown_instance_errors_through_the_command_envelope() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("giwri.toml"), "").unwrap();
+        let graph_instance =
+            giwri_domain::RecordId::generate(giwri_domain::RecordKind::GraphInstance);
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "report",
+            &graph_instance.to_string(),
+        ]);
+
+        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert!(envelope["error"]["code"].is_string(), "{envelope}");
+        assert_eq!(stderr, "");
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+    }
+
+    #[test]
     fn headless_awaken_requires_an_association_choice_before_creating_engine_state() {
         let (project, ritual) = awaken_project();
         let (stdout, stderr, status) = run_args_with_status(&[

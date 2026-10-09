@@ -4333,6 +4333,52 @@ mod tests {
     }
 
     #[test]
+    fn evaluated_route_value_facts_render_each_typed_source_selector() {
+        let invocation = EvaluatedRouteFact::Value(RouteValueSelector::Invocation {
+            invocation_values: RecordId::generate(RecordKind::InvocationValues),
+            argument: giwri_grammar::Name::new("tier").unwrap(),
+            fields: vec![giwri_grammar::Name::new("model").unwrap()],
+        });
+        let visit = EvaluatedRouteFact::Value(RouteValueSelector::Visit {
+            visit: RecordId::generate(RecordKind::LoopVisit),
+            value: giwri_engine::VisitValueSelector::Carry(
+                giwri_grammar::Name::new("plan").unwrap(),
+            ),
+            fields: vec![giwri_grammar::Name::new("review").unwrap()],
+        });
+        let resolution = EvaluatedRouteFact::Value(RouteValueSelector::Resolution {
+            resolution: RecordId::generate(RecordKind::ActivationResolution),
+            slot: giwri_grammar::Name::new("result").unwrap(),
+            fields: vec![giwri_grammar::Name::new("status").unwrap()],
+        });
+
+        let invocation = why_evaluated_route_fact(&invocation);
+        let visit = why_evaluated_route_fact(&visit);
+        let resolution = why_evaluated_route_fact(&resolution);
+
+        assert_eq!(invocation.kind, "invocation_value");
+        assert!(
+            invocation
+                .selector
+                .as_deref()
+                .unwrap()
+                .ends_with("tier.model")
+        );
+        assert_eq!(visit.kind, "visit_value");
+        let visit_selector = visit.selector.as_deref().unwrap();
+        assert!(visit_selector.contains("Carry"));
+        assert!(visit_selector.ends_with(".review"));
+        assert_eq!(resolution.kind, "resolution_value");
+        assert!(
+            resolution
+                .selector
+                .as_deref()
+                .unwrap()
+                .ends_with("result.status")
+        );
+    }
+
+    #[test]
     fn activation_provenance_renders_optional_route_fact_member() {
         let provenance = WhyActivationProvenance {
             graph_instance: "graph".to_owned(),
