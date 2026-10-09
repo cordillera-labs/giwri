@@ -2406,6 +2406,97 @@ mod tests {
         );
     }
 
+    #[test]
+    fn pinned_invocation_fact_must_match_the_effective_argument_values() {
+        let root = tempfile::TempDir::new().unwrap();
+        let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
+        let graph = bounded_graph();
+        let entries = graph.ritual().entries.iter().cloned().collect::<Vec<_>>();
+        let declarations = graph
+            .ritual()
+            .arguments
+            .iter()
+            .map(|(name, definition)| {
+                (
+                    name.clone(),
+                    giwri_engine::ArgumentDeclaration::new(
+                        definition.shape.clone(),
+                        definition.default.clone(),
+                    )
+                    .expect("the validated definition has compatible defaults"),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let effective_values =
+            giwri_engine::InvocationValues::resolve(&declarations, &BTreeMap::new()).unwrap();
+        let effective = EffectiveConfigurationSnapshot::with_invocation_values(
+            &entries,
+            giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
+            &effective_values,
+        );
+        let recorded_values = giwri_engine::InvocationValues::from_pinned(
+            &declarations,
+            &BTreeMap::from([(
+                Name::new("rounds").unwrap(),
+                (
+                    giwri_engine::InvocationValueOrigin::Provided,
+                    giwri_domain::CanonicalJson::integer(1),
+                ),
+            )]),
+        )
+        .unwrap();
+        let recorded_configuration = EffectiveConfigurationSnapshot::with_invocation_values(
+            &entries,
+            giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
+            &recorded_values,
+        );
+        let tree = ContentDigest::compute(giwri_domain::DigestDomain::Tree, b"admission tree");
+        let instance = GraphInstanceRecord::new(
+            RecordId::generate(RecordKind::GraphInstance),
+            ContentDigest::compute(giwri_domain::DigestDomain::DefinitionText, b"definition"),
+            ContentDigest::compute(
+                giwri_domain::DigestDomain::NormalizedDefinition,
+                b"normalized",
+            ),
+            None,
+            None,
+            ContentDigest::compute(giwri_domain::DigestDomain::ElaboratedGraph, b"graph"),
+            recorded_configuration.digest(),
+            RecordId::generate(RecordKind::Capture),
+            tree,
+            giwri_engine::GraphInstanceSource::ExternalLocalPath(std::path::PathBuf::from(
+                "/fixture/ritual.toml",
+            )),
+            giwri_domain::ObservationTimestamp::observe(giwri_domain::ClockQuality::Unknown),
+            "test",
+            "0.1.0",
+            None,
+        )
+        .unwrap();
+        let continuation = ExecutionContinuationRecord::root(
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            instance.id(),
+        )
+        .unwrap();
+        let record = giwri_engine::InvocationValuesRecord::new(
+            RecordId::generate(RecordKind::InvocationValues),
+            &instance,
+            &continuation,
+            &recorded_configuration,
+        )
+        .unwrap();
+
+        let error =
+            load_pinned_invocation_facts(&content, Some(&record), &effective, &graph, root.path())
+                .expect_err("the root fact cannot contradict its effective configuration");
+
+        assert!(
+            error
+                .to_string()
+                .contains("does not match the pinned effective configuration")
+        );
+    }
+
     fn activation_record() -> giwri_engine::ActivationRecord {
         let graph = graph();
         let mut scheduled = crate::awaken_command::tests::ScheduledOrigins::default();
@@ -2662,6 +2753,73 @@ mod tests {
         assert_eq!(
             terminal_source.classification,
             Some(result.classification().clone())
+        );
+
+        let substituted = ActivationResolution::of_substitution(
+            RecordId::generate(RecordKind::ActivationResolution),
+            activation_id,
+            RecordId::generate(RecordKind::ActivationResolution),
+            Vec::new(),
+        );
+        let mut substitution_projection = ResumeProjection::default();
+        substitution_projection
+            .activation_resolutions
+            .insert(activation_id, substituted.clone());
+        let substitution_source = prior_route_source_for_frontier(
+            &FrontierState::SubstitutionResolved {
+                source: substituted.basis().source().unwrap(),
+            },
+            &substitution_projection,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &activation,
+        )
+        .expect("substitution facts project")
+        .expect("the substituted frontier is routable");
+        assert_eq!(substitution_source.waking_result, None);
+
+        let conflict = RecordId::generate(RecordKind::InputConflict);
+        let conflict_terminal = giwri_engine::TerminalDisposition::new(
+            RecordId::generate(RecordKind::TerminalDisposition),
+            activation_id,
+            Disposition::InputConflicted,
+        );
+        let conflict_source = prior_route_source_for_frontier(
+            &FrontierState::InputConflicted { conflict },
+            &ResumeProjection::default(),
+            &BTreeMap::from([(activation_id, conflict_terminal.clone())]),
+            &BTreeMap::new(),
+            &activation,
+        )
+        .expect("input-conflict facts project")
+        .expect("the conflict frontier is routable");
+        assert_eq!(conflict_source.input_conflict, Some(conflict));
+        assert_eq!(
+            conflict_source.fate,
+            giwri_engine::ActivationFate::Terminal(conflict_terminal)
+        );
+
+        let skipped_terminal = giwri_engine::TerminalDisposition::new(
+            RecordId::generate(RecordKind::TerminalDisposition),
+            activation_id,
+            Disposition::Skipped,
+        );
+        let skipped_source = prior_route_source_for_frontier(
+            &FrontierState::TerminalWithoutValue {
+                disposition: Disposition::Skipped,
+            },
+            &ResumeProjection::default(),
+            &BTreeMap::from([(activation_id, skipped_terminal)]),
+            &BTreeMap::new(),
+            &activation,
+        )
+        .expect("skip facts project")
+        .expect("the skipped frontier is routable");
+        assert_eq!(
+            skipped_source.classification,
+            Some(giwri_engine::TerminalClassification::detailed(
+                giwri_engine::DispositionDetail::upstream_not_activated(),
+            ))
         );
 
         let mut projection = ResumeProjection::default();
@@ -2957,6 +3115,50 @@ mod tests {
             .unwrap_err()
             .contains("does not match its file projection")
         );
+    }
+
+    #[test]
+    fn resume_restores_a_settled_collection_output_with_its_collection_domain() {
+        let root = tempfile::TempDir::new().unwrap();
+        let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
+        let graph = crate::document_loading::load_text(
+            concat!(
+                "giwri_schema = \"0.5.1\"\n",
+                "[ritual]\nname = \"collection-output\"\nentries = [\"build\"]\n",
+                "default-runtime = \"local\"\n[ritual.runtime.local]\n",
+                "[ritual.summon.build]\ncommand = [\"true\"]\n",
+                "slots.results = { path = \"/results.json\", kind = \"collection\" }\n",
+            )
+            .to_owned(),
+        )
+        .unwrap()
+        .graph;
+        let name = Name::new("build").unwrap();
+        let slot = Name::new("results").unwrap();
+        let activation = ActivationId::generate();
+        let collection = content
+            .preserve(giwri_domain::DigestDomain::CollectionValue, b"[]")
+            .unwrap()
+            .digest();
+        let resolution = ActivationResolution::new(
+            RecordId::generate(RecordKind::ActivationResolution),
+            activation,
+            giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+            vec![giwri_engine::SlotCandidate::new(
+                slot.clone(),
+                SlotKind::Collection,
+                collection,
+            )],
+        );
+        let bytes = resolution.to_canonical_bytes();
+        let facts = giwri_engine::ActivationResolutionFacts::decode(&bytes).unwrap();
+
+        let restored = restore_activation_resolution(&content, &graph, &name, facts, &bytes)
+            .expect(
+                "a settled Collection output is valid even while Collection inputs are deferred",
+            );
+
+        assert_eq!(restored.value(&slot), Some(collection));
     }
 
     const TWO_SUMMONS: &str = concat!(
