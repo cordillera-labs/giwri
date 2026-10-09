@@ -1,5 +1,6 @@
 //! Closed scalar comparison operators for unordered route predicates.
 
+use crate::vocabulary::ritual_document::route_comparison;
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::json_shape::JsonShape;
 use crate::reader::{Result, TableReader, ValueReader};
@@ -91,12 +92,12 @@ impl RouteComparison {
         value: &ValueReader<'_>,
     ) -> Result<Self> {
         let candidates = [
-            ("eq", ComparisonOperator::Eq),
-            ("in", ComparisonOperator::In),
-            ("lt", ComparisonOperator::Lt),
-            ("le", ComparisonOperator::Le),
-            ("gt", ComparisonOperator::Gt),
-            ("ge", ComparisonOperator::Ge),
+            (route_comparison::EQ, ComparisonOperator::Eq),
+            (route_comparison::IN, ComparisonOperator::In),
+            (route_comparison::LT, ComparisonOperator::Lt),
+            (route_comparison::LE, ComparisonOperator::Le),
+            (route_comparison::GT, ComparisonOperator::Gt),
+            (route_comparison::GE, ComparisonOperator::Ge),
         ]
         .into_iter()
         .filter_map(|(key, operator)| reader.optional(key).map(|entry| (operator, entry)))
