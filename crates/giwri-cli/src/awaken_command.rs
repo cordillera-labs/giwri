@@ -915,6 +915,42 @@ struct Supplied {
     value: ImmutableValue,
 }
 
+/// The semantic sources this execution path can currently bind as typed
+/// invocation inputs. Resolved output slots use the ordinary file-input path;
+/// typed stdin is rejected by graph validation unless it names one immutable
+/// file, so it does not enter this preflight.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum TypedPreflightSource {
+    Invocation(Name),
+    Visit(giwri_grammar::VisitValue),
+}
+
+#[derive(Debug, Clone, Copy)]
+enum ResolvableSlotKind {
+    Tree,
+    File,
+    Json,
+}
+
+impl TypedPreflightSource {
+    fn from_value_source(source: &giwri_grammar::ValueSource) -> Option<Self> {
+        match source {
+            giwri_grammar::ValueSource::Invocation(argument) => {
+                Some(Self::Invocation(argument.clone()))
+            }
+            giwri_grammar::ValueSource::Visit(visit) => Some(Self::Visit(visit.clone())),
+            giwri_grammar::ValueSource::Resolution(_) => None,
+        }
+    }
+
+    fn value_source(&self) -> giwri_grammar::ValueSource {
+        match self {
+            Self::Invocation(argument) => giwri_grammar::ValueSource::Invocation(argument.clone()),
+            Self::Visit(visit) => giwri_grammar::ValueSource::Visit(visit.clone()),
+        }
+    }
+}
+
 /// A semantic JSON value has its own digest domain, but the execution view is
 /// a filesystem tree. Project its already-canonical bytes into an ordinary
 /// file while the source slot and its resolution record retain the typed JSON
@@ -1396,27 +1432,21 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 ),
             ));
         }
+        let cohort = cohorts
+            .first()
+            .copied()
+            .flatten()
+            .expect("the preceding validation requires one shared fork cohort");
 
         let scope = context
             .loop_visit()
             .map(|visit| *visit.id().as_uuid().as_bytes());
-        let mut cohort = None;
         let mut branches = Vec::with_capacity(edges.len());
         for edge in edges {
-            let (branch_cohort, branch) = self.eligible_join_branch(context, edge, scope)?;
-            if cohort.is_some_and(|cohort| cohort != branch_cohort) {
-                return Err(ExecError::new(
-                    format!("ritual.summon.{}", context.summon()),
-                    ExecErrorKind::ExecutionProvenance(
-                        "eligible join edges belong to different fork cohorts".to_owned(),
-                    ),
-                ));
-            }
-            cohort = Some(branch_cohort);
+            let (_, branch) = self.eligible_join_branch(context, edge, scope)?;
             branches.push(branch);
         }
         branches.sort_by_key(|branch| branch.fork_obligation().to_string());
-        let cohort = cohort.expect("an eligible join has at least two incoming edges");
         let decision = JoinDecisionRecord::new(
             RecordId::generate(RecordKind::JoinDecision),
             self.continuation_record,
@@ -1553,12 +1583,10 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             };
             projections.push((root, edge.producer().clone(), join_obligation, closure));
         }
-        let Some(closed_root) = projections
+        let closed_root = projections
             .iter()
             .find_map(|(root, _, _, closure)| closure.map(|_| *root))
-        else {
-            return Ok(None);
-        };
+            .expect("a skipped join contains at least one inactive edge with a closure fact");
         let mut branches = Vec::with_capacity(projections.len());
         let mut blocked_paths = Vec::new();
         let mut occurrences = Vec::new();
@@ -1571,7 +1599,9 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     None,
                     cause,
                 ));
-            } else if let Some(join_obligation) = join_obligation {
+            } else {
+                let join_obligation = join_obligation
+                    .expect("an activated join branch retains its admitted EdgeObligation");
                 branches.push(JoinRequiredBranch::blocked(
                     root,
                     expected_source,
@@ -1601,13 +1631,6 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                         )
                     })?,
                 );
-            } else {
-                return Err(ExecError::new(
-                    &location,
-                    ExecErrorKind::ExecutionProvenance(
-                        "a join branch is neither closed nor carrying an admitted edge".to_owned(),
-                    ),
-                ));
             }
         }
         blocked_paths.sort_by_key(ToString::to_string);
@@ -2335,36 +2358,30 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             })
             .cloned()
             .collect();
-        let typed_stdin = summon.typed_stdin.as_ref().filter(|stdin| {
-            matches!(
-                stdin.source,
-                giwri_grammar::ValueSource::Invocation(_) | giwri_grammar::ValueSource::Visit(_)
-            )
-        });
-        if declarations.is_empty() && typed_stdin.is_none() {
+        if declarations.is_empty() {
             return Ok(giwri_engine::PreparedTypedInputs::default());
         }
 
         let mut sources = BTreeSet::new();
         for declaration in &declarations {
             if let giwri_grammar::InputValueSource::Semantic(source) = &declaration.source {
-                sources.insert(source.clone());
+                if let Some(source) = TypedPreflightSource::from_value_source(source) {
+                    sources.insert(source);
+                }
             }
-        }
-        if let Some(stdin) = typed_stdin {
-            sources.insert(stdin.source.clone());
         }
         let mut supplied = Vec::with_capacity(sources.len());
         for source in sources {
-            let verified = match &source {
-                giwri_grammar::ValueSource::Invocation(argument) => {
+            let value_source = source.value_source();
+            let verified = match source {
+                TypedPreflightSource::Invocation(argument) => {
                     // Static graph validation proves the argument is declared,
                     // InvocationValues admits its shape-checked canonical value,
                     // and root/resume admission pins that exact set to this
                     // GraphInstance before an Activation reaches this method.
                     let effective = self
                         .invocation_values
-                        .get(argument)
+                        .get(&argument)
                         .expect("a statically declared invocation source has an admitted value");
                     let record = self
                         .invocation_record
@@ -2375,30 +2392,27 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                         .graph
                         .ritual()
                         .arguments
-                        .get(argument)
+                        .get(&argument)
                         .expect("a validated invocation source retains its declaration");
                     match authored.shape.clone() {
                         Some(shape) => giwri_engine::VerifiedTypedValue::json(
-                            source.clone(),
+                            value_source.clone(),
                             record.id(),
                             value,
                             shape,
                         ),
                         None => giwri_engine::VerifiedTypedValue::opaque_json(
-                            source.clone(),
+                            value_source.clone(),
                             record.id(),
                             value,
                         ),
                     }
                 }
-                giwri_grammar::ValueSource::Visit(visit_source) => {
+                TypedPreflightSource::Visit(visit_source) => {
                     let visit = self.activation_visits.get(&activation).expect(
                         "a statically valid visit source belongs to an admitted cycle activation",
                     );
-                    self.verified_visit_typed_value(&source, visit, visit_source)
-                }
-                giwri_grammar::ValueSource::Resolution(_) => {
-                    unreachable!("only invocation and visit sources enter typed preflight")
+                    self.verified_visit_typed_value(&value_source, visit, &visit_source)
                 }
             }
             .map_err(|error| {
@@ -2429,7 +2443,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         giwri_engine::prepare_typed_inputs(
             self.content,
             &declarations,
-            typed_stdin,
+            None,
             &supplied,
             &runtime.definition().env,
             &secret_env,
@@ -2591,15 +2605,20 @@ impl<S: Sandbox> Engine<'_, '_, S> {
             .get(slot)
             .map(|declared| declared.kind)
             .expect("static validation already proved this producer declares this slot");
-        if slot_kind == SlotKind::Collection {
-            return Err(ExecError::new(
-                location,
-                ExecErrorKind::UnsupportedCollectionInput {
-                    producer: producer.as_str().to_owned(),
-                    slot: slot.as_str().to_owned(),
-                },
-            ));
-        }
+        let slot_kind = match slot_kind {
+            SlotKind::Tree => ResolvableSlotKind::Tree,
+            SlotKind::File => ResolvableSlotKind::File,
+            SlotKind::Json => ResolvableSlotKind::Json,
+            SlotKind::Collection => {
+                return Err(ExecError::new(
+                    location,
+                    ExecErrorKind::UnsupportedCollectionInput {
+                        producer: producer.as_str().to_owned(),
+                        slot: slot.as_str().to_owned(),
+                    },
+                ));
+            }
+        };
 
         // The same runtime fact as the Capture arm above, for the same reason:
         // a resolution exists only where the producer resolved, and routing is
@@ -2612,11 +2631,11 @@ impl<S: Sandbox> Engine<'_, '_, S> {
              satisfied candidate",
         );
         let value = match slot_kind {
-            SlotKind::Tree => ImmutableValue::tree(digest)
+            ResolvableSlotKind::Tree => ImmutableValue::tree(digest)
                 .expect("slot observation already proved a tree digest"),
-            SlotKind::File => ImmutableValue::file(digest)
+            ResolvableSlotKind::File => ImmutableValue::file(digest)
                 .expect("slot observation already proved a file digest"),
-            SlotKind::Json => json_file_projection(self.content, digest).map_err(|error| {
+            ResolvableSlotKind::Json => json_file_projection(self.content, digest).map_err(|error| {
                 ExecError::new(
                     &location,
                     ExecErrorKind::InputResolution(format!(
@@ -2624,7 +2643,6 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     )),
                 )
             })?,
-            SlotKind::Collection => unreachable!("collection inputs were refused above"),
         };
 
         Ok(Supplied {

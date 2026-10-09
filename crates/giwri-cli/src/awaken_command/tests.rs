@@ -1256,6 +1256,27 @@ after = ["left", "right"]
                 giwri_engine::ActivationOrigin::IncomingEdges(edges) => edges,
                 giwri_engine::ActivationOrigin::Entry { .. } => panic!("join is not an entry"),
             };
+            let activation = ActivationRecord::new(&context, engine.continuation);
+            assert_eq!(
+                engine
+                    .eligible_join_decision(&context, &activation)
+                    .unwrap(),
+                None,
+                "unobligated legacy fan-in is not a structured join"
+            );
+            let first_edge = &edges[0];
+            let first_source = first_edge.source_activation().unwrap();
+            engine.obligations_by_source_and_target.insert(
+                (first_source, context.summon().clone()),
+                RecordId::generate(RecordKind::EdgeObligation),
+            );
+            assert!(
+                engine
+                    .eligible_join_decision(&context, &activation)
+                    .is_err()
+            );
+            engine.obligations_by_source_and_target.clear();
+
             let wrong_cohort = RecordId::generate(RecordKind::Capture);
             let mut obligations = Vec::new();
             for edge in edges {
@@ -1282,6 +1303,18 @@ after = ["left", "right"]
                 );
                 obligations.push(obligation);
             }
+            engine.obligation_cohorts.insert(
+                obligations[1],
+                Some(RecordId::generate(RecordKind::RouteDecision)),
+            );
+            assert!(
+                engine
+                    .eligible_join_decision(&context, &activation)
+                    .is_err()
+            );
+            engine
+                .obligation_cohorts
+                .insert(obligations[1], Some(wrong_cohort));
             context = context
                 .with_obligations(canonical_obligation_ids(obligations))
                 .unwrap();
@@ -1292,6 +1325,38 @@ after = ["left", "right"]
                     .eligible_join_decision(&context, &activation)
                     .is_err()
             );
+        },
+    );
+}
+
+#[test]
+fn activation_fork_projection_ignores_a_gather_edge_without_a_source_activation() {
+    with_engine(
+        concat!(
+            "giwri_schema = \"0.5.1\"\n",
+            "[ritual]\nname = \"gather-fork-projection\"\n",
+            "entries = [\"plain\", \"list\"]\ndefault-runtime = \"local\"\n",
+            "[ritual.runtime.local]\n",
+            "[ritual.summon.plain]\ncommand = [\"true\"]\n",
+            "[ritual.summon.list]\ncommand = [\"ls\"]\n",
+            "slots.items = { path = \"/items.json\", kind = \"collection\" }\n",
+            "[ritual.expansion.each]\ntemplate = \"work\"\n",
+            "collection = \"list.items\"\nkey = \"item_id\"\n",
+            "item = { target = \"/item\", access = \"read\" }\n",
+            "[ritual.summon.work]\ncommand = [\"true\"]\n",
+            "slots.out = { path = \"/out\", kind = \"tree\" }\n",
+            "[ritual.gather.results]\nexpansion = \"each\"\n",
+            "member-slot = \"out\"\nslots.population = { kind = \"collection\" }\n",
+            "[ritual.summon.report]\ncommand = [\"true\"]\n",
+            "input = [{ from = \"results.population\", target = \"/population\", access = \"read\" }]\n",
+        ),
+        |engine| {
+            let selected = BTreeSet::from([Name::new("plain").unwrap()]);
+            let mut scheduler = ScheduledOrigins::default();
+            giwri_engine::traverse(engine.graph, &selected, &mut scheduler)
+                .expect("an unselected Gather branch does not block the selected entry");
+            let report = scheduler.contexts[&Name::new("report").unwrap()].clone();
+            assert_eq!(engine.project_activation_fork_root(&report), None);
         },
     );
 }
@@ -1421,6 +1486,26 @@ after = ["left", "right"]
                     input_conflict: None,
                 },
             );
+
+            engine.activation_fork_roots.remove(&left_activation);
+            engine.activation_fork_roots.remove(&right_activation);
+            assert_eq!(
+                engine.skipped_join_decision(&context).unwrap(),
+                None,
+                "legacy skipped fan-in without path tokens is not a structured join"
+            );
+            engine
+                .activation_fork_roots
+                .insert(left_activation, Some(left_root));
+            engine
+                .activation_fork_roots
+                .insert(right_activation, Some(right_root));
+
+            engine.activation_fork_roots.remove(&right_activation);
+            assert!(engine.skipped_join_decision(&context).is_err());
+            engine
+                .activation_fork_roots
+                .insert(right_activation, Some(right_root));
 
             engine.obligation_cohorts.remove(&right_root);
             assert!(engine.skipped_join_decision(&context).is_err());
