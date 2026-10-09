@@ -5555,7 +5555,8 @@ fn resumed_execution_maps_workspace_failure_before_child_admission() {
         secrets: &secrets,
         max_in_flight: 1,
     };
-    let create_workspace = |_: giwri_domain::ExecutorInstanceId, project_root: &std::path::Path| {
+    let mut create_workspace = |_: giwri_domain::ExecutorInstanceId,
+                                project_root: &std::path::Path| {
         super::resume::map_resume_workspace(
             Err(std::io::Error::other(
                 "injected temporary-directory refusal",
@@ -5563,13 +5564,14 @@ fn resumed_execution_maps_workspace_failure_before_child_admission() {
             project_root,
         )
     };
+    let mut select_linux = super::select_sandbox;
     let error = super::resume::execute_resumed_branch_with(
         environment,
         prepared,
         None,
         &mut warnings,
-        create_workspace,
-        super::select_sandbox,
+        &mut create_workspace,
+        &mut select_linux,
     )
     .expect_err("a workspace refusal stops before creating a child continuation");
     assert!(
@@ -5620,10 +5622,11 @@ fn resumed_execution_maps_sandbox_failure_before_child_admission() {
         secrets: &secrets,
         max_in_flight: 1,
     };
-    let create_workspace = |_: giwri_domain::ExecutorInstanceId, project_root: &std::path::Path| {
+    let mut create_workspace = |_: giwri_domain::ExecutorInstanceId,
+                                project_root: &std::path::Path| {
         super::resume::map_resume_workspace(TempDir::new(), project_root)
     };
-    let select_linux =
+    let mut select_linux =
         |unsandboxed: bool, _: &std::path::Path, _: &mut Vec<giwri_protocol::MachineWarning>| {
             assert!(!unsandboxed, "resume requires the pinned Linux sandbox");
             Err(super::graph_instance_admission_error(
@@ -5636,8 +5639,8 @@ fn resumed_execution_maps_sandbox_failure_before_child_admission() {
         prepared,
         None,
         &mut warnings,
-        create_workspace,
-        select_linux,
+        &mut create_workspace,
+        &mut select_linux,
     )
     .expect_err("a sandbox refusal stops before creating a child continuation");
     assert!(

@@ -496,13 +496,15 @@ pub(super) fn execute_resumed_branch(
     events_out: Option<&mut dyn Write>,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
+    let mut create_workspace = create_resume_workspace;
+    let mut select_linux = select_sandbox;
     execute_resumed_branch_with(
         environment,
         prepared,
         events_out,
         warnings,
-        create_resume_workspace,
-        select_sandbox,
+        &mut create_workspace,
+        &mut select_linux,
     )
 }
 
@@ -515,8 +517,15 @@ pub(super) fn execute_resumed_branch_with(
     prepared: PreparedResume,
     events_out: Option<&mut dyn Write>,
     warnings: &mut Vec<MachineWarning>,
-    create_workspace: impl FnOnce(ExecutorInstanceId, &Path) -> Result<tempfile::TempDir, GiwriError>,
-    select_linux: impl FnOnce(bool, &Path, &mut Vec<MachineWarning>) -> Result<AnySandbox, GiwriError>,
+    create_workspace: &mut dyn FnMut(
+        ExecutorInstanceId,
+        &Path,
+    ) -> Result<tempfile::TempDir, GiwriError>,
+    select_linux: &mut dyn FnMut(
+        bool,
+        &Path,
+        &mut Vec<MachineWarning>,
+    ) -> Result<AnySandbox, GiwriError>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     let ResumeEnvironment {
         anchored,
