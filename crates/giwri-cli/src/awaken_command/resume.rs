@@ -2453,6 +2453,16 @@ mod tests {
         let malformed_error = load_pinned_argument_value(&content, &name, malformed, project_root)
             .expect_err("non-JSON pinned content cannot become an invocation value");
         assert!(malformed_error.to_string().contains("not canonical JSON"));
+
+        let valid_bytes = giwri_domain::CanonicalJson::integer(2).to_canonical_bytes();
+        let wrong_digest = ContentDigest::compute(
+            giwri_domain::DigestDomain::JsonValue,
+            b"different canonical value",
+        );
+        let mismatch =
+            decode_pinned_argument_bytes(&name, wrong_digest, &valid_bytes, project_root)
+                .expect_err("canonical bytes must still match their pinned digest");
+        assert!(mismatch.to_string().contains("does not match its digest"));
     }
 
     #[test]
@@ -2656,6 +2666,18 @@ mod tests {
         )
         .expect("a selected WakingResult with its Waking projects");
         assert_eq!(results[&activation.activation_id()].0, 1);
+
+        let error = insert_prior_waking_result(
+            &mut results,
+            &BTreeMap::from([(result.waking(), 1)]),
+            result.id(),
+            &bytes,
+        )
+        .expect_err("one Activation cannot have competing results for the same attempt");
+        assert!(
+            error.contains("competing WakingResults at attempt 1"),
+            "{error}"
+        );
     }
 
     #[test]

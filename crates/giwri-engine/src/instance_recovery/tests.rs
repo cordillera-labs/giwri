@@ -4706,6 +4706,10 @@ fn route_lineage_refuses_source_visit_and_cohort_scope_drift() {
         .is_err()
     );
 
+    let initial = initial_obligation(&join_fixture.continuation, "left");
+    validate_route_obligation_cohort(&initial, &HashMap::new())
+        .expect("initial-entry obligations do not participate in route cohorts");
+
     let invalid_obligation = EdgeObligationRecord::new(
         RecordId::generate(RecordKind::EdgeObligation),
         &join_fixture.continuation,
