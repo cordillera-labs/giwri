@@ -6,6 +6,7 @@
 //! failure leaf.
 
 use crate::ExecutionContinuationRecord;
+use crate::record_encoding::typed_references::{typed_reference};
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body_with_schema, current_timestamp, decode_timestamp, member,
     parsed, record_identity, timestamp_value,
@@ -421,19 +422,6 @@ fn validate_reference(
     }
 }
 
-// clone-accepted: The required TerminalOccurrence reference path mirrors other record decoders but requires a concrete member and exact family.
-fn typed_reference(
-    reader: &BodyReader<'_>,
-    member: &str,
-    expected: RecordKind,
-) -> Result<RecordId, RecordDecodeError> {
-    reader.named(member, |value| {
-        value
-            .parse::<RecordId>()
-            .ok()
-            .filter(|id| id.kind() == expected)
-    })
-}
 
 // clone-accepted: Optional TerminalOccurrence references share family checking with required references but must distinguish missing members from malformed ones.
 fn optional_typed_reference(
