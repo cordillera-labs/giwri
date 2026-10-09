@@ -2428,11 +2428,44 @@ fn only_a_failed_decision_carries_an_underlying_cause() {
     assert!(std::error::Error::source(&decision).is_some());
     assert_eq!(decision.to_string(), "the decider refused");
 
+    for (unsupported, expected) in [
+        (
+            UnsupportedExecution::Route(name("check")),
+            "Summon 'check' uses value-sensitive routing",
+        ),
+        (
+            UnsupportedExecution::BoundedCycle(name("review")),
+            "Ritual contains a bounded cycle at 'review'",
+        ),
+        (
+            UnsupportedExecution::TypedInput(name("report")),
+            "Summon 'report' uses typed input delivery",
+        ),
+    ] {
+        assert_eq!(unsupported.to_string(), expected);
+    }
+
     for structural in [
         TraversalError::<io::Error>::UndeclaredEntry(name("gamma")),
         TraversalError::NoEntrySelected(BTreeSet::from([name("alpha")])),
         TraversalError::UndecidableProducer(name("results")),
         TraversalError::Unorderable(BTreeSet::from([name("alpha")])),
+        TraversalError::UnsupportedExecution(UnsupportedExecution::Route(name("check"))),
+        TraversalError::ResumeOriginMismatch(name("build")),
+        TraversalError::ResumeDispositionMismatch(name("build")),
+        TraversalError::UnknownPriorActivation(name("unknown")),
+        TraversalError::RouteDecisionUnavailable(name("check")),
+        TraversalError::DecisionCountMismatch {
+            expected: 2,
+            actual: 1,
+        },
+        TraversalError::DecisionCompletionUnavailable,
+        TraversalError::UnexpectedDecisionCompletion(ActivationId::generate()),
+        TraversalError::LoopVisitUnavailable(name("review")),
+        TraversalError::InvalidRouteTargets {
+            summon: name("check"),
+            targets: BTreeSet::from([name("rogue")]),
+        },
     ] {
         assert!(
             std::error::Error::source(&structural).is_none(),
