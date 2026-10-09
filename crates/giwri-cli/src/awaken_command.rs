@@ -2746,8 +2746,11 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 .map(PreparedDecision::Immediate);
         }
 
-        let resolved_set = if let Some(prior) = self.prior_inputs.get(&activation) {
-            prior.clone()
+        let (resolved_set, typed) = if let Some(prior) = self.prior_inputs.get(&activation) {
+            (
+                prior.clone(),
+                self.prepare_typed_inputs_for_activation(activation, name, summon)?,
+            )
         } else {
             let routed = self.routed_inputs(activation, name, summon)?;
             let stdin = self.routed_stdin(activation, name, summon)?;
@@ -2766,7 +2769,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                         .in_continuation(self.continuation);
                     record_resolved_inputs(self.content, self.registry, &set)
                         .map_err(|error| map_input_resolution_error(name, &error))?;
-                    set
+                    (set, prepared)
                 }
                 Resolution::Conflicted(fact) => {
                     let fact = fact.in_continuation(self.continuation);
@@ -2801,9 +2804,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
 
         let runtime = giwri_ritual::effective_runtime(self.graph, name)
             .expect("every declared Summon resolves to one Runtime");
-        let expected_typed = Self::sorted_typed_descriptors(
-            &self.prepare_typed_inputs_for_activation(activation, name, summon)?,
-        );
+        let expected_typed = Self::sorted_typed_descriptors(&typed);
         if resolved_set.typed_deliveries() != expected_typed {
             return Err(ExecError::new(
                 format!("ritual.summon.{name}"),
@@ -2876,11 +2877,6 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 }
             }
         }
-        let typed = materialize_recorded_inputs_for_summon(
-            name,
-            self.content,
-            resolved_set.typed_deliveries(),
-        )?;
         let view = Self::view_spec(summon, &resolved_set, typed.view_scopes());
         let plan = ActivationPlan::of_summon(
             activation,
@@ -4763,19 +4759,6 @@ fn graph_instance_admission_error(location: &Path, detail: String) -> GiwriError
         location.display().to_string(),
         ExecErrorKind::GraphInstanceAdmission(detail),
     ))
-}
-
-fn materialize_recorded_inputs_for_summon(
-    name: &Name,
-    content: &ContentStore<LocalObjectStore>,
-    deliveries: &[giwri_engine::TypedDeliveryProvenance],
-) -> Result<giwri_engine::PreparedTypedInputs, ExecError> {
-    giwri_engine::materialize_recorded_typed_inputs(content, deliveries).map_err(|error| {
-        ExecError::new(
-            format!("ritual.summon.{name}"),
-            ExecErrorKind::InputResolution(error.to_string()),
-        )
-    })
 }
 
 fn reconstruct_branch_for_awaken(

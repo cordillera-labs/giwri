@@ -661,49 +661,6 @@ after = ["decide"]
 }
 
 #[test]
-fn typed_recorded_input_materialization_maps_unavailable_content() {
-    with_engine(
-        r#"
-giwri_schema = "0.5.1"
-[ritual]
-name = "typed-input-materialization-error"
-entries = ["build"]
-default-runtime = "local"
-[ritual.runtime.local]
-[ritual.argument.label]
-kind = "json"
-shape = { type = "string", max_bytes = 32 }
-default = "fixture"
-[ritual.summon.build]
-command = ["true"]
-input = [{ from = "invocation.label", target = "/in/label.json", access = "read" }]
-"#,
-        |engine| {
-            let name = Name::new("build").unwrap();
-            let summon = &engine.graph.ritual().summons[&name];
-            let prepared = engine
-                .prepare_typed_inputs_for_activation(ActivationId::generate(), &name, summon)
-                .expect("the typed invocation input has a durable descriptor");
-            let digest = prepared.provenance()[0].semantic_content();
-            let object = engine
-                .project_root
-                .join(".giwri/store/objects")
-                .join(giwri_store::physical_identity(&digest).as_str());
-            std::fs::remove_file(object).expect("remove only this fixture's exact CAS object");
-
-            assert!(
-                materialize_recorded_inputs_for_summon(
-                    &name,
-                    engine.content,
-                    prepared.provenance(),
-                )
-                .is_err()
-            );
-        },
-    );
-}
-
-#[test]
 fn branch_reconstruction_mapping_reports_an_unknown_continuation() {
     with_engine(
         r#"
