@@ -80,6 +80,7 @@ impl RouteRules {
     /// # Errors
     ///
     /// Refuses malformed members and multiple authored `otherwise` rules.
+    // clone-accepted: The route-list wrapper provides its own located public parser; its deduplication and fallback uniqueness are not another declaration parser's responsibility.
     pub fn from_authored(
         value: &toml::Value,
         location: &str,
