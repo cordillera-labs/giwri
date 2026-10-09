@@ -282,6 +282,7 @@ mod tests {
             "when = { disposition = 'resolved', attempt = { kind = 'timed_out' }, eq = 1 }\nto = []",
             "when = { disposition = 'resolved', attempt = { kind = 'timed_out' } }\nto = []",
             "when = 'other'\nto = []",
+            "when = { disposition = 'resolved', value = 'invocation.tier', eq = 1 }\nto = []", // obsolete authored spelling
             "when = { output = 'assessment.score', eq = 1 }\nto = ['bad name']",
         ] {
             assert!(parse(text).is_err(), "{text}");
