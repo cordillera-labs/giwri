@@ -4,10 +4,10 @@
 //! Control predicates may inspect only fields proven to exist by this shape,
 //! never arbitrary bytes or a loosely interpreted `JSONPath`.
 
-use crate::vocabulary::ritual_document::json_shape;
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::name::Name;
 use crate::reader::{Result, ValueReader};
+use crate::vocabulary::ritual_document::json_shape;
 use giwri_domain::CanonicalJson;
 use std::collections::{BTreeMap, BTreeSet};
 
