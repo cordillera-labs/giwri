@@ -99,9 +99,10 @@ impl RouteAttempt {
             ))
         })?;
         let attempt = match kind {
-            AttemptKind::Exited => {
-                Self::Exited(narrow(&reader.required(route_attempt::EXIT_CODE)?, "exit code")?)
-            }
+            AttemptKind::Exited => Self::Exited(narrow(
+                &reader.required(route_attempt::EXIT_CODE)?,
+                "exit code",
+            )?),
             AttemptKind::Signalled => {
                 Self::Signalled(narrow(&reader.required(route_attempt::SIGNAL)?, "signal")?)
             }
