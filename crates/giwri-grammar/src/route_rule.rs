@@ -119,7 +119,7 @@ impl RouteRule {
         value: &toml::Value,
         location: &str,
     ) -> std::result::Result<Self, DefinitionError> {
-        let source = ValueReader::new(location, value);
+        let value = ValueReader::new(location, value);
         let mut reader = value.table()?;
         let when = RouteWhen::parse(&reader.required(route_rule::WHEN)?)?;
         let targets = reader
@@ -217,7 +217,7 @@ mod tests {
     use super::*;
 
     fn parse(text: &str) -> std::result::Result<RouteRule, DefinitionError> {
-        let source = toml::Value::Table(toml::from_str(text).unwrap());
+        let value = toml::Value::Table(toml::from_str(text).unwrap());
         RouteRule::from_authored(&value, "ritual.summon.review.route[0]")
     }
 
@@ -237,7 +237,7 @@ mod tests {
                 ..
             }
         ));
-        let source = parse(
+        let value = parse(
             "when = { disposition = 'resolved', source = 'invocation.tier', eq = 'high' }\nto = []",
         )
         .unwrap();
