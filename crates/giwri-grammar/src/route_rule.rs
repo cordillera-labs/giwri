@@ -3,9 +3,9 @@
 //! Graph validation later proves slot shape, visit scope, and target edges.
 //! This parser refuses contradictory or malformed local authoring first.
 
-use crate::vocabulary::ritual_document::{route_rule, route_when};
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::{Result, ValueReader};
+use crate::vocabulary::ritual_document::{route_rule, route_when};
 use crate::{Name, RouteAttempt, RouteComparison, RouteDetail, ValuePath};
 use giwri_domain::Disposition;
 use std::collections::BTreeSet;
