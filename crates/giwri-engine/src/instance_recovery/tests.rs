@@ -3801,6 +3801,40 @@ fn join_lineage_refuses_terminal_closures_from_another_branch() {
         Err(RecoveryFailure::InvalidBranch { detail })
             if detail.contains("terminal resolution does not close the expected branch")
     ));
+
+    let wrong_visit_source = loop_scoped_activation(
+        fixture.continuation.id(),
+        "left",
+        RecordId::generate(RecordKind::LoopVisit),
+    );
+    let wrong_visit_resolution = activation_resolution_facts(
+        RecordId::generate(RecordKind::ActivationResolution),
+        wrong_visit_source.activation_id(),
+        &fixture.continuation,
+    );
+    let wrong_visit_join = skipped_join_with_left_closure(
+        &fixture,
+        crate::JoinPathClosure::ResolvedTerminal {
+            resolution: wrong_visit_resolution.id(),
+        },
+    );
+    let wrong_visit_records = join_lineage_records(
+        &fixture,
+        &wrong_visit_join,
+        std::slice::from_ref(&wrong_visit_source),
+        &[],
+        std::slice::from_ref(&wrong_visit_resolution),
+        &[],
+        &[],
+    );
+    assert!(matches!(
+        validate_join_decision_lineage(
+            &wrong_visit_records,
+            &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+        ),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("terminal resolution does not close the expected branch")
+    ));
 }
 
 #[test]
@@ -4018,6 +4052,42 @@ fn eligible_join_lineage_checks_boundary_fate_and_activation_admission() {
         &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
     )
     .expect("the eligible join retains both terminal fates and its exact Activation");
+
+    let mut workflow_capture_body: serde_json::Value =
+        serde_json::from_slice(&captures[0].to_canonical_bytes().unwrap()).unwrap();
+    let invocation = workflow_capture_body["authority"]["invocation"]
+        .as_object_mut()
+        .unwrap();
+    invocation.remove("continuation");
+    invocation.insert("cause".to_owned(), serde_json::json!("workflow"));
+    invocation.insert(
+        "graph_instance".to_owned(),
+        serde_json::json!(giwri_domain::GraphInstanceId::generate().to_string()),
+    );
+    invocation.insert(
+        "waking".to_owned(),
+        serde_json::json!(WakingId::generate().to_string()),
+    );
+    let workflow_capture =
+        CaptureRecord::decode(&serde_json::to_vec(&workflow_capture_body).unwrap())
+            .expect("workflow authority is a valid Capture envelope");
+    let workflow_captures = [workflow_capture];
+    let workflow_records = JoinLineageRecords {
+        activations: &activations,
+        route_decisions: &routes,
+        obligations: &obligations,
+        joins: std::slice::from_ref(&valid_join),
+        occurrences: &[],
+        resolutions: &resolutions,
+        dispositions: &[],
+        captures: &workflow_captures,
+    };
+    let error = validate_join_decision_lineage(
+        &workflow_records,
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+    )
+    .expect_err("only a boundary Capture can close a satisfied Activation fate");
+    assert!(error.to_string().contains("belongs to another Activation"));
 
     let wrong_fate_branches = valid_join
         .required_branches()
@@ -4779,6 +4849,48 @@ fn route_lineage_refuses_source_visit_and_cohort_scope_drift() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn route_lineage_refuses_duplicate_edge_obligations_for_one_target() {
+    let fixture = join_fork_fixture();
+    let first = &fixture.paths[0];
+    let duplicate = EdgeObligationRecord::new(
+        RecordId::generate(RecordKind::EdgeObligation),
+        &fixture.continuation,
+        EdgeObligationOrigin::RouteDecision {
+            decision: fixture.fork.id(),
+        },
+        Some(Name::new("fork").unwrap()),
+        first.target().clone(),
+        None,
+        Some(fixture.fork.id()),
+        Vec::new(),
+    )
+    .unwrap();
+    let obligations = [fixture.paths.to_vec(), vec![duplicate]].concat();
+
+    let error = validate_unique_route_obligation_targets(&obligations)
+        .expect_err("one decision cannot create two obligations for one target");
+    assert!(error.to_string().contains("competing EdgeObligations"));
+
+    let initial_values = RecordId::generate(RecordKind::InvocationValues);
+    let initial = initial_obligation(&fixture.continuation, "entry");
+    let initial_duplicate = EdgeObligationRecord::new(
+        RecordId::generate(RecordKind::EdgeObligation),
+        &fixture.continuation,
+        EdgeObligationOrigin::InitialEntry {
+            invocation_values: initial_values,
+        },
+        None,
+        initial.target().clone(),
+        None,
+        None,
+        Vec::new(),
+    )
+    .unwrap();
+    validate_unique_route_obligation_targets(&[initial, initial_duplicate])
+        .expect("initial entries do not have a route decision target key");
 }
 
 #[test]

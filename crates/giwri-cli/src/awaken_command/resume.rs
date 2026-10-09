@@ -608,7 +608,7 @@ pub(super) fn execute_resumed_branch_with(
         sandbox_kind,
         has_work: _,
     } = prepared;
-    let prior_route_targets = prior_route_targets(&branch).map_err(resume_route_error)?;
+    let prior_route_targets = prior_route_targets(&branch);
     let recovered_route_sources =
         prior_route_sources(content, &branch, &projection, &prior_route_targets)
             .map_err(resume_route_error)?;
@@ -625,40 +625,17 @@ pub(super) fn execute_resumed_branch_with(
         else {
             continue;
         };
-        let source = require_resume_route_decision(
-            decisions_by_id.get(&decision).copied(),
-            "a route-created edge obligation has no admitted RouteDecision",
-        )?;
-        let obligation_source = require_resume_route_source(
-            obligation.source(),
-            "a route-created edge obligation has no source Summon",
-        )?;
-        if source.route_site() != obligation_source {
-            return Err(ExecError::new(
-                "resume.route",
-                ExecErrorKind::ExecutionProvenance(
-                    "a route-created edge obligation disagrees with its source RouteDecision"
-                        .to_owned(),
-                ),
-            )
-            .into());
-        }
-        if obligations_by_source_and_target
-            .insert(
-                (source.source_activation(), obligation.target().clone()),
-                obligation.id(),
-            )
-            .is_some()
-        {
-            return Err(ExecError::new(
-                "resume.route",
-                ExecErrorKind::ExecutionProvenance(
-                    "the selected branch contains competing obligations for one source Activation and target"
-                        .to_owned(),
-                ),
-            )
-            .into());
-        }
+        // BranchRecovery validates every route-created obligation against its
+        // unique decision, source, admitted target, visit, and cohort before
+        // exposing this snapshot. It also rejects competing obligations for
+        // one decision/target pair.
+        let source = decisions_by_id
+            .get(&decision)
+            .expect("BranchRecovery validates the RouteDecision reference");
+        obligations_by_source_and_target.insert(
+            (source.source_activation(), obligation.target().clone()),
+            obligation.id(),
+        );
         obligation_cohorts.insert(obligation.id(), obligation.cohort());
     }
     let activation_records: HashMap<_, _> = branch
@@ -912,20 +889,6 @@ fn resume_route_error(detail: String) -> ExecError {
     ExecError::new("resume.route", ExecErrorKind::ExecutionProvenance(detail))
 }
 
-fn require_resume_route_decision<'a>(
-    value: Option<&'a giwri_engine::RouteDecisionRecord>,
-    detail: &str,
-) -> Result<&'a giwri_engine::RouteDecisionRecord, ExecError> {
-    value.ok_or_else(|| resume_route_error(detail.to_owned()))
-}
-
-fn require_resume_route_source<'a>(
-    value: Option<&'a Name>,
-    detail: &str,
-) -> Result<&'a Name, ExecError> {
-    value.ok_or_else(|| resume_route_error(detail.to_owned()))
-}
-
 fn map_resume_branch_reconstruction(
     project_root: &Path,
     result: Result<giwri_engine::BranchRecovery, giwri_engine::RecoveryFailure>,
@@ -1063,22 +1026,13 @@ pub(super) struct PriorBranchActivations {
 
 fn prior_route_targets(
     branch: &giwri_engine::BranchRecovery,
-) -> Result<BTreeMap<(Name, ActivationId), BTreeSet<Name>>, String> {
+) -> BTreeMap<(Name, ActivationId), BTreeSet<Name>> {
     let mut targets = BTreeMap::new();
     for decision in branch.route_decisions() {
         let key = (decision.route_site().clone(), decision.source_activation());
-        if targets
-            .insert(key, decision.admitted_targets().iter().cloned().collect())
-            .is_some()
-        {
-            return Err(format!(
-                "selected branch contains competing route decisions for Activation {} at '{}'",
-                decision.source_activation(),
-                decision.route_site()
-            ));
-        }
+        targets.insert(key, decision.admitted_targets().iter().cloned().collect());
     }
-    Ok(targets)
+    targets
 }
 
 /// Reconstructs settled source facts whose atomic `RouteDecision` admission was
@@ -1445,7 +1399,7 @@ pub(super) fn prior_branch_activations(
         loop_visits: branch.loop_visits().to_vec(),
         next_loop_visits,
         last_reported_dispositions,
-        route_targets: prior_route_targets(branch)?,
+        route_targets: prior_route_targets(branch),
     })
 }
 
@@ -2306,25 +2260,6 @@ pub(super) fn continuation_record_id(continuation: ExecutionContinuationId) -> R
 mod tests {
     use super::*;
     use std::cell::Cell;
-
-    #[test]
-    fn resume_route_value_errors_preserve_execution_provenance() {
-        let detail = "missing route decision";
-        let error = require_resume_route_decision(None, detail)
-            .expect_err("missing route facts must be reported");
-        assert_eq!(error.location(), "resume.route");
-        assert_eq!(
-            error.kind(),
-            &ExecErrorKind::ExecutionProvenance(detail.to_owned())
-        );
-
-        let error = require_resume_route_source(None, "missing source Summon")
-            .expect_err("an obligation without its source must be rejected");
-        assert_eq!(
-            error.kind(),
-            &ExecErrorKind::ExecutionProvenance("missing source Summon".to_owned())
-        );
-    }
 
     #[test]
     fn resume_branch_reconstruction_errors_are_located_at_the_project() {

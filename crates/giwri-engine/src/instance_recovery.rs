@@ -1168,13 +1168,23 @@ where
         .copied()
         .filter(|registered| member_ids.contains(&registered.id()))
         .collect();
-    let activation_records = decode_selected_family(
-        content,
-        &selected_records,
-        RecordKind::Activation,
-        ActivationRecord::decode,
-        ActivationRecord::id,
-    )?;
+    // BranchOwnership decoded every Activation from this same registry
+    // snapshot while building the ownership index. Reuse those typed records
+    // for the selected branch rather than loading and decoding the same
+    // immutable bodies a second time.
+    let activation_records = selected_records
+        .iter()
+        .filter(|registered| registered.kind() == RecordKind::Activation)
+        .map(|registered| {
+            let activation = ActivationId::from_uuid(registered.id().as_uuid())
+                .expect("an Activation record identity is an ActivationId");
+            ownership
+                .activation_records
+                .get(&activation)
+                .expect("BranchOwnership decoded every Activation in the snapshot")
+                .clone()
+        })
+        .collect::<Vec<_>>();
     let control = decode_selected_control_records(content, &selected_records)?;
     validate_recovered_control_lineage(
         &activation_records,
@@ -1416,6 +1426,25 @@ fn validate_route_decision_lineage(
     }
     for obligation in obligations {
         validate_route_obligation_cohort(obligation, &decisions_by_id)?;
+    }
+    validate_unique_route_obligation_targets(obligations)?;
+    Ok(())
+}
+
+fn validate_unique_route_obligation_targets(
+    obligations: &[crate::EdgeObligationRecord],
+) -> Result<(), RecoveryFailure> {
+    let mut route_targets = HashSet::new();
+    for obligation in obligations {
+        let crate::EdgeObligationOrigin::RouteDecision { decision } = obligation.origin() else {
+            continue;
+        };
+        if !route_targets.insert((decision, obligation.target().clone())) {
+            return Err(invalid_branch(format!(
+                "RouteDecision {decision} admits competing EdgeObligations for target '{}'",
+                obligation.target()
+            )));
+        }
     }
     Ok(())
 }
