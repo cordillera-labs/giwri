@@ -1566,6 +1566,7 @@ fn validate_join_decision_lineage(
                 )));
             }
 
+            let mut join_edge_source_decision = None;
             if let Some(join_edge_id) = branch.join_obligation() {
                 let join_edge = obligations_by_id.get(&join_edge_id).ok_or_else(|| {
                     invalid_branch(format!(
@@ -1608,6 +1609,7 @@ fn validate_join_decision_lineage(
                         join.id()
                     )));
                 }
+                join_edge_source_decision = Some(source_decision);
                 joined_obligations.push(join_edge_id);
                 if matches!(branch.evidence(), JoinBranchEvidence::Blocked { .. }) {
                     blocked_obligations.push(join_edge_id);
@@ -1616,15 +1618,7 @@ fn validate_join_decision_lineage(
 
             match branch.evidence() {
                 JoinBranchEvidence::Satisfied { fate } => {
-                    let source_decision = branch
-                        .join_obligation()
-                        .and_then(|id| obligations_by_id.get(&id))
-                        .and_then(|obligation| match obligation.origin() {
-                            crate::EdgeObligationOrigin::RouteDecision { decision } => {
-                                routes_by_id.get(&decision).copied()
-                            }
-                            crate::EdgeObligationOrigin::InitialEntry { .. } => None,
-                        })
+                    let source_decision = join_edge_source_decision
                         .expect("a satisfied join edge was resolved to its RouteDecision above");
                     if source_decision.terminal_fate() != fate {
                         return Err(invalid_branch(format!(
@@ -1632,22 +1626,21 @@ fn validate_join_decision_lineage(
                             join.id()
                         )));
                     }
-                    let fate_activation = match fate.kind() {
-                        RecordKind::ActivationResolution => resolutions_by_id
-                            .get(&fate)
-                            .map(|resolution| resolution.activation()),
-                        RecordKind::Capture => captures_by_id.get(&fate).and_then(|capture| {
-                            match capture.authority().invocation() {
-                                giwri_domain::InvocationCause::Boundary { activation, .. } => {
-                                    Some(*activation)
+                    let fate_activation = resolutions_by_id
+                        .get(&fate)
+                        .map(|resolution| resolution.activation())
+                        .or_else(|| {
+                            captures_by_id.get(&fate).and_then(|capture| {
+                                match capture.authority().invocation() {
+                                    giwri_domain::InvocationCause::Boundary {
+                                        activation, ..
+                                    } => Some(*activation),
+                                    giwri_domain::InvocationCause::Direct { .. }
+                                    | giwri_domain::InvocationCause::InstanceAdmission { .. }
+                                    | giwri_domain::InvocationCause::Workflow { .. } => None,
                                 }
-                                giwri_domain::InvocationCause::Direct { .. }
-                                | giwri_domain::InvocationCause::InstanceAdmission { .. }
-                                | giwri_domain::InvocationCause::Workflow { .. } => None,
-                            }
-                        }),
-                        _ => None,
-                    };
+                            })
+                        });
                     if fate_activation != Some(source_decision.source_activation()) {
                         return Err(invalid_branch(format!(
                             "JoinDecision {} satisfied branch fate belongs to another Activation",
