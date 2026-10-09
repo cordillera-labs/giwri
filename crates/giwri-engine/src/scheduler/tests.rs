@@ -514,6 +514,7 @@ struct EventedBoundedDecider {
     receiver: Receiver<(Name, ActivationId, Disposition)>,
     gate: Arc<OverlapGate>,
     duplicate_completion: bool,
+    wrong_summon_completion: bool,
     report_completes_first: bool,
     completion_order: Vec<Name>,
     omit_completion: bool,
@@ -531,6 +532,7 @@ impl EventedBoundedDecider {
             receiver,
             gate: Arc::new(OverlapGate::default()),
             duplicate_completion: false,
+            wrong_summon_completion: false,
             report_completes_first: true,
             completion_order: Vec::new(),
             omit_completion: false,
@@ -552,6 +554,12 @@ impl EventedBoundedDecider {
     fn with_duplicate_completion(first: LoopVisitRecord) -> Self {
         let mut decider = Self::new(first);
         decider.duplicate_completion = true;
+        decider
+    }
+
+    fn with_wrong_summon_completion(first: LoopVisitRecord) -> Self {
+        let mut decider = Self::new(first);
+        decider.wrong_summon_completion = true;
         decider
     }
 }
@@ -621,8 +629,12 @@ impl ActivationDecider for EventedBoundedDecider {
         let gate = Arc::clone(&self.gate);
         let sender = self.sender.clone();
         let duplicate_completion = self.duplicate_completion;
+        let reported_summon = if self.wrong_summon_completion {
+            name("unexpected")
+        } else {
+            summon.clone()
+        };
         let report_completes_first = self.report_completes_first;
-        let summon = summon.clone();
         scope.spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(3);
             if report_from_first_visit {
@@ -654,7 +666,7 @@ impl ActivationDecider for EventedBoundedDecider {
                 }
                 gate.second_check_finished.store(true, Ordering::SeqCst);
             }
-            let completion = (summon, activation, disposition);
+            let completion = (reported_summon, activation, disposition);
             let _ = sender.send(completion.clone());
             if duplicate_completion {
                 let _ = sender.send(completion);
@@ -1003,6 +1015,169 @@ command = ["true"]
         error,
         TraversalError::UnexpectedDecisionCompletion(_)
     ));
+}
+
+#[test]
+fn a_worker_completion_with_the_wrong_summon_is_rejected() {
+    let ritual = bounded_cycle();
+    let mut decider = EventedBoundedDecider::with_wrong_summon_completion(first_cycle_visit());
+
+    let error = traverse_bounded_routed(&ritual, &BTreeSet::new(), &mut decider)
+        .expect_err("a worker cannot complete a different Summon than it was assigned");
+
+    assert!(matches!(
+        error,
+        TraversalError::UnexpectedDecisionCompletion(_)
+    ));
+}
+
+#[test]
+fn bounded_cycle_uses_the_serial_cursor_path_without_a_thread_scope() {
+    let ritual = bounded_cycle();
+    let selected = BTreeSet::from([name("review")]);
+    let mut decider = BoundedCycleDecider {
+        first: Some(first_cycle_visit()),
+        ..BoundedCycleDecider::default()
+    };
+
+    let traversal = super::traverse_inner(&ritual, &selected, None, true, true, None, &mut decider)
+        .expect("the serial fallback follows the same bounded recurrence rules");
+
+    assert_eq!(traversal.visits().len(), 6);
+    assert_eq!(
+        traversal
+            .visits()
+            .iter()
+            .filter(|visit| visit.summon() == &name("review"))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn bounded_cycle_refuses_a_first_visit_that_is_not_ordinal_one() {
+    let ritual = bounded_cycle();
+    let first = first_cycle_visit();
+    let second = LoopVisitRecord::next(
+        RecordId::generate(RecordKind::LoopVisit),
+        &first,
+        RecordId::generate(RecordKind::RouteDecision),
+        Vec::new(),
+    )
+    .unwrap();
+    let mut decider = BoundedCycleDecider {
+        first: Some(second),
+        ..BoundedCycleDecider::default()
+    };
+
+    assert_eq!(
+        traverse_bounded_routed(&ritual, &BTreeSet::new(), &mut decider),
+        Err(TraversalError::LoopVisitUnavailable(name("review")))
+    );
+}
+
+#[test]
+fn routed_resume_rejects_a_prior_name_outside_the_graph() {
+    let ritual = bounded_cycle();
+    let prior = BTreeMap::from([(
+        name("not_a_summon"),
+        ResumedActivation::new(
+            ActivationId::generate(),
+            ActivationOrigin::Entry {
+                selected: true,
+                selection: EntrySelectionSource::Explicit,
+            },
+            None,
+        ),
+    )]);
+    let mut decider = BoundedCycleDecider::default();
+
+    assert_eq!(
+        traverse_routed_resuming(&ritual, &BTreeSet::new(), &prior, &mut decider),
+        Err(TraversalError::UnknownPriorActivation(name("not_a_summon")))
+    );
+}
+
+#[test]
+fn bounded_resume_rejects_a_skipped_disposition_for_an_eligible_visit() {
+    let ritual = bounded_cycle();
+    let first = first_cycle_visit();
+    let mut initial = BoundedCycleDecider {
+        first: Some(first.clone()),
+        ..BoundedCycleDecider::default()
+    };
+    let _ = traverse_bounded_routed(&ritual, &BTreeSet::new(), &mut initial).unwrap();
+    let review = initial
+        .contexts
+        .iter()
+        .find(|context| context.summon() == &name("review") && context.loop_visit() == Some(&first))
+        .expect("the first recurrent visit retains the selected entry origin");
+    let resumed = ResumedActivation::new(
+        review.activation(),
+        review.origin().clone(),
+        Some(Disposition::Skipped),
+    );
+    let mut decider = BoundedCycleDecider {
+        first: Some(first.clone()),
+        resumed: BTreeMap::from([((name("review"), *first.id().as_uuid().as_bytes()), resumed)]),
+        ..BoundedCycleDecider::default()
+    };
+
+    assert_eq!(
+        traverse_bounded_routed(&ritual, &BTreeSet::new(), &mut decider),
+        Err(TraversalError::ResumeDispositionMismatch(name("review")))
+    );
+}
+
+struct EmptyBatchDecider;
+
+impl ActivationDecider for EmptyBatchDecider {
+    type Error = std::convert::Infallible;
+
+    fn decide(
+        &mut self,
+        _summon: &Name,
+        _activation: ActivationId,
+    ) -> Result<Disposition, Self::Error> {
+        Ok(Disposition::Resolved)
+    }
+
+    fn skip(&mut self, _summon: &Name, _activation: ActivationId) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    fn decide_batch(
+        &mut self,
+        _activations: &[(Name, ActivationId)],
+    ) -> Result<Vec<Disposition>, Self::Error> {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn traversal_refuses_a_decider_that_returns_a_short_batch() {
+    let ritual = graph(
+        r#"
+[ritual]
+name = "short-batch"
+entries = ["build"]
+default-runtime = "offline"
+
+[ritual.runtime.offline]
+
+[ritual.summon.build]
+command = ["true"]
+"#,
+    );
+    let mut decider = EmptyBatchDecider;
+
+    assert_eq!(
+        traverse(&ritual, &BTreeSet::new(), &mut decider),
+        Err(TraversalError::DecisionCountMismatch {
+            expected: 1,
+            actual: 0,
+        })
+    );
 }
 
 #[test]
