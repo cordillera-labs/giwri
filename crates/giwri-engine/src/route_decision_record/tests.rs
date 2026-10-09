@@ -470,6 +470,53 @@ fn route_decision_decoder_rejects_tampering_and_unknown_members() {
 }
 
 #[test]
+fn route_decision_decoder_refuses_noncanonical_bytes_and_wrong_optional_families() {
+    let record = fixture();
+    let canonical = record.to_canonical_bytes();
+    let spaced = format!(" {}", String::from_utf8(canonical.clone()).unwrap());
+    assert!(RouteDecisionRecord::decode(spaced.as_bytes()).is_err());
+
+    let root = CanonicalJson::parse(&canonical).unwrap();
+    for (member_name, wrong_kind) in [
+        ("visit", RecordKind::InvocationValues),
+        ("cohort", RecordKind::InvocationValues),
+        ("waking_result", RecordKind::InvocationValues),
+    ] {
+        let mut members = root.members().unwrap().to_vec();
+        let value = CanonicalJson::string(record_id(wrong_kind).to_string());
+        if let Some((_, member_value)) = members.iter_mut().find(|(name, _)| name == member_name) {
+            *member_value = value;
+        } else {
+            members.push((member_name.to_owned(), value));
+        }
+        let malformed = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+        assert!(
+            RouteDecisionRecord::decode(&malformed).is_err(),
+            "accepted wrong family for optional {member_name}"
+        );
+    }
+
+    let mut members = root.members().unwrap().to_vec();
+    members
+        .iter_mut()
+        .find(|(name, _)| name == "terminal_fate")
+        .expect("the canonical body has a terminal fate")
+        .1 = CanonicalJson::string(record_id(RecordKind::InvocationValues).to_string());
+    let malformed = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
+    assert!(RouteDecisionRecord::decode(&malformed).is_err());
+}
+
+#[test]
+fn route_rule_identity_refuses_noncanonical_encoded_bytes() {
+    let identity = ordinary_rule("report");
+    let spaced = format!(
+        " {}",
+        String::from_utf8(identity.as_bytes().to_vec()).unwrap()
+    );
+    assert!(CanonicalRouteRuleIdentity::from_canonical_bytes(spaced.as_bytes()).is_err());
+}
+
+#[test]
 fn route_decision_decoder_rejects_noncanonical_rule_match_sets() {
     let encoded = CanonicalJson::parse(&fixture().to_canonical_bytes()).unwrap();
     let encoded_identity = |identity: CanonicalRouteRuleIdentity| {
