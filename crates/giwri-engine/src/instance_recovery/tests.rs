@@ -2747,6 +2747,66 @@ fn route_decision_recovery_refuses_a_missing_source_activation() {
 }
 
 #[test]
+fn join_lineage_refuses_a_missing_fork_decision() {
+    let continuation = ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        RecordId::generate(RecordKind::GraphInstance),
+    )
+    .unwrap();
+    let closed_path = RecordId::generate(RecordKind::EdgeObligation);
+    let blocked_path = RecordId::generate(RecordKind::EdgeObligation);
+    let join = crate::JoinDecisionRecord::new(
+        RecordId::generate(RecordKind::JoinDecision),
+        &continuation,
+        Name::new("join").unwrap(),
+        RecordId::generate(RecordKind::RouteDecision),
+        None,
+        vec![
+            crate::JoinRequiredBranch::closed(
+                closed_path,
+                Name::new("left").unwrap(),
+                None,
+                crate::JoinPathClosure::TerminalDisposition {
+                    disposition: RecordId::generate(RecordKind::TerminalDisposition),
+                },
+            ),
+            crate::JoinRequiredBranch::blocked(
+                blocked_path,
+                Name::new("right").unwrap(),
+                None,
+                closed_path,
+            ),
+        ],
+        crate::JoinDecisionOutcome::Skipped {
+            blocked_paths: vec![blocked_path],
+        },
+    )
+    .unwrap();
+    let records = JoinLineageRecords {
+        activations: &[],
+        route_decisions: &[],
+        obligations: &[],
+        joins: std::slice::from_ref(&join),
+        occurrences: &[],
+        resolutions: &[],
+        dispositions: &[],
+        captures: &[],
+    };
+
+    let error = validate_join_decision_lineage(
+        &records,
+        &HashMap::from([(continuation.id(), continuation)]),
+    )
+    .expect_err("a join must name its durable fork route");
+
+    assert!(
+        error
+            .to_string()
+            .contains("references missing fork RouteDecision")
+    );
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "this conformance case admits and recovers a complete resumed loop lineage with typed carry evidence"
