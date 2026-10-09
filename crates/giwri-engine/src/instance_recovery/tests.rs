@@ -3566,10 +3566,15 @@ fn eligible_join_lineage_checks_boundary_fate_and_activation_admission() {
     }
 
     let missing_join_activation = ActivationId::generate();
+    let join_obligations: Vec<_> = required_branches
+        .iter()
+        .filter_map(crate::JoinRequiredBranch::join_obligation)
+        .collect();
+    let valid_required_branches = required_branches.clone();
     let join = crate::JoinDecisionRecord::new(
         RecordId::generate(RecordKind::JoinDecision),
         &fixture.continuation,
-        join_name,
+        join_name.clone(),
         fixture.fork.id(),
         None,
         required_branches,
@@ -3578,25 +3583,66 @@ fn eligible_join_lineage_checks_boundary_fate_and_activation_admission() {
         },
     )
     .unwrap();
+    {
+        let records = JoinLineageRecords {
+            activations: &activations,
+            route_decisions: &routes,
+            obligations: &obligations,
+            joins: std::slice::from_ref(&join),
+            occurrences: &[],
+            resolutions: &resolutions,
+            dispositions: &[],
+            captures: &captures,
+        };
+
+        let error = validate_join_decision_lineage(
+            &records,
+            &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+        )
+        .expect_err("an eligible JoinDecision must name its admitted Activation");
+
+        assert!(error.to_string().contains("eligible JoinDecision"));
+        assert!(error.to_string().contains("references missing Activation"));
+    }
+
+    let mut join_obligations = join_obligations;
+    join_obligations.sort_by_key(ToString::to_string);
+    let joined_activation = ActivationRecord::decode(&activation_origin_body(
+        RecordId::generate(RecordKind::Activation),
+        fixture.continuation.id(),
+        "join",
+        &join_obligations,
+    ))
+    .unwrap();
+    let valid_join = crate::JoinDecisionRecord::new(
+        RecordId::generate(RecordKind::JoinDecision),
+        &fixture.continuation,
+        join_name,
+        fixture.fork.id(),
+        None,
+        valid_required_branches,
+        crate::JoinDecisionOutcome::Eligible {
+            activation: joined_activation.activation_id(),
+        },
+    )
+    .unwrap();
+    activations.push(joined_activation);
     let records = JoinLineageRecords {
         activations: &activations,
         route_decisions: &routes,
         obligations: &obligations,
-        joins: std::slice::from_ref(&join),
+        joins: std::slice::from_ref(&valid_join),
         occurrences: &[],
         resolutions: &resolutions,
         dispositions: &[],
         captures: &captures,
     };
 
-    let error = validate_join_decision_lineage(
+    validate_join_decision_lineage(
         &records,
         &HashMap::from([(fixture.continuation.id(), fixture.continuation)]),
     )
-    .expect_err("an eligible JoinDecision must name its admitted Activation");
-
-    assert!(error.to_string().contains("eligible JoinDecision"));
-    assert!(error.to_string().contains("references missing Activation"));
+    .expect("the eligible join retains both terminal fates and its exact Activation");
 }
 
 #[test]
