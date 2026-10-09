@@ -995,8 +995,8 @@ fn an_invocation_enum_routes_to_one_declared_branch_from_its_recorded_value() {
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
         "slots.choice = { path = \"/out/choice.json\", kind = \"json\", shape = { type = \"enum\", values = [\"choice\"] } }\n",
         "route = [",
-        " { when = { disposition = \"resolved\", value = \"invocation.channel\", eq = \"left\" }, to = [\"left\"] },",
-        " { when = { disposition = \"resolved\", value = \"invocation.channel\", eq = \"right\" }, to = [\"right\"] },",
+        " { when = { disposition = \"resolved\", source = \"invocation.channel\", eq = \"left\" }, to = [\"left\"] },",
+        " { when = { disposition = \"resolved\", source = \"invocation.channel\", eq = \"right\" }, to = [\"right\"] },",
         "]\n\n",
         "[ritual.summon.left]\ncommand = [\"true\"]\n",
         "input = [{ from = \"choose.choice\", target = \"/in/choice.json\", access = \"read\" }]\n\n",
@@ -1946,7 +1946,7 @@ fn an_output_predicate_routes_from_the_exact_successful_resolution() {
         "route = [\n",
         "  { when = { output = \"result.choice\", eq = \"go\" }, to = [\"go\"] },\n",
         "  { when = { output = \"result.choice\", eq = \"go\" }, to = [\"audit\"] },\n",
-        "  { when = { disposition = \"resolved\", value = \"decide.result.choice\", eq = \"go\" }, to = [\"verify\"] },\n",
+        "  { when = { disposition = \"resolved\", source = \"decide.result.choice\", eq = \"go\" }, to = [\"verify\"] },\n",
         "  { when = \"otherwise\", to = [\"stop\"] },\n",
         "]\n\n",
         "[ritual.summon.go]\ncommand = [\"true\"]\n",
@@ -2076,7 +2076,7 @@ fn an_attempt_predicate_routes_using_the_governing_waking_result() {
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"attempt-route\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"false\"]\n",
-        "route = [{ when = { disposition = \"execution_failed\", attempt = { kind = \"exited\", code = 1 } }, to = [\"diagnose\"] }]\n\n",
+        "route = [{ when = { disposition = \"execution_failed\", attempt = { kind = \"exited\", exit_code = 1 } }, to = [\"diagnose\"] }]\n\n",
         "[ritual.summon.diagnose]\ncommand = [\"true\"]\nafter = [\"build\"]\n",
     );
     let project = project();
