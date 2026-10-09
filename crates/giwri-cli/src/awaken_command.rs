@@ -2836,7 +2836,8 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                         )),
                     ));
                 }
-            } else if let giwri_grammar::ValueSource::Visit(_) = delivery.source() {
+            }
+            if let giwri_grammar::ValueSource::Visit(_) = delivery.source() {
                 let visit = self
                     .activation_visits
                     .get(&activation)

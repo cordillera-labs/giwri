@@ -5303,6 +5303,45 @@ fn an_evidence_from_input_is_a_located_refusal() {
     );
 }
 
+#[test]
+fn unsupported_semantic_input_is_refused_before_instance_admission() {
+    let project = project();
+    let text = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
+        "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.result = { path = \"/out/result.json\", kind = \"json\", shape = { type = \"enum\", values = [\"ok\"] } }\n\n",
+        "[ritual.summon.consume]\ncommand = [\"true\"]\n",
+        "input = [{ from = \"build.result\", env = \"RESULT\" }]\n",
+    );
+    let path = write_ritual(project.path(), text);
+
+    let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new())
+        .expect_err("the bounded routed runtime refuses unresolved typed delivery");
+
+    assert_eq!(crate::error_code::code(&error), "unsupported_execution");
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) = open_content_substrate(project.path(), &observation)
+        .expect("the opened preflight project has a readable store");
+    let registry =
+        DurableRecordRegistry::observed_by_with_content_index(content, observation, index.as_ref());
+    assert!(
+        registry
+            .enumerate(Some(RecordKind::GraphInstance))
+            .expect("the GraphInstance family enumerates")
+            .is_empty(),
+        "preflight refusal must happen before durable instance admission"
+    );
+    assert!(
+        registry
+            .enumerate(Some(RecordKind::Capture))
+            .expect("the Capture family enumerates")
+            .is_empty(),
+        "preflight refusal must not observe or persist an admission Capture"
+    );
+}
+
 /// The instance-initial project state is a real pinned value, not a
 /// refusal: an entry that binds `project.capture` reads what the admission
 /// Capture observed, and reads it from the Capture observation rather than

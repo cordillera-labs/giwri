@@ -7507,8 +7507,7 @@ mod tests {
                         .any(|target| target.as_str() == "review")
                     && !decision
                         .admitted_targets()
-                        .iter()
-                        .any(|target| target.as_str() == "review")
+                        .contains(&giwri_grammar::Name::new("review").unwrap())
             })
             .expect("the occurrence names its governing route decision")
             .clone();
