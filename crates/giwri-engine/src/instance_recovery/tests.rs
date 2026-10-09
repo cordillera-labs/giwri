@@ -3472,6 +3472,121 @@ fn join_lineage_refuses_missing_terminal_closure_records() {
 }
 
 #[test]
+fn join_lineage_refuses_terminal_closures_from_another_branch() {
+    let fixture = join_fork_fixture();
+
+    let closing_route = no_match_route_decision(&fixture.continuation, "other");
+    let route_source = ActivationRecord::decode(&activation_origin_body(
+        RecordId::new(
+            RecordKind::Activation,
+            closing_route.source_activation().as_uuid(),
+        )
+        .unwrap(),
+        fixture.continuation.id(),
+        "other",
+        &[],
+    ))
+    .unwrap();
+    let route_join = skipped_join_with_left_closure(
+        &fixture,
+        crate::JoinPathClosure::RouteDecision {
+            decision: closing_route.id(),
+        },
+    );
+    let routes = [fixture.fork.clone(), closing_route];
+    let route_records = JoinLineageRecords {
+        activations: std::slice::from_ref(&route_source),
+        route_decisions: &routes,
+        obligations: &fixture.paths,
+        joins: std::slice::from_ref(&route_join),
+        occurrences: &[],
+        resolutions: &[],
+        dispositions: &[],
+        captures: &[],
+    };
+    assert!(matches!(
+        validate_join_decision_lineage(
+            &route_records,
+            &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+        ),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("closing RouteDecision does not close the expected branch")
+    ));
+
+    let disposition_source = ActivationRecord::decode(&activation_origin_body(
+        RecordId::generate(RecordKind::Activation),
+        fixture.continuation.id(),
+        "other",
+        &[],
+    ))
+    .unwrap();
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        disposition_source.activation_id(),
+        Disposition::ExecutionFailed,
+    );
+    let disposition_join = skipped_join_with_left_closure(
+        &fixture,
+        crate::JoinPathClosure::TerminalDisposition {
+            disposition: disposition.id(),
+        },
+    );
+    let disposition_records = join_lineage_records(
+        &fixture,
+        &disposition_join,
+        std::slice::from_ref(&disposition_source),
+        &[],
+        &[],
+        std::slice::from_ref(&disposition),
+        &[],
+    );
+    assert!(matches!(
+        validate_join_decision_lineage(
+            &disposition_records,
+            &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+        ),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("terminal disposition does not close the expected branch")
+    ));
+
+    let resolution_source = ActivationRecord::decode(&activation_origin_body(
+        RecordId::generate(RecordKind::Activation),
+        fixture.continuation.id(),
+        "other",
+        &[],
+    ))
+    .unwrap();
+    let resolution = activation_resolution_facts(
+        RecordId::generate(RecordKind::ActivationResolution),
+        resolution_source.activation_id(),
+        &fixture.continuation,
+    );
+    let resolution_join = skipped_join_with_left_closure(
+        &fixture,
+        crate::JoinPathClosure::ResolvedTerminal {
+            resolution: resolution.id(),
+        },
+    );
+    let resolution_records = join_lineage_records(
+        &fixture,
+        &resolution_join,
+        std::slice::from_ref(&resolution_source),
+        &[],
+        std::slice::from_ref(&resolution),
+        &[],
+        &[],
+    );
+    assert!(matches!(
+        validate_join_decision_lineage(
+            &resolution_records,
+            &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+        ),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("terminal resolution does not close the expected branch")
+    ));
+}
+
+#[test]
 fn eligible_join_lineage_checks_boundary_fate_and_activation_admission() {
     let fixture = join_fork_fixture();
     let [left_path, right_path] = &fixture.paths;
@@ -3614,6 +3729,7 @@ fn eligible_join_lineage_checks_boundary_fate_and_activation_admission() {
         &join_obligations,
     ))
     .unwrap();
+    let joined_activation_id = joined_activation.activation_id();
     let valid_join = crate::JoinDecisionRecord::new(
         RecordId::generate(RecordKind::JoinDecision),
         &fixture.continuation,
@@ -3640,9 +3756,81 @@ fn eligible_join_lineage_checks_boundary_fate_and_activation_admission() {
 
     validate_join_decision_lineage(
         &records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation)]),
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
     )
     .expect("the eligible join retains both terminal fates and its exact Activation");
+
+    let wrong_fate_branches = valid_join
+        .required_branches()
+        .iter()
+        .map(|branch| {
+            if branch.expected_source().as_str() == "left" {
+                crate::JoinRequiredBranch::satisfied(
+                    branch.fork_obligation(),
+                    branch.expected_source().clone(),
+                    branch.join_obligation().unwrap(),
+                    RecordId::generate(RecordKind::ActivationResolution),
+                )
+            } else {
+                branch.clone()
+            }
+        })
+        .collect();
+    let wrong_fate_join = crate::JoinDecisionRecord::new(
+        RecordId::generate(RecordKind::JoinDecision),
+        &fixture.continuation,
+        Name::new("join").unwrap(),
+        fixture.fork.id(),
+        None,
+        wrong_fate_branches,
+        crate::JoinDecisionOutcome::Eligible {
+            activation: joined_activation_id,
+        },
+    )
+    .unwrap();
+    let wrong_fate_records = JoinLineageRecords {
+        activations: &activations,
+        route_decisions: &routes,
+        obligations: &obligations,
+        joins: std::slice::from_ref(&wrong_fate_join),
+        occurrences: &[],
+        resolutions: &resolutions,
+        dispositions: &[],
+        captures: &captures,
+    };
+    let error = validate_join_decision_lineage(
+        &wrong_fate_records,
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+    )
+    .expect_err("the satisfied fate must match its source RouteDecision");
+    assert!(error.to_string().contains("satisfied branch fate differs"));
+
+    let right_route = routes
+        .iter()
+        .find(|route| route.route_site().as_str() == "right")
+        .unwrap();
+    let wrong_resolution = activation_resolution_facts(
+        right_route.terminal_fate(),
+        activations[0].activation_id(),
+        &fixture.continuation,
+    );
+    let wrong_resolutions = [wrong_resolution];
+    let wrong_activation_records = JoinLineageRecords {
+        activations: &activations,
+        route_decisions: &routes,
+        obligations: &obligations,
+        joins: std::slice::from_ref(&valid_join),
+        occurrences: &[],
+        resolutions: &wrong_resolutions,
+        dispositions: &[],
+        captures: &captures,
+    };
+    let error = validate_join_decision_lineage(
+        &wrong_activation_records,
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
+    )
+    .expect_err("the terminal fate must resolve the source Activation");
+    assert!(error.to_string().contains("belongs to another Activation"));
 }
 
 #[test]
