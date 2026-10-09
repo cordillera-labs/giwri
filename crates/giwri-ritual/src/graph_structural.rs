@@ -1983,6 +1983,60 @@ mod tests {
         );
     }
 
+    #[test]
+    fn typed_route_successors_are_checked_for_declaration_template_and_publish_safety() {
+        let routed_to_missing = document(concat!(
+            "giwri_schema = \"0.5.1\"\n[ritual]\nname = \"r\"\nentries = [\"source\"]\n",
+            "default-runtime = \"local\"\n[ritual.runtime.local]\n",
+            "[ritual.summon.source]\ncommand = [\"true\"]\n",
+            "route = [{ when = \"otherwise\", to = [\"missing\"] }]\n",
+        ));
+        assert!(matches!(
+            resolve_routing(&routed_to_missing, &BTreeSet::new()).unwrap_err().kind(),
+            GraphErrorKind::UndeclaredSuccessor(target) if target == &name("missing")
+        ));
+
+        let routed_to_template = document(concat!(
+            "giwri_schema = \"0.5.1\"\n[ritual]\nname = \"r\"\nentries = [\"source\"]\n",
+            "default-runtime = \"local\"\n[ritual.runtime.local]\n",
+            "[ritual.summon.source]\ncommand = [\"true\"]\n",
+            "route = [{ when = \"otherwise\", to = [\"template\"] }]\n",
+            "[ritual.summon.template]\ncommand = [\"true\"]\n",
+        ));
+        assert!(matches!(
+            resolve_routing(&routed_to_template, &BTreeSet::from([name("template")]))
+                .unwrap_err()
+                .kind(),
+            GraphErrorKind::SuccessorIsAnExpansionTemplate(target)
+                if target == &name("template")
+        ));
+
+        let auto_publish_retry = document(concat!(
+            "giwri_schema = \"0.5.1\"\n[ritual]\nname = \"r\"\nentries = [\"release\"]\n",
+            "default-runtime = \"local\"\n[ritual.runtime.local]\n",
+            "[ritual.summon.release]\n",
+            "publish = { from = \"project.capture\", destination = \"dist/\" }\n",
+            "route = [{ when = \"otherwise\", to = [\"retry\"] }]\n",
+            "[ritual.summon.retry]\n",
+            "publish = { from = \"project.capture\", destination = \"backup/\" }\n",
+        ));
+        assert!(matches!(
+            resolve_routing(&auto_publish_retry, &BTreeSet::new()).unwrap_err().kind(),
+            GraphErrorKind::AutomaticPublishRecovery(target) if target == &name("retry")
+        ));
+
+        let predicate_publish_target = document(concat!(
+            "giwri_schema = \"0.5.1\"\n[ritual]\nname = \"r\"\nentries = [\"release\"]\n",
+            "default-runtime = \"local\"\n[ritual.runtime.local]\n",
+            "[ritual.summon.release]\n",
+            "publish = { from = \"project.capture\", destination = \"dist/\" }\n",
+            "route = [{ when = { output = \"result\", eq = \"ok\" }, to = [\"retry\"] }]\n",
+            "[ritual.summon.retry]\n",
+            "publish = { from = \"project.capture\", destination = \"backup/\" }\n",
+        ));
+        assert!(resolve_routing(&predicate_publish_target, &BTreeSet::new()).is_ok());
+    }
+
     /// A Publish Summon's `from` is an ordinary resolved-value reference and
     /// is resolved through the same path every `input.from` takes, so an
     /// undeclared producer or slot is refused identically — located at

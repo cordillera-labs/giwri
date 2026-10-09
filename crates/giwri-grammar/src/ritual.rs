@@ -943,10 +943,7 @@ fn parse_typed_input(value: &ValueReader<'_>) -> Result<TypedInput> {
             if has_environment_destination {
                 return Err(typed_error);
             }
-            match InputEntry::parse(value) {
-                Err(legacy_error) => Err(legacy_error),
-                Ok(_) => Err(typed_error),
-            }
+            Err(InputEntry::parse(value).err().unwrap_or(typed_error))
         }
     }
 }
@@ -954,10 +951,7 @@ fn parse_typed_input(value: &ValueReader<'_>) -> Result<TypedInput> {
 fn parse_typed_stdin(value: &ValueReader<'_>) -> Result<TypedStdin> {
     match TypedStdin::parse(value) {
         Ok(stdin) => Ok(stdin),
-        Err(typed_error) => match parse_legacy_stdin(value) {
-            Err(legacy_error) => Err(legacy_error),
-            Ok(_) => Err(typed_error),
-        },
+        Err(typed_error) => Err(parse_legacy_stdin(value).err().unwrap_or(typed_error)),
     }
 }
 

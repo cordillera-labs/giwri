@@ -11,6 +11,27 @@ fn name(value: &str) -> Name {
     Name::new(value).unwrap()
 }
 
+#[test]
+fn legacy_input_and_stdin_projections_remain_directly_decodable() {
+    let table = |text: &str| toml::Value::Table(toml::from_str(text).unwrap());
+    let input_value = table("from = 'build.output'\ntarget = '/in/output'\naccess = 'read'");
+    let legacy = InputEntry::parse(&ValueReader::new("input[0]", &input_value))
+        .expect("the edge-only input shape retains its typed projection");
+    assert_eq!(legacy.target.to_string(), "/in/output");
+
+    let evidence_value =
+        table("evidence-from = 'build.output'\ntarget = '/evidence/output'\naccess = 'read'");
+    let evidence = InputEntry::parse(&ValueReader::new("input[1]", &evidence_value))
+        .expect("the evidence edge-only shape retains its projection");
+    assert_eq!(evidence.target.to_string(), "/evidence/output");
+
+    let stdin_value = table("from = 'build.output'");
+    assert_eq!(
+        parse_legacy_stdin(&ValueReader::new("stdin", &stdin_value)).unwrap(),
+        SlotRef::parse("build.output").unwrap(),
+    );
+}
+
 /// Wraps an authored `[ritual]` body in a document that declares no
 /// Runtime of its own, for the tests whose subject *is* the Runtime
 /// declaration.
