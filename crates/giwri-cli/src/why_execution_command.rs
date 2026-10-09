@@ -2534,7 +2534,6 @@ pub fn explain_graph_instance(
     let (id, instance) = resolve_graph_instance(recorded, value, location)?;
     validate_revision_association(recorded, instance, location)?;
     let (continuation, capture) = graph_instance_links(recorded, id, instance, location)?;
-    let (definition_text, configuration_text) = pinned_instance_text(recorded, instance, location)?;
     let root_invocations: Vec<_> = recorded
         .invocation_values
         .iter()
@@ -2548,6 +2547,7 @@ pub fn explain_graph_instance(
             "GraphInstance root has multiple matching InvocationValues facts",
         ));
     }
+    let (definition_text, configuration_text) = pinned_instance_text(recorded, instance, location)?;
     let invocation_arguments = load_graph_instance_invocation_arguments(
         recorded,
         root_invocations.first().copied(),
@@ -7305,6 +7305,7 @@ mod tests {
             "[ritual.summon.review]\ncommand = [\"true\"]\n",
             "max_visits = { from = \"invocation.rounds\" }\n",
             "carry.plan = { kind = \"tree\", first = \"project.capture\", next = \"fold.plan\" }\n",
+            "carry.rounds = { kind = \"json\", first = \"invocation.rounds\", next = \"fold.assessment\" }\n",
             "input = [{ from = \"visit.plan\", target = \"/in/plan\", access = \"read\" }]\n",
             "policy.resolved = [\"check\"]\n\n",
             "[ritual.summon.check]\ncommand = [\"true\"]\n",
@@ -7366,6 +7367,22 @@ mod tests {
             .iter()
             .find(|visit| visit.cycle_entry().as_str() == "review" && visit.ordinal() == 2)
             .expect("visit two is recorded");
+        let first_visit = recorded
+            .loop_visits
+            .iter()
+            .find(|visit| visit.cycle_entry().as_str() == "review" && visit.ordinal() == 1)
+            .expect("visit one is recorded");
+        let first_visit_answer = why_loop_visit(&recorded, first_visit.id())
+            .expect("the first visit explains its invocation-origin carry");
+        assert!(first_visit_answer.carries.iter().any(|carry| {
+            carry.name == "rounds"
+                && carry.stage == "first"
+                && matches!(
+                    &carry.origin,
+                    WhyLoopCarryOrigin::InvocationArgument { argument, .. }
+                        if argument == "rounds"
+                )
+        }));
         let activation = recorded
             .activations
             .iter()
@@ -7400,6 +7417,15 @@ mod tests {
                         visit: source_visit,
                         ..
                     } if slot == "plan" && source_visit == previous_visit
+                )
+        }));
+        assert!(visit.carries.iter().any(|carry| {
+            carry.name == "rounds"
+                && carry.stage == "next"
+                && matches!(
+                    &carry.origin,
+                    WhyLoopCarryOrigin::ActivationResolution { slot, .. }
+                        if slot == "assessment"
                 )
         }));
         let edge = provenance
@@ -7482,6 +7508,42 @@ mod tests {
         let error = why_route_exhaustions(&recorded, exhausted_source.activation_id()).unwrap_err();
         assert!(error.to_string().contains("competing RouteDecision claims"));
         recorded.route_decisions.pop();
+
+        let decision_index = recorded
+            .route_decisions
+            .iter()
+            .position(|candidate| candidate.id() == decision.id())
+            .unwrap();
+        let removed = recorded.route_decisions.remove(decision_index);
+        let error = why_route_exhaustions(&recorded, exhausted_source.activation_id()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("exhaustion occurrence names no RouteDecision")
+        );
+        recorded.route_decisions.insert(decision_index, removed);
+
+        let mismatched_path = TerminalOccurrenceRecord::new(
+            exhaustion_occurrence.id(),
+            &continuation,
+            TerminalOccurrencePath::ClosedRoute {
+                decision: decision.id(),
+            },
+            TerminalOccurrenceCause::ExhaustedRoute {
+                decision: decision.id(),
+            },
+            exhaustion_occurrence.visit(),
+            exhaustion_occurrence.cohort(),
+            exhaustion_occurrence.category(),
+        )
+        .expect("the persisted record validates the typed path and cause members");
+        recorded.terminal_occurrences = vec![mismatched_path];
+        let error = why_route_exhaustions(&recorded, exhausted_source.activation_id()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("no matching requested back edge")
+        );
 
         let without_visit = TerminalOccurrenceRecord::new(
             exhaustion_occurrence.id(),
@@ -7707,6 +7769,68 @@ mod tests {
             render_activation(&answer).contains("source_unconfined"),
             "the reason reaches the operator"
         );
+    }
+
+    #[test]
+    fn activation_renderer_includes_route_and_join_admission_details() {
+        let answer = WhyActivation {
+            activation: "activation".to_owned(),
+            observed_at_utc_ms: None,
+            clock_quality: None,
+            terminal_observed_at_utc_ms: None,
+            terminal_clock_quality: None,
+            state: "resolved".to_owned(),
+            statement: "resolved".to_owned(),
+            terminal: true,
+            authorizes_attempt: false,
+            attempts: Vec::new(),
+            resolution: None,
+            reuse: None,
+            conflict: None,
+            provenance: Some(WhyActivationProvenance {
+                graph_instance: "graph".to_owned(),
+                continuation: "continuation".to_owned(),
+                summon: "join".to_owned(),
+                origin: "incoming_edges".to_owned(),
+                selected: None,
+                selection: None,
+                incoming_edges: Vec::new(),
+                obligations: vec![WhyActivationObligation {
+                    record: "edge".to_owned(),
+                    source: Some("route".to_owned()),
+                    target: "join".to_owned(),
+                    visit: None,
+                    cohort: None,
+                    bindings: Vec::new(),
+                    route_decision: Some(WhyRouteDecision {
+                        record: "route-decision".to_owned(),
+                        route_site: "route".to_owned(),
+                        terminal_fate: "terminal".to_owned(),
+                        matching: "rules".to_owned(),
+                        disposition: Some("resolved".to_owned()),
+                        matched_rules: vec![serde_json::json!({"rule": "success"})],
+                        evaluated_facts: vec![WhyEvaluatedRouteFact {
+                            kind: "output_value".to_owned(),
+                            source: "resolution".to_owned(),
+                            member: Some("slot".to_owned()),
+                            selector: Some("result.ok".to_owned()),
+                        }],
+                        requested_targets: vec!["join".to_owned()],
+                        admitted_targets: vec!["join".to_owned()],
+                        waking_result: None,
+                    }),
+                }],
+                join_decision: Some("join-decision".to_owned()),
+                loop_visit: None,
+                exhaustions: Vec::new(),
+            }),
+        };
+
+        let rendered = render_activation(&answer);
+
+        assert!(rendered.contains("matched rule {\"rule\":\"success\"}"));
+        assert!(rendered.contains("selector result.ok"));
+        assert!(rendered.contains("admitted by AND-join decision join-decision"));
     }
 
     #[test]
@@ -8558,6 +8682,27 @@ mod tests {
         assert_eq!(
             value["payload"]["invocation_arguments"][0]["json"],
             "\"west\""
+        );
+    }
+
+    #[test]
+    fn graph_instance_query_rejects_duplicate_root_invocation_records() {
+        let (_root, mut recorded) = recorded_with_invocation_argument();
+        let instance = recorded.graph_instances[0].id().to_string();
+        let pinned = recorded
+            .invocation_values
+            .first()
+            .expect("the fixture pins one root invocation")
+            .clone();
+        recorded.invocation_values.push(pinned);
+
+        let error = explain_graph_instance(&recorded, &instance).unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("multiple matching InvocationValues facts"),
+            "{error}"
         );
     }
 
