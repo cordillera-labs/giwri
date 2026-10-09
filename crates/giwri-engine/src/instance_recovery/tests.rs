@@ -2861,6 +2861,124 @@ fn join_lineage_refuses_a_missing_fork_decision() {
 
 #[test]
 fn join_lineage_refuses_a_missing_fork_obligation() {
+    let fixture = join_fork_fixture();
+    let [_left_path, right_path] = fixture.paths;
+    let missing_left_path = RecordId::generate(RecordKind::EdgeObligation);
+    let join = crate::JoinDecisionRecord::new(
+        RecordId::generate(RecordKind::JoinDecision),
+        &fixture.continuation,
+        Name::new("join").unwrap(),
+        fixture.fork.id(),
+        None,
+        vec![
+            crate::JoinRequiredBranch::closed(
+                missing_left_path,
+                Name::new("left").unwrap(),
+                None,
+                crate::JoinPathClosure::TerminalDisposition {
+                    disposition: RecordId::generate(RecordKind::TerminalDisposition),
+                },
+            ),
+            crate::JoinRequiredBranch::blocked(
+                right_path.id(),
+                Name::new("right").unwrap(),
+                None,
+                missing_left_path,
+            ),
+        ],
+        crate::JoinDecisionOutcome::Skipped {
+            blocked_paths: vec![right_path.id()],
+        },
+    )
+    .unwrap();
+    let obligations = [right_path];
+    let records = JoinLineageRecords {
+        activations: &[],
+        route_decisions: std::slice::from_ref(&fixture.fork),
+        obligations: &obligations,
+        joins: std::slice::from_ref(&join),
+        occurrences: &[],
+        resolutions: &[],
+        dispositions: &[],
+        captures: &[],
+    };
+
+    let error = validate_join_decision_lineage(
+        &records,
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation)]),
+    )
+    .expect_err("every required join branch must resolve its fork obligation");
+
+    assert!(
+        error
+            .to_string()
+            .contains("references missing fork EdgeObligation")
+    );
+}
+
+#[test]
+fn join_lineage_refuses_a_missing_join_obligation() {
+    let fixture = join_fork_fixture();
+    let [left_path, right_path] = &fixture.paths;
+    let missing_join_path = RecordId::generate(RecordKind::EdgeObligation);
+    let join = crate::JoinDecisionRecord::new(
+        RecordId::generate(RecordKind::JoinDecision),
+        &fixture.continuation,
+        Name::new("join").unwrap(),
+        fixture.fork.id(),
+        None,
+        vec![
+            crate::JoinRequiredBranch::closed(
+                right_path.id(),
+                Name::new("right").unwrap(),
+                None,
+                crate::JoinPathClosure::TerminalDisposition {
+                    disposition: RecordId::generate(RecordKind::TerminalDisposition),
+                },
+            ),
+            crate::JoinRequiredBranch::blocked(
+                left_path.id(),
+                Name::new("left").unwrap(),
+                Some(missing_join_path),
+                right_path.id(),
+            ),
+        ],
+        crate::JoinDecisionOutcome::Skipped {
+            blocked_paths: vec![left_path.id()],
+        },
+    )
+    .unwrap();
+    let records = JoinLineageRecords {
+        activations: &[],
+        route_decisions: std::slice::from_ref(&fixture.fork),
+        obligations: &fixture.paths,
+        joins: std::slice::from_ref(&join),
+        occurrences: &[],
+        resolutions: &[],
+        dispositions: &[],
+        captures: &[],
+    };
+
+    let error = validate_join_decision_lineage(
+        &records,
+        &HashMap::from([(fixture.continuation.id(), fixture.continuation)]),
+    )
+    .expect_err("every selected join edge must resolve to its admitted obligation");
+
+    assert!(
+        error
+            .to_string()
+            .contains("references missing join EdgeObligation")
+    );
+}
+
+struct JoinForkFixture {
+    continuation: ExecutionContinuationRecord,
+    fork: RouteDecisionRecord,
+    paths: [crate::EdgeObligationRecord; 2],
+}
+
+fn join_fork_fixture() -> JoinForkFixture {
     let continuation = ExecutionContinuationRecord::root(
         RecordId::generate(RecordKind::ExecutionContinuation),
         RecordId::generate(RecordKind::GraphInstance),
@@ -2897,71 +3015,27 @@ fn join_lineage_refuses_a_missing_fork_obligation() {
         targets,
     )
     .unwrap();
-    let right_path = crate::EdgeObligationRecord::new(
-        RecordId::generate(RecordKind::EdgeObligation),
-        &continuation,
-        EdgeObligationOrigin::RouteDecision {
-            decision: fork.id(),
-        },
-        Some(Name::new("fork").unwrap()),
-        Name::new("right").unwrap(),
-        None,
-        Some(fork.id()),
-        Vec::new(),
-    )
-    .unwrap();
-    let missing_left_path = RecordId::generate(RecordKind::EdgeObligation);
-    let join = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &continuation,
-        Name::new("join").unwrap(),
-        fork.id(),
-        None,
-        vec![
-            crate::JoinRequiredBranch::closed(
-                missing_left_path,
-                Name::new("left").unwrap(),
-                None,
-                crate::JoinPathClosure::TerminalDisposition {
-                    disposition: RecordId::generate(RecordKind::TerminalDisposition),
-                },
-            ),
-            crate::JoinRequiredBranch::blocked(
-                right_path.id(),
-                Name::new("right").unwrap(),
-                None,
-                missing_left_path,
-            ),
-        ],
-        crate::JoinDecisionOutcome::Skipped {
-            blocked_paths: vec![right_path.id()],
-        },
-    )
-    .unwrap();
-    let routes = [fork];
-    let obligations = [right_path];
-    let records = JoinLineageRecords {
-        activations: &[],
-        route_decisions: &routes,
-        obligations: &obligations,
-        joins: std::slice::from_ref(&join),
-        occurrences: &[],
-        resolutions: &[],
-        dispositions: &[],
-        captures: &[],
-    };
+    let paths = ["left", "right"].map(|target| {
+        crate::EdgeObligationRecord::new(
+            RecordId::generate(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::RouteDecision {
+                decision: fork.id(),
+            },
+            Some(Name::new("fork").unwrap()),
+            Name::new(target).unwrap(),
+            None,
+            Some(fork.id()),
+            Vec::new(),
+        )
+        .unwrap()
+    });
 
-    let error = validate_join_decision_lineage(
-        &records,
-        &HashMap::from([(continuation.id(), continuation)]),
-    )
-    .expect_err("every required join branch must resolve its fork obligation");
-
-    assert!(
-        error
-            .to_string()
-            .contains("references missing fork EdgeObligation")
-    );
+    JoinForkFixture {
+        continuation,
+        fork,
+        paths,
+    }
 }
 
 #[test]
