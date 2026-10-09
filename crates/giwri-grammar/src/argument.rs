@@ -2,6 +2,7 @@
 //!
 //! This parser is attached to the latest-only 0.5.1 Ritual document surface.
 
+use crate::vocabulary::ritual_document::argument;
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::json_shape::JsonShape;
 use crate::reader::{Result, ValueReader};
@@ -32,7 +33,7 @@ impl ArgumentDefinition {
 
     pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let kind = reader.required("kind")?;
+        let kind = reader.required(argument::KIND)?;
         if kind.string()? != "json" {
             return Err(kind.error(DefinitionErrorKind::UnknownValue {
                 value: kind.string()?.to_owned(),
@@ -40,11 +41,11 @@ impl ArgumentDefinition {
             }));
         }
         let shape = reader
-            .optional("shape")
+            .optional(argument::SHAPE)
             .map(|entry| JsonShape::parse(&entry))
             .transpose()?;
         let default = reader
-            .optional("default")
+            .optional(argument::DEFAULT)
             .map(|entry| {
                 let candidate = entry.canonical_json()?;
                 if let Some(shape) = &shape {
