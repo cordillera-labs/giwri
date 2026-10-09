@@ -4425,7 +4425,6 @@ fn run_observed(
     clippy::too_many_lines,
     reason = "this is the linear preflight-to-Capture-to-root-to-traversal state machine; +              keeping its ordered refusal and durability boundaries visible in one place +              makes it harder to accidentally preserve or execute before authority"
 )]
-// clone-accepted: Real admission and its isolated test harness initialize the same explicit durable continuation state; this copy is kept at the authoritative admission boundary.
 fn run_observed_with_local_config(
     anchored: &ProjectAnchor,
     ritual_path: &Path,
