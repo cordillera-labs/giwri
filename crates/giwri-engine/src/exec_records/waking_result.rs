@@ -50,6 +50,7 @@ pub struct WakingResult {
     elapsed: ObservationDuration,
 }
 
+// clone-accepted: The full durable result and the routing-safe projection expose matching identity accessors; mirroring them lets callers inspect each without converting a projection back into the full record.
 impl WakingResult {
     /// The identity domain this family's canonical bodies are digested in.
     pub const DOMAIN: DigestDomain = DigestDomain::WakingResult;
@@ -353,6 +354,7 @@ pub struct WakingResultRoutingFacts {
     attempt: RecordedAttempt,
 }
 
+// clone-accepted: Routing-safe facts deliberately mirror WakingResult identity getters while excluding candidate evidence and other non-routing state.
 impl WakingResultRoutingFacts {
     /// Project route-safe physical facts from a validated durable result.
     ///
