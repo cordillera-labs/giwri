@@ -3757,31 +3757,31 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
             .is_some_and(|policy| policy.route().is_some());
         if belongs_to_authored_route || self.activation_fork_root(summon, activation)?.is_some() {
             let disposition = TerminalDisposition::new(
-            RecordId::generate(RecordKind::TerminalDisposition),
-            activation,
-            Disposition::Skipped,
-        )
-        .in_continuation(self.continuation);
-        record_terminal_disposition(self.content, self.registry, &disposition).map_err(
-            |error| {
-                ExecError::new(
-                    format!("ritual.summon.{summon}"),
-                    ExecErrorKind::ExecutionProvenance(error.to_string()),
-                )
-            },
-        )?;
-        self.route_sources.insert(
-            activation,
-            RouteSourceFacts {
-                fate: ActivationFate::Terminal(disposition),
-                disposition: Disposition::Skipped,
-                classification: Some(TerminalClassification::detailed(
-                    DispositionDetail::upstream_not_activated(),
-                )),
-                waking_result: None,
-                input_conflict: None,
-            },
-        );
+                RecordId::generate(RecordKind::TerminalDisposition),
+                activation,
+                Disposition::Skipped,
+            )
+            .in_continuation(self.continuation);
+            record_terminal_disposition(self.content, self.registry, &disposition).map_err(
+                |error| {
+                    ExecError::new(
+                        format!("ritual.summon.{summon}"),
+                        ExecErrorKind::ExecutionProvenance(error.to_string()),
+                    )
+                },
+            )?;
+            self.route_sources.insert(
+                activation,
+                RouteSourceFacts {
+                    fate: ActivationFate::Terminal(disposition),
+                    disposition: Disposition::Skipped,
+                    classification: Some(TerminalClassification::detailed(
+                        DispositionDetail::upstream_not_activated(),
+                    )),
+                    waking_result: None,
+                    input_conflict: None,
+                },
+            );
         }
         if let Some(out) = self.events.as_deref_mut() {
             write_event(
