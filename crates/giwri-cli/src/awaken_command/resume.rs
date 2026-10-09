@@ -1790,24 +1790,28 @@ pub(super) fn restore_activation_resolution(
 
 /// Verifies both identities in a recorded semantic-to-file projection, and
 /// refuses a history that pairs unrelated JSON and file bytes.
-fn validate_resolved_value(
+pub(super) fn validate_resolved_value(
     content: &ContentStore<LocalObjectStore>,
     value: giwri_engine::ImmutableValue,
 ) -> Result<(), String> {
-    validate_content_ref(content, value.content())?;
     let semantic = value.semantic_content();
-    if semantic != value.content() {
-        validate_content_ref(content, semantic)?;
-        let projected = content
-            .load(&value.content())
-            .map_err(|error| error.to_string())?;
-        let original = content.load(&semantic).map_err(|error| error.to_string())?;
-        if projected != original {
-            return Err(format!(
-                "recorded JSON value {semantic} does not match its file projection {}",
-                value.content()
-            ));
-        }
+    if semantic == value.content() {
+        return validate_content_ref(content, value.content());
+    }
+
+    // The JSON-file pair has scalar FileContent and JsonValue members. Loading
+    // them once both verifies their digest domains and supplies the bytes to
+    // compare; separately walking and then reloading them only widened the
+    // race window between validation and comparison.
+    let projected = content
+        .load(&value.content())
+        .map_err(|error| error.to_string())?;
+    let original = content.load(&semantic).map_err(|error| error.to_string())?;
+    if projected != original {
+        return Err(format!(
+            "recorded JSON value {semantic} does not match its file projection {}",
+            value.content()
+        ));
     }
     Ok(())
 }

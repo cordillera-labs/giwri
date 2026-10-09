@@ -4768,6 +4768,52 @@ fn resume_content_validation_rejects_an_unsupported_digest_domain() {
 }
 
 #[test]
+fn resume_content_validation_reads_json_projections_once_and_reports_missing_values() {
+    let project = project();
+    let content = giwri_store::ContentStore::new(
+        giwri_store::LocalObjectStore::create(project.path()).expect("the fixture store opens"),
+    );
+    let missing_file = giwri_domain::ContentDigest::compute(
+        giwri_domain::DigestDomain::FileContent,
+        b"not preserved",
+    );
+    let missing_json = giwri_domain::ContentDigest::compute(
+        giwri_domain::DigestDomain::JsonValue,
+        br#"{"answer":42}"#,
+    );
+    let present_file = content
+        .preserve(giwri_domain::DigestDomain::FileContent, br#"{"answer":42}"#)
+        .expect("the projected JSON bytes are preserved")
+        .digest();
+
+    let missing_file_projection =
+        giwri_engine::ImmutableValue::json_file(missing_file, missing_json)
+            .expect("the semantic and projected identities have their declared domains");
+    let missing_file_error =
+        super::resume::validate_resolved_value(&content, missing_file_projection).unwrap_err();
+    assert!(
+        missing_file_error.contains("no preserved value"),
+        "a missing projected file is reported before its JSON source: {missing_file_error}"
+    );
+
+    let missing_json_projection =
+        giwri_engine::ImmutableValue::json_file(present_file, missing_json)
+            .expect("the semantic and projected identities have their declared domains");
+    let missing_json_error =
+        super::resume::validate_resolved_value(&content, missing_json_projection).unwrap_err();
+    assert!(
+        missing_json_error.contains("no preserved value"),
+        "a missing semantic source is reported: {missing_json_error}"
+    );
+    assert!(
+        super::resume::validate_content_ref(&content, missing_json)
+            .unwrap_err()
+            .contains("required JSON value"),
+        "a direct JSON reference gets the JSON-specific diagnostic"
+    );
+}
+
+#[test]
 fn resume_content_validation_enforces_the_nested_tree_depth_limit() {
     let project = project();
     let content = giwri_store::ContentStore::new(
