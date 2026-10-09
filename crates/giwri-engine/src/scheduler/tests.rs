@@ -259,6 +259,8 @@ struct BoundedCycleDecider {
     policy_visits: Vec<(Name, Disposition)>,
     omit_check_policy_target: bool,
     omit_check_next_visit: bool,
+    refuse_visit: Option<Name>,
+    no_routing_for: Option<Name>,
 }
 
 impl ActivationDecider for BoundedCycleDecider {
@@ -288,7 +290,19 @@ impl ActivationDecider for BoundedCycleDecider {
 
     fn visit(&mut self, context: &ActivationContext) -> Result<(), Self::Error> {
         self.contexts.push(context.clone());
+        if self.refuse_visit.as_ref() == Some(context.summon()) {
+            return Err("fixture visit refusal".to_owned());
+        }
         Ok(())
+    }
+
+    fn disposition_for_routing(
+        &mut self,
+        summon: &Name,
+        _activation: ActivationId,
+        disposition: Disposition,
+    ) -> Option<Disposition> {
+        (self.no_routing_for.as_ref() != Some(summon)).then_some(disposition)
     }
 
     fn decide(
@@ -1240,6 +1254,112 @@ fn bounded_cycle_uses_the_serial_cursor_path_without_a_thread_scope() {
             .count(),
         2
     );
+}
+
+#[test]
+fn bounded_cycle_refusals_cover_prefix_serial_and_evented_visit_admission() {
+    let prefix = graph(
+        r#"
+[ritual]
+name = "bounded-prefix-refusal"
+entries = ["prepare", "review"]
+default-runtime = "offline"
+
+[ritual.runtime.offline]
+
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 2
+
+[ritual.summon.prepare]
+command = ["true"]
+
+[ritual.summon.review]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+policy.resolved = ["check"]
+
+[ritual.summon.check]
+command = ["true"]
+policy.resolved = ["review", "report"]
+
+[ritual.summon.report]
+command = ["true"]
+"#,
+    );
+    let selected = BTreeSet::from([name("prepare"), name("review")]);
+    let mut prefix_refusal = BoundedCycleDecider {
+        first: Some(first_cycle_visit()),
+        refuse_visit: Some(name("prepare")),
+        ..BoundedCycleDecider::default()
+    };
+    assert_eq!(
+        traverse_bounded_routed(&prefix, &selected, &mut prefix_refusal),
+        Err(TraversalError::Decision("fixture visit refusal".to_owned()))
+    );
+
+    let ritual = bounded_cycle();
+    let mut serial_refusal = BoundedCycleDecider {
+        first: Some(first_cycle_visit()),
+        refuse_visit: Some(name("review")),
+        ..BoundedCycleDecider::default()
+    };
+    assert_eq!(
+        super::traverse_inner(
+            &ritual,
+            &BTreeSet::new(),
+            None,
+            true,
+            true,
+            None,
+            &mut serial_refusal,
+        ),
+        Err(TraversalError::Decision("fixture visit refusal".to_owned()))
+    );
+
+    let mut evented_refusal = EventedBoundedDecider::new(first_cycle_visit());
+    evented_refusal.inner.refuse_visit = Some(name("review"));
+    assert_eq!(
+        traverse_bounded_routed(&ritual, &BTreeSet::new(), &mut evented_refusal),
+        Err(TraversalError::Decision("fixture visit refusal".to_owned()))
+    );
+}
+
+#[test]
+fn bounded_cycle_does_not_route_a_disposition_without_authority() {
+    let ritual = graph(
+        r#"
+[ritual]
+name = "no-routing-authority"
+entries = ["build"]
+default-runtime = "offline"
+
+[ritual.runtime.offline]
+
+[ritual.summon.build]
+command = ["true"]
+policy.resolved = ["report"]
+
+[ritual.summon.report]
+command = ["true"]
+"#,
+    );
+    let mut decider = BoundedCycleDecider {
+        no_routing_for: Some(name("build")),
+        ..BoundedCycleDecider::default()
+    };
+
+    let traversal = traverse_routed(&ritual, &BTreeSet::new(), &mut decider)
+        .expect("an unobserved routing disposition creates no successor obligation");
+
+    let report = traversal
+        .visits()
+        .iter()
+        .find(|visit| visit.summon() == &name("report"))
+        .expect("unselected Summons remain visible as skipped visits");
+    assert_eq!(report.disposition(), Disposition::Skipped);
+    assert!(!report.attempted());
 }
 
 #[test]
