@@ -666,6 +666,125 @@ command = ["true"]
 }
 
 #[test]
+fn route_detail_projection_uses_each_available_terminal_source() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "route-detail-source-projection"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let name = Name::new("build").unwrap();
+            let details = [
+                giwri_grammar::RouteDetail {
+                    code: giwri_domain::DetailCode::NonzeroExit,
+                    evidence: Some(giwri_grammar::RouteDetailEvidence::ExitCode(1)),
+                },
+                giwri_grammar::RouteDetail {
+                    code: giwri_domain::DetailCode::Signalled,
+                    evidence: Some(giwri_grammar::RouteDetailEvidence::Signal(9)),
+                },
+                giwri_grammar::RouteDetail {
+                    code: giwri_domain::DetailCode::SlotMissing,
+                    evidence: Some(giwri_grammar::RouteDetailEvidence::Slot(
+                        Name::new("result").unwrap(),
+                    )),
+                },
+            ];
+            let rules = giwri_grammar::RouteRules(
+                details
+                    .iter()
+                    .map(|detail| giwri_grammar::RouteRule {
+                        when: RouteWhen::Classified {
+                            disposition: Disposition::ExecutionFailed,
+                            test: ClassifiedTest::Detail(detail.clone()),
+                        },
+                        targets: BTreeSet::new(),
+                    })
+                    .collect(),
+            );
+            let terminal = TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                ActivationId::generate(),
+                Disposition::ExecutionFailed,
+            );
+            let conflict = RecordId::generate(RecordKind::InputConflict);
+            let conflicted = RouteSourceFacts {
+                fate: ActivationFate::Terminal(terminal.clone()),
+                disposition: Disposition::ExecutionFailed,
+                classification: Some(TerminalClassification::detailed(
+                    DispositionDetail::signalled(9),
+                )),
+                waking_result: None,
+                input_conflict: Some(conflict),
+            };
+            let prepared = engine
+                .prepare_route_facts(&name, &conflicted, &rules, None)
+                .expect("a recorded input conflict identifies the typed terminal detail");
+            assert!(
+                prepared
+                    .evaluated_facts
+                    .contains(&EvaluatedRouteFact::TerminalDetail {
+                        source: conflict,
+                        member: Some(RouteDetailEvidenceMember::ExitCode),
+                    })
+            );
+            assert!(
+                prepared
+                    .evaluated_facts
+                    .contains(&EvaluatedRouteFact::TerminalDetail {
+                        source: conflict,
+                        member: Some(RouteDetailEvidenceMember::Signal),
+                    })
+            );
+            assert!(
+                prepared
+                    .evaluated_facts
+                    .contains(&EvaluatedRouteFact::TerminalDetail {
+                        source: conflict,
+                        member: Some(RouteDetailEvidenceMember::Slot),
+                    })
+            );
+
+            let skipped = RouteSourceFacts {
+                fate: ActivationFate::Terminal(TerminalDisposition::new(
+                    RecordId::generate(RecordKind::TerminalDisposition),
+                    ActivationId::generate(),
+                    Disposition::Skipped,
+                )),
+                disposition: Disposition::Skipped,
+                classification: None,
+                waking_result: None,
+                input_conflict: None,
+            };
+            engine
+                .prepare_route_facts(&name, &skipped, &rules, None)
+                .expect("a skipped activation uses its own TerminalDisposition as the source");
+
+            let untyped_failure = RouteSourceFacts {
+                fate: ActivationFate::Terminal(terminal),
+                disposition: Disposition::ExecutionFailed,
+                classification: Some(TerminalClassification::detailed(
+                    DispositionDetail::signalled(9),
+                )),
+                waking_result: None,
+                input_conflict: None,
+            };
+            assert!(
+                engine
+                    .prepare_route_facts(&name, &untyped_failure, &rules, None)
+                    .is_err()
+            );
+        },
+    );
+}
+
+#[test]
 fn route_admission_refuses_missing_activation_and_invalid_waking_reference() {
     with_engine(
         r#"
