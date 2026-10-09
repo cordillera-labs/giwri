@@ -1044,4 +1044,66 @@ mod tests {
         assert_eq!(report.successes, 1);
         assert_eq!(report.pending, 0);
     }
+
+    #[test]
+    fn branch_outcome_closes_a_blocked_join_obligation() {
+        let root = TempDir::new().unwrap();
+        fs::write(
+            root.path().join("giwri.toml"),
+            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"coverage\"\n[capture]\ninclude = [\"ritual.toml\"]\n",
+        )
+        .unwrap();
+        let ritual = root.path().join("ritual.toml");
+        fs::write(
+            &ritual,
+            concat!(
+                "giwri_schema = \"0.5.1\"\n\n",
+                "[ritual]\nruntime.local.capabilities = []\n",
+                "default-runtime = \"local\"\nname = \"coverage\"\nentries = [\"fork\"]\n\n",
+                "[ritual.summon.fork]\ncommand = [\"true\"]\n",
+                "route = [{ when = \"otherwise\", to = [\"left\", \"right\"] }]\n\n",
+                "[ritual.summon.left]\ncommand = [\"false\"]\nafter = [\"fork\"]\n\n",
+                "[ritual.summon.right]\ncommand = [\"true\"]\nafter = [\"fork\"]\n\n",
+                "[ritual.summon.join]\ncommand = [\"true\"]\nafter = [\"left\", \"right\"]\n",
+            ),
+        )
+        .unwrap();
+        let (payload, sound) =
+            crate::awaken_command::run(root.path(), &ritual, &[], true, &[], None, &mut Vec::new())
+                .unwrap();
+        assert!(
+            !sound,
+            "the failed fork branch makes the ritual fail: {payload:?}"
+        );
+
+        let objects = giwri_store::LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(giwri_store::ContentStore::new(objects));
+        let registry =
+            giwri_store::DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let roots = giwri_engine::recorded_family(
+            content.as_ref(),
+            &registry,
+            RecordKind::ExecutionContinuation,
+            ExecutionContinuationRecord::decode,
+        )
+        .unwrap();
+        let root_continuation = roots
+            .into_iter()
+            .find(|continuation| continuation.parent().is_none())
+            .expect("the invocation admitted one root continuation");
+        let id = giwri_domain::ExecutionContinuationId::from_uuid(root_continuation.id().as_uuid())
+            .unwrap();
+        let branch = giwri_engine::reconstruct_branch(
+            content.as_ref(),
+            &registry,
+            id,
+            &giwri_store::Promised::nothing(),
+        )
+        .unwrap();
+        let report = OutcomeReport::from_branch(&branch);
+
+        assert_eq!(report.frontier, OutcomeFrontier::Closed);
+        assert_eq!(report.pending, 0);
+        assert_eq!(report.blocked, 1);
+    }
 }
