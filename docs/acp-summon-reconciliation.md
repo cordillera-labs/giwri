@@ -145,6 +145,8 @@ The expansion must survive normalized/elaborated identity checks and provide a s
 
 ### Internal session artifacts are not ordinary release outputs
 
+**General design owner:** [Artifact exposure, publication eligibility, and deliberate release](artifact-exposure-and-publication.md) defines proposed sink guards and intentional publication of internal references. These are purpose-neutral requirements, not ACP-specific kernel records or new CAS identity.
+
 **Capture for continuation is not Publish or Promotion.** The profile must put checkpoint/transcript and other private harness session material in **declared, disjoint internal output paths**, outside the deliverable workspace tree and the project-root Git worktree. These output slots are still ordinary immutable CAS file/tree values for explicit recurrence routing, and must remain visible in the expanded graph and historical provenance. They should not be picked up by automatic workspace packaging, default Git operations, project-root Publish, or named project-state lineage advancement.
 
 The normal user-facing output set consists of deliverables; an internal `session` or `events` slot requires explicit selection even to expose it as a deliberate archive/export. It should be hard to accidentally publish a session directory while publishing a candidate source tree. Ignoring it via `.gitignore` alone does not suffice because forced Git adds, nested session state and broad captured trees can defeat that convention. Keep the harness's HOME/XDG/session directories and checkpoint export distinct from workspace and avoid indiscriminate ACP raw-event retention.
