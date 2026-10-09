@@ -290,6 +290,7 @@ mod tests {
             "kind = 'exited'",
             "kind = 'signalled'",
             "kind = 'exited'\nsignal = 1",
+            "kind = 'exited'\ncode = 2", // obsolete authored spelling
             "kind = 'timed_out'\nexit_code = 0",
             "kind = 'exited'\nexit_code = 2147483648",
             "kind = 'never_launched'",
