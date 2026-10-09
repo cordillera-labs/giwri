@@ -3,9 +3,9 @@
 //! This is intentionally standalone until the 0.5.1 Ritual cutover. The
 //! predicate carries typed categories, never a diagnostic string.
 
-use crate::vocabulary::ritual_document::route_attempt;
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::{Result, ValueReader};
+use crate::vocabulary::ritual_document::route_attempt;
 use giwri_domain::{
     AttemptKind, Disposition, PreLaunchReason, SecretUnavailable, SetupStage, SetupStep,
     UnavailableReason,
@@ -99,7 +99,9 @@ impl RouteAttempt {
             ))
         })?;
         let attempt = match kind {
-            AttemptKind::Exited => Self::Exited(narrow(&reader.required(route_attempt::EXIT_CODE)?, "exit code")?),
+            AttemptKind::Exited => {
+                Self::Exited(narrow(&reader.required(route_attempt::EXIT_CODE)?, "exit code")?)
+            }
             AttemptKind::Signalled => {
                 Self::Signalled(narrow(&reader.required(route_attempt::SIGNAL)?, "signal")?)
             }
