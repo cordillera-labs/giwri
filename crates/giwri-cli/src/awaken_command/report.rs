@@ -1067,6 +1067,69 @@ mod tests {
     }
 
     #[test]
+    fn graph_instance_outcome_merges_cycle_progress_from_its_leaf_branches() {
+        let root = TempDir::new().unwrap();
+        fs::write(
+            root.path().join("giwri.toml"),
+            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"coverage\"\n[capture]\ninclude = [\"ritual.toml\"]\n",
+        )
+        .unwrap();
+        let ritual = root.path().join("ritual.toml");
+        fs::write(
+            &ritual,
+            concat!(
+                "giwri_schema = \"0.5.1\"\n\n",
+                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+                "name = \"coverage-cycle\"\nentries = [\"iterate\"]\n\n",
+                "[ritual.argument.rounds]\nkind = \"json\"\n",
+                "shape = { type = \"integer\", min = 1, max = 2 }\ndefault = 2\n\n",
+                "[ritual.summon.iterate]\ncommand = [\"true\"]\n",
+                "max_visits = { from = \"invocation.rounds\" }\n",
+                "policy.resolved = [\"finish\", \"iterate\"]\n\n",
+                "[ritual.summon.finish]\ncommand = [\"true\"]\n",
+            ),
+        )
+        .unwrap();
+        let (payload, _) =
+            crate::awaken_command::run(root.path(), &ritual, &[], true, &[], None, &mut Vec::new())
+                .unwrap();
+        let objects = giwri_store::LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(giwri_store::ContentStore::new(objects));
+        let registry =
+            giwri_store::DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let continuations = giwri_engine::recorded_family(
+            content.as_ref(),
+            &registry,
+            RecordKind::ExecutionContinuation,
+            ExecutionContinuationRecord::decode,
+        )
+        .unwrap();
+        let root_continuation = continuations
+            .into_iter()
+            .find(|continuation| continuation.parent().is_none())
+            .unwrap();
+        let continuation =
+            giwri_domain::ExecutionContinuationId::from_uuid(root_continuation.id().as_uuid())
+                .unwrap();
+        let branch = giwri_engine::reconstruct_branch(
+            content.as_ref(),
+            &registry,
+            continuation,
+            &giwri_store::Promised::nothing(),
+        )
+        .unwrap();
+
+        let report = OutcomeReport::from_branches(&[branch.clone(), branch]);
+
+        assert_eq!(report.frontier, OutcomeFrontier::Closed);
+        assert_eq!(report.cycles.len(), 1);
+        assert_eq!(report.cycles[0].entry, "iterate");
+        assert_eq!(report.cycles[0].current_visit, 2);
+        assert_eq!(report.cycles[0].budget, 2);
+        assert_eq!(report.successes, payload.outcome.unwrap().successes);
+    }
+
+    #[test]
     fn branch_outcome_closes_a_blocked_join_obligation() {
         let root = TempDir::new().unwrap();
         fs::write(

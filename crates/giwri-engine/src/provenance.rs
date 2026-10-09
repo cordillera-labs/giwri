@@ -3102,6 +3102,29 @@ mod tests {
         );
         assert!(registry.is_empty());
 
+        let mismatched_values = crate::InvocationValues::resolve(
+            &declarations,
+            &std::collections::BTreeMap::from([(
+                Name::new("tier").unwrap(),
+                CanonicalJson::string("high"),
+            )]),
+        )
+        .unwrap();
+        assert!(
+            super::admit_execution_root_with_invocation(
+                &content,
+                &registry,
+                &instance,
+                &root,
+                b"provenance fixture",
+                &configuration,
+                &mismatched_values,
+                &invocation,
+            )
+            .is_err()
+        );
+        assert!(registry.is_empty());
+
         super::admit_execution_root_with_invocation(
             &content,
             &registry,
@@ -3119,6 +3142,146 @@ mod tests {
             .unwrap();
         assert_eq!(admitted.len(), 1);
         assert_eq!(admitted[0].id(), invocation.id());
+    }
+
+    #[test]
+    fn route_admission_checks_target_coverage_and_closed_outcomes_before_recording() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            record_id(RecordKind::GraphInstance),
+        )
+        .unwrap();
+        let continuation_id =
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+
+        let make_decision = |targets: Vec<Name>| {
+            let context = one_context();
+            let activation = ActivationRecord::new(&context, continuation_id);
+            let fate = crate::ActivationFate::Terminal(crate::TerminalDisposition::new(
+                record_id(RecordKind::TerminalDisposition),
+                activation.activation_id(),
+                Disposition::Resolved,
+            ));
+            crate::RouteDecisionRecord::new(
+                record_id(RecordKind::RouteDecision),
+                &activation,
+                &fate,
+                None,
+                None,
+                None,
+                Vec::new(),
+                crate::RouteDecisionMatch::PolicyDisposition {
+                    disposition: Disposition::Resolved,
+                    targets: targets.clone(),
+                },
+                targets.clone(),
+                targets,
+            )
+            .unwrap()
+        };
+
+        let empty = make_decision(Vec::new());
+        let closed = crate::TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation,
+            crate::TerminalOccurrencePath::ClosedRoute {
+                decision: empty.id(),
+            },
+            crate::TerminalOccurrenceCause::ClosedRoute {
+                decision: empty.id(),
+            },
+            None,
+            None,
+            crate::TerminalOccurrenceCategory::Success,
+        )
+        .unwrap();
+        super::record_route_admission_with_outcome(
+            &content,
+            &registry,
+            &empty,
+            &[],
+            None,
+            Some(&closed),
+        )
+        .expect("a canonical empty route can be finalized with its terminal occurrence");
+
+        let target = Name::new("next").unwrap();
+        let decision = make_decision(vec![target.clone()]);
+        assert!(super::record_route_admission(&content, &registry, &decision, &[]).is_err());
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::RouteDecision))
+                .unwrap()
+                .len(),
+            1,
+            "a route missing its admitted edge is not partially recorded"
+        );
+
+        let obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::RouteDecision {
+                decision: decision.id(),
+            },
+            Some(decision.route_site().clone()),
+            target.clone(),
+            None,
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+        super::record_route_admission(
+            &content,
+            &registry,
+            &decision,
+            std::slice::from_ref(&obligation),
+        )
+        .expect("one exact obligation covers the admitted target");
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::RouteDecision))
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::EdgeObligation))
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn descendant_cut_rejects_a_cyclic_continuation_chain_without_spinning() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let graph = record_id(RecordKind::GraphInstance);
+        let first_id = record_id(RecordKind::ExecutionContinuation);
+        let second_id = record_id(RecordKind::ExecutionContinuation);
+        let unrelated_owner = record_id(RecordKind::ExecutionContinuation);
+        let obligation = record_id(RecordKind::EdgeObligation);
+        let first =
+            ExecutionContinuationRecord::child(first_id, graph, second_id, vec![obligation])
+                .unwrap();
+        let second =
+            ExecutionContinuationRecord::child(second_id, graph, first_id, Vec::new()).unwrap();
+        super::admit_execution_continuation(&content, &registry, &first).unwrap();
+        super::admit_execution_continuation(&content, &registry, &second).unwrap();
+
+        assert!(
+            !super::obligation_is_in_descendant_cut(
+                &content,
+                &registry,
+                obligation,
+                unrelated_owner,
+                second_id,
+            )
+            .unwrap()
+        );
     }
 
     #[derive(Clone)]
@@ -3616,6 +3779,14 @@ mod tests {
             decoded.selection_source(),
             EntrySelectionSource::AutomaticSoleEntry
         );
+        assert!(matches!(
+            EffectiveConfigurationSnapshot::decode(&rewrite_member(
+                snapshot.canonical_bytes(),
+                "schema",
+                Some(CanonicalJson::integer(3)),
+            )),
+            Err(RecordDecodeError::UnsupportedSchema(3))
+        ));
 
         assert!(
             EffectiveConfigurationSnapshot::decode(&rewrite_member(
