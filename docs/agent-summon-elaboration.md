@@ -153,6 +153,8 @@ A profile must not simply run a command and have GIWRI scan all new files afterw
 
 ### 6.1 Internal continuation state is not a publication artifact
 
+**General design owner:** [Artifact exposure, publication eligibility, and deliberate release](artifact-exposure-and-publication.md) specifies the proposed purpose-neutral source-reference classification, guarded sinks and scoped exceptions. This section retains the Agent Summon-specific staging/default requirements; do not implement a second agent-only export policy.
+
 **Default:** Preserve just enough agent state for declared continuation, without publishing it to a mutable project root, Git, a named project-state lineage or any other user-facing release surface. A CAS write, an immutable slot output, a provenance reference and a retention reason are **not** publication, selection or endorsement. Existing [project-state lineage semantics](project-state-lineage-and-selection.md) already distinguish Record, Promotion, Publish and retention; this proposal must not collapse them. Named *Ritual-definition* history (Grimoire/Bloodline) is another separate domain and must not absorb agent transcripts as incidental definition content.
 
 The authored Agent Summon should lower to at least **two disjoint output families**, both inspectable in the expanded graph:
