@@ -1775,6 +1775,41 @@ fn resuming_rejects_unknown_prior_names_and_inconsistent_recorded_fates() {
     );
 }
 
+#[test]
+fn a_non_skipped_prior_fate_cannot_be_replayed_for_an_ineligible_visit() {
+    let ritual = graph(CHAIN);
+    let summon = ritual
+        .summons()
+        .iter()
+        .find(|summon| summon.as_str() == "build")
+        .unwrap();
+    let activation = ActivationId::generate();
+    let resumed = ResumedActivation::new(
+        activation,
+        ActivationOrigin::Entry {
+            selected: true,
+            selection: EntrySelectionSource::AutomaticSoleEntry,
+        },
+        Some(Disposition::Resolved),
+    );
+    let visit = PreparedVisit {
+        summon,
+        activation,
+        loop_scope: None,
+        scope: None,
+        eligible: false,
+        resumed: Some(resumed),
+        loop_visit: None,
+    };
+    let mut state = TraversalState::default();
+    let mut decider = DefaultHooksDecider;
+
+    assert_eq!(
+        finish_prepared_visit(&ritual, &visit, None, &mut state, &mut decider),
+        Err(TraversalError::ResumeDispositionMismatch(summon.clone()))
+    );
+}
+
 /// The default policy activates nothing but `resolved`, so a failure stops
 /// the branch and the stop propagates as ordinary skips.
 #[test]

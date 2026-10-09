@@ -2837,6 +2837,157 @@ mod tests {
     }
 
     #[test]
+    fn obligation_activation_refuses_malformed_admitted_facts() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            record_id(RecordKind::GraphInstance),
+        )
+        .unwrap();
+        let continuation_id =
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+
+        let obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::InitialEntry {
+                invocation_values: record_id(RecordKind::InvocationValues),
+            },
+            None,
+            Name::new("only").unwrap(),
+            None,
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+        let malformed_edge = rewrite_member(
+            &obligation.to_canonical_bytes(),
+            "target",
+            Some(CanonicalJson::integer(7)),
+        );
+        let edge_body = content
+            .preserve(EdgeObligationRecord::DOMAIN, &malformed_edge)
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(obligation.id(), edge_body).unwrap();
+        transaction.finalize().unwrap();
+        let activation = ActivationRecord::new(
+            &one_context()
+                .with_obligations(vec![obligation.id()])
+                .unwrap(),
+            continuation_id,
+        );
+        assert!(record_obligation_activation(&content, &registry, &activation).is_err());
+
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            record_id(RecordKind::GraphInstance),
+        )
+        .unwrap();
+        let continuation_id =
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+        let obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::InitialEntry {
+                invocation_values: record_id(RecordKind::InvocationValues),
+            },
+            None,
+            Name::new("only").unwrap(),
+            None,
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+        let edge_body = content
+            .preserve(
+                EdgeObligationRecord::DOMAIN,
+                &obligation.to_canonical_bytes(),
+            )
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(obligation.id(), edge_body).unwrap();
+        transaction.finalize().unwrap();
+        let prior = ActivationRecord::new(&one_context(), continuation_id);
+        let malformed_prior = rewrite_member(
+            &prior.to_canonical_bytes(),
+            "summon",
+            Some(CanonicalJson::integer(7)),
+        );
+        let prior_body = content
+            .preserve(ActivationRecord::DOMAIN, &malformed_prior)
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(prior.id(), prior_body).unwrap();
+        transaction.finalize().unwrap();
+        let activation = ActivationRecord::new(
+            &one_context()
+                .with_obligations(vec![obligation.id()])
+                .unwrap(),
+            continuation_id,
+        );
+        assert!(record_obligation_activation(&content, &registry, &activation).is_err());
+
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let graph_instance = record_id(RecordKind::GraphInstance);
+        let parent = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            graph_instance,
+        )
+        .unwrap();
+        let obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &parent,
+            EdgeObligationOrigin::RouteDecision {
+                decision: record_id(RecordKind::RouteDecision),
+            },
+            Some(Name::new("build").unwrap()),
+            Name::new("only").unwrap(),
+            None,
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+        let edge_body = content
+            .preserve(
+                EdgeObligationRecord::DOMAIN,
+                &obligation.to_canonical_bytes(),
+            )
+            .unwrap();
+        let child = ExecutionContinuationRecord::child(
+            record_id(RecordKind::ExecutionContinuation),
+            graph_instance,
+            parent.id(),
+            vec![obligation.id()],
+        )
+        .unwrap();
+        let malformed_child = rewrite_member(
+            &child.to_canonical_bytes(),
+            "parent",
+            Some(CanonicalJson::integer(7)),
+        );
+        let child_body = content
+            .preserve(ExecutionContinuationRecord::DOMAIN, &malformed_child)
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(obligation.id(), edge_body).unwrap();
+        transaction.admit(child.id(), child_body).unwrap();
+        transaction.finalize().unwrap();
+        let child_id = ExecutionContinuationId::from_uuid(child.id().as_uuid()).unwrap();
+        let activation = ActivationRecord::new(
+            &one_context()
+                .with_obligations(vec![obligation.id()])
+                .unwrap(),
+            child_id,
+        );
+        assert!(record_obligation_activation(&content, &registry, &activation).is_err());
+    }
+
+    #[test]
     fn a_resumed_activation_claims_an_obligation_only_through_its_pinned_child_cut() {
         let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let registry = MemoryRecordRegistry::new();
@@ -3993,6 +4144,15 @@ mod tests {
             )])),
         );
         assert!(ActivationRecord::decode(&malformed).is_err());
+
+        let unreadable = rewrite_member(
+            &activation.to_canonical_bytes(),
+            "obligations",
+            Some(CanonicalJson::array([CanonicalJson::string(
+                "not-a-record-id",
+            )])),
+        );
+        assert!(ActivationRecord::decode(&unreadable).is_err());
     }
 
     #[test]
