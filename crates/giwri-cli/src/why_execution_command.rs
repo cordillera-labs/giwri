@@ -7494,16 +7494,31 @@ mod tests {
 
         // Competing durable claims for one source/site key are rejected
         // before selecting an exhaustion, even when one claim looks usable.
-        let exhausted_decision = match exhaustion_occurrence.cause() {
-            TerminalOccurrenceCause::ExhaustedRoute { decision } => decision,
-            _ => unreachable!("the selected occurrence is exhausted"),
-        };
         let decision = recorded
             .route_decisions
             .iter()
-            .find(|decision| decision.id() == exhausted_decision)
+            .find(|decision| {
+                decision.source_activation() == exhausted_source.activation_id()
+                    && decision.route_site().as_str() == "fold"
+                    && decision.visit() == Some(second_visit.id())
+                    && decision
+                        .requested_targets()
+                        .iter()
+                        .any(|target| target.as_str() == "review")
+                    && !decision
+                        .admitted_targets()
+                        .iter()
+                        .any(|target| target.as_str() == "review")
+            })
             .expect("the occurrence names its governing route decision")
             .clone();
+        let exhausted_decision = decision.id();
+        assert_eq!(
+            exhaustion_occurrence.cause(),
+            TerminalOccurrenceCause::ExhaustedRoute {
+                decision: exhausted_decision,
+            }
+        );
         recorded.route_decisions.push(decision.clone());
         let error = why_route_exhaustions(&recorded, exhausted_source.activation_id()).unwrap_err();
         assert!(error.to_string().contains("competing RouteDecision claims"));
@@ -8367,6 +8382,39 @@ mod tests {
             crate::error_code::code(&error),
             "unreadable_recorded_history"
         );
+    }
+
+    #[test]
+    fn an_undecodable_terminal_occurrence_is_a_located_error() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let preserved = content
+            .preserve(TerminalOccurrenceRecord::DOMAIN, b"not a canonical body")
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction
+            .admit(
+                RecordId::generate(RecordKind::TerminalOccurrence),
+                preserved,
+            )
+            .unwrap();
+        transaction.finalize().unwrap();
+        drop(registry);
+        drop(content);
+
+        let error = Recorded::read("why.activation", &held(root.path())).unwrap_err();
+        assert_eq!(
+            crate::error_code::code(&error),
+            "unreadable_recorded_history"
+        );
+        assert_eq!(error.location(), "why.activation");
     }
 
     #[test]

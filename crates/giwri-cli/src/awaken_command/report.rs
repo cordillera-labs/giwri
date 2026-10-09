@@ -280,6 +280,16 @@ enum PendingPathKey {
     Activation(ActivationId),
 }
 
+fn terminal_activation(cause: TerminalOccurrenceCause) -> Option<giwri_domain::RecordId> {
+    match cause {
+        TerminalOccurrenceCause::ResolvedActivation { activation, .. }
+        | TerminalOccurrenceCause::FailedActivation { activation, .. } => Some(activation),
+        TerminalOccurrenceCause::ExhaustedRoute { .. }
+        | TerminalOccurrenceCause::ClosedRoute { .. }
+        | TerminalOccurrenceCause::BlockedJoin { .. } => None,
+    }
+}
+
 fn pending_path_keys(branch: &BranchRecovery) -> HashSet<PendingPathKey> {
     let occurrences = branch.terminal_occurrences();
     let closed_tokens: HashSet<_> = occurrences
@@ -288,13 +298,7 @@ fn pending_path_keys(branch: &BranchRecovery) -> HashSet<PendingPathKey> {
         .collect();
     let terminal_activations: HashSet<_> = occurrences
         .iter()
-        .filter_map(|occurrence| match occurrence.cause() {
-            TerminalOccurrenceCause::ResolvedActivation { activation, .. }
-            | TerminalOccurrenceCause::FailedActivation { activation, .. } => Some(activation),
-            TerminalOccurrenceCause::ExhaustedRoute { .. }
-            | TerminalOccurrenceCause::ClosedRoute { .. }
-            | TerminalOccurrenceCause::BlockedJoin { .. } => None,
-        })
+        .filter_map(|occurrence| terminal_activation(occurrence.cause()))
         .collect();
     let terminalized_obligations: HashSet<_> = branch
         .activation_records()
@@ -742,8 +746,9 @@ mod tests {
     use super::{
         AmbiguousPhysicalAttempt, AwakenPayload, AwakenVisit, CycleProgress,
         GraphInstanceOutcomeReport, LeafOutcomeReport, OutcomeFrontier, OutcomeReport,
-        PendingPathKey, is_sound, merge_cycle_progress, outcome_summary, pending_obligation_key,
-        render_graph_instance_outcome, summary_line, summary_line_for_visits,
+        PendingPathKey, TerminalOccurrenceCause, is_sound, merge_cycle_progress, outcome_summary,
+        pending_obligation_key, render_graph_instance_outcome, summary_line,
+        summary_line_for_visits, terminal_activation,
     };
     use giwri_domain::{RecordId, RecordKind, WakingId};
     use giwri_engine::{EdgeObligationOrigin, EdgeObligationRecord, ExecutionContinuationRecord};
@@ -1011,6 +1016,45 @@ mod tests {
     }
 
     #[test]
+    fn terminal_occurrence_causes_close_only_their_own_activation_paths() {
+        let activation = RecordId::generate(RecordKind::Activation);
+
+        assert_eq!(
+            terminal_activation(TerminalOccurrenceCause::ResolvedActivation {
+                activation,
+                resolution: RecordId::generate(RecordKind::ActivationResolution),
+            }),
+            Some(activation)
+        );
+        assert_eq!(
+            terminal_activation(TerminalOccurrenceCause::FailedActivation {
+                activation,
+                disposition: RecordId::generate(RecordKind::TerminalDisposition),
+            }),
+            Some(activation)
+        );
+        assert_eq!(
+            terminal_activation(TerminalOccurrenceCause::ExhaustedRoute {
+                decision: RecordId::generate(RecordKind::RouteDecision),
+            }),
+            None
+        );
+        assert_eq!(
+            terminal_activation(TerminalOccurrenceCause::ClosedRoute {
+                decision: RecordId::generate(RecordKind::RouteDecision),
+            }),
+            None
+        );
+        assert_eq!(
+            terminal_activation(TerminalOccurrenceCause::BlockedJoin {
+                decision: RecordId::generate(RecordKind::JoinDecision),
+                blocked_path: RecordId::generate(RecordKind::EdgeObligation),
+            }),
+            None
+        );
+    }
+
+    #[test]
     fn branch_outcome_counts_pending_activation_records() {
         let root = TempDir::new().unwrap();
         fs::write(
@@ -1233,7 +1277,7 @@ mod tests {
             )
             .is_ok()
             {
-                continue;
+                break;
             }
 
             let objects = giwri_store::LocalObjectStore::create(root.path()).unwrap();
