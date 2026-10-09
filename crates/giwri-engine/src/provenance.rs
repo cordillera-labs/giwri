@@ -2123,6 +2123,7 @@ impl ActivationRecord {
     }
 }
 
+// clone-accepted: This provenance record validates the same typed-reference invariant as other durable records, with errors located at its own schema member.
 fn validate_record_kind(
     id: RecordId,
     expected: RecordKind,
