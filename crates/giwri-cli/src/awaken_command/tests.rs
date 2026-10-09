@@ -1,6 +1,41 @@
 use super::*;
 use crate::content_substrate::open_content_substrate;
 
+#[test]
+fn traversal_error_mapping_covers_each_scheduler_failure_family() {
+    let name = || Name::new("entry").unwrap();
+    let errors = vec![
+        TraversalError::UndeclaredEntry(name()),
+        TraversalError::NoEntrySelected(std::collections::BTreeSet::from([name()])),
+        TraversalError::UndecidableProducer(name()),
+        TraversalError::UnsupportedExecution(giwri_engine::UnsupportedExecution::Route(name())),
+        TraversalError::Unorderable(std::collections::BTreeSet::from([name()])),
+        TraversalError::ResumeOriginMismatch(name()),
+        TraversalError::ResumeDispositionMismatch(name()),
+        TraversalError::UnknownPriorActivation(name()),
+        TraversalError::RouteDecisionUnavailable(name()),
+        TraversalError::DecisionCountMismatch {
+            expected: 2,
+            actual: 1,
+        },
+        TraversalError::DecisionCompletionUnavailable,
+        TraversalError::UnexpectedDecisionCompletion(ActivationId::generate()),
+        TraversalError::LoopVisitUnavailable(name()),
+        TraversalError::InvalidRouteTargets {
+            summon: name(),
+            targets: std::collections::BTreeSet::from([Name::new("missing").unwrap()]),
+        },
+        TraversalError::Decision(ExecError::new(
+            "scheduler",
+            ExecErrorKind::ExecutionProvenance("fixture refusal".to_owned()),
+        )),
+    ];
+
+    for error in errors {
+        assert!(!traversal_error_to_giwri(error).to_string().is_empty());
+    }
+}
+
 /// The project root, opened and held, for the tests that call the anchored
 /// entry points directly.
 ///
