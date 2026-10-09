@@ -1567,22 +1567,20 @@ fn decode_visit_selector(reader: &BodyReader<'_>) -> Result<VisitValueSelector, 
 }
 
 
-// clone-accepted: Optional RouteDecision links preserve distinct malformed-reference errors from required links, despite identical typed record parsing.
 fn optional_typed_reference(
     reader: &BodyReader<'_>,
     member: &str,
     expected: RecordKind,
 ) -> Result<Option<RecordId>, RecordDecodeError> {
-    let Some(text) = reader.optional_text(member)? else {
-        return Ok(None);
-    };
-    match text.parse::<RecordId>() {
-        Ok(id) if id.kind() == expected => Ok(Some(id)),
-        _ => Err(RecordDecodeError::UnreadableValue {
+    crate::record_encoding::typed_references::optional_typed_reference(
+        reader,
+        member,
+        expected,
+        |text| RecordDecodeError::UnreadableValue {
             member: member.to_owned(),
             value: text.to_owned(),
-        }),
-    }
+        },
+    )
 }
 
 
