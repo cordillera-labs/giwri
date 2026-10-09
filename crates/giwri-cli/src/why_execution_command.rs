@@ -7810,31 +7810,42 @@ mod tests {
                 selected: None,
                 selection: None,
                 incoming_edges: Vec::new(),
-                obligations: vec![WhyActivationObligation {
-                    record: "edge".to_owned(),
-                    source: Some("route".to_owned()),
-                    target: "join".to_owned(),
-                    visit: None,
-                    cohort: None,
-                    bindings: Vec::new(),
-                    route_decision: Some(WhyRouteDecision {
-                        record: "route-decision".to_owned(),
-                        route_site: "route".to_owned(),
-                        terminal_fate: "terminal".to_owned(),
-                        matching: "rules".to_owned(),
-                        disposition: Some("resolved".to_owned()),
-                        matched_rules: vec![serde_json::json!({"rule": "success"})],
-                        evaluated_facts: vec![WhyEvaluatedRouteFact {
-                            kind: "output_value".to_owned(),
-                            source: "resolution".to_owned(),
-                            member: Some("slot".to_owned()),
-                            selector: Some("result.ok".to_owned()),
-                        }],
-                        requested_targets: vec!["join".to_owned()],
-                        admitted_targets: vec!["join".to_owned()],
-                        waking_result: None,
-                    }),
-                }],
+                obligations: vec![
+                    WhyActivationObligation {
+                        record: "edge".to_owned(),
+                        source: Some("route".to_owned()),
+                        target: "join".to_owned(),
+                        visit: None,
+                        cohort: None,
+                        bindings: Vec::new(),
+                        route_decision: Some(WhyRouteDecision {
+                            record: "route-decision".to_owned(),
+                            route_site: "route".to_owned(),
+                            terminal_fate: "terminal".to_owned(),
+                            matching: "rules".to_owned(),
+                            disposition: Some("resolved".to_owned()),
+                            matched_rules: vec![serde_json::json!({"rule": "success"})],
+                            evaluated_facts: vec![WhyEvaluatedRouteFact {
+                                kind: "output_value".to_owned(),
+                                source: "resolution".to_owned(),
+                                member: Some("slot".to_owned()),
+                                selector: Some("result.ok".to_owned()),
+                            }],
+                            requested_targets: vec!["join".to_owned()],
+                            admitted_targets: vec!["join".to_owned()],
+                            waking_result: None,
+                        }),
+                    },
+                    WhyActivationObligation {
+                        record: "legacy-edge".to_owned(),
+                        source: None,
+                        target: "join".to_owned(),
+                        visit: None,
+                        cohort: None,
+                        bindings: Vec::new(),
+                        route_decision: None,
+                    },
+                ],
                 join_decision: Some("join-decision".to_owned()),
                 loop_visit: None,
                 exhaustions: Vec::new(),
@@ -8810,12 +8821,8 @@ mod tests {
             .digest();
         recorded.invocation_values[0] = invocation_record_with_value_digest(&original, digest);
 
-        let error = load_graph_instance_invocation_arguments(
-            &recorded,
-            Some(&recorded.invocation_values[0]),
-            RecordedQuestion::GraphInstance.location(),
-        )
-        .unwrap_err();
+        let instance = recorded.graph_instances[0].id().to_string();
+        let error = explain_graph_instance(&recorded, &instance).unwrap_err();
 
         assert_eq!(
             crate::error_code::code(&error),
