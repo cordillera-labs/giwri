@@ -2852,16 +2852,11 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 }
             }
         }
-        let typed = giwri_engine::materialize_recorded_typed_inputs(
+        let typed = materialize_recorded_inputs_for_summon(
+            name,
             self.content,
             resolved_set.typed_deliveries(),
-        )
-        .map_err(|error| {
-            ExecError::new(
-                format!("ritual.summon.{name}"),
-                ExecErrorKind::InputResolution(error.to_string()),
-            )
-        })?;
+        )?;
         let view = Self::view_spec(summon, &resolved_set, typed.view_scopes());
         let plan = ActivationPlan::of_summon(
             activation,
@@ -4726,13 +4721,8 @@ fn run_observed_with_local_config(
         &engine.diagnostics,
         &engine.boundaries,
     );
-    let recovered = giwri_engine::reconstruct_branch(
-        content.as_ref(),
-        &registry,
-        continuation,
-        &giwri_store::Promised::nothing(),
-    )
-    .map_err(|error| graph_instance_admission_error(ritual_path, error.to_string()))?;
+    let recovered =
+        reconstruct_branch_for_awaken(ritual_path, content.as_ref(), &registry, continuation)?;
     rendered_payload.outcome = Some(outcome_report(&recovered));
     let sound = is_sound(&rendered_payload);
     // The completed path, stated rather than implied. Every early return above
@@ -4746,6 +4736,34 @@ fn graph_instance_admission_error(location: &Path, detail: String) -> GiwriError
         location.display().to_string(),
         ExecErrorKind::GraphInstanceAdmission(detail),
     ))
+}
+
+fn materialize_recorded_inputs_for_summon(
+    name: &Name,
+    content: &ContentStore<LocalObjectStore>,
+    deliveries: &[giwri_engine::TypedDeliveryProvenance],
+) -> Result<giwri_engine::PreparedTypedInputs, ExecError> {
+    giwri_engine::materialize_recorded_typed_inputs(content, deliveries).map_err(|error| {
+        ExecError::new(
+            format!("ritual.summon.{name}"),
+            ExecErrorKind::InputResolution(error.to_string()),
+        )
+    })
+}
+
+fn reconstruct_branch_for_awaken(
+    location: &Path,
+    content: &ContentStore<LocalObjectStore>,
+    registry: &DurableRecordRegistry,
+    continuation: ExecutionContinuationId,
+) -> Result<giwri_engine::BranchRecovery, GiwriError> {
+    giwri_engine::reconstruct_branch(
+        content,
+        registry,
+        continuation,
+        &giwri_store::Promised::nothing(),
+    )
+    .map_err(|error| graph_instance_admission_error(location, error.to_string()))
 }
 
 fn graph_instance_admission_result<T, E: std::fmt::Display>(
