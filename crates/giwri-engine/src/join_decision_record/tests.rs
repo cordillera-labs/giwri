@@ -673,6 +673,12 @@ fn branch_codec_covers_each_closed_evidence_and_path_closure() {
             record_id(RecordKind::EdgeObligation),
             record_id(RecordKind::ActivationResolution),
         ),
+        JoinRequiredBranch::satisfied(
+            record_id(RecordKind::EdgeObligation),
+            id_name("capture_satisfied"),
+            record_id(RecordKind::EdgeObligation),
+            record_id(RecordKind::Capture),
+        ),
         JoinRequiredBranch::closed(
             record_id(RecordKind::EdgeObligation),
             id_name("route_closed"),
@@ -829,6 +835,14 @@ fn join_decision_validation_rejects_invalid_record_ids_and_branch_invariants() {
         )
         .is_err()
     };
+    let mut wrong_fork_family = JoinRequiredBranch::satisfied(
+        record_id(RecordKind::EdgeObligation),
+        id_name("wrong_fork"),
+        record_id(RecordKind::EdgeObligation),
+        record_id(RecordKind::ActivationResolution),
+    );
+    wrong_fork_family.fork_obligation = record_id(RecordKind::Capture);
+    assert!(rejected(wrong_fork_family));
     assert!(rejected(JoinRequiredBranch::satisfied(
         record_id(RecordKind::EdgeObligation),
         id_name("satisfied"),
@@ -938,4 +952,32 @@ fn join_decision_decoder_rejects_unknown_branch_evidence_and_closure_kinds() {
         Err(RecordDecodeError::UnreadableValue { member, value })
             if member == "state.kind" && value == "future"
     ));
+
+    let eligible = eligible_fixture();
+    let mut members = CanonicalJson::parse(&eligible.to_canonical_bytes())
+        .unwrap()
+        .members()
+        .unwrap()
+        .to_vec();
+    let branches = members
+        .iter_mut()
+        .find(|(name, _)| name == "required_branches")
+        .unwrap();
+    let mut branch_values = branches.1.items().unwrap().to_vec();
+    let mut branch_members = branch_values[0].members().unwrap().to_vec();
+    let state = branch_members
+        .iter_mut()
+        .find(|(name, _)| name == "state")
+        .unwrap();
+    let mut state_members = state.1.members().unwrap().to_vec();
+    state_members
+        .iter_mut()
+        .find(|(name, _)| name == "fate")
+        .unwrap()
+        .1 = CanonicalJson::string(record_id(RecordKind::TerminalDisposition).to_string());
+    state.1 = CanonicalJson::object_of_distinct_members(state_members);
+    branch_values[0] = CanonicalJson::object_of_distinct_members(branch_members);
+    branches.1 = CanonicalJson::array(branch_values);
+    let wrong_fate = CanonicalJson::object_of_distinct_members(members);
+    assert!(JoinDecisionRecord::decode(&wrong_fate.to_canonical_bytes()).is_err());
 }

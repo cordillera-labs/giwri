@@ -494,11 +494,7 @@ fn validate_identity(id: RecordId) -> Result<(), RecordDecodeError> {
 }
 
 fn validate_branch(branch: &JoinRequiredBranch) -> Result<(), RecordDecodeError> {
-    validate_reference(
-        branch.fork_obligation,
-        RecordKind::EdgeObligation,
-        "required_branches.fork_obligation",
-    )?;
+    validate_fork_obligation(branch.fork_obligation)?;
     if let Some(obligation) = branch.join_obligation {
         validate_reference(
             obligation,
@@ -577,6 +573,16 @@ fn validate_reference(
             "a typed reference to the required record family",
         ))
     }
+}
+
+fn validate_fork_obligation(id: RecordId) -> Result<(), RecordDecodeError> {
+    let expected = RecordKind::EdgeObligation;
+    let member = "required_branches.fork_obligation";
+    validate_reference(id, expected, member)
+}
+
+fn is_satisfied_fate(id: RecordId) -> bool {
+    id.kind() == RecordKind::ActivationResolution || id.kind() == RecordKind::Capture
 }
 
 fn id_value(id: RecordId) -> CanonicalJson {
@@ -677,12 +683,9 @@ fn decode_evidence(reader: &BodyReader<'_>) -> Result<JoinBranchEvidence, Record
     match reader.text("kind")? {
         "satisfied" => {
             let fate = reader.named("fate", |text| {
-                text.parse::<RecordId>().ok().filter(|id| {
-                    matches!(
-                        id.kind(),
-                        RecordKind::ActivationResolution | RecordKind::Capture
-                    )
-                })
+                text.parse::<RecordId>()
+                    .ok()
+                    .filter(|id| is_satisfied_fate(*id))
             })?;
             Ok(JoinBranchEvidence::Satisfied { fate })
         }
@@ -692,20 +695,16 @@ fn decode_evidence(reader: &BodyReader<'_>) -> Result<JoinBranchEvidence, Record
                 "route_decision" => JoinPathClosure::RouteDecision {
                     decision: typed_reference(reader, "decision", RecordKind::RouteDecision)?,
                 },
-                "terminal_disposition" => JoinPathClosure::TerminalDisposition {
-                    disposition: typed_reference(
-                        reader,
-                        "disposition",
-                        RecordKind::TerminalDisposition,
-                    )?,
-                },
-                "resolved_terminal" => JoinPathClosure::ResolvedTerminal {
-                    resolution: typed_reference(
-                        reader,
-                        "resolution",
-                        RecordKind::ActivationResolution,
-                    )?,
-                },
+                "terminal_disposition" => {
+                    let d =
+                        typed_reference(reader, "disposition", RecordKind::TerminalDisposition)?;
+                    JoinPathClosure::TerminalDisposition { disposition: d }
+                }
+                "resolved_terminal" => {
+                    let r =
+                        typed_reference(reader, "resolution", RecordKind::ActivationResolution)?;
+                    JoinPathClosure::ResolvedTerminal { resolution: r }
+                }
                 value => {
                     return Err(RecordDecodeError::UnreadableValue {
                         member: "state.cause".to_owned(),
