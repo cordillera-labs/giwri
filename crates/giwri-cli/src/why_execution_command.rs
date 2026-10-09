@@ -8261,6 +8261,79 @@ mod tests {
     }
 
     #[test]
+    fn graph_instance_question_reads_its_pinned_invocation_argument() {
+        const WITH_ARGUMENT: &str = concat!(
+            "giwri_schema = \"0.5.1\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\n",
+            "default-runtime = \"local\"\nname = \"argument\"\nentries = [\"build\"]\n\n",
+            "[ritual.argument.region]\nkind = \"json\"\n",
+            "shape = { type = \"string\", max_bytes = 64 }\ndefault = \"north\"\n\n",
+            "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        );
+        let (root, ritual) = project(WITH_ARGUMENT);
+        let anchor = held(root.path());
+        let arguments = std::collections::BTreeMap::from([(
+            giwri_grammar::Name::new("region").unwrap(),
+            CanonicalJson::string("west"),
+        )]);
+        let (payload, sound) = crate::awaken_command::run_anchored_with_arguments(
+            &anchor,
+            &ritual,
+            &[],
+            &arguments,
+            true,
+            &[],
+            None,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert!(sound, "{payload:?}");
+        let graph_instance = reopen(root.path()).graph_instances[0].id().to_string();
+
+        let machine = run(
+            true,
+            root.path(),
+            RecordedQuestion::GraphInstance,
+            &graph_instance,
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&machine).unwrap();
+
+        assert_eq!(
+            value["payload"]["invocation_arguments"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            value["payload"]["invocation_arguments"][0]["name"],
+            "region"
+        );
+        assert_eq!(
+            value["payload"]["invocation_arguments"][0]["json"],
+            "\"west\""
+        );
+    }
+
+    #[test]
+    fn absent_invocation_value_pin_explains_as_no_arguments() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let recorded = reopen(root.path());
+
+        assert!(
+            load_graph_instance_invocation_arguments(
+                &recorded,
+                None,
+                RecordedQuestion::GraphInstance.location(),
+            )
+            .unwrap()
+            .is_empty()
+        );
+    }
+
+    #[test]
     #[expect(
         clippy::too_many_lines,
         reason = "the graph-instance branch fixture verifies sibling provenance is never flattened into one continuation"
