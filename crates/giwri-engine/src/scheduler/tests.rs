@@ -710,16 +710,23 @@ struct OverlapGate {
     overlapped: AtomicBool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum CompletionFault {
+    #[default]
+    None,
+    Duplicate,
+    WrongSummon,
+    Omitted,
+}
+
 struct EventedBoundedDecider {
     inner: BoundedCycleDecider,
     sender: Sender<(Name, ActivationId, Disposition)>,
     receiver: Receiver<(Name, ActivationId, Disposition)>,
     gate: Arc<OverlapGate>,
-    duplicate_completion: bool,
-    wrong_summon_completion: bool,
+    completion_fault: CompletionFault,
     report_completes_first: bool,
     completion_order: Vec<Name>,
-    omit_completion: bool,
     pending_summons: BTreeSet<Name>,
 }
 
@@ -734,11 +741,9 @@ impl EventedBoundedDecider {
             sender,
             receiver,
             gate: Arc::new(OverlapGate::default()),
-            duplicate_completion: false,
-            wrong_summon_completion: false,
+            completion_fault: CompletionFault::None,
             report_completes_first: true,
             completion_order: Vec::new(),
-            omit_completion: false,
             pending_summons: BTreeSet::new(),
         }
     }
@@ -751,19 +756,19 @@ impl EventedBoundedDecider {
 
     fn without_completion(first: LoopVisitRecord) -> Self {
         let mut decider = Self::new(first);
-        decider.omit_completion = true;
+        decider.completion_fault = CompletionFault::Omitted;
         decider
     }
 
     fn with_duplicate_completion(first: LoopVisitRecord) -> Self {
         let mut decider = Self::new(first);
-        decider.duplicate_completion = true;
+        decider.completion_fault = CompletionFault::Duplicate;
         decider
     }
 
     fn with_wrong_summon_completion(first: LoopVisitRecord) -> Self {
         let mut decider = Self::new(first);
-        decider.wrong_summon_completion = true;
+        decider.completion_fault = CompletionFault::WrongSummon;
         decider
     }
 }
@@ -827,14 +832,14 @@ impl ActivationDecider for EventedBoundedDecider {
         if !report_from_first_visit && !check_from_second_visit && !queued_for_completion {
             return Ok(DecisionDispatch::Settled(disposition));
         }
-        if self.omit_completion {
+        if self.completion_fault == CompletionFault::Omitted {
             return Ok(DecisionDispatch::Pending);
         }
 
         let gate = Arc::clone(&self.gate);
         let sender = self.sender.clone();
-        let duplicate_completion = self.duplicate_completion;
-        let reported_summon = if self.wrong_summon_completion {
+        let duplicate_completion = self.completion_fault == CompletionFault::Duplicate;
+        let reported_summon = if self.completion_fault == CompletionFault::WrongSummon {
             name("unexpected")
         } else {
             summon.clone()
@@ -887,7 +892,7 @@ impl ActivationDecider for EventedBoundedDecider {
     fn receive_completion(
         &mut self,
     ) -> Result<Option<(Name, ActivationId, Disposition)>, Self::Error> {
-        if self.omit_completion {
+        if self.completion_fault == CompletionFault::Omitted {
             return Ok(None);
         }
         let completion = self
