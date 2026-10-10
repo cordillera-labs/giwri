@@ -1700,11 +1700,7 @@ fn visit_summons_in_scope<'graph, D: ActivationDecider>(
             None
         };
         visits.push(finish_prepared_visit(
-            graph,
-            &visit,
-            decision,
-            state,
-            decider,
+            graph, &visit, decision, state, decider,
         )?);
     }
     Ok(visits)
