@@ -5706,11 +5706,19 @@ fn branch_recovery_preserves_loop_scope_and_carry_lineage_across_resume() {
         .is_err()
     );
     assert_eq!(
-        fixture.registry.enumerate(Some(RecordKind::RouteDecision)).unwrap().len(),
+        fixture
+            .registry
+            .enumerate(Some(RecordKind::RouteDecision))
+            .unwrap()
+            .len(),
         0
     );
     assert_eq!(
-        fixture.registry.enumerate(Some(RecordKind::EdgeObligation)).unwrap().len(),
+        fixture
+            .registry
+            .enumerate(Some(RecordKind::EdgeObligation))
+            .unwrap()
+            .len(),
         0
     );
     crate::record_route_admission_with_next_visit(
