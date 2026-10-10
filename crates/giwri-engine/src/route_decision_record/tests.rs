@@ -697,6 +697,12 @@ fn route_decision_decoder_rejects_tampering_and_unknown_members() {
         ));
     }
 
+}
+
+#[test]
+fn route_decision_decoder_refuses_wrong_invocation_reference_family() {
+    let record = fixture();
+    let value = CanonicalJson::parse(&record.to_canonical_bytes()).unwrap();
     let mut members = value.members().unwrap().to_vec();
     members
         .iter_mut()
