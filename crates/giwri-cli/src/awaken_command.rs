@@ -2335,7 +2335,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     let bytes = self
                         .content
                         .load(&digest)
-                        .map_err(|error| giwri_engine::TypedInputDeliveryError::Storage(error))?;
+                        .map_err(giwri_engine::TypedInputDeliveryError::Storage)?;
                     let value = CanonicalJson::parse(&bytes).map_err(|_| {
                         giwri_engine::TypedInputDeliveryError::IncompatibleValueKind {
                             source: source.clone(),
