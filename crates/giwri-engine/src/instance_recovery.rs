@@ -1497,10 +1497,6 @@ fn validate_recovered_control_lineage(
     )
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "a JoinDecision is valid only when its fork, branch edges, consumer, and terminal leaves agree"
-)]
 fn terminal_join_source_matches(
     source: &ActivationRecord,
     expected_source: &giwri_grammar::Name,
@@ -1509,6 +1505,10 @@ fn terminal_join_source_matches(
     source.summon() == expected_source && source.loop_visit() == expected_visit
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "validating a JoinDecision requires one coherent cross-record lineage and all closure branches"
+)]
 fn validate_join_decision_lineage(
     records: &JoinLineageRecords<'_>,
     continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
