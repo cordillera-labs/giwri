@@ -764,6 +764,11 @@ impl RecordedAttempt {
     /// # Errors
     ///
     /// Refuses every member shape the `AttemptOutcome` encoder cannot write.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the already-validated attempt detail contradicts the
+    /// range guaranteed by `AttemptOutcome::validate`.
     pub fn decode(value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
         let reason = AttemptOutcome::validate("outcome", value)?;
         BodyReader::item("outcome", value, |outcome| {
