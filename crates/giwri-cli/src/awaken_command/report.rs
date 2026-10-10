@@ -643,10 +643,7 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
 
 fn render_unresolved_visit(visit: &AwakenVisit) -> String {
     let mut rendered = match &visit.diagnostic {
-        Some(diagnostic) => format!(
-            "{} ({}: {diagnostic})",
-            visit.summon, visit.disposition
-        ),
+        Some(diagnostic) => format!("{} ({}: {diagnostic})", visit.summon, visit.disposition),
         None => format!("{} ({})", visit.summon, visit.disposition),
     };
     if visit.disposition == disposition_keyword(Disposition::PublishAmbiguous) {
