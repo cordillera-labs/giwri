@@ -2633,6 +2633,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "blocked-join admission requires jointly checking the branch edge and its precise terminal occurrence"
+    )]
     fn skipped_join_activation_requires_its_exact_blocked_path_occurrence() {
         let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let registry = MemoryRecordRegistry::new();
@@ -3066,6 +3070,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one admission transaction is altered across several independently malformed durable facts"
+    )]
     fn obligation_activation_refuses_malformed_admitted_facts() {
         let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let registry = MemoryRecordRegistry::new();
@@ -3374,6 +3382,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "target coverage, closed decisions and durable admission must be checked against one shared route fixture"
+    )]
     fn route_admission_checks_target_coverage_and_closed_outcomes_before_recording() {
         let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let registry = MemoryRecordRegistry::new();
@@ -3735,6 +3747,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "next-visit pinning and the back-edge record are one causally connected admission witness"
+    )]
     fn route_admission_pins_only_the_exact_next_loop_visit_from_its_back_edge() {
         let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let registry = MemoryRecordRegistry::new();
