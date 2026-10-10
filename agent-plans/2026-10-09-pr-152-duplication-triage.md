@@ -22,7 +22,7 @@ Line numbers are from the **original failing preflight**, before the review comm
 
 | # | Original clone location and responsibility | Disposition | Resolution |
 |---|---|---|---|
-| 1 | CLI awaken route vs policy visit (3565/3591) | Refactor | Implemented: shared `restored_visit_selection`, keeping live route/policy evaluation distinct |
+| 1 | CLI awaken route vs policy visit (3565/3591) | Refactor | Implemented: `route_selection_in_visit` owns the common live-facts/replay fork and `restored_visit_selection` owns recorded targets/next-visit reconstruction; authored and policy live evaluators remain separate |
 | 2 | CLI visit vs acyclic policy restored-target lookup (3566/3617) | Refactor | Implemented: shared `prior_route_targets`; acyclic API never admits a next visit |
 | 3 | CLI skip event emission (3774/3815) | Refactor | Implemented: durable terminal admission remains conditional, one event is emitted afterwards |
 | 4 | CLI history-association entrypoint signature (4066/4097) | Accept | Separate compatibility and pool-aware entrypoints delegate; parameter repetition is interface boilerplate |
@@ -56,6 +56,12 @@ Line numbers are from the **original failing preflight**, before the review comm
 | 32 | Typed stdin vs carry reader (input:127/recurrence:107) | Accept | Only basic closed-table mechanics overlap; their source restrictions differ |
 | 33 | Carry vs argument parser adapter (recurrence:68/argument:27) | Accept | Local wrappers preserve distinct declaration contracts |
 | 34 | Route rules vs argument parser adapter (route_rule:83/argument:27) | Accept | Local wrappers preserve distinct declaration contracts |
+
+## Latest preflight follow-up
+
+The 2026-10-09 CI preflight (run `38000194747`) found **two untriaged occurrences of one 11-line clone pair** in `awaken_command.rs:3568–3579` and `:3588–3599`. Both occurrences are the duplicate *live route-source versus recorded replay selection* branch left behind after the first refactor of case #1. This is a **refactor** disposition, not a new accepted exception or a fourth module extraction.
+
+The follow-up implementation uses a local `Engine::route_selection_in_visit` helper that centralizes the branch once. The authored and policy callbacks still invoke their own live evaluators through separate closures. The existing `restored_visit_selection` helper still replays recorded targets/next-visit identity and does not synthesize missing branch decisions. No `clone-accepted` annotations, ratchet increases or checker exclusions were added for the clone. Verify the resulting pair is absent in the next duplication scan and exercise both resumed callback paths.
 
 ## Invariants preserved by the refactors
 
