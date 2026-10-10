@@ -1229,7 +1229,7 @@ fn defensive_contract_resolution_rejects_missing_semantic_sources() {
 }
 
 #[test]
-fn route_and_evidence_contracts_refuse_unprovable_sources() {
+fn route_contracts_refuse_unprovable_sources() {
     let graph = parse(BOUNDED_ROUTE).expect("the shared cycle fixture validates");
     let decide = name("decide");
 
@@ -1275,6 +1275,10 @@ fn route_and_evidence_contracts_refuse_unprovable_sources() {
         .is_err()
     );
 
+}
+
+#[test]
+fn evidence_contracts_refuse_unprovable_sources() {
     let evidence = r#"
 giwri_schema = "0.5.1"
 [ritual]
