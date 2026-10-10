@@ -271,7 +271,7 @@ mod tests {
         )
         .unwrap();
         assert!(record.matches_configuration(&configuration));
-        assert!(record.entries().is_empty());
+        assert_eq!(record.entries(), []);
         assert_eq!(record.observed_at().clock(), ClockQuality::Unknown);
         assert_eq!(
             InvocationValuesRecord::decode(&record.to_canonical_bytes()).unwrap(),
