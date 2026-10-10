@@ -1085,7 +1085,7 @@ mod tests {
             &giwri_store::Promised::nothing(),
         )
         .unwrap();
-        assert!(!branch.activation_records().is_empty());
+        assert_ne!(branch.activation_records().len(), 0);
 
         let report = OutcomeReport::from_branch(&branch);
 
