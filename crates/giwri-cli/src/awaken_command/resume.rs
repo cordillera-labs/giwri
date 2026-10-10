@@ -568,6 +568,11 @@ pub(super) fn execute_resumed_branch(
     )
 }
 
+type ResumeWorkspaceCreator<'a> =
+    dyn FnMut(ExecutorInstanceId, &Path) -> Result<tempfile::TempDir, GiwriError> + 'a;
+type ResumeSandboxSelector<'a> =
+    dyn FnMut(bool, &Path, &mut Vec<MachineWarning>) -> Result<AnySandbox, GiwriError> + 'a;
+
 #[expect(
     clippy::too_many_lines,
     reason = "the resumed execution must establish its sandbox, admit the child before traversal, and report that child as one ordered lifecycle"
@@ -577,15 +582,8 @@ pub(super) fn execute_resumed_branch_with(
     prepared: PreparedResume,
     events_out: Option<&mut dyn Write>,
     warnings: &mut Vec<MachineWarning>,
-    create_workspace: &mut dyn FnMut(
-        ExecutorInstanceId,
-        &Path,
-    ) -> Result<tempfile::TempDir, GiwriError>,
-    select_linux: &mut dyn FnMut(
-        bool,
-        &Path,
-        &mut Vec<MachineWarning>,
-    ) -> Result<AnySandbox, GiwriError>,
+    create_workspace: &mut ResumeWorkspaceCreator<'_>,
+    select_linux: &mut ResumeSandboxSelector<'_>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     let ResumeEnvironment {
         anchored,
@@ -1361,10 +1359,6 @@ fn prior_route_source_for_frontier(
     Ok(Some(source))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one branch snapshot is validated and projected into scheduler facts as a single recovery boundary"
-)]
 pub(super) fn prior_branch_activations(
     content: &ContentStore<LocalObjectStore>,
     branch: &giwri_engine::BranchRecovery,
