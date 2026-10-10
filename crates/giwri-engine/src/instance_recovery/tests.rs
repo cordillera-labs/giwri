@@ -2661,9 +2661,9 @@ fn branch_recovery_rehydrates_route_decisions_and_pending_successor_paths() {
             .collect::<Vec<_>>(),
         [obligation.id()]
     );
-    assert!(recovered.loop_visits().is_empty());
-    assert!(recovered.join_decisions().is_empty());
-    assert!(recovered.terminal_occurrences().is_empty());
+    assert_eq!(recovered.loop_visits(), []);
+    assert_eq!(recovered.join_decisions(), []);
+    assert_eq!(recovered.terminal_occurrences(), []);
 
     // A replica may learn these immutable facts in any order. Re-admit the
     // same bodies in reverse arrival order and require recovery to project the
