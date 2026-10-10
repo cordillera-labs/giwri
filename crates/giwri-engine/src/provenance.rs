@@ -2712,11 +2712,11 @@ mod tests {
             &[],
         )
         .is_err());
-        assert!(
+        assert_eq!(
             registry
                 .enumerate(Some(RecordKind::JoinDecision))
-                .unwrap()
-                .is_empty()
+                .unwrap(),
+            []
         );
 
         let occurrence = crate::TerminalOccurrenceRecord::new(
