@@ -536,7 +536,6 @@ fn carry_origins_refuse_wrong_record_families() {
         )
         .is_err()
     );
-
 }
 
 #[test]
