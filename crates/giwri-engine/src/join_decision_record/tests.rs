@@ -895,9 +895,10 @@ fn join_decision_validation_rejects_invalid_record_ids_and_branch_invariants() {
 
 #[test]
 fn join_decision_decoder_rejects_unknown_branch_evidence_and_closure_kinds() {
+    type CanonicalMembers = Vec<(String, CanonicalJson)>;
+
     let record = skipped_join_fixture();
     let value = CanonicalJson::parse(&record.to_canonical_bytes()).unwrap();
-    type CanonicalMembers = Vec<(String, CanonicalJson)>;
     let mutate_branch_state = |mutate: &dyn Fn(&mut CanonicalMembers)| {
         let mut members = value.members().unwrap().to_vec();
         let branches = members
