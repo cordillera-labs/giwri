@@ -2081,6 +2081,10 @@ fn branch_recovery_accessors_expose_the_selected_lineage_without_reenumeration()
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one branch fixture checks that every durable control-family decoder is included in the ownership projection"
+)]
 fn branch_ownership_decodes_every_control_record_family() {
     let fixture = BranchFixture::new();
     let (_, root) = fixture.graph_and_root();
@@ -3688,6 +3692,10 @@ fn join_lineage_refuses_missing_terminal_closure_records() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fork and its foreign terminal evidence must be checked together to prevent cross-branch closure"
+)]
 fn join_lineage_refuses_terminal_closures_from_another_branch() {
     let fixture = join_fork_fixture();
 
@@ -3916,6 +3924,10 @@ fn terminal_join_source_must_match_both_summon_and_visit() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the complete admitted fork, boundary fate and consumer Activation form one regression scenario"
+)]
 fn eligible_join_lineage_checks_boundary_fate_and_activation_admission() {
     let fixture = join_fork_fixture();
     let [left_path, right_path] = &fixture.paths;
@@ -4322,6 +4334,10 @@ fn skipped_join_lineage_reconstructs_exactly_one_unclaimed_join_activation() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the complete blocked-join lineage and exact terminal occurrences are one adversarial regression fixture"
+)]
 fn skipped_join_lineage_checks_exact_blocked_terminal_occurrences() {
     let fixture = join_fork_fixture();
     let [left_path, right_path] = &fixture.paths;
@@ -4749,6 +4765,10 @@ fn route_decision_lineage_drops_the_fork_cohort_after_a_join() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one route admission fixture exercises all three independently corruptible history coordinates"
+)]
 fn route_lineage_refuses_source_visit_and_cohort_scope_drift() {
     let fixture = BranchFixture::new();
     let (graph_id, root) = fixture.graph_and_root();
@@ -4972,6 +4992,10 @@ fn route_lineage_refuses_duplicate_edge_obligations_for_one_target() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "a common adversarial join lineage fixture exercises duplicate keys, wrong forks and invalid entry edges"
+)]
 fn join_lineage_refuses_duplicate_keys_wrong_forks_and_entry_join_edges() {
     let fixture = join_fork_fixture();
     let [left_path, right_path] = &fixture.paths;
@@ -6614,6 +6638,10 @@ fn branch_recovery_requires_predecessors_and_refuses_gather_origins() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the continuity and instance pin witnesses deliberately share one branch recovery fixture"
+)]
 fn branch_recovery_requires_admitted_continuation_and_matching_instance_pins() {
     let fixture = BranchFixture::new();
     let (_graph, root) = fixture.graph_and_root();
