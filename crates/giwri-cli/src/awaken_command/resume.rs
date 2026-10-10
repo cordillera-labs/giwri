@@ -2146,7 +2146,7 @@ impl ActivationDecider for ResumePreflight<'_> {
         }
     }
 
-        fn route_targets_in_visit(
+    fn route_targets_in_visit(
         &mut self,
         summon: &Name,
         activation: ActivationId,
@@ -2165,7 +2165,7 @@ impl ActivationDecider for ResumePreflight<'_> {
         )))
     }
 
-        fn policy_targets_in_visit(
+    fn policy_targets_in_visit(
         &mut self,
         summon: &Name,
         activation: ActivationId,
