@@ -675,6 +675,11 @@ impl From<StoreError> for TypedInputDeliveryError {
 /// Refuses absent/misattributed sources, invalid kinds/shapes, destination or
 /// environment collisions, and storage failures. No partial result is
 /// returned.
+///
+/// # Panics
+///
+/// Panics only if the preceding preflight accepted an input source but the
+/// verified source index does not contain it.
 pub fn prepare_typed_inputs<P: PhysicalObjectStore>(
     content: &ContentStore<P>,
     declarations: &[TypedInput],
