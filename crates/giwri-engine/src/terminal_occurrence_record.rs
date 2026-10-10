@@ -6,7 +6,7 @@
 //! failure leaf.
 
 use crate::ExecutionContinuationRecord;
-use crate::record_encoding::typed_references::{typed_reference};
+use crate::record_encoding::typed_references::typed_reference;
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body_with_schema, current_timestamp, decode_timestamp, member,
     parsed, record_identity, timestamp_value,
