@@ -277,6 +277,10 @@ fn next_loop_carries_refuses_missing_resolution_or_output_slot() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one typed-carry fixture exercises missing declarations, wrong references, and invalid canonical JSON at the same admission boundary"
+)]
 fn visit_typed_carries_refuse_missing_declarations_references_and_invalid_json() {
     with_engine(
         r#"
@@ -529,6 +533,10 @@ command = ["true"]
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "a single upstream resolution witness tests preparation and typed route facts together"
+)]
 fn route_preparation_reads_a_successful_upstream_resolution() {
     with_engine(
         r#"
@@ -673,6 +681,10 @@ command = ["true"]
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one route-source fixture tests the full terminal-detail projection matrix"
+)]
 fn route_detail_projection_uses_each_available_terminal_source() {
     with_engine(
         r#"
@@ -1924,6 +1936,10 @@ after = ["left", "right"]
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one skipped-join witness checks mutually dependent path, cohort, and terminal closure facts"
+)]
 fn skipped_join_projection_refuses_missing_or_inconsistent_path_facts() {
     with_engine(
         r#"
@@ -6702,6 +6718,10 @@ fn table_decider_defaults_remain_non_recurrent_and_leave_durable_routing_unspeci
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the replay invariant couples recorded route targets with their exact next LoopVisit"
+)]
 fn engine_replays_only_pinned_route_targets_and_their_next_visit() {
     with_engine(
         r#"
