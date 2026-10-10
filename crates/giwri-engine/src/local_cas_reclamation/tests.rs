@@ -120,7 +120,7 @@ fn v2_configuration_keeps_its_typed_invocation_value_reachable() {
     );
 
     let plan = plan_local_cas_reclamation(&content, &registry).unwrap();
-    assert!(plan.candidates().is_empty());
+    assert_eq!(plan.candidates(), []);
     assert_eq!(
         values.values()[0].digest().domain(),
         DigestDomain::JsonValue
