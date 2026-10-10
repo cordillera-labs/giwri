@@ -3166,7 +3166,6 @@ mod tests {
                 giwri_engine::DispositionDetail::upstream_not_activated(),
             ))
         );
-
     }
 
     #[test]
