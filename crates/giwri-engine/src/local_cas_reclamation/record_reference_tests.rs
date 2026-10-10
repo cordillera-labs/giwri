@@ -198,7 +198,7 @@ fn graph_with_continuation() -> (GraphInstanceRecord, crate::ExecutionContinuati
 #[test]
 fn edge_obligation_is_decoded_by_its_typed_family_traversal() {
     let (_root, content) = local_store();
-    let (instance, continuation) = graph_with_continuation();
+    let (_instance, continuation) = graph_with_continuation();
     let obligation = EdgeObligationRecord::new(
         RecordId::generate(RecordKind::EdgeObligation),
         &continuation,
@@ -246,7 +246,7 @@ fn loop_visit_is_decoded_by_its_typed_family_traversal() {
 #[test]
 fn terminal_occurrence_is_decoded_by_its_typed_family_traversal() {
     let (_root, content) = local_store();
-    let (instance, continuation) = graph_with_continuation();
+    let (_instance, continuation) = graph_with_continuation();
     let occurrence = TerminalOccurrenceRecord::new(
         RecordId::generate(RecordKind::TerminalOccurrence),
         &continuation,
@@ -274,7 +274,7 @@ fn terminal_occurrence_is_decoded_by_its_typed_family_traversal() {
 #[test]
 fn join_decision_is_decoded_by_its_typed_family_traversal() {
     let (_root, content) = local_store();
-    let (instance, continuation) = graph_with_continuation();
+    let (_instance, continuation) = graph_with_continuation();
     let closed_path = RecordId::generate(RecordKind::EdgeObligation);
     let blocked_path = RecordId::generate(RecordKind::EdgeObligation);
     let mut branches = vec![
