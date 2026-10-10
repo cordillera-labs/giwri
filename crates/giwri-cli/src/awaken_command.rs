@@ -2321,34 +2321,34 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                 if carry.kind == SlotKind::Tree {
                     giwri_engine::VerifiedTypedValue::tree(source.clone(), record, digest)
                 } else {
-                        // Static carry analysis admits only invocation JSON
-                        // and project.capture trees as first values, so every
-                        // non-tree carry that reaches execution is JSON.
-                        if digest.domain() != giwri_domain::DigestDomain::JsonValue {
-                            return Err(
-                                giwri_engine::TypedInputDeliveryError::IncompatibleValueKind {
-                                    source: source.clone(),
-                                    expected: "JSON content from the LoopVisit carry",
-                                },
-                            );
+                    // Static carry analysis admits only invocation JSON
+                    // and project.capture trees as first values, so every
+                    // non-tree carry that reaches execution is JSON.
+                    if digest.domain() != giwri_domain::DigestDomain::JsonValue {
+                        return Err(
+                            giwri_engine::TypedInputDeliveryError::IncompatibleValueKind {
+                                source: source.clone(),
+                                expected: "JSON content from the LoopVisit carry",
+                            },
+                        );
+                    }
+                    let bytes = self.content.load(&digest).map_err(|error| {
+                        giwri_engine::TypedInputDeliveryError::Storage(error)
+                    })?;
+                    let value = CanonicalJson::parse(&bytes).map_err(|_| {
+                        giwri_engine::TypedInputDeliveryError::IncompatibleValueKind {
+                            source: source.clone(),
+                            expected: "canonical JSON bytes from the LoopVisit carry",
                         }
-                        let bytes = self.content.load(&digest).map_err(|error| {
-                            giwri_engine::TypedInputDeliveryError::Storage(error)
-                        })?;
-                        let value = CanonicalJson::parse(&bytes).map_err(|_| {
+                    })?;
+                    if value.to_canonical_bytes() != bytes {
+                        return Err(
                             giwri_engine::TypedInputDeliveryError::IncompatibleValueKind {
                                 source: source.clone(),
                                 expected: "canonical JSON bytes from the LoopVisit carry",
-                            }
-                        })?;
-                        if value.to_canonical_bytes() != bytes {
-                            return Err(
-                                giwri_engine::TypedInputDeliveryError::IncompatibleValueKind {
-                                    source: source.clone(),
-                                    expected: "canonical JSON bytes from the LoopVisit carry",
-                                },
-                            );
-                        }
+                            },
+                        );
+                    }
                     giwri_engine::VerifiedTypedValue::json(
                         source.clone(),
                         record,
