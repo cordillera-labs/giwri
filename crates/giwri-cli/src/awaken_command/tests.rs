@@ -1332,8 +1332,7 @@ command = ["true"]
             };
 
             let decided = engine
-                .settle_execution(&name, activation, &outcome)
-                .expect("substitution settles without a physical attempt");
+                .settle_execution(&name, activation, &outcome);
 
             assert_eq!(decided.disposition, Disposition::Resolved);
             assert!(
