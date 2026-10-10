@@ -1936,6 +1936,29 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         })
     }
 
+    /// Reuse an immutable prior route selection, or evaluate a newly settled
+    /// Activation through the caller's authored-route or policy-route path.
+    /// The replay fallback is the same for both; live route authority is not.
+    fn route_selection_in_visit<F>(
+        &mut self,
+        summon: &Name,
+        activation: ActivationId,
+        evaluate: F,
+    ) -> Result<Option<RouteTargetSelection>, ExecError>
+    where
+        F: FnOnce(&mut Self, &RouteSourceFacts) -> Result<RouteTargetSelection, ExecError>,
+    {
+        let Some(route_source) = self.route_sources.get(&activation).cloned() else {
+            return Ok(restored_visit_selection(
+                &self.prior_route_targets,
+                &self.prior_next_loop_visits,
+                summon,
+                activation,
+            ));
+        };
+        evaluate(self, &route_source).map(Some)
+    }
+
     fn route_targets_for(
         &mut self,
         name: &Name,
@@ -3550,8 +3573,10 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         _disposition: Disposition,
     ) -> Result<Option<std::collections::BTreeSet<Name>>, Self::Error> {
         let Some(route_source) = self.route_sources.get(&activation).cloned() else {
-            if let Some(targets) = self.prior_route_targets.get(&(summon.clone(), activation)) {
-                return Ok(Some(targets.clone()));
+            if let Some(targets) =
+                prior_route_targets(&self.prior_route_targets, summon, activation)
+            {
+                return Ok(Some(targets));
             }
             // A resumed settled source is never reevaluated when its pinned
             // decision is missing from the selected branch.
@@ -3568,19 +3593,12 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         _disposition: Disposition,
         _visit: &LoopVisitRecord,
     ) -> Result<Option<RouteTargetSelection>, Self::Error> {
-        let Some(route_source) = self.route_sources.get(&activation).cloned() else {
-            return Ok(restored_visit_selection(
-                &self.prior_route_targets,
-                &self.prior_next_loop_visits,
-                summon,
-                activation,
-            ));
-        };
-        self.route_targets_for(summon, activation, &route_source)
-            .map(Some)
+        self.route_selection_in_visit(summon, activation, |engine, route_source| {
+            engine.route_targets_for(summon, activation, route_source)
+        })
     }
 
-        fn policy_targets_in_visit(
+    fn policy_targets_in_visit(
         &mut self,
         summon: &Name,
         activation: ActivationId,
@@ -3588,19 +3606,12 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         targets: BTreeSet<Name>,
         _visit: &LoopVisitRecord,
     ) -> Result<Option<RouteTargetSelection>, Self::Error> {
-        let Some(route_source) = self.route_sources.get(&activation).cloned() else {
-            return Ok(restored_visit_selection(
-                &self.prior_route_targets,
-                &self.prior_next_loop_visits,
-                summon,
-                activation,
-            ));
-        };
-        self.policy_targets_for(summon, activation, disposition, &targets, &route_source)
-            .map(Some)
+        self.route_selection_in_visit(summon, activation, |engine, route_source| {
+            engine.policy_targets_for(summon, activation, disposition, &targets, route_source)
+        })
     }
 
-        fn policy_targets(
+    fn policy_targets(
         &mut self,
         summon: &Name,
         activation: ActivationId,
