@@ -2091,14 +2091,38 @@ fn branch_ownership_decodes_every_control_record_family() {
     let recovered = fixture.recover(root).expect("the pinned root recovers");
     let empty = decode_selected_control_records(&fixture.content, &[])
         .expect("an empty selection decodes as an empty control projection");
-    assert_eq!(empty.loop_visits, [] as [loop_visit_record::LoopVisitRecord; 0]);
-    assert_eq!(empty.route_decisions, [] as [route_decision_record::RouteDecisionRecord; 0]);
-    assert_eq!(empty.edge_obligations, [] as [edge_obligation_record::EdgeObligationRecord; 0]);
-    assert_eq!(empty.join_decisions, [] as [join_decision_record::JoinDecisionRecord; 0]);
-    assert_eq!(empty.terminal_occurrences, [] as [terminal_occurrence_record::TerminalOccurrenceRecord; 0]);
-    assert_eq!(empty.resolution_facts, [] as [exec_records::activation_resolution::ActivationResolutionFacts; 0]);
-    assert_eq!(empty.terminal_dispositions, [] as [input_conflict::TerminalDisposition; 0]);
-    assert_eq!(empty.capture_records, [] as [capture::CaptureRecord; 0]);
+    assert_eq!(
+        empty.loop_visits,
+        [] as [loop_visit_record::LoopVisitRecord; 0]
+    );
+    assert_eq!(
+        empty.route_decisions,
+        [] as [route_decision_record::RouteDecisionRecord; 0]
+    );
+    assert_eq!(
+        empty.edge_obligations,
+        [] as [edge_obligation_record::EdgeObligationRecord; 0]
+    );
+    assert_eq!(
+        empty.join_decisions,
+        [] as [join_decision_record::JoinDecisionRecord; 0]
+    );
+    assert_eq!(
+        empty.terminal_occurrences,
+        [] as [terminal_occurrence_record::TerminalOccurrenceRecord; 0]
+    );
+    assert_eq!(
+        empty.resolution_facts,
+        [] as [exec_records::activation_resolution::ActivationResolutionFacts; 0]
+    );
+    assert_eq!(
+        empty.terminal_dispositions,
+        [] as [input_conflict::TerminalDisposition; 0]
+    );
+    assert_eq!(
+        empty.capture_records,
+        [] as [capture::CaptureRecord; 0]
+    );
 
     let continuation = recovered.root_continuation_record();
     let visit = crate::LoopVisitRecord::first(
