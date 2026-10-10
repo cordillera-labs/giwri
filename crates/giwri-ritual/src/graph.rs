@@ -292,8 +292,8 @@ mod tests {
         assert!(graph.runtime(&only).is_some());
         assert!(graph.entries().contains(&only));
         assert!(graph.templates().is_empty());
-        assert!(graph.edges().is_empty());
-        assert!(graph.relations().is_empty());
+        assert_eq!(graph.edges(), []);
+        assert_eq!(graph.relations(), []);
         assert!(graph.policies().contains_key(&only));
         assert!(graph.policy(&only).is_some());
         assert!(graph.cycle().is_none());
