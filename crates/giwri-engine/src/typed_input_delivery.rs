@@ -1252,7 +1252,7 @@ mod tests {
         .expect("the semantic scalar is prepared");
 
         assert_eq!(prepared.environment().get("MODEL_TIER").unwrap(), "déjà 🧪");
-        assert!(prepared.view_scopes().is_empty());
+        assert_eq!(prepared.view_scopes(), []);
         assert_eq!(prepared.provenance().len(), 1);
         let reference = &prepared.provenance()[0];
         assert_eq!(reference.source(), &source);
