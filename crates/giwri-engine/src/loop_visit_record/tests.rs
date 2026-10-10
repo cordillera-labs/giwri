@@ -533,6 +533,10 @@ fn carry_origins_refuse_wrong_record_families() {
         .is_err()
     );
 
+}
+
+#[test]
+fn previous_visit_rejects_wrong_record_reference_families() {
     assert!(matches!(
         validate_ordinal(
             2,
