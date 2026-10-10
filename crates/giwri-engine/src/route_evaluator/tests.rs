@@ -756,7 +756,7 @@ fn ordering_requires_an_exact_integer_and_disposition_mismatch_is_a_nonmatch() {
         ),
     )
     .unwrap();
-    assert!(result.matched_rule_indices().is_empty());
+    assert_eq!(result.matched_rule_indices(), []);
     assert!(result.selected_targets().is_empty());
 }
 
