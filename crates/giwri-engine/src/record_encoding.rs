@@ -1113,6 +1113,10 @@ mod tests {
             "and the reader a sound body hands over is the one that runs"
         );
 
+    }
+
+    #[test]
+    fn the_reader_reports_precise_member_errors() {
         let encoded = body(vec![
             member("count", CanonicalJson::integer(-1)),
             member("name", CanonicalJson::string("build")),
