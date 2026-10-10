@@ -718,6 +718,10 @@ fn branch_codec_covers_each_closed_evidence_and_path_closure() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the one JoinDecision witness independently mutates each constructor and branch invariant"
+)]
 fn join_decision_validation_rejects_invalid_record_ids_and_branch_invariants() {
     let mut wrong_continuation = eligible_fixture();
     wrong_continuation.continuation = record_id(RecordKind::Capture);
