@@ -783,7 +783,7 @@ mod tests {
         assert_eq!(obligation.target().as_str(), "start");
         assert_eq!(obligation.visit(), None);
         assert_eq!(obligation.cohort(), None);
-        assert!(obligation.bindings().is_empty());
+        assert_eq!(obligation.bindings(), []);
         assert!(obligation.observed_at().utc_ms() > 0);
         assert_eq!(
             EdgeObligationRecord::decode(&obligation.to_canonical_bytes()).unwrap(),
