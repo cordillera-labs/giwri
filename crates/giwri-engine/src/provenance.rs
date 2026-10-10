@@ -2713,9 +2713,7 @@ mod tests {
         )
         .is_err());
         assert_eq!(
-            registry
-                .enumerate(Some(RecordKind::JoinDecision))
-                .unwrap(),
+            registry.enumerate(Some(RecordKind::JoinDecision)).unwrap(),
             []
         );
 
