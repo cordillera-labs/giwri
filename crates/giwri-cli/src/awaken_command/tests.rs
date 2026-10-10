@@ -50,12 +50,12 @@ fn with_engine<R>(
     ritual_text: &str,
     exercise: impl FnOnce(&mut Engine<'_, '_, AnySandbox>) -> R,
 ) -> R {
-    with_engine_and_sandbox(ritual_text, AnySandbox::None(Unsandboxed::new()), exercise)
+    with_engine_and_sandbox(ritual_text, &AnySandbox::None(Unsandboxed::new()), exercise)
 }
 
 fn with_engine_and_sandbox<R>(
     ritual_text: &str,
-    sandbox: AnySandbox,
+    sandbox: &AnySandbox,
     exercise: impl FnOnce(&mut Engine<'_, '_, AnySandbox>) -> R,
 ) -> R {
     let project = TempDir::new().unwrap();
@@ -92,7 +92,7 @@ include = []
     let executor = std::sync::Arc::new(Executor::new(
         content.as_ref(),
         &registry,
-        &sandbox,
+        sandbox,
         &cache,
         project.path().join(".giwri/engine-fixture"),
         executor_instance,
@@ -2890,7 +2890,7 @@ default-runtime = "local"
 [ritual.summon.build]
 command = ["true"]
 "#,
-        AnySandbox::PanicsOnLaunch,
+        &AnySandbox::PanicsOnLaunch,
         |engine| {
             let name = Name::new("build").unwrap();
             let mut scheduler = ScheduledOrigins::default();
