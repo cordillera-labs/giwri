@@ -562,7 +562,7 @@ fn output_and_value_paths_compare_scalars_without_coercion() {
         ),
     )
     .unwrap();
-    assert_eq!(result.matched_rule_indices(), []);
+    assert_eq!(result.matched_rule_indices(), [] as [usize; 0]);
     assert!(result.selected_targets().is_empty());
 }
 
@@ -756,7 +756,7 @@ fn ordering_requires_an_exact_integer_and_disposition_mismatch_is_a_nonmatch() {
         ),
     )
     .unwrap();
-    assert_eq!(result.matched_rule_indices(), []);
+    assert_eq!(result.matched_rule_indices(), [] as [usize; 0]);
     assert!(result.selected_targets().is_empty());
 }
 
