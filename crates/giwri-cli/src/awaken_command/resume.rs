@@ -2604,7 +2604,7 @@ mod tests {
         let root = tempfile::TempDir::new().unwrap();
         let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
         let graph = graph();
-        let entries = graph.ritual().entries.iter().cloned().collect::<Vec<_>>();
+        let entries = graph.ritual().entries.to_vec();
 
         let legacy = EffectiveConfigurationSnapshot::new(
             &entries,
@@ -2613,7 +2613,7 @@ mod tests {
         let (legacy_values, legacy_record) =
             load_pinned_invocation_facts(&content, None, &legacy, &graph, root.path())
                 .expect("legacy V1 histories have no typed argument record");
-        assert!(legacy_values.values().is_empty());
+        assert_eq!(legacy_values.values().len(), 0);
         assert!(legacy_record.is_none());
 
         let empty_values =
@@ -2627,7 +2627,7 @@ mod tests {
         let (v2_values, v2_record) =
             load_pinned_invocation_facts(&content, None, &empty_v2, &graph, root.path())
                 .expect("pre-typed histories with no arguments remain readable");
-        assert!(v2_values.values().is_empty());
+        assert_eq!(v2_values.values().len(), 0);
         assert!(v2_record.is_none());
     }
 
@@ -2636,7 +2636,7 @@ mod tests {
         let root = tempfile::TempDir::new().unwrap();
         let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
         let graph = bounded_graph();
-        let entries = graph.ritual().entries.iter().cloned().collect::<Vec<_>>();
+        let entries = graph.ritual().entries.to_vec();
         let declarations = graph
             .ritual()
             .arguments
@@ -2675,7 +2675,7 @@ mod tests {
         let root = tempfile::TempDir::new().unwrap();
         let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
         let graph = bounded_graph();
-        let entries = graph.ritual().entries.iter().cloned().collect::<Vec<_>>();
+        let entries = graph.ritual().entries.to_vec();
         let declarations = graph
             .ritual()
             .arguments
@@ -2766,7 +2766,7 @@ mod tests {
         let root = tempfile::TempDir::new().unwrap();
         let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
         let graph = bounded_graph();
-        let entries = graph.ritual().entries.iter().cloned().collect::<Vec<_>>();
+        let entries = graph.ritual().entries.to_vec();
         let declarations = graph
             .ritual()
             .arguments
@@ -3167,6 +3167,14 @@ mod tests {
             ))
         );
 
+    }
+
+    #[test]
+    fn prior_route_source_checks_boundary_capture_provenance() {
+        use giwri_engine::FrontierState;
+
+        let activation = activation_record();
+        let activation_id = activation.activation_id();
         let mut projection = ResumeProjection::default();
         let capture = boundary_capture(&activation);
         let observation = capture.observation;
@@ -3323,7 +3331,7 @@ mod tests {
             false,
         )
         .expect_err("a cycle with no first visit for its declared entry is malformed");
-        assert!(!error.is_empty());
+        assert_ne!(error, "");
     }
 
     #[test]
