@@ -21,11 +21,10 @@ pub(super) fn advance_recurrent_cursor<'graph>(
     if cursor.jobs.is_empty() && cursor.outstanding == 0 {
         cursor.next_batch += 1;
     }
-    let ready_again = !cursor.jobs.is_empty()
-        || (cursor.outstanding == 0 && cursor.next_batch < batch_count);
-    let finished = cursor.jobs.is_empty()
-        && cursor.outstanding == 0
-        && cursor.next_batch >= batch_count;
+    let ready_again =
+        !cursor.jobs.is_empty() || (cursor.outstanding == 0 && cursor.next_batch < batch_count);
+    let finished =
+        cursor.jobs.is_empty() && cursor.outstanding == 0 && cursor.next_batch >= batch_count;
     if finished {
         cursors.remove(&key);
     } else if ready_again && !cursor.queued {
