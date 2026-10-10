@@ -2119,10 +2119,7 @@ fn branch_ownership_decodes_every_control_record_family() {
         empty.terminal_dispositions,
         [] as [input_conflict::TerminalDisposition; 0]
     );
-    assert_eq!(
-        empty.capture_records,
-        [] as [capture::CaptureRecord; 0]
-    );
+    assert_eq!(empty.capture_records, [] as [capture::CaptureRecord; 0]);
 
     let continuation = recovered.root_continuation_record();
     let visit = crate::LoopVisitRecord::first(
