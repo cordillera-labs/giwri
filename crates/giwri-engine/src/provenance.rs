@@ -2546,10 +2546,10 @@ mod tests {
         let sources = [Name::new("left").unwrap(), Name::new("right").unwrap()];
         let mut obligations = join_paths.to_vec();
         obligations.sort_by_key(ToString::to_string);
-        let context = consumer_context()
+        let activation_context = consumer_context()
             .with_obligations(obligations.clone())
             .unwrap();
-        let activation = ActivationRecord::new(&context, continuation_id);
+        let activation = ActivationRecord::new(&activation_context, continuation_id);
         let cohort = record_id(RecordKind::RouteDecision);
         let mut branches = (0..2)
             .map(|index| {
@@ -2675,10 +2675,10 @@ mod tests {
             },
         )
         .unwrap();
-        let context = consumer_context()
+        let activation_context = consumer_context()
             .with_obligations(vec![blocked_join_edge])
             .unwrap();
-        let activation = ActivationRecord::new(&context, continuation_id);
+        let activation = ActivationRecord::new(&activation_context, continuation_id);
         let obligation = EdgeObligationRecord::new(
             blocked_join_edge,
             &continuation,
@@ -3386,8 +3386,8 @@ mod tests {
             ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
 
         let make_decision = |targets: Vec<Name>| {
-            let context = one_context();
-            let activation = ActivationRecord::new(&context, continuation_id);
+            let activation_context = one_context();
+            let activation = ActivationRecord::new(&activation_context, continuation_id);
             let fate = crate::ActivationFate::Terminal(crate::TerminalDisposition::new(
                 record_id(RecordKind::TerminalDisposition),
                 activation.activation_id(),
@@ -3755,10 +3755,10 @@ mod tests {
             Vec::new(),
         )
         .unwrap();
-        let context = one_context().with_loop_visit(&prior);
+        let activation_context = one_context().with_loop_visit(&prior);
         let continuation_id =
             ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
-        let activation = ActivationRecord::new(&context, continuation_id);
+        let activation = ActivationRecord::new(&activation_context, continuation_id);
         let fate = crate::ActivationFate::Terminal(crate::TerminalDisposition::new(
             record_id(RecordKind::TerminalDisposition),
             activation.activation_id(),
@@ -3846,7 +3846,7 @@ mod tests {
             1
         );
 
-        let exhausted_activation = ActivationRecord::new(&context, continuation_id);
+        let exhausted_activation = ActivationRecord::new(&activation_context, continuation_id);
         let exhausted_fate = crate::ActivationFate::Terminal(crate::TerminalDisposition::new(
             record_id(RecordKind::TerminalDisposition),
             exhausted_activation.activation_id(),
@@ -3967,8 +3967,8 @@ mod tests {
     impl ActivationDecider for Contexts {
         type Error = std::convert::Infallible;
 
-        fn visit(&mut self, context: &ActivationContext) -> Result<(), Self::Error> {
-            self.0.push(context.clone());
+        fn visit(&mut self, activation_context: &ActivationContext) -> Result<(), Self::Error> {
+            self.0.push(activation_context.clone());
             Ok(())
         }
 
@@ -4007,7 +4007,7 @@ mod tests {
         contexts
             .0
             .into_iter()
-            .find(|context| context.summon().as_str() == "second")
+            .find(|activation_context| activation_context.summon().as_str() == "second")
             .unwrap()
     }
 
