@@ -696,7 +696,6 @@ fn route_decision_decoder_rejects_tampering_and_unknown_members() {
             Err(RecordDecodeError::UnreadableValue { member, .. }) if member == expected_member
         ));
     }
-
 }
 
 #[test]
