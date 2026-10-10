@@ -49,7 +49,7 @@ fn terminal_vocabulary_public_surface_is_exercised_by_a_consumer() {
         DispositionDetail::stdio_capture_limit_exceeded(),
     ];
     for detail in details {
-        assert!(!detail.to_string().is_empty());
+        assert_ne!(detail.to_string(), "");
         assert_eq!(detail.disposition(), detail.code().disposition());
         assert!(detail.to_canonical_value().members().is_some());
     }
@@ -1875,7 +1875,7 @@ fn empty_route_is_durably_projected_as_a_successful_terminal_leaf() {
     let [decision] = decisions.as_slice() else {
         panic!("the route closes under one durable decision")
     };
-    assert!(decision.requested_targets().is_empty());
+    assert_eq!(decision.requested_targets().len(), 0);
     let occurrences = recorded(
         project.path(),
         RecordKind::TerminalOccurrence,
