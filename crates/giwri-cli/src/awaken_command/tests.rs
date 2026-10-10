@@ -32,7 +32,7 @@ fn traversal_error_mapping_covers_each_scheduler_failure_family() {
     ];
 
     for error in errors {
-        assert!(!traversal_error_to_giwri(error).to_string().is_empty());
+        assert_ne!(traversal_error_to_giwri(error).to_string(), "");
     }
 }
 
@@ -84,7 +84,7 @@ include = []
 
     let observation = DurabilityObservation::unobserved();
     let (content, index) =
-        open_content_substrate(&project.path(), &observation).expect("the test store opens");
+        open_content_substrate(project.path(), &observation).expect("the test store opens");
     let registry =
         DurableRecordRegistry::observed_by_with_content_index(content.clone(), observation, &index);
     let cache = MaterializationCache::under_anchored(&anchor);
@@ -3237,7 +3237,7 @@ fn cli_route_evaluation_errors_keep_stable_nonempty_diagnostics() {
     ];
 
     for error in errors {
-        assert!(!error.to_string().is_empty());
+        assert_ne!(error.to_string(), "");
     }
 }
 
