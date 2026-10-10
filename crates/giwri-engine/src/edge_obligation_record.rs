@@ -1114,6 +1114,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one canonical edge fixture is mutated across the decoder's distinct origin and reference refusal paths"
+    )]
     fn edge_decoder_refuses_unknown_shapes_and_noncanonical_origin_bytes() {
         let continuation = continuation();
         let record = EdgeObligationRecord::new(
