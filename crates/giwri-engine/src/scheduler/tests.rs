@@ -171,7 +171,7 @@ command = ["true"]
 
     let (once, repeated) = bounded_visit_orders::<String>(&ritual, &reached, &visitable).unwrap();
 
-    assert!(once.is_empty());
+    assert_eq!(once, [] as [&giwri_grammar::Name; 0]);
     assert_eq!(
         repeated.into_iter().map(Name::as_str).collect::<Vec<_>>(),
         ["review", "check", "report"]
@@ -213,7 +213,7 @@ command = ["true"]
         once.into_iter().map(Name::as_str).collect::<Vec<_>>(),
         ["start", "finish"]
     );
-    assert!(recurrent.is_empty());
+    assert_eq!(recurrent, [] as [&giwri_grammar::Name; 0]);
 }
 
 fn first_cycle_visit() -> LoopVisitRecord {
