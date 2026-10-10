@@ -5,8 +5,8 @@
 use super::{CursorKey, RecurrentCursor};
 use std::collections::{BTreeMap, VecDeque};
 
-pub(super) fn advance_recurrent_cursor<'graph>(
-    cursors: &mut BTreeMap<CursorKey, RecurrentCursor<'graph>>,
+pub(super) fn advance_recurrent_cursor(
+    cursors: &mut BTreeMap<CursorKey, RecurrentCursor<'_>>,
     ready: &mut VecDeque<CursorKey>,
     key: CursorKey,
     batch_count: usize,
