@@ -1785,7 +1785,7 @@ fn route_decision_and_its_selected_obligation_admit_as_one_group() {
     let interrupted =
         MemoryRecordRegistry::observed_by(DurabilityObservation::by(Arc::new(AbortMidTransaction)));
     assert!(record_route_admission(&content, &interrupted, &decision, &obligations).is_err());
-    assert!(interrupted.enumerate(None).unwrap().is_empty());
+    assert_eq!(interrupted.enumerate(None).unwrap(), [] as [giwri_store::RegisteredRecord; 0]);
 
     let invalid = EdgeObligationRecord::new(
         record_id(RecordKind::EdgeObligation),
@@ -1802,5 +1802,5 @@ fn route_decision_and_its_selected_obligation_admit_as_one_group() {
     .unwrap();
     let empty_registry = MemoryRecordRegistry::new();
     assert!(record_route_admission(&content, &empty_registry, &decision, &[invalid]).is_err());
-    assert!(empty_registry.enumerate(None).unwrap().is_empty());
+    assert_eq!(empty_registry.enumerate(None).unwrap(), [] as [giwri_store::RegisteredRecord; 0]);
 }
