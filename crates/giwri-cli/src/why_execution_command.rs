@@ -4263,7 +4263,7 @@ mod tests {
         let success = identity("success");
         let failure = identity("failure");
 
-        assert!(decode_rule_identities(&[]).unwrap().is_empty());
+        assert_eq!(decode_rule_identities(&[]).unwrap().len(), 0);
         let identities = [success, failure];
         let decoded = decode_rule_identities(&identities).unwrap();
         assert_eq!(decoded.len(), 2);
@@ -8770,14 +8770,15 @@ mod tests {
         assert!(awaken(root.path(), &ritual, &[]));
         let recorded = reopen(root.path());
 
-        assert!(
+        assert_eq!(
             load_graph_instance_invocation_arguments(
                 &recorded,
                 None,
                 RecordedQuestion::GraphInstance.location(),
             )
             .unwrap()
-            .is_empty()
+            .len(),
+            0
         );
     }
 
