@@ -4420,6 +4420,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one recorded invocation tests all typed binding sources and destination renderings against the same obligation"
+    )]
     fn activation_obligation_renders_each_typed_binding_destination_and_source() {
         let (_root, mut recorded) = recorded_with_invocation_argument();
         let continuation = recorded
