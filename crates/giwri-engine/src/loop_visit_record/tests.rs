@@ -279,6 +279,10 @@ fn tampered_closed_body_is_refused() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one canonical LoopVisit witness is corrupted at independent scope, lineage and carry boundaries"
+)]
 fn decoder_rejects_incoherent_scope_lineage_and_carry_shapes() {
     let first = first_visit();
     let body = CanonicalJson::parse(&first.to_canonical_bytes()).unwrap();
