@@ -3586,7 +3586,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
             .map(|selection| Some(selection.targets().clone()))
     }
 
-        fn route_targets_in_visit(
+    fn route_targets_in_visit(
         &mut self,
         summon: &Name,
         activation: ActivationId,
@@ -3619,8 +3619,10 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         targets: BTreeSet<Name>,
     ) -> Result<Option<RouteTargetSelection>, Self::Error> {
         let Some(route_source) = self.route_sources.get(&activation).cloned() else {
-            return Ok(prior_route_targets(&self.prior_route_targets, summon, activation)
-                .map(RouteTargetSelection::without_next_visit));
+            return Ok(
+                prior_route_targets(&self.prior_route_targets, summon, activation)
+                    .map(RouteTargetSelection::without_next_visit),
+            );
         };
         self.policy_targets_for(summon, activation, disposition, &targets, &route_source)
             .map(Some)
@@ -3761,7 +3763,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         self.max_in_flight
     }
 
-        fn skip(&mut self, summon: &Name, activation: ActivationId) -> Result<(), Self::Error> {
+    fn skip(&mut self, summon: &Name, activation: ActivationId) -> Result<(), Self::Error> {
         let belongs_to_authored_route = self
             .graph
             .policy(summon)
@@ -3816,7 +3818,9 @@ fn prior_route_targets(
     summon: &Name,
     activation: ActivationId,
 ) -> Option<BTreeSet<Name>> {
-    targets_by_activation.get(&(summon.clone(), activation)).cloned()
+    targets_by_activation
+        .get(&(summon.clone(), activation))
+        .cloned()
 }
 
 fn restored_visit_selection(
