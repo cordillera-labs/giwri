@@ -1274,7 +1274,6 @@ fn route_contracts_refuse_unprovable_sources() {
         )
         .is_err()
     );
-
 }
 
 #[test]
