@@ -562,7 +562,7 @@ fn output_and_value_paths_compare_scalars_without_coercion() {
         ),
     )
     .unwrap();
-    assert!(result.matched_rule_indices().is_empty());
+    assert_eq!(result.matched_rule_indices(), []);
     assert!(result.selected_targets().is_empty());
 }
 
