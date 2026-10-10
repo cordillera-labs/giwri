@@ -1112,7 +1112,6 @@ mod tests {
             Ok(()),
             "and the reader a sound body hands over is the one that runs"
         );
-
     }
 
     #[test]
