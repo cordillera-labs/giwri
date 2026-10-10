@@ -2318,11 +2318,9 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                         giwri_engine::TypedInputDeliveryError::MissingSource(source.clone())
                     })?;
                 let digest = reference.value();
-                match carry.kind {
-                    SlotKind::Tree => {
-                        giwri_engine::VerifiedTypedValue::tree(source.clone(), record, digest)
-                    }
-                    _ => {
+                if carry.kind == SlotKind::Tree {
+                    giwri_engine::VerifiedTypedValue::tree(source.clone(), record, digest)
+                } else {
                         // Static carry analysis admits only invocation JSON
                         // and project.capture trees as first values, so every
                         // non-tree carry that reaches execution is JSON.
@@ -2351,13 +2349,12 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                                 },
                             );
                         }
-                        giwri_engine::VerifiedTypedValue::json(
-                            source.clone(),
-                            record,
-                            value,
-                            carry.shape.clone().unwrap_or(JsonShape::Any),
-                        )
-                    }
+                    giwri_engine::VerifiedTypedValue::json(
+                        source.clone(),
+                        record,
+                        value,
+                        carry.shape.clone().unwrap_or(JsonShape::Any),
+                    )
                 }
             }
         }
@@ -2962,7 +2959,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
                     .executor
                     .execute(&plan, runtime)
                     .map_err(|error| map_execution_failure(&name, &error))?;
-                self.settle_execution(&name, activation, &outcome)
+                Ok(self.settle_execution(&name, activation, &outcome))
             }
         }
     }
@@ -2972,7 +2969,7 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         name: &Name,
         activation: ActivationId,
         outcome: &giwri_engine::ActivationOutcome,
-    ) -> Result<Decided, ExecError> {
+    ) -> Decided {
         // Asked rather than destructured: an Activation resolved by exact
         // substitution has no attempt, and every question below has one
         // truthful answer for both outcomes. A substituted Activation's values
@@ -3006,11 +3003,11 @@ impl<S: Sandbox> Engine<'_, '_, S> {
         if let Some(route_source) = route_source {
             self.route_sources.insert(activation, route_source);
         }
-        Ok(Decided {
+        Decided {
             disposition: outcome.disposition(),
             waking: outcome.waking(),
             boundary: None,
-        })
+        }
     }
 
     fn write_decided_event(
@@ -3681,7 +3678,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         )?;
         for (index, name, activation, outcome) in outcomes {
             let outcome = outcome.map_err(|error| map_execution_failure(&name, &error))?;
-            decided[index] = Some(self.settle_execution(&name, activation, &outcome)?);
+            decided[index] = Some(self.settle_execution(&name, activation, &outcome));
         }
 
         let mut dispositions = Vec::with_capacity(activations.len());
@@ -3754,7 +3751,7 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
         } = receive_worker_completion(&self.completion_receiver)?;
         self.pending_workers -= 1;
         let outcome = outcome?;
-        let decided = self.settle_execution(&summon, activation, &outcome)?;
+        let decided = self.settle_execution(&summon, activation, &outcome);
         self.write_decided_event(&summon, activation, &decided)?;
         Ok(Some((summon, activation, decided.disposition)))
     }
