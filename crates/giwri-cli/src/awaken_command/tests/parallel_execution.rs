@@ -294,22 +294,22 @@ fn shipped_bounded_review_runs_through_the_instrumented_library_engine() {
     let project = project();
     fs::write(
         project.path().join("giwri.toml"),
-        include_str!("../../../../examples/bounded-review/giwri.toml"),
+        include_str!("../../../../../examples/bounded-review/giwri.toml"),
     )
     .unwrap();
     fs::write(
         project.path().join("ritual.toml"),
-        include_str!("../../../../examples/bounded-review/ritual.toml"),
+        include_str!("../../../../../examples/bounded-review/ritual.toml"),
     )
     .unwrap();
     fs::write(
         project.path().join("README.md"),
-        include_str!("../../../../examples/bounded-review/README.md"),
+        include_str!("../../../../../examples/bounded-review/README.md"),
     )
     .unwrap();
     fs::write(
         project.path().join("plan.md"),
-        include_str!("../../../../examples/bounded-review/plan.md"),
+        include_str!("../../../../../examples/bounded-review/plan.md"),
     )
     .unwrap();
     let ritual_path = project.path().join("ritual.toml");
