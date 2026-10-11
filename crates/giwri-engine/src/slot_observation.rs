@@ -22,7 +22,7 @@
 //! whose report slot was never written is the representative case, and it only
 //! works if the workspace was observed anyway.
 //!
-//! # Three adapters, one of which is not a digest of the bytes
+//! # Semantic adapters need not retain the raw file-byte digest
 //!
 //! `file` and `tree` resolve to the canonical immutable value at the declared
 //! path. `collection` does not: the path is an *adapter input*, the content
@@ -32,6 +32,8 @@
 //! equal — the raw file-byte digest of the JSON the producer wrote. JSONL is
 //! not accepted: it is a concatenation of documents rather than one value, and
 //! [`CanonicalJson::parse`] refuses trailing content for exactly that reason.
+//! A `json` slot likewise preserves canonical JSON bytes, under its own
+//! `JsonValue` domain, after checking the optional pinned shape.
 //!
 //! # Absent is not unreadable
 //!
@@ -46,7 +48,7 @@ use crate::execution_view::ExecutionView;
 use crate::record_encoding::member;
 use giwri_domain::CanonicalJson;
 use giwri_domain::{ContentDigest, DigestDomain};
-use giwri_grammar::{Adapter, Name, SlotKind, SummonSlot};
+use giwri_grammar::{Adapter, JsonShape, Name, SlotKind, SummonSlot};
 use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -356,6 +358,27 @@ pub fn observe_stream<P: PhysicalObjectStore>(
     kind: SlotKind,
     bytes: &[u8],
 ) -> Result<SlotObservation, SlotObservationError> {
+    observe_stream_value(store, name, kind, None, bytes)
+}
+
+/// Observe a stream under its complete authored slot contract, including a
+/// JSON shape when one is declared.
+pub fn observe_stream_slot<P: PhysicalObjectStore>(
+    store: &ContentStore<P>,
+    name: &Name,
+    slot: &SummonSlot,
+    bytes: &[u8],
+) -> Result<SlotObservation, SlotObservationError> {
+    observe_stream_value(store, name, slot.kind, slot.shape.as_ref(), bytes)
+}
+
+fn observe_stream_value<P: PhysicalObjectStore>(
+    store: &ContentStore<P>,
+    name: &Name,
+    kind: SlotKind,
+    shape: Option<&JsonShape>,
+    bytes: &[u8],
+) -> Result<SlotObservation, SlotObservationError> {
     match kind {
         SlotKind::File => {
             let preserved = store.preserve(DigestDomain::FileContent, bytes)?;
@@ -384,6 +407,7 @@ pub fn observe_stream<P: PhysicalObjectStore>(
                 store.preserve(DigestDomain::CollectionValue, &parsed.to_canonical_bytes())?;
             Ok(candidate(name, SlotKind::Collection, &preserved))
         }
+        SlotKind::Json => observe_json_bytes(store, name, shape, bytes),
         // Definition validation refuses `kind = "tree"` on a stream slot: a
         // byte stream has no directory structure to be observed as one. The
         // arm exists because the vocabulary is closed, and it says what it
@@ -426,6 +450,7 @@ fn observe_one<P: PhysicalObjectStore>(
         SlotKind::File => observe_file(store, name, host, &metadata),
         SlotKind::Tree => observe_tree(store, name, host, &metadata),
         SlotKind::Collection => observe_collection(store, name, host, &metadata),
+        SlotKind::Json => observe_json(store, name, slot.shape.as_ref(), host, &metadata),
     }
 }
 
@@ -493,6 +518,42 @@ fn observe_collection<P: PhysicalObjectStore>(
     }
     let preserved = store.preserve(DigestDomain::CollectionValue, &parsed.to_canonical_bytes())?;
     Ok(candidate(name, SlotKind::Collection, &preserved))
+}
+
+fn observe_json<P: PhysicalObjectStore>(
+    store: &ContentStore<P>,
+    name: &Name,
+    shape: Option<&JsonShape>,
+    host: &Path,
+    metadata: &Metadata,
+) -> Result<SlotObservation, SlotObservationError> {
+    if !metadata.is_file() {
+        return Ok(kind_mismatch(name));
+    }
+    let bytes = read_declared(name, host)?;
+    observe_json_bytes(store, name, shape, &bytes)
+}
+
+fn observe_json_bytes<P: PhysicalObjectStore>(
+    store: &ContentStore<P>,
+    name: &Name,
+    shape: Option<&JsonShape>,
+    bytes: &[u8],
+) -> Result<SlotObservation, SlotObservationError> {
+    let parsed = match CanonicalJson::parse(bytes) {
+        Ok(parsed) => parsed,
+        Err(error) => return Ok(adapter_refused(name, error.to_string())),
+    };
+    if let Some(shape) = shape
+        && let Err(violation) = shape.validate(&parsed)
+    {
+        return Ok(adapter_refused(
+            name,
+            format!("JSON shape violation: {violation:?}"),
+        ));
+    }
+    let preserved = store.preserve(DigestDomain::JsonValue, &parsed.to_canonical_bytes())?;
+    Ok(candidate(name, SlotKind::Json, &preserved))
 }
 
 /// Reads a declared path that is known to be there and of the right kind, so
@@ -592,6 +653,7 @@ mod tests {
                     SummonSlot {
                         adapter: Some(giwri_grammar::Adapter::Path(view_path(path))),
                         kind: *kind,
+                        shape: None,
                     },
                 )
             })
@@ -765,7 +827,12 @@ mod tests {
     fn a_declared_path_that_is_not_there_is_missing_for_every_kind() {
         let scratch = tempfile::tempdir().unwrap();
         let store = store();
-        for kind in [SlotKind::File, SlotKind::Tree, SlotKind::Collection] {
+        for kind in [
+            SlotKind::File,
+            SlotKind::Tree,
+            SlotKind::Collection,
+            SlotKind::Json,
+        ] {
             let observed = observe(&store, scratch.path(), &[("absent", "/nowhere", kind)]);
             assert_eq!(
                 failure_of(&observed, "absent"),
@@ -788,6 +855,7 @@ mod tests {
         let cases = [
             ("/directory", SlotKind::File),
             ("/directory", SlotKind::Collection),
+            ("/directory", SlotKind::Json),
             ("/file.txt", SlotKind::Tree),
             // A symlink is neither, however it resolves: following it would
             // let a slot claim a value from outside its declared scope.
@@ -1027,6 +1095,73 @@ mod tests {
         );
     }
 
+    #[test]
+    fn json_slots_canonicalize_and_check_the_same_shape_for_path_and_stream() {
+        let store = store();
+        let shape = JsonShape::Object {
+            fields: BTreeMap::from([(
+                name("verdict"),
+                JsonShape::Enum {
+                    values: ["done".to_owned(), "revise".to_owned()].into(),
+                },
+            )]),
+        };
+        let stream_slot = SummonSlot {
+            adapter: Some(Adapter::Stream(giwri_grammar::StreamSlot {
+                stream: giwri_grammar::StreamName::Stdout,
+                limit: None,
+            })),
+            kind: SlotKind::Json,
+            shape: Some(shape.clone()),
+        };
+        let stream = observe_stream_slot(
+            &store,
+            &name("assessment"),
+            &stream_slot,
+            br#"{ "verdict" : "done" }"#,
+        )
+        .unwrap();
+        let digest = stream.candidate().unwrap().value();
+        assert_eq!(digest.domain(), DigestDomain::JsonValue);
+        assert_eq!(store.load(&digest).unwrap(), br#"{"verdict":"done"}"#);
+        assert_ne!(
+            digest,
+            ContentDigest::compute(DigestDomain::CollectionValue, br#"{"verdict":"done"}"#),
+        );
+
+        let root = tempfile::TempDir::new().unwrap();
+        fs::write(
+            root.path().join("assessment.json"),
+            br#"{"verdict":"done"}"#,
+        )
+        .unwrap();
+        let path_slot = SummonSlot {
+            adapter: Some(Adapter::Path(view_path("/assessment.json"))),
+            kind: SlotKind::Json,
+            shape: Some(shape),
+        };
+        let path = observe_slots(
+            &store,
+            &view(root.path()),
+            &BTreeMap::from([(name("assessment"), path_slot)]),
+        )
+        .unwrap();
+        assert_eq!(path[0].candidate().unwrap().value(), digest);
+
+        for bad in [
+            b"".as_slice(),
+            br#"{"verdict":"unknown"}"#.as_slice(),
+            br#"{"other":"done"}"#.as_slice(),
+        ] {
+            let refused =
+                observe_stream_slot(&store, &name("assessment"), &stream_slot, bad).unwrap();
+            assert!(matches!(
+                refused.unsatisfied(),
+                Some((_, SlotFailure::AdapterRefused(_)))
+            ));
+        }
+    }
+
     /// A command Summon slot declares one adapter, and definition validation
     /// refuses one that declares neither. The arm says so rather than
     /// inventing a path.
@@ -1042,6 +1177,7 @@ mod tests {
             SummonSlot {
                 adapter: None,
                 kind: SlotKind::File,
+                shape: None,
             },
         );
         drop(observe_slots(&store, &view, &slots));
@@ -1063,6 +1199,7 @@ mod tests {
                     limit: None,
                 })),
                 kind: SlotKind::File,
+                shape: None,
             },
         );
         assert_eq!(

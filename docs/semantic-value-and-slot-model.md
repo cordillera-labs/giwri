@@ -1,8 +1,10 @@
 # Semantic values and generic slot model
 
-**Status:** Design proposal for post-V1 value/slot evolution. This document extends, but does not replace, the implemented `0.3.x` authored surface.  
+**Status:** Design proposal for post-V1 value/slot evolution. This document extends, but does not replace, the implemented `0.5.0` authored surface.
 **Scope:** Generic semantic values, slot contracts, JSON values, producer adapters, value identity, and the boundary between semantic dataflow and presentation metadata.  
 **Does not implement:** a new `giwri_schema` version, new digest domains, Vigil runtime records, typed harnesses, or GUI behavior.
+
+`typed-value-flow-design.md` extends this proposal from output slots to Ritual invocation arguments, loop ports, engine-produced values, ordinary selector/merger Summons, and their shared binding/provenance rules.
 
 This document starts from settled GIWRI laws already present in the repository:
 
@@ -412,7 +414,7 @@ Reclamation, retention claims, residency, synchronization, and archive policy co
 
 ## 13. Compatibility and authored-surface evolution
 
-The current `giwri_schema = "0.3.x"` surface is closed.
+The current `giwri_schema = "0.5.0"` surface is closed. This proposal was first drafted against `0.3.x`; its JSON-kind compatibility rule applies to the current version as well.
 
 Therefore:
 

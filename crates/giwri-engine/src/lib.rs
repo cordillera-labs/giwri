@@ -199,6 +199,7 @@ mod bootstrap_runtime;
 mod boundary_failure;
 mod capture;
 mod capture_walk;
+mod edge_obligation_record;
 mod engine_private_location;
 mod exec_records;
 mod execution_view;
@@ -208,7 +209,11 @@ mod history_payload_refs;
 mod input_conflict;
 mod input_resolution;
 mod instance_recovery;
+mod invocation_record;
+mod invocation_values;
+mod join_decision_record;
 mod local_cas_reclamation;
+mod loop_visit_record;
 mod materialization_cache;
 mod name_acquisition;
 mod process_environment;
@@ -222,14 +227,19 @@ mod resource_ceilings;
 mod reuse_decision;
 mod reuse_key;
 mod reuse_lookup;
+mod route_decision_record;
+mod route_evaluator;
 mod runtime_realization;
 mod runtime_resolution;
 mod scheduler;
 mod secret_placement;
 mod secret_resolution;
+mod semantic_delivery;
 mod slot_observation;
 mod stdio_fragment;
 mod terminal;
+mod terminal_occurrence_record;
+mod typed_input_delivery;
 mod view_assembly;
 
 // The Waking lifecycle composes a sandbox, and `giwri-sandbox` provides a
@@ -356,14 +366,19 @@ pub use capture_walk::{
     ExclusionReason, IncludedRoot, PatternOrigin, RefinedBoundary, UnmatchedPattern, WholeRoot,
     classify_root_at, preserve_anchored, preserve_root, preserve_subtree, preserve_subtree_at,
 };
+pub use edge_obligation_record::{
+    EdgeBindingDestination, EdgeBindingReference, EdgeBindingSourceReference, EdgeObligationOrigin,
+    EdgeObligationRecord, VisitValueReference,
+};
 pub use engine_private_location::EnginePrivateLocation;
 pub use exec_records::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, Basis, CaptureRetention,
     CleanupOutcome, EnvelopeScope, EnvelopeSummary, EvidenceRetention, ExecutionRecordError,
     HarvestEvidenceError, HarvestedChange, HarvestedValue, ObtainedRuntimeReference, RecordedSlot,
     StdioFacts, StreamEnvelope, StreamFact, TerminalGroupError, WAKING_RECORD_SCHEMA, Waking,
-    WakingAdmissions, WakingResult, WakingResultEvidence, WakingResultFacts, harvest_evidence,
-    record_terminal, record_waking, recorded_slot_values,
+    WakingAdmissions, WakingResult, WakingResultEvidence, WakingResultFacts,
+    WakingResultRoutingFacts, harvest_evidence, record_terminal, record_waking,
+    recorded_slot_values,
 };
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope, discard_tree,
@@ -375,6 +390,7 @@ pub use harvest::{
 pub use input_conflict::{
     ConflictGroupError, ConflictGroupOutcome, InputConflictFact, InputConflictFacts,
     OverlapWitness, TerminalDisposition, WitnessedOverlap, record_input_conflict,
+    record_terminal_disposition,
 };
 pub use input_resolution::{
     InputResolutionError, PredecessorValue, Resolution, ResolvedInput, ResolvedInputSet,
@@ -386,9 +402,22 @@ pub use instance_recovery::{
     reconstruct_branches_from_snapshot, reconstruct_from_snapshot, recorded_family,
     tolerantly_recorded_family, unreported_wakings,
 };
+pub use invocation_record::InvocationValuesRecord;
+pub use invocation_values::{
+    ArgumentDeclaration, EffectiveInvocationValue, InvocationValueOrigin, InvocationValues,
+    InvocationValuesError,
+};
+pub use join_decision_record::{
+    JoinBranchEvidence, JoinDecisionKey, JoinDecisionOutcome, JoinDecisionRecord, JoinPathClosure,
+    JoinRequiredBranch,
+};
 pub use local_cas_reclamation::{
     LocalCasReclamationCandidate, LocalCasReclamationError, LocalCasReclamationPlan,
     LocalCasReclamationReport, apply_local_cas_reclamation, plan_local_cas_reclamation,
+};
+pub use loop_visit_record::{
+    LoopCarryOrigin, LoopCarryStage, LoopCarryValueOrigin, LoopCarryValueReference, LoopVisitKey,
+    LoopVisitRecord, MAX_LOOP_VISITS, PreviousLoopVisit,
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
 pub use process_environment::{
@@ -403,9 +432,12 @@ pub use publish::{
 pub use publish_mutation::MergeConflict;
 
 pub use provenance::{
-    ActivationRecord, EffectiveConfigurationSnapshot, ExecutionContinuationRecord,
-    GraphInstanceRecord, GraphInstanceSource, admit_execution_continuation, admit_execution_root,
-    record_activation, source_path_spelling,
+    ActivationRecord, EffectiveArgumentReference, EffectiveConfigurationSnapshot,
+    ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource,
+    admit_execution_continuation, admit_execution_root, admit_execution_root_with_invocation,
+    record_activation, record_join_activation, record_loop_visit, record_obligation_activation,
+    record_route_admission, record_route_admission_with_next_visit,
+    record_route_admission_with_outcome, record_skipped_join_activation, source_path_spelling,
 };
 
 pub use record_encoding::RecordDecodeError;
@@ -422,6 +454,20 @@ pub use reuse_decision::{
 };
 pub use reuse_key::{KeyedInput, REUSE_KEY_LAYOUT, ReuseKey, ReuseKeyBody};
 pub use reuse_lookup::{FaultPresence, LookupFailure, Substitution, find_substitution};
+pub use route_decision_record::{
+    CanonicalRouteRuleIdentity, EvaluatedRouteFact, RouteDecisionKey, RouteDecisionMatch,
+    RouteDecisionRecord, RouteDetailEvidenceMember, RouteValueSelector, VisitValueSelector,
+};
+pub use route_evaluator::{
+    RouteEvaluation, RouteEvaluationError, RouteFactInputs, SuccessfulJsonOutput, evaluate_route,
+};
+pub use semantic_delivery::{
+    SemanticDeliveryEncodingError, canonical_json_file_bytes, encode_process_environment_value,
+};
+pub use terminal_occurrence_record::{
+    TerminalOccurrenceCategory, TerminalOccurrenceCause, TerminalOccurrenceKey,
+    TerminalOccurrencePath, TerminalOccurrenceRecord,
+};
 
 pub use runtime_realization::{
     EnvironmentContribution, PROVIDER_TEXT_LIMIT, ProviderAuthority, ProviderFacts,
@@ -451,9 +497,12 @@ pub use projection::{
     relation_keyword,
 };
 pub use scheduler::{
-    ActivationContext, ActivationDecider, ActivationEdgeOrigin, ActivationOrigin,
-    EntrySelectionError, EntrySelectionSource, ResumedActivation, Traversal, TraversalError, Visit,
-    reachable_from, resolve_entry_selection, traverse, traverse_resuming,
+    ActivationContext, ActivationDecider, ActivationEdgeOrigin, ActivationOrigin, DecisionDispatch,
+    EntrySelectionError, EntrySelectionSource, ResumedActivation, RouteTargetSelection, Traversal,
+    TraversalError, UnsupportedExecution, Visit, reachable_from, resolve_entry_selection, traverse,
+    traverse_bounded_routed, traverse_bounded_routed_resuming, traverse_resuming, traverse_routed,
+    traverse_routed_resuming, unsupported_execution, unsupported_execution_bounded_routed,
+    unsupported_execution_routed,
 };
 pub use secret_placement::{
     EphemeralCaptureDirectory, EphemeralSecretDirectory, PlacementBoundary, PlacementError,
@@ -473,8 +522,13 @@ pub use slot_observation::{
 };
 pub use terminal::{
     AttemptAuthority, AttemptOutcome, ConflictBinding, DetailCode, DispositionDetail,
-    EvidenceShape, PreLaunchFailure, SecretUnavailable, TerminalClassification, TerminalEvidence,
-    classify,
+    EvidenceShape, PreLaunchFailure, RecordedAttempt, SecretUnavailable, TerminalClassification,
+    TerminalEvidence, classify,
+};
+pub use typed_input_delivery::{
+    PreparedTypedInputs, TypedDeliveryEncoding, TypedDeliveryProvenance, TypedDeliveryTarget,
+    TypedInputDeliveryError, VerifiedTypedValue, VerifiedTypedValueKind,
+    materialize_recorded_typed_inputs, prepare_typed_inputs,
 };
 pub use view_assembly::{
     AssemblyError, AssemblyErrorKind, BoundScope, FailureClass, MaterializationSource, ViewSpec,

@@ -1,3 +1,4 @@
+use crate::capture::CaptureRecord;
 use crate::input_conflict::TerminalDisposition;
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, activation_observation_members, body, current_timestamp, member,
@@ -53,7 +54,7 @@ impl ActivationResolutionFacts {
 
     /// The durable identity of the record these facts came from.
     #[must_use]
-    pub const fn id(&self) -> RecordId {
+    pub fn id(&self) -> RecordId {
         self.id
     }
 
@@ -265,7 +266,7 @@ impl ActivationResolution {
     }
 
     #[must_use]
-    pub const fn id(&self) -> RecordId {
+    pub fn id(&self) -> RecordId {
         self.id
     }
 
@@ -435,6 +436,12 @@ pub enum ActivationFate {
     Resolved(ActivationResolution),
     /// The Activation is terminal without a semantic result value.
     Terminal(TerminalDisposition),
+    /// A boundary Capture's own record is its resolved fate; the Activation
+    /// association is carried by the scheduler's settled-activation context.
+    Capture {
+        activation: ActivationId,
+        record: Box<CaptureRecord>,
+    },
 }
 
 impl ActivationFate {
@@ -444,6 +451,7 @@ impl ActivationFate {
         match self {
             Self::Resolved(resolution) => resolution.activation,
             Self::Terminal(disposition) => disposition.activation(),
+            Self::Capture { activation, .. } => *activation,
         }
     }
 
@@ -451,7 +459,7 @@ impl ActivationFate {
     #[must_use]
     pub const fn disposition(&self) -> Disposition {
         match self {
-            Self::Resolved(_) => Disposition::Resolved,
+            Self::Resolved(_) | Self::Capture { .. } => Disposition::Resolved,
             Self::Terminal(disposition) => disposition.disposition(),
         }
     }
@@ -465,34 +473,44 @@ impl ActivationFate {
     pub const fn resolution(&self) -> Option<&ActivationResolution> {
         match self {
             Self::Resolved(resolution) => Some(resolution),
-            Self::Terminal(_) => None,
+            Self::Terminal(_) | Self::Capture { .. } => None,
         }
     }
 
     /// The durable identity of the record carrying this fate.
     #[must_use]
-    pub const fn id(&self) -> RecordId {
+    pub fn id(&self) -> RecordId {
         match self {
             Self::Resolved(resolution) => resolution.id,
             Self::Terminal(disposition) => disposition.id(),
+            Self::Capture { record, .. } => record.id(),
         }
     }
 
     /// The identity domain this fate's canonical body is digested in.
     #[must_use]
-    pub const fn domain(&self) -> DigestDomain {
+    pub fn domain(&self) -> DigestDomain {
         match self {
             Self::Resolved(_) => ActivationResolution::DOMAIN,
             Self::Terminal(_) => TerminalDisposition::DOMAIN,
+            Self::Capture { .. } => CaptureRecord::DOMAIN,
         }
     }
 
     /// The canonical RFC 8785 bytes of the record body carrying this fate.
+    ///
+    /// # Panics
+    ///
+    /// A `CaptureRecord` whose authority envelope cannot be canonically encoded
+    /// is not a valid admitted fate; this variant only wraps an admitted record.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
         match self {
             Self::Resolved(resolution) => resolution.to_canonical_bytes(),
             Self::Terminal(disposition) => disposition.to_canonical_bytes(),
+            Self::Capture { record, .. } => record
+                .to_canonical_bytes()
+                .expect("an admitted CaptureRecord has a canonical authority envelope"),
         }
     }
 }

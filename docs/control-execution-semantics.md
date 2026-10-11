@@ -285,6 +285,8 @@ The shared derived-relation representation therefore does **not** imply one univ
 
 For a Summon producer, edge activation is a **producer-side declared output policy**, not a property of the edge or a consumer-side gating rule. When an Activation reaches a terminal disposition, its Summon's declared policy maps the closed disposition vocabulary (`resolved` / `execution_failed` / `contract_failed` / `input_conflicted` / `abandoned` / `skipped`, with typed detail classes as applicable) to the set of outgoing Summon-produced edges activated next: none (a declared halt or a dead-end leaf), one, or several (ordinary fan-out, including parallel dead-end branches such as an audit/logging spur).
 
+“Producer-side” identifies the fact and authored policy used for routing; it does not give the Summon command or its worker authority to choose successors. The scheduler evaluates the pinned policy against the durable terminal facts and activates the declared edge set. A worker completion notification is not itself a routing decision.
+
 The **default Summon policy** is: activate all outgoing Summon-produced edges on `resolved`, activate none otherwise.
 
 A workflow-stopping outcome is a policy that activates nothing and declares a terminal graph state; always-continue is a policy that activates its Summon-produced edges on every semantically valid disposition class; conditional branching switches disposition classes to different edge sets. These are all the same mechanism.

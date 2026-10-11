@@ -1,4 +1,4 @@
-giwri_schema = "0.5.0"
+giwri_schema = "0.5.1"
 
 [ritual]
 name = "boundary-summons"
@@ -26,11 +26,13 @@ after = ["build-report"]
 # The Vigil is ordinary graph work over immutable data. Publication is ordered
 # after it, while still consuming the original build artifact directly.
 [ritual.summon.vigil-report]
-command = ["/bin/sh", "-c", "test -s /input/report.txt"]
+command = ["/bin/sh", "-c", "test -s /input/report.txt && cp /input/report.txt /out/report.txt"]
 input = [{ from = "build-report.report", target = "/input/report.txt", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report.txt", kind = "file" }
 after = ["reobserve-source"]
 
 # Publish is the engine-side boundary sink: no Runtime, no Waking, no slots.
 [ritual.summon.publish-report]
-publish = { from = "build-report.report", destination = "published/report.txt" }
+publish = { from = "vigil-report.report", destination = "published/report.txt" }
 after = ["vigil-report"]

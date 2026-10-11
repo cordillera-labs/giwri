@@ -5,7 +5,7 @@ use std::fs;
 use tempfile::TempDir;
 
 const RITUAL: &str = concat!(
-    "giwri_schema = \"0.5.0\"\n\n",
+    "giwri_schema = \"0.5.1\"\n\n",
     "[ritual]\n",
     "name = \"history-query\"\n",
     "entries = [\"work\"]\n",

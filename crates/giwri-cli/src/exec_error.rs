@@ -25,6 +25,9 @@ pub enum ExecErrorKind {
     /// has no runtime expansion, so a Gather ends an `awaken` invocation here
     /// rather than mid-execution.
     UndecidableProducer(String),
+    /// The selected branch declares typed control or value semantics this
+    /// executor cannot honor, so admission must stop before Capture.
+    UnsupportedExecution(String),
     /// The derived edges admit no order to walk. Validation rejects cycles,
     /// so reaching this from a validated graph would itself be a bug.
     GraphUnorderable(String),
@@ -216,6 +219,9 @@ pub enum ExecErrorKind {
     /// `awaken --secret`: the given value is not `<reference>=<VARIABLE>`, or
     /// names a reference that is not a valid authored name.
     MalformedSecretSelection(String),
+    /// `awaken --argument`: the selection is malformed, duplicated, unknown,
+    /// missing, or does not satisfy its declared JSON shape.
+    InvocationArgument(String),
     /// The given identity names a recorded fact of a family the question is
     /// not about — a Waking handed to `why activation`, or the reverse.
     RecordKindMismatch {
@@ -292,6 +298,9 @@ impl fmt::Display for ExecErrorKind {
                 "'{name}' is not a Summon, and only a Summon reaches a terminal disposition \
                  awaken can route on"
             ),
+            Self::UnsupportedExecution(message) | Self::InvocationArgument(message) => {
+                f.write_str(message)
+            }
             Self::GraphUnorderable(remaining) => {
                 write!(f, "the derived edges admit no order over {remaining}")
             }
@@ -770,6 +779,10 @@ mod tests {
             (
                 ExecErrorKind::MalformedSecretSelection("agent-api".to_owned()),
                 "'--secret' must be '<reference>=<VARIABLE>': 'agent-api' is not",
+            ),
+            (
+                ExecErrorKind::InvocationArgument("invalid selection".to_owned()),
+                "invalid selection",
             ),
             (
                 ExecErrorKind::RecordKindMismatch {

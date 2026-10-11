@@ -12,11 +12,16 @@
 //! every [`SlotRef`] are captured as validated names awaiting graph
 //! elaboration.
 
+use crate::argument::ArgumentDefinition;
 use crate::authored_duration::AuthoredDuration;
 use crate::byte_limit::ByteLimit;
 use crate::error::DefinitionErrorKind;
+use crate::input_declaration::{InputDelivery, InputValueSource, TypedInput, TypedStdin};
+use crate::json_shape::JsonShape;
 use crate::name::{Name, SlotRef};
 use crate::reader::{Keyword, Result, TableReader, ValueReader};
+use crate::recurrence_annotation::{CarryDeclaration, MaxVisitsDeclaration};
+use crate::route_rule::RouteRules;
 use crate::runtime_source::{NixRuntimeSource, OciReference, OciRuntimeSource, RuntimeSource};
 use crate::scope::{CapturePattern, ViewPath};
 use crate::secret_requirement::{
@@ -613,6 +618,8 @@ pub enum SlotKind {
     Tree,
     /// A single JSON array, recorded as a canonical collection value.
     Collection,
+    /// A canonical semantic JSON value, independent of mapped collections.
+    Json,
 }
 
 impl SlotKind {
@@ -627,6 +634,7 @@ impl SlotKind {
             Self::File => "file",
             Self::Tree => "tree",
             Self::Collection => "collection",
+            Self::Json => "json",
         }
     }
 
@@ -636,7 +644,11 @@ impl SlotKind {
     /// reading that record back needs the same table that wrote it.
     #[must_use]
     pub fn of_keyword(value: &str) -> Option<Self> {
-        <Self as Keyword>::from_keyword(value)
+        if value == "json" {
+            Some(Self::Json)
+        } else {
+            <Self as Keyword>::from_keyword(value)
+        }
     }
 }
 
@@ -750,6 +762,8 @@ pub enum Adapter {
 pub struct SummonSlot {
     pub adapter: Option<Adapter>,
     pub kind: SlotKind,
+    /// Only semantic JSON slots may constrain their canonical value shape.
+    pub shape: Option<JsonShape>,
 }
 
 impl SummonSlot {
@@ -810,7 +824,19 @@ impl SummonSlot {
                 None
             }
         };
-        let kind = reader.required(summon_slot::KIND)?.keyword()?;
+        let kind_entry = reader.required(summon_slot::KIND)?;
+        let kind_text = kind_entry.string()?;
+        let kind = SlotKind::of_keyword(kind_text).ok_or_else(|| {
+            kind_entry.error(DefinitionErrorKind::UnknownValue {
+                value: kind_text.to_owned(),
+                expected: SlotKind::EXPECTED,
+            })
+        })?;
+        let shape = match reader.optional(summon_slot::SHAPE) {
+            Some(entry) if kind == SlotKind::Json => Some(JsonShape::parse(&entry)?),
+            Some(entry) => return Err(entry.error(DefinitionErrorKind::ShapeOnNonJsonSlot)),
+            None => None,
+        };
         // A stream is a sequence of bytes. `file` says those bytes are the
         // value and `collection` says they are one JSON array; there is no
         // sequence of bytes that is a directory, and a `tree` here would be a
@@ -819,7 +845,11 @@ impl SummonSlot {
             return Err(value.error(DefinitionErrorKind::StreamSlotKind));
         }
         reader.finish()?;
-        Ok(Self { adapter, kind })
+        Ok(Self {
+            adapter,
+            kind,
+            shape,
+        })
     }
 }
 
@@ -900,14 +930,32 @@ impl InputEntry {
     }
 }
 
-/// Reads one `stdin` declaration.
-///
-/// The table admits exactly `from`. `evidence-from` is claimed and refused
-/// rather than left to the unknown-key rejection, because it is not a typo: it
-/// is the one other source class the input vocabulary offers, and an author
-/// reaching for it here needs to be told that retained failure evidence has no
-/// stdin form rather than that `evidence-from` is not a key.
-fn parse_stdin(value: &ValueReader<'_>) -> Result<SlotRef> {
+/// Preserve established diagnostics for entries that fit the old edge-only
+/// input shape while using typed parsing for the complete 0.5.1 surface.
+fn parse_typed_input(value: &ValueReader<'_>) -> Result<TypedInput> {
+    match TypedInput::parse(value) {
+        Ok(input) => Ok(input),
+        Err(typed_error) => {
+            let has_environment_destination = value
+                .value()
+                .as_table()
+                .is_some_and(|table| table.contains_key(input::ENV));
+            if has_environment_destination {
+                return Err(typed_error);
+            }
+            Err(InputEntry::parse(value).err().unwrap_or(typed_error))
+        }
+    }
+}
+
+fn parse_typed_stdin(value: &ValueReader<'_>) -> Result<TypedStdin> {
+    match TypedStdin::parse(value) {
+        Ok(stdin) => Ok(stdin),
+        Err(typed_error) => Err(parse_legacy_stdin(value).err().unwrap_or(typed_error)),
+    }
+}
+
+fn parse_legacy_stdin(value: &ValueReader<'_>) -> Result<SlotRef> {
     let mut reader = value.table()?;
     if let Some(entry) = reader.optional(stdin::EVIDENCE_FROM) {
         return Err(entry.error(DefinitionErrorKind::StdinEvidenceSource));
@@ -917,56 +965,7 @@ fn parse_stdin(value: &ValueReader<'_>) -> Result<SlotRef> {
     Ok(from)
 }
 
-/// The closed terminal disposition vocabulary policy switches on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Disposition {
-    Resolved,
-    ExecutionFailed,
-    ContractFailed,
-    InputConflicted,
-    Abandoned,
-    Skipped,
-    PublishAmbiguous,
-}
-
-impl Disposition {
-    /// Every terminal disposition an output policy may route, in a fixed
-    /// order so that effective-policy iteration never depends on which
-    /// classes an author happened to declare.
-    pub const ALL: [Self; 7] = [
-        Self::Resolved,
-        Self::ExecutionFailed,
-        Self::ContractFailed,
-        Self::InputConflicted,
-        Self::Abandoned,
-        Self::Skipped,
-        Self::PublishAmbiguous,
-    ];
-
-    /// The authored `policy` key that routes this disposition.
-    #[must_use]
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::Resolved => "resolved",
-            Self::ExecutionFailed => "execution_failed",
-            Self::ContractFailed => "contract_failed",
-            Self::InputConflicted => "input_conflicted",
-            Self::Abandoned => "abandoned",
-            Self::Skipped => "skipped",
-            Self::PublishAmbiguous => "publish_ambiguous",
-        }
-    }
-
-    /// The disposition a recorded key names, or `None` when it names none.
-    ///
-    /// The inverse of [`Self::key`], and public because a recorded terminal
-    /// fact read back from storage has to become this closed vocabulary again
-    /// without a second table of spellings existing to disagree with the first.
-    #[must_use]
-    pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|class| class.key() == key)
-    }
-}
+pub use giwri_domain::Disposition;
 
 /// Producer-side activation routing.
 ///
@@ -1126,11 +1125,23 @@ pub struct Summon {
     /// record that collapsed an omission into the derived answer could no
     /// longer say that an author chose it.
     pub diagnostic_capture: Option<DiagnosticCapture>,
+    /// Typed 0.5.1 input declarations, including invocation and visit sources
+    /// that cannot be represented by the older edge-only projection below.
+    pub typed_inputs: Vec<TypedInput>,
+    /// Typed 0.5.1 standard-input declaration. `stdin` below is populated only
+    /// when this source is an ordinary producer slot.
+    pub typed_stdin: Option<TypedStdin>,
     pub inputs: Vec<InputEntry>,
     pub bindings: Vec<Binding>,
     pub slots: BTreeMap<Name, SummonSlot>,
     /// `None` selects the settled default policy rather than an empty one.
     pub policy: Option<OutputPolicy>,
+    /// Unordered route rules. Exclusive with `policy` when authored.
+    pub route: Option<RouteRules>,
+    /// Optional bounded-cycle entry annotation.
+    pub max_visits: Option<MaxVisitsDeclaration>,
+    /// Named immutable carry declarations for a bounded cycle.
+    pub carry: BTreeMap<Name, CarryDeclaration>,
     pub after: Vec<Name>,
 }
 
@@ -1190,10 +1201,14 @@ impl Summon {
             ),
             None => None,
         };
-        let stdin = match reader.optional(summon::STDIN) {
-            Some(entry) => Some(parse_stdin(&entry)?),
-            None => None,
-        };
+        let typed_stdin = reader
+            .optional(summon::STDIN)
+            .map(|entry| parse_typed_stdin(&entry))
+            .transpose()?;
+        let stdin = typed_stdin.as_ref().and_then(|stdin| match &stdin.source {
+            crate::ValueSource::Resolution(reference) => Some(reference.clone()),
+            crate::ValueSource::Invocation(_) | crate::ValueSource::Visit(_) => None,
+        });
         let diagnostic_capture = match reader.optional(summon::DIAGNOSTIC_CAPTURE) {
             Some(entry) => Some(entry.keyword()?),
             None => None,
@@ -1207,9 +1222,14 @@ impl Summon {
         }
 
         let mut inputs = Vec::new();
+        let mut typed_inputs = Vec::new();
         if let Some(entry) = reader.optional(summon::INPUT) {
             for input in entry.array()? {
-                inputs.push(InputEntry::parse(&input)?);
+                let typed = parse_typed_input(&input)?;
+                if let Some(legacy) = legacy_input_projection(&typed) {
+                    inputs.push(legacy);
+                }
+                typed_inputs.push(typed);
             }
         }
 
@@ -1233,6 +1253,27 @@ impl Summon {
             None => None,
         };
 
+        let route_entry = reader.optional(summon::ROUTE);
+        let route = match (policy.is_some(), route_entry) {
+            (true, Some(entry)) => {
+                return Err(entry.error(DefinitionErrorKind::ConflictingSummonRouting));
+            }
+            (_, Some(entry)) => Some(RouteRules::parse(&entry)?),
+            (_, None) => None,
+        };
+
+        let max_visits = reader
+            .optional(summon::MAX_VISITS)
+            .map(|entry| MaxVisitsDeclaration::parse(&entry))
+            .transpose()?;
+        let mut carry = BTreeMap::new();
+        if let Some(entry) = reader.optional(summon::CARRY) {
+            for (name, declaration) in entry.table()?.entries() {
+                let name = declared_key(name, &declaration)?;
+                carry.insert(name, CarryDeclaration::parse(&declaration)?);
+            }
+        }
+
         let mut after = Vec::new();
         if let Some(entry) = reader.optional(summon::AFTER) {
             for producer in entry.array()? {
@@ -1248,9 +1289,11 @@ impl Summon {
             || ambiguous_retry.is_some()
             || runtime.is_some()
             || timeout.is_some()
-            || stdin.is_some()
+            || typed_stdin.is_some()
             || diagnostic_capture.is_some()
-            || !inputs.is_empty()
+            || !typed_inputs.is_empty()
+            || max_visits.is_some()
+            || !carry.is_empty()
             || !bindings.is_empty();
         if boundary.is_some() && has_command_fields {
             return Err(value.error(DefinitionErrorKind::CommandFieldOnBoundarySummon));
@@ -1300,7 +1343,7 @@ impl Summon {
                 if slot.path().is_some() {
                     return Err(value.error(DefinitionErrorKind::CaptureSlotPath));
                 }
-                if slot.kind == SlotKind::Collection {
+                if !matches!(slot.kind, SlotKind::File | SlotKind::Tree) {
                     return Err(value.error(DefinitionErrorKind::CaptureSlotKind));
                 }
             }
@@ -1321,10 +1364,15 @@ impl Summon {
             timeout,
             stdin,
             diagnostic_capture,
+            typed_inputs,
+            typed_stdin,
             inputs,
             bindings,
             slots,
             policy,
+            route,
+            max_visits,
+            carry,
             after,
         })
     }
@@ -1501,8 +1549,31 @@ fn declared_key(key: &str, value: &ValueReader<'_>) -> Result<Name> {
     Name::new(key).map_err(|error| value.error(DefinitionErrorKind::InvalidName(error)))
 }
 
+/// Keep the pre-typed edge projection available to consumers that still use
+/// the 0.5.0 graph API. New invocation/visit sources and environment delivery
+/// remain represented only by the complete typed declaration.
+fn legacy_input_projection(input: &TypedInput) -> Option<InputEntry> {
+    let source = match &input.source {
+        InputValueSource::Semantic(crate::ValueSource::Resolution(reference)) => {
+            InputSource::Resolution(reference.clone())
+        }
+        InputValueSource::Evidence(reference) => InputSource::Evidence(reference.clone()),
+        InputValueSource::Semantic(
+            crate::ValueSource::Invocation(_) | crate::ValueSource::Visit(_),
+        ) => return None,
+    };
+    let InputDelivery::Materialized { target, access } = &input.delivery else {
+        return None;
+    };
+    Some(InputEntry {
+        source,
+        target: target.clone(),
+        access: *access,
+    })
+}
+
 /// The functional definition domain of a Ritual root document.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Ritual {
     pub name: Name,
     /// Declared activation roots. Entry is never inferred from graph shape.
@@ -1519,6 +1590,8 @@ pub struct Ritual {
     /// output am I willing to keep?" is a storage-budget statement, not a
     /// per-command safety statement.
     pub diagnostic_capture: Option<DiagnosticCapture>,
+    /// Named, non-secret JSON values admitted at invocation time.
+    pub arguments: BTreeMap<Name, ArgumentDefinition>,
     /// The named reusable execution environments this Ritual declares.
     pub runtimes: BTreeMap<Name, RuntimeDefinition>,
     pub summons: BTreeMap<Name, Summon>,
@@ -1545,6 +1618,14 @@ impl Ritual {
             Some(entry) => Some(entry.keyword()?),
             None => None,
         };
+
+        let mut arguments = BTreeMap::new();
+        if let Some(entry) = reader.optional(ritual::ARGUMENT) {
+            for (name, definition) in entry.table()?.entries() {
+                let name = declared_key(name, &definition)?;
+                arguments.insert(name, ArgumentDefinition::parse(&definition)?);
+            }
+        }
 
         // Runtime names are their own namespace rather than producer names:
         // a Runtime is an environment a Summon selects, not a node the graph
@@ -1573,6 +1654,7 @@ impl Ritual {
             entries,
             default_runtime,
             diagnostic_capture,
+            arguments,
             runtimes,
             summons,
             expansions,
@@ -1615,7 +1697,7 @@ fn claim_producer_name(
     claimed: &mut BTreeSet<Name>,
 ) -> Result<Name> {
     let name = declared_key(key, value)?;
-    if name.is_reserved_producer() {
+    if name.is_reserved_producer() || matches!(name.as_str(), "invocation" | "visit") {
         return Err(value.error(DefinitionErrorKind::ReservedProducerName));
     }
     if !claimed.insert(name.clone()) {

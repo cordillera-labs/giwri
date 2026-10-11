@@ -1,8 +1,12 @@
 use super::*;
 use crate::record_encoding::{body, body_with_schema, member, timestamp_value};
 use crate::{
-    ActivationResolution, CaptureRetention, EffectiveConfigurationSnapshot, EntrySelectionSource,
-    GraphInstanceSource, SlotCandidate, SlotObservation, StdioFacts, StdioFragment, StreamFact,
+    ActivationFate, ActivationRecord, ActivationResolution, CaptureRetention, EdgeObligationOrigin,
+    EdgeObligationRecord, EffectiveConfigurationSnapshot, EntrySelectionSource,
+    GraphInstanceSource, JoinBranchEvidence, JoinDecisionOutcome, JoinDecisionRecord,
+    JoinPathClosure, JoinRequiredBranch, RouteDecisionMatch, RouteDecisionRecord, SlotCandidate,
+    SlotObservation, StdioFacts, StdioFragment, StreamFact, TerminalOccurrenceCategory,
+    TerminalOccurrenceCause, TerminalOccurrencePath, TerminalOccurrenceRecord,
 };
 use giwri_domain::{
     ActivationId, AuthorityContext, CanonicalJson, CaptureObservationId, ClockQuality,
@@ -65,6 +69,62 @@ fn assert_no_references(
     );
 }
 
+#[test]
+fn every_record_family_refuses_malformed_bodies_at_its_typed_decoder() {
+    let supported = [
+        RecordKind::Grimoire,
+        RecordKind::RitualRevision,
+        RecordKind::TetherResolution,
+        RecordKind::Bloodline,
+        RecordKind::BloodlineAdvance,
+        RecordKind::GrimoireDerivation,
+        RecordKind::GraphInstance,
+        RecordKind::InvocationValues,
+        RecordKind::LoopVisit,
+        RecordKind::RouteDecision,
+        RecordKind::EdgeObligation,
+        RecordKind::JoinDecision,
+        RecordKind::TerminalOccurrence,
+        RecordKind::ExecutionContinuation,
+        RecordKind::Activation,
+        RecordKind::ResolvedInputSet,
+        RecordKind::InputConflict,
+        RecordKind::RuntimeResolution,
+        RecordKind::RuntimeResolutionResult,
+        RecordKind::Waking,
+        RecordKind::WakingResult,
+        RecordKind::ActivationResolution,
+        RecordKind::TerminalDisposition,
+        RecordKind::Capture,
+        RecordKind::PublishAttempt,
+        RecordKind::BoundaryFailure,
+        RecordKind::StdioFragment,
+        RecordKind::ReuseDecision,
+    ];
+
+    for kind in supported {
+        let id = RecordId::generate(kind);
+        assert!(
+            decode_typed_body(id, kind, b"{").is_err(),
+            "{kind:?} must reject malformed bytes through its owning decoder"
+        );
+    }
+
+    for kind in [
+        RecordKind::ExpansionInstance,
+        RecordKind::MappedOccurrence,
+        RecordKind::Promotion,
+        RecordKind::Interment,
+        RecordKind::Resurrection,
+    ] {
+        let id = RecordId::generate(kind);
+        assert!(matches!(
+            decode_typed_body(id, kind, b"{}"),
+            Err(LocalCasReclamationError::UnsupportedRecordFamily(actual)) if actual == kind
+        ));
+    }
+}
+
 fn text<T: ToString + ?Sized>(value: &T) -> CanonicalJson {
     CanonicalJson::string(value.to_string())
 }
@@ -123,6 +183,196 @@ fn graph_instance(source: GraphInstanceSource) -> GraphInstanceRecord {
     .expect("the typed GraphInstance fixture is valid")
 }
 
+fn graph_with_continuation() -> (GraphInstanceRecord, crate::ExecutionContinuationRecord) {
+    let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(
+        std::path::PathBuf::from("/outside/ritual"),
+    ));
+    let continuation = crate::ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        instance.id(),
+    )
+    .expect("the fixture continuation is valid");
+    (instance, continuation)
+}
+
+#[test]
+fn edge_obligation_is_decoded_by_its_typed_family_traversal() {
+    let (_root, content) = local_store();
+    let (_instance, continuation) = graph_with_continuation();
+    let obligation = EdgeObligationRecord::new(
+        RecordId::generate(RecordKind::EdgeObligation),
+        &continuation,
+        EdgeObligationOrigin::InitialEntry {
+            invocation_values: RecordId::generate(RecordKind::InvocationValues),
+        },
+        None,
+        "entry".parse::<Name>().unwrap(),
+        None,
+        None,
+        vec![],
+    )
+    .unwrap();
+
+    assert_no_references(
+        &content,
+        obligation.id(),
+        EdgeObligationRecord::DOMAIN,
+        &obligation.to_canonical_bytes(),
+    );
+}
+
+#[test]
+fn loop_visit_is_decoded_by_its_typed_family_traversal() {
+    let (_root, content) = local_store();
+    let (instance, continuation) = graph_with_continuation();
+    let visit = crate::LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        &instance,
+        &continuation,
+        "entry".parse::<Name>().unwrap(),
+        2,
+        vec![],
+    )
+    .unwrap();
+
+    assert_no_references(
+        &content,
+        visit.id(),
+        crate::LoopVisitRecord::DOMAIN,
+        &visit.to_canonical_bytes(),
+    );
+}
+
+#[test]
+fn terminal_occurrence_is_decoded_by_its_typed_family_traversal() {
+    let (_root, content) = local_store();
+    let (_instance, continuation) = graph_with_continuation();
+    let occurrence = TerminalOccurrenceRecord::new(
+        RecordId::generate(RecordKind::TerminalOccurrence),
+        &continuation,
+        TerminalOccurrencePath::Obligation {
+            obligation: RecordId::generate(RecordKind::EdgeObligation),
+        },
+        TerminalOccurrenceCause::ResolvedActivation {
+            activation: RecordId::generate(RecordKind::Activation),
+            resolution: RecordId::generate(RecordKind::ActivationResolution),
+        },
+        None,
+        None,
+        TerminalOccurrenceCategory::Success,
+    )
+    .unwrap();
+
+    assert_no_references(
+        &content,
+        occurrence.id(),
+        TerminalOccurrenceRecord::DOMAIN,
+        &occurrence.to_canonical_bytes(),
+    );
+}
+
+#[test]
+fn join_decision_is_decoded_by_its_typed_family_traversal() {
+    let (_root, content) = local_store();
+    let (_instance, continuation) = graph_with_continuation();
+    let closed_path = RecordId::generate(RecordKind::EdgeObligation);
+    let blocked_path = RecordId::generate(RecordKind::EdgeObligation);
+    let mut branches = vec![
+        JoinRequiredBranch::closed(
+            closed_path,
+            "inspect_draft".parse::<Name>().unwrap(),
+            None,
+            JoinPathClosure::RouteDecision {
+                decision: RecordId::generate(RecordKind::RouteDecision),
+            },
+        ),
+        JoinRequiredBranch::blocked(
+            blocked_path,
+            "inspect_revision".parse::<Name>().unwrap(),
+            None,
+            closed_path,
+        ),
+    ];
+    branches.sort_by_key(|branch| branch.fork_obligation().to_string());
+    let blocked_paths = branches
+        .iter()
+        .filter_map(|branch| match branch.evidence() {
+            JoinBranchEvidence::Blocked { .. } => Some(branch.fork_obligation()),
+            _ => None,
+        })
+        .collect();
+    let decision = JoinDecisionRecord::new(
+        RecordId::generate(RecordKind::JoinDecision),
+        &continuation,
+        "choose".parse::<Name>().unwrap(),
+        RecordId::generate(RecordKind::RouteDecision),
+        None,
+        branches,
+        JoinDecisionOutcome::Skipped { blocked_paths },
+    )
+    .unwrap();
+
+    assert_no_references(
+        &content,
+        decision.id(),
+        JoinDecisionRecord::DOMAIN,
+        &decision.to_canonical_bytes(),
+    );
+}
+
+#[test]
+fn route_decision_uses_typed_fact_references_without_claiming_duplicate_cas_values() {
+    let (_root, content) = local_store();
+    let continuation = RecordId::generate(RecordKind::ExecutionContinuation);
+    let activation_record_id = RecordId::generate(RecordKind::Activation);
+    let activation = ActivationRecord::decode(&body(vec![
+        member("id", text(&activation_record_id)),
+        member("continuation", text(&continuation)),
+        member("summon", text("review")),
+        member(
+            "origin",
+            CanonicalJson::object_of_distinct_members(vec![
+                member("kind", text("entry")),
+                member("selected", CanonicalJson::boolean(true)),
+                member("selection", text("explicit")),
+            ]),
+        ),
+    ]))
+    .unwrap();
+    let resolution = ActivationResolution::new(
+        RecordId::generate(RecordKind::ActivationResolution),
+        ActivationId::from_uuid(activation_record_id.as_uuid()).unwrap(),
+        crate::Basis::Waking(WakingId::generate()),
+        vec![],
+    )
+    .in_continuation(ExecutionContinuationId::from_uuid(continuation.as_uuid()).unwrap());
+    let fate = ActivationFate::Resolved(resolution);
+    let route = RouteDecisionRecord::new(
+        RecordId::generate(RecordKind::RouteDecision),
+        &activation,
+        &fate,
+        None,
+        None,
+        None,
+        vec![crate::EvaluatedRouteFact::Disposition { fate: fate.id() }],
+        RouteDecisionMatch::NoMatch,
+        vec![],
+        vec![],
+    )
+    .unwrap();
+
+    assert_eq!(
+        decode_body(
+            &content,
+            route.id(),
+            RouteDecisionRecord::DOMAIN,
+            &route.to_canonical_bytes(),
+        )
+        .unwrap(),
+        [] as [ContentDigest; 0]
+    );
+}
+
 #[test]
 fn graph_instance_pins_captured_file_and_tree_values_but_not_identity_digests() {
     let (_root, content) = local_store();
@@ -179,7 +429,7 @@ fn graph_instance_pins_captured_file_and_tree_values_but_not_identity_digests() 
 fn capture_record_directly_roots_its_tree() {
     let (_root, content) = local_store();
     let config = giwri_grammar::ProjectConfig::parse(concat!(
-        "giwri_schema = \"0.5.0\"\n",
+        "giwri_schema = \"0.5.1\"\n",
         "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n",
         "[capture]\ninclude = []\n"
     ))
@@ -246,6 +496,38 @@ fn resolved_input_set_references_each_input_and_stdin_value() {
         decode_body(&content, id, ResolvedInputSet::DOMAIN, &bytes)
             .expect("the complete input-set body is valid"),
         vec![input_value, stdin_value]
+    );
+}
+
+#[test]
+fn json_input_reference_keeps_semantic_and_projected_file_content() {
+    let (_root, content) = local_store();
+    let id = RecordId::generate(RecordKind::ResolvedInputSet);
+    let provenance = RecordId::generate(RecordKind::ActivationResolution);
+    let json = digest(DigestDomain::JsonValue, b"1");
+    let file = digest(DigestDomain::FileContent, b"1");
+    let value = CanonicalJson::object_of_distinct_members(vec![
+        member("content", text(&file)),
+        member("kind", text(TreeEntryKind::File.as_str())),
+        member("semantic", text(&json)),
+    ]);
+    let input = CanonicalJson::object_of_distinct_members(vec![
+        member("access", text("read")),
+        member("provenance", text(&provenance)),
+        member("slot", text("score")),
+        member("source", text("resolution")),
+        member("target", text("/score.json")),
+        member("value", value),
+    ]);
+    let bytes = body(vec![
+        member("activation", text(&ActivationId::generate())),
+        member("id", text(&id)),
+        member("inputs", CanonicalJson::array([input])),
+    ]);
+
+    assert_eq!(
+        decode_body(&content, id, ResolvedInputSet::DOMAIN, &bytes).unwrap(),
+        vec![file, json]
     );
 }
 

@@ -1,6 +1,41 @@
 use super::*;
 use crate::content_substrate::open_content_substrate;
 
+#[test]
+fn traversal_error_mapping_covers_each_scheduler_failure_family() {
+    let name = || Name::new("entry").unwrap();
+    let errors = vec![
+        TraversalError::UndeclaredEntry(name()),
+        TraversalError::NoEntrySelected(std::collections::BTreeSet::from([name()])),
+        TraversalError::UndecidableProducer(name()),
+        TraversalError::UnsupportedExecution(giwri_engine::UnsupportedExecution::Route(name())),
+        TraversalError::Unorderable(std::collections::BTreeSet::from([name()])),
+        TraversalError::ResumeOriginMismatch(name()),
+        TraversalError::ResumeDispositionMismatch(name()),
+        TraversalError::UnknownPriorActivation(name()),
+        TraversalError::RouteDecisionUnavailable(name()),
+        TraversalError::DecisionCountMismatch {
+            expected: 2,
+            actual: 1,
+        },
+        TraversalError::DecisionCompletionUnavailable,
+        TraversalError::UnexpectedDecisionCompletion(ActivationId::generate()),
+        TraversalError::LoopVisitUnavailable(name()),
+        TraversalError::InvalidRouteTargets {
+            summon: name(),
+            targets: std::collections::BTreeSet::from([Name::new("missing").unwrap()]),
+        },
+        TraversalError::Decision(ExecError::new(
+            "scheduler",
+            ExecErrorKind::ExecutionProvenance("fixture refusal".to_owned()),
+        )),
+    ];
+
+    for error in errors {
+        assert_ne!(traversal_error_to_giwri(error).to_string(), "");
+    }
+}
+
 /// The project root, opened and held, for the tests that call the anchored
 /// entry points directly.
 ///
@@ -10,14 +45,3818 @@ use crate::content_substrate::open_content_substrate;
 fn held(root: &Path) -> ProjectAnchor {
     ProjectAnchor::open(root).expect("a fixture project root opens")
 }
+
+fn with_engine<R>(
+    ritual_text: &str,
+    exercise: impl FnOnce(&mut Engine<'_, '_, AnySandbox>) -> R,
+) -> R {
+    with_engine_and_sandbox(ritual_text, &AnySandbox::None(Unsandboxed::new()), exercise)
+}
+
+fn with_engine_and_sandbox<R>(
+    ritual_text: &str,
+    sandbox: &AnySandbox,
+    exercise: impl FnOnce(&mut Engine<'_, '_, AnySandbox>) -> R,
+) -> R {
+    let project = TempDir::new().unwrap();
+    let anchor = held(project.path());
+    let config = ProjectConfig::parse(
+        r#"
+giwri_schema = "0.5.1"
+[project]
+id = "01920000-0000-7000-8000-000000000001"
+name = "engine-fixture"
+[capture]
+include = []
+"#,
+    )
+    .unwrap();
+    let graph = crate::document_loading::load_text(ritual_text.to_owned())
+        .unwrap()
+        .graph;
+    let selected = graph.ritual().entries.clone();
+    let invocation_values = resolve_invocation_arguments(&graph, &[]).unwrap();
+    let effective = EffectiveConfigurationSnapshot::with_invocation_values(
+        &selected,
+        giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
+        &invocation_values,
+    );
+
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) =
+        open_content_substrate(project.path(), &observation).expect("the test store opens");
+    let registry =
+        DurableRecordRegistry::observed_by_with_content_index(content.clone(), observation, &index);
+    let cache = MaterializationCache::under_anchored(&anchor);
+    let executor_instance = ExecutorInstanceId::generate();
+    let executor = std::sync::Arc::new(Executor::new(
+        content.as_ref(),
+        &registry,
+        sandbox,
+        &cache,
+        project.path().join(".giwri/engine-fixture"),
+        executor_instance,
+    ));
+    let capture = RecordId::generate(RecordKind::Capture);
+    let tree = ContentDigest::compute(DigestDomain::Tree, b"engine fixture tree");
+    let graph_instance = GraphInstanceRecord::new(
+        RecordId::generate(RecordKind::GraphInstance),
+        ContentDigest::compute(DigestDomain::DefinitionText, b"engine fixture definition"),
+        ContentDigest::compute(DigestDomain::NormalizedDefinition, b"engine fixture ritual"),
+        None,
+        None,
+        ContentDigest::compute(DigestDomain::ElaboratedGraph, b"engine fixture graph"),
+        effective.digest(),
+        capture,
+        tree,
+        giwri_engine::GraphInstanceSource::ExternalLocalPath(PathBuf::from("/fixture/ritual.toml")),
+        ObservationTimestamp::observe(ClockQuality::Unknown),
+        "test",
+        "0.1.0",
+        None,
+    )
+    .unwrap();
+    let continuation = ExecutionContinuationId::generate();
+    let continuation_record = ExecutionContinuationRecord::root(
+        RecordId::new(RecordKind::ExecutionContinuation, continuation.as_uuid()).unwrap(),
+        graph_instance.id(),
+    )
+    .unwrap();
+    let invocation_record = InvocationValuesRecord::new(
+        RecordId::generate(RecordKind::InvocationValues),
+        &graph_instance,
+        &continuation_record,
+        &effective,
+    )
+    .unwrap();
+    let admission = AdmissionCapture {
+        observation: capture,
+        tree,
+        warnings: Vec::new(),
+    };
+    let (completion_sender, completion_receiver) = std::sync::mpsc::channel();
+    let mut engine = new_empty_engine! {
+        graph: &graph,
+        executor: executor,
+        continuation: continuation,
+        continuation_record: &continuation_record,
+        invocation_values: &invocation_values,
+        invocation_record: Some(&invocation_record),
+        graph_instance: graph_instance.id(),
+        graph_instance_record: &graph_instance,
+        content: content.as_ref(),
+        registry: &registry,
+        project_root: project.path(),
+        anchor: &anchor,
+        config: &config,
+        cache: &cache,
+        executor_instance: executor_instance,
+        admission: admission,
+        events: None,
+        max_in_flight: 1,
+        completion_sender: completion_sender,
+        completion_receiver: completion_receiver,
+    };
+    exercise(&mut engine)
+}
+
+fn activation_record_with_obligations(obligations: Vec<RecordId>) -> ActivationRecord {
+    let summon = Name::new("review").unwrap();
+    let ritual = crate::document_loading::load_text(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "activation-projection"
+entries = ["review"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.review]
+command = ["true"]
+"#
+        .to_owned(),
+    )
+    .unwrap()
+    .graph;
+    let mut decider = ScheduledOrigins::default();
+    giwri_engine::traverse(&ritual, &BTreeSet::new(), &mut decider).unwrap();
+    let context = decider.contexts[&summon]
+        .clone()
+        .with_obligations(obligations)
+        .unwrap();
+    ActivationRecord::new(&context, ExecutionContinuationId::generate())
+}
+
+#[test]
+fn source_resolution_uses_the_legacy_prior_activation_projection_as_a_fallback() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "source-resolution-fallback"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let producer = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            let resolution = ActivationResolution::new(
+                RecordId::generate(RecordKind::ActivationResolution),
+                activation,
+                giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+                Vec::new(),
+            );
+            engine
+                .activation_by_summon_scope
+                .insert((producer.clone(), None), activation);
+            engine.prior_activations.insert(activation);
+            engine
+                .resolutions
+                .insert(producer.clone(), resolution.clone());
+
+            assert_eq!(
+                engine
+                    .resolution_for_source(&producer, None)
+                    .map(ActivationResolution::id),
+                Some(resolution.id())
+            );
+        },
+    );
+}
+
+#[test]
+fn next_loop_carries_refuses_missing_resolution_or_output_slot() {
+    with_engine(
+        include_str!("../../../../examples/bounded-review/ritual.toml"),
+        |engine| {
+            let entry = Name::new("review").unwrap();
+            let carry_name = Name::new("plan").unwrap();
+            let tree = engine.graph_instance_record.admission_tree();
+            let prior = giwri_engine::LoopVisitRecord::first(
+                RecordId::generate(RecordKind::LoopVisit),
+                engine.graph_instance_record,
+                engine.continuation_record,
+                entry.clone(),
+                3,
+                vec![giwri_engine::LoopCarryValueReference::new(
+                    carry_name.clone(),
+                    tree,
+                    giwri_engine::LoopCarryOrigin::first(
+                        giwri_engine::LoopCarryValueOrigin::ProjectCapture {
+                            graph_instance: engine.graph_instance,
+                            capture: engine.graph_instance_record.admission_capture(),
+                        },
+                    ),
+                )],
+            )
+            .unwrap();
+
+            assert!(engine.next_loop_carries(&entry, &prior).is_err());
+
+            let producer = Name::new("fold").unwrap();
+            let activation = ActivationId::generate();
+            engine.activation_by_summon_scope.insert(
+                (producer, Some(*prior.id().as_uuid().as_bytes())),
+                activation,
+            );
+            engine.activation_resolutions.insert(
+                activation,
+                ActivationResolution::new(
+                    RecordId::generate(RecordKind::ActivationResolution),
+                    activation,
+                    giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+                    Vec::new(),
+                ),
+            );
+
+            assert!(engine.next_loop_carries(&entry, &prior).is_err());
+        },
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one typed-carry fixture exercises missing declarations, wrong references, and invalid canonical JSON at the same admission boundary"
+)]
+fn visit_typed_carries_refuse_missing_declarations_references_and_invalid_json() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "typed-carry-refusals"
+entries = ["review"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 2
+[ritual.summon.review]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+carry.state = { kind = "json", shape = { type = "integer", min = 1, max = 5 }, first = "invocation.rounds", next = "fold.state" }
+route = [
+  { when = { disposition = "resolved", source = "visit.number", lt = 2 }, to = ["fold"] },
+  { when = { disposition = "resolved", source = "visit.number", ge = 2 }, to = [] },
+]
+[ritual.summon.fold]
+command = ["true"]
+after = ["review"]
+policy.resolved = ["review"]
+slots.state = { path = "/state.json", kind = "json", shape = { type = "integer", min = 1, max = 5 } }
+"#,
+        |engine| {
+            let entry = Name::new("review").unwrap();
+            let prior = giwri_engine::LoopVisitRecord::first(
+                RecordId::generate(RecordKind::LoopVisit),
+                engine.graph_instance_record,
+                engine.continuation_record,
+                entry.clone(),
+                2,
+                Vec::new(),
+            )
+            .unwrap();
+            let source = giwri_grammar::ValueSource::Visit(giwri_grammar::VisitValue::Carry(
+                Name::new("state").unwrap(),
+            ));
+
+            let unknown_entry = giwri_engine::LoopVisitRecord::first(
+                RecordId::generate(RecordKind::LoopVisit),
+                engine.graph_instance_record,
+                engine.continuation_record,
+                Name::new("unknown").unwrap(),
+                2,
+                Vec::new(),
+            )
+            .unwrap();
+            assert!(
+                engine
+                    .verified_visit_typed_value(
+                        &giwri_grammar::ValueSource::Visit(giwri_grammar::VisitValue::Carry(
+                            Name::new("absent").unwrap()
+                        ),),
+                        &unknown_entry,
+                        &giwri_grammar::VisitValue::Carry(Name::new("absent").unwrap()),
+                    )
+                    .is_err()
+            );
+            assert!(
+                engine
+                    .verified_visit_typed_value(
+                        &source,
+                        &prior,
+                        &giwri_grammar::VisitValue::Carry(Name::new("state").unwrap()),
+                    )
+                    .is_err()
+            );
+
+            let next_visit = |digest| {
+                giwri_engine::LoopVisitRecord::next(
+                    RecordId::generate(RecordKind::LoopVisit),
+                    &prior,
+                    RecordId::generate(RecordKind::RouteDecision),
+                    vec![giwri_engine::LoopCarryValueReference::new(
+                        Name::new("state").unwrap(),
+                        digest,
+                        giwri_engine::LoopCarryOrigin::next(
+                            giwri_engine::LoopCarryValueOrigin::ActivationResolution {
+                                resolution: RecordId::generate(RecordKind::ActivationResolution),
+                                slot: Name::new("state").unwrap(),
+                                visit: prior.id(),
+                            },
+                        ),
+                    )],
+                )
+                .unwrap()
+            };
+            let absent = ContentDigest::compute(DigestDomain::JsonValue, b"absent carry value");
+            assert!(
+                engine
+                    .verified_visit_typed_value(
+                        &source,
+                        &next_visit(absent),
+                        &giwri_grammar::VisitValue::Carry(Name::new("state").unwrap()),
+                    )
+                    .is_err()
+            );
+
+            let malformed = engine
+                .content
+                .preserve(DigestDomain::JsonValue, b"not JSON")
+                .unwrap()
+                .digest();
+            assert!(
+                engine
+                    .verified_visit_typed_value(
+                        &source,
+                        &next_visit(malformed),
+                        &giwri_grammar::VisitValue::Carry(Name::new("state").unwrap()),
+                    )
+                    .is_err()
+            );
+
+            let wrong_domain = engine
+                .content
+                .preserve(DigestDomain::CollectionValue, b"[]")
+                .unwrap()
+                .digest();
+            assert!(
+                engine
+                    .verified_visit_typed_value(
+                        &source,
+                        &next_visit(wrong_domain),
+                        &giwri_grammar::VisitValue::Carry(Name::new("state").unwrap()),
+                    )
+                    .is_err()
+            );
+
+            let noncanonical = engine
+                .content
+                .preserve(DigestDomain::JsonValue, b"{ \"value\": 2 }")
+                .unwrap()
+                .digest();
+            assert!(
+                engine
+                    .verified_visit_typed_value(
+                        &source,
+                        &next_visit(noncanonical),
+                        &giwri_grammar::VisitValue::Carry(Name::new("state").unwrap()),
+                    )
+                    .is_err()
+            );
+        },
+    );
+}
+
+#[test]
+fn semantic_route_values_fail_closed_on_missing_scope_source_content_and_json() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "semantic-route-value-errors"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let invocation_source = SemanticValueSource::Invocation(Name::new("missing").unwrap());
+            assert!(
+                engine
+                    .semantic_route_value(&invocation_source, None)
+                    .is_err()
+            );
+
+            let visit_source = SemanticValueSource::Visit(giwri_grammar::VisitValue::Number);
+            assert!(engine.semantic_route_value(&visit_source, None).is_err());
+
+            let producer = Name::new("build").unwrap();
+            let slot = Name::new("score").unwrap();
+            let resolution_source = SemanticValueSource::Resolution(
+                giwri_grammar::SlotRef::parse("build.score").unwrap(),
+            );
+            assert!(
+                engine
+                    .semantic_route_value(&resolution_source, None)
+                    .is_err()
+            );
+
+            let visit = giwri_engine::LoopVisitRecord::first(
+                RecordId::generate(RecordKind::LoopVisit),
+                engine.graph_instance_record,
+                engine.continuation_record,
+                producer.clone(),
+                1,
+                Vec::new(),
+            )
+            .unwrap();
+            assert!(
+                engine
+                    .semantic_route_value(&resolution_source, Some(&visit))
+                    .is_err()
+            );
+
+            let activation = ActivationId::generate();
+            engine
+                .activation_by_summon_scope
+                .insert((producer.clone(), None), activation);
+            let absent = ContentDigest::compute(DigestDomain::JsonValue, b"absent route value");
+            engine.activation_resolutions.insert(
+                activation,
+                ActivationResolution::new(
+                    RecordId::generate(RecordKind::ActivationResolution),
+                    activation,
+                    giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+                    vec![giwri_engine::SlotCandidate::new(
+                        slot.clone(),
+                        SlotKind::Json,
+                        absent,
+                    )],
+                ),
+            );
+            assert!(
+                engine
+                    .semantic_route_value(&resolution_source, None)
+                    .is_err()
+            );
+
+            let malformed = engine
+                .content
+                .preserve(DigestDomain::JsonValue, b"not json")
+                .unwrap()
+                .digest();
+            engine.activation_resolutions.insert(
+                activation,
+                ActivationResolution::new(
+                    RecordId::generate(RecordKind::ActivationResolution),
+                    activation,
+                    giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+                    vec![giwri_engine::SlotCandidate::new(
+                        slot,
+                        SlotKind::Json,
+                        malformed,
+                    )],
+                ),
+            );
+            assert!(
+                engine
+                    .semantic_route_value(&resolution_source, None)
+                    .is_err()
+            );
+        },
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "a single upstream resolution witness tests preparation and typed route facts together"
+)]
+fn route_preparation_reads_a_successful_upstream_resolution() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "route-upstream-resolution"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+slots.score = { path = "/out/score.json", kind = "json", shape = { type = "integer", min = 0, max = 9 } }
+policy.resolved = ["decide"]
+[ritual.summon.decide]
+command = ["true"]
+after = ["build"]
+input = [{ from = "build.score", target = "/in/score.json", access = "read" }]
+route = [{ when = { disposition = "resolved", source = "build.score", eq = 5 }, to = ["finish"] }]
+[ritual.summon.finish]
+command = ["true"]
+after = ["decide"]
+"#,
+        |engine| {
+            let producer = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            let slot = Name::new("score").unwrap();
+            let value = CanonicalJson::integer(5);
+            let digest = engine
+                .content
+                .preserve(DigestDomain::JsonValue, &value.to_canonical_bytes())
+                .unwrap()
+                .digest();
+            let resolution = ActivationResolution::new(
+                RecordId::generate(RecordKind::ActivationResolution),
+                activation,
+                giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+                vec![giwri_engine::SlotCandidate::new(
+                    slot,
+                    SlotKind::Json,
+                    digest,
+                )],
+            );
+            engine
+                .activation_by_summon_scope
+                .insert((producer.clone(), None), activation);
+            engine
+                .activation_resolutions
+                .insert(activation, resolution.clone());
+
+            let source = RouteSourceFacts {
+                fate: ActivationFate::Resolved(resolution),
+                disposition: Disposition::Resolved,
+                classification: Some(TerminalClassification::resolved()),
+                waking_result: None,
+                input_conflict: None,
+            };
+            let decide = Name::new("decide").unwrap();
+            let rules = engine.graph.policy(&decide).unwrap().route().unwrap();
+            let prepared = engine
+                .prepare_route_facts(&decide, &source, rules, None)
+                .unwrap();
+            assert_eq!(
+                prepared
+                    .semantic_values
+                    .get(&SemanticValueSource::Resolution(
+                        giwri_grammar::SlotRef::parse("build.score").unwrap()
+                    )),
+                Some(&value)
+            );
+
+            let missing_content = ContentDigest::compute(
+                DigestDomain::JsonValue,
+                b"route source content removed after resolution",
+            );
+            let unavailable = ActivationResolution::new(
+                RecordId::generate(RecordKind::ActivationResolution),
+                activation,
+                giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+                vec![giwri_engine::SlotCandidate::new(
+                    Name::new("score").unwrap(),
+                    SlotKind::Json,
+                    missing_content,
+                )],
+            );
+            engine
+                .activation_resolutions
+                .insert(activation, unavailable.clone());
+            let unavailable_source = RouteSourceFacts {
+                fate: ActivationFate::Resolved(unavailable),
+                disposition: Disposition::Resolved,
+                classification: Some(TerminalClassification::resolved()),
+                waking_result: None,
+                input_conflict: None,
+            };
+            let visit = giwri_engine::LoopVisitRecord::first(
+                RecordId::generate(RecordKind::LoopVisit),
+                engine.graph_instance_record,
+                engine.continuation_record,
+                producer.clone(),
+                1,
+                Vec::new(),
+            )
+            .unwrap();
+            engine.activation_by_summon_scope.insert(
+                (producer, Some(*visit.id().as_uuid().as_bytes())),
+                activation,
+            );
+            assert!(
+                engine
+                    .prepare_route_facts(&decide, &unavailable_source, rules, Some(&visit))
+                    .is_err()
+            );
+        },
+    );
+}
+
+#[test]
+fn branch_reconstruction_mapping_reports_an_unknown_continuation() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "branch-reconstruction-error"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let location = Path::new("ritual.toml");
+            let error = reconstruct_branch_for_awaken(
+                location,
+                engine.content,
+                engine.registry,
+                ExecutionContinuationId::generate(),
+            )
+            .expect_err("an unregistered continuation cannot be reconstructed");
+            assert!(error.to_string().contains("ritual.toml"));
+        },
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one route-source fixture tests the full terminal-detail projection matrix"
+)]
+fn route_detail_projection_uses_each_available_terminal_source() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "route-detail-source-projection"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let name = Name::new("build").unwrap();
+            let details = [
+                giwri_grammar::RouteDetail {
+                    code: giwri_domain::DetailCode::NonzeroExit,
+                    evidence: Some(giwri_grammar::RouteDetailEvidence::ExitCode(1)),
+                },
+                giwri_grammar::RouteDetail {
+                    code: giwri_domain::DetailCode::Signalled,
+                    evidence: Some(giwri_grammar::RouteDetailEvidence::Signal(9)),
+                },
+                giwri_grammar::RouteDetail {
+                    code: giwri_domain::DetailCode::SlotMissing,
+                    evidence: Some(giwri_grammar::RouteDetailEvidence::Slot(
+                        Name::new("result").unwrap(),
+                    )),
+                },
+            ];
+            let rules = giwri_grammar::RouteRules(
+                details
+                    .iter()
+                    .map(|detail| giwri_grammar::RouteRule {
+                        when: RouteWhen::Classified {
+                            disposition: Disposition::ExecutionFailed,
+                            test: ClassifiedTest::Detail(detail.clone()),
+                        },
+                        targets: BTreeSet::new(),
+                    })
+                    .collect(),
+            );
+            let terminal = TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                ActivationId::generate(),
+                Disposition::ExecutionFailed,
+            );
+            let conflict = RecordId::generate(RecordKind::InputConflict);
+            let conflicted = RouteSourceFacts {
+                fate: ActivationFate::Terminal(terminal.clone()),
+                disposition: Disposition::ExecutionFailed,
+                classification: Some(TerminalClassification::detailed(
+                    DispositionDetail::signalled(9),
+                )),
+                waking_result: None,
+                input_conflict: Some(conflict),
+            };
+            let prepared = engine
+                .prepare_route_facts(&name, &conflicted, &rules, None)
+                .expect("a recorded input conflict identifies the typed terminal detail");
+            assert!(
+                prepared
+                    .evaluated_facts
+                    .contains(&EvaluatedRouteFact::TerminalDetail {
+                        source: conflict,
+                        member: Some(RouteDetailEvidenceMember::ExitCode),
+                    })
+            );
+            assert!(
+                prepared
+                    .evaluated_facts
+                    .contains(&EvaluatedRouteFact::TerminalDetail {
+                        source: conflict,
+                        member: Some(RouteDetailEvidenceMember::Signal),
+                    })
+            );
+            assert!(
+                prepared
+                    .evaluated_facts
+                    .contains(&EvaluatedRouteFact::TerminalDetail {
+                        source: conflict,
+                        member: Some(RouteDetailEvidenceMember::Slot),
+                    })
+            );
+
+            let skipped = RouteSourceFacts {
+                fate: ActivationFate::Terminal(TerminalDisposition::new(
+                    RecordId::generate(RecordKind::TerminalDisposition),
+                    ActivationId::generate(),
+                    Disposition::Skipped,
+                )),
+                disposition: Disposition::Skipped,
+                classification: None,
+                waking_result: None,
+                input_conflict: None,
+            };
+            let skipped_fate = skipped.fate.id();
+            let skipped_rules = giwri_grammar::RouteRules(vec![giwri_grammar::RouteRule {
+                when: RouteWhen::Classified {
+                    disposition: Disposition::Skipped,
+                    test: ClassifiedTest::Detail(details[0].clone()),
+                },
+                targets: BTreeSet::new(),
+            }]);
+            let prepared = engine
+                .prepare_route_facts(&name, &skipped, &skipped_rules, None)
+                .expect("a skipped activation uses its own TerminalDisposition as the source");
+            assert!(
+                prepared
+                    .evaluated_facts
+                    .contains(&EvaluatedRouteFact::TerminalDetail {
+                        source: skipped_fate,
+                        member: Some(RouteDetailEvidenceMember::ExitCode),
+                    })
+            );
+            assert!(
+                engine
+                    .successful_route_output(&name, &skipped)
+                    .expect("a non-resolved fate has no successful output")
+                    .is_none()
+            );
+
+            let untyped_failure = RouteSourceFacts {
+                fate: ActivationFate::Terminal(terminal),
+                disposition: Disposition::ExecutionFailed,
+                classification: Some(TerminalClassification::detailed(
+                    DispositionDetail::signalled(9),
+                )),
+                waking_result: None,
+                input_conflict: None,
+            };
+            assert!(
+                engine
+                    .prepare_route_facts(&name, &untyped_failure, &rules, None)
+                    .is_err()
+            );
+        },
+    );
+}
+
+#[test]
+fn route_attempt_predicates_refuse_a_terminal_source_without_a_waking_result() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "attempt-route-without-waking"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+route = [
+  { when = { disposition = "execution_failed", attempt = { kind = "exited", exit_code = 2 } }, to = [] },
+  { when = "otherwise", to = [] },
+]
+"#,
+        |engine| {
+            let build = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            let disposition = TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                activation,
+                Disposition::ExecutionFailed,
+            );
+            let source = RouteSourceFacts {
+                fate: ActivationFate::Terminal(disposition),
+                disposition: Disposition::ExecutionFailed,
+                classification: None,
+                waking_result: None,
+                input_conflict: None,
+            };
+
+            let error = engine
+                .route_targets_for(&build, activation, &source)
+                .expect_err("an attempt predicate cannot invent a missing WakingResult");
+            assert!(matches!(
+                error.kind(),
+                ExecErrorKind::ExecutionProvenance(detail)
+                    if detail.contains("no governing WakingResult")
+            ));
+        },
+    );
+}
+
+#[test]
+fn route_admission_refuses_missing_activation_and_invalid_waking_reference() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "route-admission-errors"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let name = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            let resolution = ActivationResolution::new(
+                RecordId::generate(RecordKind::ActivationResolution),
+                activation,
+                giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+                Vec::new(),
+            );
+            let source = RouteSourceFacts {
+                fate: ActivationFate::Resolved(resolution),
+                disposition: Disposition::Resolved,
+                classification: Some(TerminalClassification::resolved()),
+                waking_result: None,
+                input_conflict: None,
+            };
+            let requested = BTreeSet::new();
+            let matching = RouteDecisionMatch::PolicyDisposition {
+                disposition: Disposition::Resolved,
+                targets: Vec::new(),
+            };
+
+            assert!(
+                engine
+                    .admit_route_selection(
+                        &name,
+                        activation,
+                        &source,
+                        matching.clone(),
+                        &requested,
+                        Vec::new(),
+                        None,
+                    )
+                    .is_err()
+            );
+
+            let mut scheduler = ScheduledOrigins::default();
+            giwri_engine::traverse(engine.graph, &BTreeSet::new(), &mut scheduler).unwrap();
+            let context = scheduler.contexts[&name].clone();
+            let activation = context.activation();
+            let activation_record = ActivationRecord::new(&context, engine.continuation);
+            engine
+                .activation_records
+                .insert(activation, activation_record);
+            let resolution = ActivationResolution::new(
+                RecordId::generate(RecordKind::ActivationResolution),
+                activation,
+                giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+                Vec::new(),
+            );
+            let source = RouteSourceFacts {
+                fate: ActivationFate::Resolved(resolution),
+                disposition: Disposition::Resolved,
+                classification: Some(TerminalClassification::resolved()),
+                waking_result: None,
+                input_conflict: None,
+            };
+            assert!(
+                engine
+                    .admit_route_selection(
+                        &name,
+                        activation,
+                        &source,
+                        matching,
+                        &requested,
+                        Vec::new(),
+                        Some(RecordId::generate(RecordKind::Capture)),
+                    )
+                    .is_err()
+            );
+        },
+    );
+}
+
+#[test]
+fn json_slot_projection_refuses_missing_content_after_a_resolved_producer() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "missing-json-slot-content"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+slots.value = { path = "/out/value.json", kind = "json" }
+[ritual.summon.consume]
+command = ["true"]
+after = ["build"]
+input = [{ from = "build.value", target = "/in/value.json", access = "read" }]
+"#,
+        |engine| {
+            let producer = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            let resolution = ActivationResolution::new(
+                RecordId::generate(RecordKind::ActivationResolution),
+                activation,
+                giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+                vec![giwri_engine::SlotCandidate::new(
+                    Name::new("value").unwrap(),
+                    SlotKind::Json,
+                    ContentDigest::compute(DigestDomain::JsonValue, b"missing JSON bytes"),
+                )],
+            );
+            engine
+                .activation_by_summon_scope
+                .insert((producer.clone(), None), activation);
+            engine.activation_resolutions.insert(activation, resolution);
+            assert!(
+                engine
+                    .produced_value(
+                        &Name::new("consume").unwrap(),
+                        &giwri_grammar::SlotRef::parse("build.value").unwrap(),
+                        None,
+                    )
+                    .is_err()
+            );
+        },
+    );
+}
+
+#[test]
+fn decide_inner_locates_executor_setup_failure() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "executor-setup-failure"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let workspace_root = engine.project_root.join(".giwri/engine-fixture");
+            std::fs::write(&workspace_root, b"blocks workspace directory creation").unwrap();
+            assert!(
+                engine
+                    .decide_inner(&Name::new("build").unwrap(), ActivationId::generate())
+                    .is_err()
+            );
+            engine.max_in_flight = 2;
+            assert!(
+                engine
+                    .decide_batch(&[(Name::new("build").unwrap(), ActivationId::generate())])
+                    .is_err()
+            );
+        },
+    );
+}
+
+#[test]
+fn prepare_refuses_typed_descriptors_that_disagree_with_the_summon_contract() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "typed-descriptor-mismatch"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.settings]
+kind = "json"
+default = { enabled = true }
+[ritual.summon.build]
+command = ["true"]
+input = [{ from = "invocation.settings", target = "/in/settings.json", access = "read" }]
+"#,
+        |engine| {
+            let name = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            let empty = match resolve_inputs(engine.content, activation, &[], None).unwrap() {
+                Resolution::Coherent(set) => set.in_continuation(engine.continuation),
+                Resolution::Conflicted(_) => panic!("no external inputs cannot conflict"),
+            };
+            engine.prior_inputs.insert(activation, empty);
+
+            let error = engine
+                .prepare_inner(&name, activation)
+                .err()
+                .expect("the resolved set must carry its declared invocation descriptor");
+
+            assert!(error.to_string().contains("typed descriptors do not match"));
+        },
+    );
+}
+
+#[test]
+fn prepare_refuses_a_typed_invocation_record_from_another_graph_instance() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "typed-invocation-instance-mismatch"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.settings]
+kind = "json"
+default = { enabled = true }
+[ritual.summon.build]
+command = ["true"]
+input = [{ from = "invocation.settings", target = "/in/settings.json", access = "read" }]
+"#,
+        |engine| {
+            let name = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            let summon = &engine.graph.ritual().summons[&name];
+            let prepared = engine
+                .prepare_typed_inputs_for_activation(activation, &name, summon)
+                .expect("the default invocation input is well typed");
+            let set = match resolve_inputs(engine.content, activation, &[], None).unwrap() {
+                Resolution::Coherent(set) => set
+                    .with_typed_deliveries(prepared.provenance().to_vec())
+                    .in_continuation(engine.continuation),
+                Resolution::Conflicted(_) => panic!("no external inputs cannot conflict"),
+            };
+            engine.prior_inputs.insert(activation, set);
+            engine.graph_instance = RecordId::generate(RecordKind::GraphInstance);
+
+            let error = engine
+                .prepare_inner(&name, activation)
+                .err()
+                .expect("an invocation record cannot cross GraphInstance identity");
+
+            assert!(error.to_string().contains("pinned invocation source"));
+        },
+    );
+}
+
+#[test]
+fn prepare_reports_missing_cas_for_a_recorded_typed_invocation_value() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "typed-invocation-cas-missing"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.settings]
+kind = "json"
+default = { enabled = true }
+[ritual.summon.build]
+command = ["true"]
+input = [{ from = "invocation.settings", target = "/in/settings.json", access = "read" }]
+"#,
+        |engine| {
+            let name = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            let summon = &engine.graph.ritual().summons[&name];
+            let prepared = engine
+                .prepare_typed_inputs_for_activation(activation, &name, summon)
+                .expect("the default invocation input is well typed");
+            let set = match resolve_inputs(engine.content, activation, &[], None).unwrap() {
+                Resolution::Coherent(set) => set
+                    .with_typed_deliveries(prepared.provenance().to_vec())
+                    .in_continuation(engine.continuation),
+                Resolution::Conflicted(_) => panic!("no external inputs cannot conflict"),
+            };
+            engine.prior_inputs.insert(activation, set);
+            let objects = engine.project_root.join(".giwri/store/objects");
+            std::fs::remove_dir_all(&objects).unwrap();
+            std::fs::write(&objects, b"not an object directory").unwrap();
+
+            let error = engine
+                .prepare_inner(&name, activation)
+                .err()
+                .expect("materialization must refuse a typed value absent from the CAS");
+
+            assert!(
+                error
+                    .to_string()
+                    .contains("could not preserve typed input content"),
+                "{error}"
+            );
+        },
+    );
+}
+
+#[test]
+fn prepare_refuses_a_visit_descriptor_not_owned_by_the_activation() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "typed-visit-owner-mismatch"
+entries = ["review"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.review]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+policy.resolved = ["fold"]
+input = [{ from = "visit.number", env = "VISIT_NUMBER" }]
+[ritual.summon.fold]
+command = ["true"]
+after = ["review"]
+policy.resolved = ["review"]
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 2 }
+default = 2
+"#,
+        |engine| {
+            let name = Name::new("review").unwrap();
+            let activation = ActivationId::generate();
+            let visit = giwri_engine::LoopVisitRecord::first(
+                RecordId::generate(RecordKind::LoopVisit),
+                engine.graph_instance_record,
+                engine.continuation_record,
+                name.clone(),
+                2,
+                Vec::new(),
+            )
+            .unwrap();
+            engine.activation_visits.insert(activation, visit);
+            let summon = &engine.graph.ritual().summons[&name];
+            let prepared = engine
+                .prepare_typed_inputs_for_activation(activation, &name, summon)
+                .expect("the recorded visit number has the declared integer shape");
+            let set = match resolve_inputs(engine.content, activation, &[], None).unwrap() {
+                Resolution::Coherent(set) => set
+                    .with_typed_deliveries(prepared.provenance().to_vec())
+                    .in_continuation(engine.continuation),
+                Resolution::Conflicted(_) => panic!("no external inputs cannot conflict"),
+            };
+            engine.prior_inputs.insert(activation, set);
+
+            let error = engine
+                .prepare_inner(&name, activation)
+                .err()
+                .expect("only the Activation record or prior lineage can claim its visit");
+
+            assert!(
+                error
+                    .to_string()
+                    .contains("does not match this Activation's LoopVisit")
+            );
+        },
+    );
+}
+
+#[test]
+fn input_conflicts_settle_immediately_through_decide_and_parallel_dispatch() {
+    const CONFLICTING_INPUTS: &str = r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "input-conflict-immediate"
+entries = ["a", "b"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.a]
+command = ["true"]
+slots.result = { path = "/out.txt", kind = "file" }
+policy.resolved = ["consume"]
+[ritual.summon.b]
+command = ["true"]
+slots.result = { path = "/out.txt", kind = "file" }
+policy.resolved = ["consume"]
+[ritual.summon.consume]
+command = ["true"]
+input = [
+  { from = "a.result", target = "/shared.txt", access = "read" },
+  { from = "b.result", target = "/shared.txt", access = "read" },
+]
+"#;
+
+    let seed_conflict = |engine: &mut Engine<'_, '_, AnySandbox>| {
+        let consume = Name::new("consume").unwrap();
+        for (producer_text, bytes) in [("a", b"a".as_slice()), ("b", b"b".as_slice())] {
+            let producer = Name::new(producer_text).unwrap();
+            let activation = ActivationId::generate();
+            let resolution = ActivationResolution::new(
+                RecordId::generate(RecordKind::ActivationResolution),
+                activation,
+                giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+                vec![giwri_engine::SlotCandidate::new(
+                    Name::new("result").unwrap(),
+                    SlotKind::File,
+                    ContentDigest::compute(DigestDomain::FileContent, bytes),
+                )],
+            );
+            engine
+                .activation_by_summon_scope
+                .insert((producer, None), activation);
+            engine.activation_resolutions.insert(activation, resolution);
+        }
+        (consume, ActivationId::generate())
+    };
+
+    with_engine(CONFLICTING_INPUTS, |engine| {
+        let (consume, activation) = seed_conflict(engine);
+        let decided = engine
+            .decide_inner(&consume, activation)
+            .expect("contradictory immutable input values are an Activation outcome");
+        assert_eq!(decided.disposition, Disposition::InputConflicted);
+    });
+
+    with_engine(CONFLICTING_INPUTS, |engine| {
+        engine.max_in_flight = 2;
+        let (consume, activation) = seed_conflict(engine);
+        let dispatch = std::thread::scope(|scope| engine.dispatch(scope, &consume, activation))
+            .expect("a conflicted Activation settles without dispatching a worker");
+        assert!(matches!(
+            dispatch,
+            giwri_engine::DecisionDispatch::Settled(Disposition::InputConflicted)
+        ));
+    });
+}
+
+#[test]
+fn settle_execution_projects_a_substituted_resolution_as_the_route_fate() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "substituted-route-fate"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let name = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            let resolution = ActivationResolution::of_substitution(
+                RecordId::generate(RecordKind::ActivationResolution),
+                activation,
+                RecordId::generate(RecordKind::ActivationResolution),
+                Vec::new(),
+            );
+            let outcome = giwri_engine::ActivationOutcome::Substituted {
+                decision: Box::new(giwri_engine::ReuseDecision::new(
+                    RecordId::generate(RecordKind::ReuseDecision),
+                    activation,
+                    None,
+                    giwri_engine::ReuseAnswer::Hit {
+                        source: RecordId::generate(RecordKind::ActivationResolution),
+                        witnesses: 1,
+                    },
+                )),
+                resolution: resolution.clone(),
+            };
+
+            let decided = engine.settle_execution(&name, activation, &outcome);
+
+            assert_eq!(decided.disposition, Disposition::Resolved);
+            assert!(
+                engine
+                    .route_sources
+                    .get(&activation)
+                    .is_some_and(|source| source.fate.resolution() == Some(&resolution))
+            );
+        },
+    );
+}
+
+#[test]
+fn typed_visit_preflight_locates_a_missing_carried_value() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "typed-visit-preflight-error"
+entries = ["review"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 2
+[ritual.summon.review]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+carry.state = { kind = "json", shape = { type = "integer", min = 1, max = 5 }, first = "invocation.rounds", next = "fold.state" }
+input = [{ from = "visit.state", env = "STATE" }]
+route = [
+  { when = { disposition = "resolved", source = "visit.number", lt = 2 }, to = ["fold"] },
+  { when = { disposition = "resolved", source = "visit.number", ge = 2 }, to = [] },
+]
+[ritual.summon.fold]
+command = ["true"]
+after = ["review"]
+policy.resolved = ["review"]
+slots.state = { path = "/state.json", kind = "json", shape = { type = "integer", min = 1, max = 5 } }
+"#,
+        |engine| {
+            let activation = ActivationId::generate();
+            let visit = giwri_engine::LoopVisitRecord::first(
+                RecordId::generate(RecordKind::LoopVisit),
+                engine.graph_instance_record,
+                engine.continuation_record,
+                Name::new("review").unwrap(),
+                2,
+                Vec::new(),
+            )
+            .unwrap();
+            engine.activation_visits.insert(activation, visit);
+            let name = Name::new("review").unwrap();
+            assert!(
+                engine
+                    .prepare_typed_inputs_for_activation(
+                        activation,
+                        &name,
+                        &engine.graph.ritual().summons[&name],
+                    )
+                    .is_err()
+            );
+        },
+    );
+}
+
+#[test]
+fn typed_input_preflight_reserves_environment_delivered_secret_names() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "typed-secret-reservation"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+secrets = [
+  { ref = "agent-token", env = "AGENT_TOKEN" },
+  { ref = "upload-token", file = "upload-token" },
+]
+[ritual.argument.tier]
+kind = "json"
+shape = { type = "enum", values = ["high"] }
+default = "high"
+[ritual.summon.build]
+command = ["true"]
+input = [{ from = "invocation.tier", env = "MODEL_TIER" }]
+"#,
+        |engine| {
+            let name = Name::new("build").unwrap();
+            engine
+                .prepare_typed_inputs_for_activation(
+                    ActivationId::generate(),
+                    &name,
+                    &engine.graph.ritual().summons[&name],
+                )
+                .expect("a distinct typed environment destination coexists with a secret");
+        },
+    );
+}
+
+#[test]
+fn typed_preflight_does_not_claim_resolved_outputs_as_invocation_sources() {
+    let source = giwri_grammar::ValueSource::parse("build.result").unwrap();
+    assert_eq!(TypedPreflightSource::from_value_source(&source), None);
+}
+
+#[test]
+fn carry_seed_projection_accepts_only_invocation_values_and_project_capture() {
+    assert_eq!(
+        FirstCarrySeed::from_source(&SemanticValueSource::Invocation(
+            Name::new("rounds").unwrap()
+        )),
+        Some(FirstCarrySeed::Invocation(Name::new("rounds").unwrap()))
+    );
+    assert_eq!(
+        FirstCarrySeed::from_source(&SemanticValueSource::Resolution(
+            giwri_grammar::SlotRef::parse("project.capture").unwrap(),
+        )),
+        Some(FirstCarrySeed::ProjectCapture)
+    );
+    assert_eq!(
+        FirstCarrySeed::from_source(&SemanticValueSource::Resolution(
+            giwri_grammar::SlotRef::parse("build.result").unwrap(),
+        )),
+        None
+    );
+}
+
+#[test]
+fn typed_materialization_maps_a_local_cas_failure_to_input_resolution() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "typed-materialization-storage-error"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.settings]
+kind = "json"
+default = { enabled = true, round = 2 }
+[ritual.summon.build]
+command = ["true"]
+input = [{ from = "invocation.settings", target = "/in/settings.json", access = "read" }]
+"#,
+        |engine| {
+            let objects = engine.project_root.join(".giwri/store/objects");
+            std::fs::remove_dir_all(&objects).unwrap();
+            std::fs::write(&objects, b"not an object directory").unwrap();
+            let name = Name::new("build").unwrap();
+            assert!(
+                engine
+                    .prepare_typed_inputs_for_activation(
+                        ActivationId::generate(),
+                        &name,
+                        &engine.graph.ritual().summons[&name],
+                    )
+                    .is_err()
+            );
+        },
+    );
+}
+
+#[test]
+fn eligible_join_branch_rejects_missing_path_evidence_and_accepts_retained_resolution() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "eligible-join-branch-evidence"
+entries = ["left", "right"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.left]
+command = ["true"]
+[ritual.summon.right]
+command = ["true"]
+[ritual.summon.join]
+command = ["true"]
+after = ["left", "right"]
+"#,
+        |engine| {
+            let selected =
+                BTreeSet::from([Name::new("left").unwrap(), Name::new("right").unwrap()]);
+            let mut scheduler = ScheduledOrigins::default();
+            giwri_engine::traverse(engine.graph, &selected, &mut scheduler).unwrap();
+            let context = scheduler.contexts[&Name::new("join").unwrap()].clone();
+            let edge = match context.origin() {
+                giwri_engine::ActivationOrigin::IncomingEdges(edges) => &edges[0],
+                giwri_engine::ActivationOrigin::Entry { .. } => panic!("join is not an entry"),
+            };
+            let source_activation = edge
+                .source_activation()
+                .expect("the join edge names its source Activation");
+            let join = context.summon().clone();
+
+            assert!(engine.eligible_join_branch(&context, edge, None).is_err());
+
+            let obligation = RecordId::generate(RecordKind::EdgeObligation);
+            engine
+                .obligations_by_source_and_target
+                .insert((source_activation, join.clone()), obligation);
+            assert!(engine.eligible_join_branch(&context, edge, None).is_err());
+
+            let cohort = RecordId::generate(RecordKind::RouteDecision);
+            engine.obligation_cohorts.insert(obligation, Some(cohort));
+            assert!(engine.eligible_join_branch(&context, edge, None).is_err());
+
+            let fork_root = RecordId::generate(RecordKind::EdgeObligation);
+            engine
+                .obligation_fork_roots
+                .insert(obligation, Some(fork_root));
+            assert!(engine.eligible_join_branch(&context, edge, None).is_err());
+
+            let source_context = &scheduler.contexts[edge.producer()];
+            let source_record = ActivationRecord::new(source_context, engine.continuation);
+            let terminal = TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                source_activation,
+                Disposition::ExecutionFailed,
+            );
+            let invalid_fate = giwri_engine::ActivationFate::Terminal(terminal);
+            let decision = giwri_engine::RouteDecisionRecord::new(
+                RecordId::generate(RecordKind::RouteDecision),
+                &source_record,
+                &invalid_fate,
+                None,
+                None,
+                None,
+                Vec::new(),
+                giwri_engine::RouteDecisionMatch::NoMatch,
+                Vec::new(),
+                Vec::new(),
+            )
+            .expect("the synthetic terminal route decision is well formed");
+            engine
+                .route_decisions_by_activation
+                .insert(source_activation, decision);
+            assert!(engine.eligible_join_branch(&context, edge, None).is_err());
+            engine
+                .route_decisions_by_activation
+                .remove(&source_activation);
+
+            let resolution = ActivationResolution::new(
+                RecordId::generate(RecordKind::ActivationResolution),
+                source_activation,
+                giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+                Vec::new(),
+            );
+            engine
+                .activation_resolutions
+                .insert(source_activation, resolution.clone());
+            let (actual_cohort, branch) = engine
+                .eligible_join_branch(&context, edge, None)
+                .expect("a retained resolution satisfies an admitted join path");
+            assert_eq!(actual_cohort, cohort);
+            assert_eq!(branch.join_obligation(), Some(obligation));
+            assert_eq!(
+                branch.evidence(),
+                giwri_engine::JoinBranchEvidence::Satisfied {
+                    fate: resolution.id()
+                }
+            );
+        },
+    );
+}
+
+#[test]
+fn activation_visit_rejects_a_second_activation_for_the_same_unscoped_summon() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "duplicate-unscoped-activation"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let build = Name::new("build").unwrap();
+            let mut first = ScheduledOrigins::default();
+            giwri_engine::traverse(engine.graph, &BTreeSet::new(), &mut first).unwrap();
+            let mut second = ScheduledOrigins::default();
+            giwri_engine::traverse(engine.graph, &BTreeSet::new(), &mut second).unwrap();
+            let first = first.contexts[&build].clone();
+            let second = second.contexts[&build].clone();
+            assert_ne!(first.activation(), second.activation());
+
+            engine.visit(&first).unwrap();
+            assert!(engine.visit(&second).is_err());
+        },
+    );
+}
+
+#[test]
+fn activation_visit_rejects_competing_loop_visits_for_one_activation() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "duplicate-loop-visit"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let build = Name::new("build").unwrap();
+            let mut scheduler = ScheduledOrigins::default();
+            giwri_engine::traverse(engine.graph, &BTreeSet::new(), &mut scheduler).unwrap();
+            let context = scheduler.contexts[&build].clone();
+            let first = giwri_engine::LoopVisitRecord::first(
+                RecordId::generate(RecordKind::LoopVisit),
+                engine.graph_instance_record,
+                engine.continuation_record,
+                build.clone(),
+                2,
+                Vec::new(),
+            )
+            .unwrap();
+            let second = giwri_engine::LoopVisitRecord::next(
+                RecordId::generate(RecordKind::LoopVisit),
+                &first,
+                RecordId::generate(RecordKind::RouteDecision),
+                Vec::new(),
+            )
+            .unwrap();
+
+            engine
+                .visit(&context.clone().with_loop_visit(&first))
+                .unwrap();
+            assert!(engine.visit(&context.with_loop_visit(&second)).is_err());
+        },
+    );
+}
+
+#[test]
+fn inactive_join_closure_requires_a_consistent_retained_cause() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "join-closure-cause"
+entries = ["left", "right"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.left]
+command = ["true"]
+[ritual.summon.right]
+command = ["true"]
+[ritual.summon.join]
+command = ["true"]
+after = ["left", "right"]
+"#,
+        |engine| {
+            let selected =
+                BTreeSet::from([Name::new("left").unwrap(), Name::new("right").unwrap()]);
+            let mut scheduler = ScheduledOrigins {
+                failure: Some(Name::new("right").unwrap()),
+                ..ScheduledOrigins::default()
+            };
+            giwri_engine::traverse(engine.graph, &selected, &mut scheduler).unwrap();
+            let join = scheduler.contexts[&Name::new("join").unwrap()].clone();
+            let edge = match join.origin() {
+                giwri_engine::ActivationOrigin::IncomingEdges(edges) => edges
+                    .iter()
+                    .find(|edge| edge.producer() == &Name::new("right").unwrap())
+                    .unwrap(),
+                giwri_engine::ActivationOrigin::Entry { .. } => panic!("join is not an entry"),
+            };
+            let source = edge.source_activation().unwrap();
+
+            assert!(
+                engine
+                    .join_branch_closure("test", edge.producer(), source, join.summon())
+                    .is_err()
+            );
+
+            let source_context = scheduler.contexts[edge.producer()].clone();
+            let source_record = ActivationRecord::new(&source_context, engine.continuation);
+            let disposition = TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                source,
+                Disposition::ExecutionFailed,
+            );
+            let fate = ActivationFate::Terminal(disposition.clone());
+            let targets = vec![join.summon().clone()];
+            let decision = RouteDecisionRecord::new(
+                RecordId::generate(RecordKind::RouteDecision),
+                &source_record,
+                &fate,
+                None,
+                None,
+                None,
+                vec![EvaluatedRouteFact::Disposition {
+                    fate: disposition.id(),
+                }],
+                RouteDecisionMatch::PolicyDisposition {
+                    disposition: Disposition::ExecutionFailed,
+                    targets: targets.clone(),
+                },
+                targets.clone(),
+                targets,
+            )
+            .unwrap();
+            engine
+                .route_decisions_by_activation
+                .insert(source, decision);
+            assert!(
+                engine
+                    .join_branch_closure("test", edge.producer(), source, join.summon())
+                    .is_err()
+            );
+        },
+    );
+}
+
+#[test]
+fn eligible_join_decision_rejects_a_malformed_fork_cohort_record() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "eligible-join-invalid-cohort"
+entries = ["left", "right"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.left]
+command = ["true"]
+[ritual.summon.right]
+command = ["true"]
+[ritual.summon.join]
+command = ["true"]
+after = ["left", "right"]
+"#,
+        |engine| {
+            let selected =
+                BTreeSet::from([Name::new("left").unwrap(), Name::new("right").unwrap()]);
+            let mut scheduler = ScheduledOrigins::default();
+            giwri_engine::traverse(engine.graph, &selected, &mut scheduler).unwrap();
+            let mut context = scheduler.contexts[&Name::new("join").unwrap()].clone();
+            let edges = match context.origin() {
+                giwri_engine::ActivationOrigin::IncomingEdges(edges) => edges,
+                giwri_engine::ActivationOrigin::Entry { .. } => panic!("join is not an entry"),
+            };
+            let activation = ActivationRecord::new(&context, engine.continuation);
+            assert_eq!(
+                engine
+                    .eligible_join_decision(&context, &activation)
+                    .unwrap(),
+                None,
+                "unobligated legacy fan-in is not a structured join"
+            );
+            let first_edge = &edges[0];
+            let first_source = first_edge.source_activation().unwrap();
+            engine.obligations_by_source_and_target.insert(
+                (first_source, context.summon().clone()),
+                RecordId::generate(RecordKind::EdgeObligation),
+            );
+            assert!(
+                engine
+                    .eligible_join_decision(&context, &activation)
+                    .is_err()
+            );
+            engine.obligations_by_source_and_target.clear();
+
+            let wrong_cohort = RecordId::generate(RecordKind::Capture);
+            let mut obligations = Vec::new();
+            for edge in edges {
+                let source = edge.source_activation().unwrap();
+                let obligation = RecordId::generate(RecordKind::EdgeObligation);
+                let fork_root = RecordId::generate(RecordKind::EdgeObligation);
+                engine
+                    .obligations_by_source_and_target
+                    .insert((source, context.summon().clone()), obligation);
+                engine
+                    .obligation_cohorts
+                    .insert(obligation, Some(wrong_cohort));
+                engine
+                    .obligation_fork_roots
+                    .insert(obligation, Some(fork_root));
+                engine.activation_resolutions.insert(
+                    source,
+                    ActivationResolution::new(
+                        RecordId::generate(RecordKind::ActivationResolution),
+                        source,
+                        giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+                        Vec::new(),
+                    ),
+                );
+                obligations.push(obligation);
+            }
+            engine.obligation_cohorts.insert(
+                obligations[1],
+                Some(RecordId::generate(RecordKind::RouteDecision)),
+            );
+            assert!(
+                engine
+                    .eligible_join_decision(&context, &activation)
+                    .is_err()
+            );
+            engine
+                .obligation_cohorts
+                .insert(obligations[1], Some(wrong_cohort));
+            context = context
+                .with_obligations(canonical_obligation_ids(obligations))
+                .unwrap();
+            let activation = ActivationRecord::new(&context, engine.continuation);
+
+            assert!(
+                engine
+                    .eligible_join_decision(&context, &activation)
+                    .is_err()
+            );
+        },
+    );
+}
+
+#[test]
+fn activation_fork_projection_ignores_a_gather_edge_without_a_source_activation() {
+    with_engine(
+        concat!(
+            "giwri_schema = \"0.5.1\"\n",
+            "[ritual]\nname = \"gather-fork-projection\"\n",
+            "entries = [\"plain\", \"list\"]\ndefault-runtime = \"local\"\n",
+            "[ritual.runtime.local]\n",
+            "[ritual.summon.plain]\ncommand = [\"true\"]\n",
+            "[ritual.summon.list]\ncommand = [\"ls\"]\n",
+            "slots.items = { path = \"/items.json\", kind = \"collection\" }\n",
+            "[ritual.expansion.each]\ntemplate = \"work\"\n",
+            "collection = \"list.items\"\nkey = \"item_id\"\n",
+            "item = { target = \"/item\", access = \"read\" }\n",
+            "[ritual.summon.work]\ncommand = [\"true\"]\n",
+            "slots.out = { path = \"/out\", kind = \"tree\" }\n",
+            "[ritual.gather.results]\nexpansion = \"each\"\n",
+            "member-slot = \"out\"\nslots.population = { kind = \"collection\" }\n",
+            "[ritual.summon.report]\ncommand = [\"true\"]\n",
+            "input = [{ from = \"results.population\", target = \"/population\", access = \"read\" }]\n",
+        ),
+        |engine| {
+            let selected = BTreeSet::from([Name::new("plain").unwrap()]);
+            let mut scheduler = ScheduledOrigins::default();
+            giwri_engine::traverse(engine.graph, &selected, &mut scheduler)
+                .expect("an unselected Gather branch does not block the selected entry");
+            let report = scheduler.contexts[&Name::new("report").unwrap()].clone();
+            assert_eq!(engine.project_activation_fork_root(&report), None);
+        },
+    );
+}
+
+#[test]
+fn activation_visit_refuses_conflicting_fork_identity_and_wrong_family_obligations() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "activation-visit-projection-errors"
+entries = ["left", "right"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.left]
+command = ["true"]
+[ritual.summon.right]
+command = ["true"]
+[ritual.summon.join]
+command = ["true"]
+after = ["left", "right"]
+"#,
+        |engine| {
+            let selected =
+                BTreeSet::from([Name::new("left").unwrap(), Name::new("right").unwrap()]);
+            let mut scheduler = ScheduledOrigins::default();
+            giwri_engine::traverse(engine.graph, &selected, &mut scheduler).unwrap();
+            let left = scheduler.contexts[&Name::new("left").unwrap()].clone();
+            engine.activation_fork_roots.insert(
+                left.activation(),
+                Some(RecordId::generate(RecordKind::EdgeObligation)),
+            );
+            assert!(engine.visit(&left).is_err());
+
+            let join = scheduler.contexts[&Name::new("join").unwrap()].clone();
+            let edges = match join.origin() {
+                giwri_engine::ActivationOrigin::IncomingEdges(edges) => edges,
+                giwri_engine::ActivationOrigin::Entry { .. } => panic!("join is not an entry"),
+            };
+            for edge in edges {
+                engine.obligations_by_source_and_target.insert(
+                    (edge.source_activation().unwrap(), join.summon().clone()),
+                    RecordId::generate(RecordKind::Capture),
+                );
+            }
+            assert!(engine.visit(&join).is_err());
+        },
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one skipped-join witness checks mutually dependent path, cohort, and terminal closure facts"
+)]
+fn skipped_join_projection_refuses_missing_or_inconsistent_path_facts() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "skipped-join-projection"
+entries = ["left", "right"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.left]
+command = ["true"]
+[ritual.summon.right]
+command = ["false"]
+[ritual.summon.join]
+command = ["true"]
+after = ["left", "right"]
+"#,
+        |engine| {
+            let selected =
+                BTreeSet::from([Name::new("left").unwrap(), Name::new("right").unwrap()]);
+            let mut scheduler = ScheduledOrigins {
+                failure: Some(Name::new("right").unwrap()),
+                ..ScheduledOrigins::default()
+            };
+            giwri_engine::traverse(engine.graph, &selected, &mut scheduler).unwrap();
+            let context = scheduler.contexts[&Name::new("join").unwrap()].clone();
+            let edges = match context.origin() {
+                giwri_engine::ActivationOrigin::IncomingEdges(edges) => edges,
+                giwri_engine::ActivationOrigin::Entry { .. } => panic!("join is not an entry"),
+            };
+            let left = edges
+                .iter()
+                .find(|edge| edge.producer().as_str() == "left")
+                .unwrap();
+            let right = edges
+                .iter()
+                .find(|edge| edge.producer().as_str() == "right")
+                .unwrap();
+            assert!(left.activated());
+            assert!(!right.activated());
+            let left_activation = left.source_activation().unwrap();
+            let right_activation = right.source_activation().unwrap();
+            let left_root = RecordId::generate(RecordKind::EdgeObligation);
+            let right_root = RecordId::generate(RecordKind::EdgeObligation);
+            let cohort = RecordId::generate(RecordKind::RouteDecision);
+            engine
+                .activation_fork_roots
+                .insert(left_activation, Some(left_root));
+            engine
+                .activation_fork_roots
+                .insert(right_activation, Some(right_root));
+            engine.obligation_cohorts.insert(left_root, Some(cohort));
+            engine.obligation_cohorts.insert(right_root, Some(cohort));
+            let join_obligation = RecordId::generate(RecordKind::EdgeObligation);
+            engine
+                .obligations_by_source_and_target
+                .insert((left_activation, context.summon().clone()), join_obligation);
+            engine
+                .obligation_fork_roots
+                .insert(join_obligation, Some(left_root));
+            let terminal = TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                right_activation,
+                Disposition::ExecutionFailed,
+            )
+            .in_continuation(engine.continuation);
+            engine.route_sources.insert(
+                right_activation,
+                RouteSourceFacts {
+                    fate: ActivationFate::Terminal(terminal),
+                    disposition: Disposition::ExecutionFailed,
+                    classification: Some(TerminalClassification::detailed(
+                        DispositionDetail::upstream_not_activated(),
+                    )),
+                    waking_result: None,
+                    input_conflict: None,
+                },
+            );
+
+            engine.activation_fork_roots.remove(&left_activation);
+            engine.activation_fork_roots.remove(&right_activation);
+            assert_eq!(
+                engine.skipped_join_decision(&context).unwrap(),
+                None,
+                "legacy skipped fan-in without path tokens is not a structured join"
+            );
+            engine
+                .activation_fork_roots
+                .insert(left_activation, Some(left_root));
+            engine
+                .activation_fork_roots
+                .insert(right_activation, Some(right_root));
+
+            engine.activation_fork_roots.remove(&right_activation);
+            assert!(engine.skipped_join_decision(&context).is_err());
+            engine
+                .activation_fork_roots
+                .insert(right_activation, Some(right_root));
+
+            engine.obligation_cohorts.remove(&right_root);
+            assert!(engine.skipped_join_decision(&context).is_err());
+            engine.obligation_cohorts.insert(right_root, Some(cohort));
+
+            engine
+                .obligations_by_source_and_target
+                .remove(&(left_activation, context.summon().clone()));
+            assert!(engine.skipped_join_decision(&context).is_err());
+            engine
+                .obligations_by_source_and_target
+                .insert((left_activation, context.summon().clone()), join_obligation);
+
+            engine.route_sources.remove(&right_activation);
+            assert!(engine.skipped_join_decision(&context).is_err());
+            let terminal = TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                right_activation,
+                Disposition::ExecutionFailed,
+            )
+            .in_continuation(engine.continuation);
+            engine.route_sources.insert(
+                right_activation,
+                RouteSourceFacts {
+                    fate: ActivationFate::Terminal(terminal),
+                    disposition: Disposition::ExecutionFailed,
+                    classification: Some(TerminalClassification::detailed(
+                        DispositionDetail::upstream_not_activated(),
+                    )),
+                    waking_result: None,
+                    input_conflict: None,
+                },
+            );
+
+            engine
+                .obligation_fork_roots
+                .insert(join_obligation, Some(right_root));
+            assert!(engine.skipped_join_decision(&context).is_err());
+            engine
+                .obligation_fork_roots
+                .insert(join_obligation, Some(left_root));
+
+            engine
+                .obligation_cohorts
+                .insert(left_root, Some(RecordId::generate(RecordKind::Capture)));
+            assert!(engine.skipped_join_decision(&context).is_err());
+            engine.obligation_cohorts.insert(left_root, Some(cohort));
+
+            let wrong_family_cohort = RecordId::generate(RecordKind::Capture);
+            engine
+                .obligation_cohorts
+                .insert(left_root, Some(wrong_family_cohort));
+            engine
+                .obligation_cohorts
+                .insert(right_root, Some(wrong_family_cohort));
+            assert!(engine.skipped_join_decision(&context).is_err());
+            engine.obligation_cohorts.insert(left_root, Some(cohort));
+            engine.obligation_cohorts.insert(right_root, Some(cohort));
+
+            engine
+                .activation_fork_roots
+                .insert(right_activation, Some(left_root));
+            assert!(engine.skipped_join_decision(&context).is_err());
+            engine
+                .activation_fork_roots
+                .insert(right_activation, Some(right_root));
+
+            let (decision, occurrences) = engine
+                .skipped_join_decision(&context)
+                .unwrap()
+                .expect("one failed fork branch closes the join");
+            assert!(matches!(
+                decision.outcome(),
+                giwri_engine::JoinDecisionOutcome::Skipped { blocked_paths }
+                    if blocked_paths == &[left_root]
+            ));
+            assert_eq!(occurrences.len(), 1);
+        },
+    );
+}
+
+#[test]
+fn activation_path_projections_fail_closed_and_accept_consistent_join_scopes() {
+    let summon = Name::new("review").unwrap();
+    let first = RecordId::generate(RecordKind::EdgeObligation);
+    let second = RecordId::generate(RecordKind::EdgeObligation);
+    let cohort = RecordId::generate(RecordKind::RouteDecision);
+    let root = RecordId::generate(RecordKind::EdgeObligation);
+
+    assert!(activation_cohort_from_record(&summon, None, &HashMap::new()).is_err());
+    assert!(activation_fork_root_from_record(&summon, None, &HashMap::new()).is_err());
+
+    let single = activation_record_with_obligations(vec![first]);
+    assert!(activation_cohort_from_record(&summon, Some(&single), &HashMap::new()).is_err());
+    assert!(activation_fork_root_from_record(&summon, Some(&single), &HashMap::new()).is_err());
+
+    let joined = activation_record_with_obligations(vec![first, second]);
+    let same_cohort = HashMap::from([(first, Some(cohort)), (second, Some(cohort))]);
+    assert_eq!(
+        activation_cohort_from_record(&summon, Some(&joined), &same_cohort).unwrap(),
+        Some(cohort)
+    );
+    let disagreeing_cohorts = HashMap::from([
+        (first, Some(cohort)),
+        (second, Some(RecordId::generate(RecordKind::RouteDecision))),
+    ]);
+    assert!(activation_cohort_from_record(&summon, Some(&joined), &disagreeing_cohorts).is_err());
+
+    let same_root = HashMap::from([(first, Some(root)), (second, Some(root))]);
+    assert_eq!(
+        activation_fork_root_from_record(&summon, Some(&joined), &same_root).unwrap(),
+        Some(root)
+    );
+    let distinct_roots = HashMap::from([
+        (first, Some(root)),
+        (second, Some(RecordId::generate(RecordKind::EdgeObligation))),
+    ]);
+    assert_eq!(
+        activation_fork_root_from_record(&summon, Some(&joined), &distinct_roots).unwrap(),
+        None
+    );
+}
 use giwri_store::{
-    ContentIndex, Continue, DurabilityObserver, DurableRecordRegistry, RecordRegistry,
-    RecordingDurability, RegistryFailPoint,
+    AssumedDurable, ContentIndex, Continue, DurabilityObserver, DurableRecordRegistry,
+    MemoryObjectStore, RecordRegistry, RecordingDurability, RegistryFailPoint,
 };
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use tempfile::TempDir;
+
+#[test]
+fn public_typed_values_keep_their_typed_source_and_prepared_stdin_is_absent_by_default() {
+    let collection_source = giwri_grammar::ValueSource::parse("visit.items").unwrap();
+    let collection = giwri_engine::VerifiedTypedValue::collection(
+        collection_source.clone(),
+        RecordId::generate(RecordKind::LoopVisit),
+        CanonicalJson::array([CanonicalJson::string("one")]),
+    )
+    .unwrap();
+    assert_eq!(collection.source(), &collection_source);
+
+    let file_source = giwri_grammar::ValueSource::parse("review.plan").unwrap();
+    let file = giwri_engine::VerifiedTypedValue::file(
+        file_source.clone(),
+        RecordId::generate(RecordKind::ActivationResolution),
+        ContentDigest::compute(DigestDomain::FileContent, b"plan"),
+    )
+    .unwrap();
+    assert_eq!(file.source(), &file_source);
+    assert_eq!(giwri_engine::PreparedTypedInputs::default().stdin(), None);
+}
+
+#[test]
+fn semantic_source_activation_prefers_exact_scope_and_uses_only_global_fallback() {
+    let producer = Name::new("review").unwrap();
+    let exact = ActivationId::generate();
+    let global = ActivationId::generate();
+    let scope = [7; 16];
+    let activations = BTreeMap::from([
+        ((producer.clone(), None), global),
+        ((producer.clone(), Some(scope)), exact),
+    ]);
+
+    assert_eq!(
+        activation_for_source(&producer, Some(scope), &activations),
+        Some(exact)
+    );
+    assert_eq!(
+        activation_for_source(&producer, Some([8; 16]), &activations),
+        Some(global)
+    );
+    assert_eq!(
+        activation_for_source(&producer, None, &activations),
+        Some(global)
+    );
+    assert_eq!(
+        activation_for_source(&Name::new("other").unwrap(), Some(scope), &activations),
+        None
+    );
+}
+
+#[test]
+fn consumer_checks_workflow_authority_classification_and_binding() {
+    use giwri_domain::{
+        AuthorityClass, AuthorityTarget, EnginePrivateRoot, LogicalPath, ReservedNamespace,
+        WorkflowBinding,
+    };
+
+    assert!(std::hint::black_box(AuthorityClass::Delegable).is_delegable());
+    assert!(!std::hint::black_box(AuthorityClass::EngineReserved).is_delegable());
+
+    let private_root = EnginePrivateRoot::giwri_state();
+    assert_eq!(private_root.location().as_str(), ".giwri");
+    let private_path = LogicalPath::new(".giwri/store/blob").unwrap();
+    let ordinary_path = LogicalPath::new(".giwri-old/store").unwrap();
+    assert_eq!(
+        std::hint::black_box(&private_root).classifies(&private_path),
+        AuthorityClass::EngineReserved
+    );
+    assert_eq!(
+        std::hint::black_box(&private_root).classifies(&ordinary_path),
+        AuthorityClass::Delegable
+    );
+    assert_eq!(
+        AuthorityTarget::ProjectPath(private_path.clone()).class(),
+        AuthorityClass::EngineReserved
+    );
+    assert_eq!(
+        AuthorityTarget::ProjectPath(ordinary_path.clone()).class(),
+        AuthorityClass::Delegable
+    );
+    let binding = WorkflowBinding::new(AuthorityTarget::ProjectPath(ordinary_path.clone()))
+        .expect("ordinary project paths are delegable");
+    assert_eq!(std::hint::black_box(&binding).path(), &ordinary_path);
+    assert!(matches!(
+        WorkflowBinding::new(AuthorityTarget::ProjectPath(private_path)),
+        Err(giwri_domain::BindingError::EngineReservedPath(_))
+    ));
+    assert!(matches!(
+        WorkflowBinding::new(AuthorityTarget::Reserved(ReservedNamespace::Provenance)),
+        Err(giwri_domain::BindingError::EngineReserved(
+            ReservedNamespace::Provenance
+        ))
+    ));
+}
+
+#[test]
+fn consumer_checks_pinned_invocation_value_shape_validation() {
+    let name = Name::new("rounds").unwrap();
+    let declarations = BTreeMap::from([(
+        name.clone(),
+        giwri_engine::ArgumentDeclaration::new(
+            Some(giwri_grammar::JsonShape::Integer { min: 1, max: 3 }),
+            None,
+        )
+        .unwrap(),
+    )]);
+    let pinned = BTreeMap::from([(
+        name,
+        (
+            giwri_engine::InvocationValueOrigin::Provided,
+            CanonicalJson::integer(4),
+        ),
+    )]);
+
+    assert!(matches!(
+        giwri_engine::InvocationValues::from_pinned(&declarations, &pinned),
+        Err(giwri_engine::InvocationValuesError::ShapeViolation { .. })
+    ));
+}
+
+#[test]
+fn consumer_checks_route_membership_comparison_on_a_typed_value() {
+    let path = giwri_grammar::ValuePath::parse("invocation.tier").unwrap();
+    let rules = giwri_grammar::RouteRules(vec![giwri_grammar::RouteRule {
+        when: giwri_grammar::RouteWhen::Classified {
+            disposition: Disposition::Resolved,
+            test: giwri_grammar::ClassifiedTest::Value {
+                source: path.clone(),
+                comparison: giwri_grammar::RouteComparison::In(vec![
+                    CanonicalJson::string("mid"),
+                    CanonicalJson::string("high"),
+                ]),
+            },
+        },
+        targets: BTreeSet::from([Name::new("selected").unwrap()]),
+    }]);
+    let terminal = giwri_engine::TerminalClassification::resolved();
+    let values = BTreeMap::from([(path.source, CanonicalJson::string("high"))]);
+    let facts = giwri_engine::RouteFactInputs::new(&terminal, None, None, &values);
+
+    let decision = giwri_engine::evaluate_route(&rules, facts).unwrap();
+    assert_eq!(
+        decision.selected_targets(),
+        &BTreeSet::from([Name::new("selected").unwrap()])
+    );
+}
+
+#[test]
+fn consumer_checks_edge_obligation_decoder_rejects_an_invalid_environment_target() {
+    let graph = RecordId::generate(RecordKind::GraphInstance);
+    let continuation = giwri_engine::ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        graph,
+    )
+    .unwrap();
+    let invocation_values = RecordId::generate(RecordKind::InvocationValues);
+    let binding = giwri_engine::EdgeBindingReference::new(
+        giwri_engine::EdgeBindingDestination::Environment(
+            giwri_grammar::EnvironmentVariableName::new("TIER".to_owned()).unwrap(),
+        ),
+        giwri_engine::EdgeBindingSourceReference::InvocationArgument {
+            invocation_values,
+            argument: Name::new("tier").unwrap(),
+        },
+    )
+    .unwrap();
+    let record = giwri_engine::EdgeObligationRecord::new(
+        RecordId::generate(RecordKind::EdgeObligation),
+        &continuation,
+        giwri_engine::EdgeObligationOrigin::InitialEntry { invocation_values },
+        None,
+        Name::new("review").unwrap(),
+        None,
+        None,
+        vec![binding],
+    )
+    .unwrap();
+    let invalid = String::from_utf8(record.to_canonical_bytes())
+        .unwrap()
+        .replace("TIER", "invalid-name");
+
+    assert!(giwri_engine::EdgeObligationRecord::decode(invalid.as_bytes()).is_err());
+}
+
+#[test]
+fn consumer_checks_every_observation_identity_codec() {
+    macro_rules! check_codec {
+        ($identity:ty) => {{
+            let id = <$identity>::generate();
+            let text = id.to_string();
+            assert_eq!(text.parse::<$identity>().unwrap(), id);
+            assert_eq!(<$identity>::from_uuid(id.as_uuid()).unwrap(), id);
+            let encoded = serde_json::to_string(&id).unwrap();
+            assert_eq!(encoded, format!("\"{text}\""));
+            assert_eq!(serde_json::from_str::<$identity>(&encoded).unwrap(), id);
+        }};
+    }
+
+    check_codec!(giwri_domain::GraphInstanceId);
+    check_codec!(giwri_domain::ExecutionContinuationId);
+    check_codec!(giwri_domain::ActivationId);
+    check_codec!(giwri_domain::WakingId);
+    check_codec!(giwri_domain::ExpansionInstanceId);
+    check_codec!(giwri_domain::MappedOccurrenceId);
+    check_codec!(giwri_domain::GateId);
+    check_codec!(giwri_domain::AttentionId);
+    check_codec!(giwri_domain::ExecutorInstanceId);
+    check_codec!(giwri_domain::CaptureObservationId);
+    check_codec!(giwri_domain::PromotionEventId);
+    check_codec!(giwri_domain::IntermentEventId);
+    check_codec!(giwri_domain::ResurrectionEventId);
+    check_codec!(giwri_domain::PublishAttemptId);
+}
+
+#[test]
+fn consumer_checks_project_and_authored_identifier_codecs() {
+    macro_rules! check_string_id {
+        ($identity:ty, $value:literal) => {{
+            let id = <$identity>::new($value).unwrap();
+            assert_eq!(id.as_str(), $value);
+            assert_eq!(id.to_string(), $value);
+            assert_eq!($value.parse::<$identity>().unwrap(), id);
+            let encoded = serde_json::to_string(&id).unwrap();
+            assert_eq!(serde_json::from_str::<$identity>(&encoded).unwrap(), id);
+            assert!(serde_json::from_str::<$identity>("42").is_err());
+            for invalid in ["", " padded", "padded ", "line\nbreak"] {
+                assert!(<$identity>::new(invalid).is_err());
+                assert!(invalid.parse::<$identity>().is_err());
+            }
+        }};
+    }
+
+    check_string_id!(giwri_domain::PrincipalId, "principal.consumer");
+    check_string_id!(giwri_domain::GraphDefinitionId, "graph.consumer");
+    check_string_id!(giwri_domain::ExpansionSiteId, "expansion.consumer");
+    check_string_id!(giwri_domain::StorageObjectId, "object.consumer");
+
+    let project = giwri_domain::ProjectId::generate();
+    assert_eq!(
+        giwri_domain::ProjectId::from_uuid(project.as_uuid()).unwrap(),
+        project
+    );
+    assert_eq!(
+        project
+            .to_string()
+            .parse::<giwri_domain::ProjectId>()
+            .unwrap(),
+        project
+    );
+    let encoded = serde_json::to_string(&project).unwrap();
+    assert_eq!(
+        serde_json::from_str::<giwri_domain::ProjectId>(&encoded).unwrap(),
+        project
+    );
+    assert!("not-a-uuid".parse::<giwri_domain::ProjectId>().is_err());
+    assert!(serde_json::from_str::<giwri_domain::ProjectId>("42").is_err());
+}
+
+#[test]
+fn awakening_execution_policy_enforces_local_worker_limits() {
+    assert_eq!(AwakeningExecutionPolicy::default().max_in_flight(), 2);
+    assert_eq!(AwakeningExecutionPolicy::new(1).unwrap().max_in_flight(), 1);
+    assert_eq!(
+        AwakeningExecutionPolicy::new(64).unwrap().max_in_flight(),
+        64
+    );
+    assert!(AwakeningExecutionPolicy::new(0).is_err());
+    assert!(AwakeningExecutionPolicy::new(65).is_err());
+}
+
+#[test]
+fn secret_selection_parser_locates_each_malformed_component() {
+    for malformed in ["no-separator", "credential=", "credential=TOKEN=extra"] {
+        assert!(
+            parse_secret_selection(malformed).is_err(),
+            "accepted malformed selection {malformed:?}"
+        );
+    }
+    for malformed in ["bad reference=TOKEN", "credential=not-valid"] {
+        assert!(
+            parse_secret_selection(malformed).is_err(),
+            "accepted malformed reference or variable {malformed:?}"
+        );
+    }
+
+    let (reference, selection) =
+        parse_secret_selection("registry_token=GIWRI_SECRET_TOKEN").unwrap();
+    assert_eq!(reference.as_str(), "registry_token");
+    assert_eq!(selection.variable(), "GIWRI_SECRET_TOKEN");
+}
+
+#[test]
+fn awaken_runs_independent_entries_concurrently_under_the_worker_cap() {
+    let project = project();
+    let alpha_started = project.path().join("alpha-started");
+    let beta_started = project.path().join("beta-started");
+    let wait_for = |mine: &Path, other: &Path| {
+        format!(
+            "touch '{}'\nfor attempt in $(seq 1 300); do\n  \
+             if test -e '{}'; then exit 0; fi\n  sleep 0.01\ndone\nexit 1",
+            mine.display(),
+            other.display()
+        )
+    };
+    let script_line = |name: &str, script: String| {
+        format!(
+            "[ritual.summon.{name}]\ncommand = [\"sh\", \"-c\", {}]\n",
+            toml::Value::String(script)
+        )
+    };
+    let ritual_text = format!(
+        concat!(
+            "giwri_schema = \"0.5.1\"\n",
+            "[ritual]\nname = \"parallel-entries\"\nentries = [\"alpha\", \"beta\"]\n",
+            "default-runtime = \"local\"\n\n",
+            "[ritual.runtime.local]\ncapabilities = []\n\n",
+            "{}\n{}"
+        ),
+        script_line("alpha", wait_for(&alpha_started, &beta_started)),
+        script_line("beta", wait_for(&beta_started, &alpha_started)),
+    );
+    let ritual = write_ritual(project.path(), &ritual_text);
+    let result = run_anchored_with_arguments_and_policy(
+        &held(project.path()),
+        &ritual,
+        &["alpha".to_owned(), "beta".to_owned()],
+        &BTreeMap::new(),
+        true,
+        &[],
+        AwakeningExecutionPolicy::new(2).unwrap(),
+        None,
+        &mut Vec::new(),
+    )
+    .expect("both independently selected Awakenings reach the barrier together");
+
+    assert!(
+        result.1,
+        "both barrier participants must resolve successfully"
+    );
+    assert!(alpha_started.is_file());
+    assert!(beta_started.is_file());
+
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) = open_content_substrate(project.path(), &observation).unwrap();
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
+    let continuations = registry
+        .enumerate(Some(RecordKind::ExecutionContinuation))
+        .unwrap();
+    let [continuation] = continuations.as_slice() else {
+        panic!("the fresh execution has one root continuation");
+    };
+    let continuation =
+        ExecutionContinuationRecord::decode(&content.load(&continuation.digest()).unwrap())
+            .unwrap();
+    assert_eq!(continuation.max_in_flight(), Some(2));
+}
+
+#[test]
+fn public_awaken_library_entry_point_uses_the_recorded_default_worker_cap() {
+    let project = project();
+    let ritual = write_ritual(
+        project.path(),
+        concat!(
+            "giwri_schema = \"0.5.1\"\n",
+            "[ritual]\nname = \"library-awaken\"\nentries = [\"build\"]\n",
+            "default-runtime = \"local\"\n[ritual.runtime.local]\ncapabilities = []\n\n",
+            "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        ),
+    );
+
+    let (payload, success) = run_anchored_with_arguments(
+        &held(project.path()),
+        &ritual,
+        &["build".to_owned()],
+        &BTreeMap::new(),
+        true,
+        &[],
+        None,
+        &mut Vec::new(),
+    )
+    .expect("the public library entry point executes an ordinary Ritual");
+
+    assert!(success, "the Summon resolves: {payload:?}");
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) = open_content_substrate(project.path(), &observation).unwrap();
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
+    let continuations = registry
+        .enumerate(Some(RecordKind::ExecutionContinuation))
+        .unwrap();
+    let [continuation] = continuations.as_slice() else {
+        panic!("the library invocation admits one root continuation");
+    };
+    let continuation =
+        ExecutionContinuationRecord::decode(&content.load(&continuation.digest()).unwrap())
+            .unwrap();
+    assert_eq!(continuation.max_in_flight(), Some(2));
+}
+
+#[test]
+fn bounded_recurrence_runs_with_one_synchronous_coordinator_worker() {
+    let project = project();
+    let ritual = write_ritual(
+        project.path(),
+        concat!(
+            "giwri_schema = \"0.5.1\"\n",
+            "[ritual]\nname = \"serial-recurrence\"\nentries = [\"iterate\"]\n",
+            "default-runtime = \"local\"\n[ritual.runtime.local]\ncapabilities = []\n\n",
+            "[ritual.argument.rounds]\nkind = \"json\"\n",
+            "shape = { type = \"integer\", min = 2, max = 2 }\ndefault = 2\n\n",
+            "[ritual.summon.iterate]\ncommand = [\"true\"]\n",
+            "after = [\"again\"]\n",
+            "max_visits = { from = \"invocation.rounds\" }\n",
+            "route = [",
+            "{ when = { disposition = \"resolved\", source = \"visit.number\", lt = 2 }, to = [\"again\"] },",
+            "{ when = { disposition = \"resolved\", source = \"visit.number\", ge = 2 }, to = [\"finish\"] },",
+            "]\n\n[ritual.summon.again]\ncommand = [\"true\"]\n",
+            "after = [\"iterate\"]\npolicy.resolved = [\"iterate\"]\n\n",
+            "[ritual.summon.finish]\ncommand = [\"true\"]\nafter = [\"iterate\"]\n",
+        ),
+    );
+
+    let (payload, success) = run_anchored_with_arguments_and_policy(
+        &held(project.path()),
+        &ritual,
+        &["iterate".to_owned()],
+        &BTreeMap::new(),
+        true,
+        &[],
+        AwakeningExecutionPolicy::new(1).unwrap(),
+        None,
+        &mut Vec::new(),
+    )
+    .expect("bounded routing works with one coordinator-owned worker");
+
+    assert!(success, "the recurrent Ritual succeeds: {payload:?}");
+    assert_eq!(
+        payload
+            .visits
+            .iter()
+            .filter(|visit| visit.summon == "iterate")
+            .count(),
+        2
+    );
+    assert_eq!(
+        payload
+            .visits
+            .iter()
+            .filter(|visit| visit.summon == "again")
+            .count(),
+        2
+    );
+    assert_eq!(payload.outcome.as_ref().unwrap().successes, 1);
+}
+
+#[test]
+fn bounded_recurrence_records_and_advances_an_invocation_seeded_carry() {
+    let project = project();
+    let ritual = write_ritual(
+        project.path(),
+        concat!(
+            "giwri_schema = \"0.5.1\"\n",
+            "[ritual]\nname = \"carried-recurrence\"\nentries = [\"review\"]\n",
+            "default-runtime = \"local\"\n[ritual.runtime.local]\ncapabilities = []\n\n",
+            "[ritual.argument.rounds]\nkind = \"json\"\n",
+            "shape = { type = \"integer\", min = 2, max = 2 }\ndefault = 2\n\n",
+            "[ritual.argument.seed]\nkind = \"json\"\n",
+            "shape = { type = \"integer\", min = 1, max = 5 }\ndefault = 1\n\n",
+            "[ritual.summon.review]\ncommand = [\"sh\", \"-c\", \"printf 1 > out/result.json\"]\n",
+            "max_visits = { from = \"invocation.rounds\" }\n",
+            "carry.total = { kind = \"json\", shape = { type = \"integer\", min = 1, max = 5 }, first = \"invocation.seed\", next = \"fold.total\" }\n",
+            "input = [{ from = \"visit.total\", env = \"TOTAL\" }]\n",
+            "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+            "slots.result = { path = \"/out/result.json\", kind = \"json\", shape = { type = \"integer\", min = 1, max = 1 } }\n",
+            "route = [",
+            "{ when = { disposition = \"resolved\", source = \"visit.total\", eq = 1 }, to = [\"fold\"] },",
+            "{ when = { disposition = \"resolved\", source = \"visit.total\", eq = 2 }, to = [\"finish\"] },",
+            "{ when = { disposition = \"resolved\", source = \"visit.max_visits\", eq = 2 }, to = [] },",
+            "]\n\n",
+            "[ritual.summon.fold]\ncommand = [\"sh\", \"-c\", \"printf 2 > out/total.json\"]\n",
+            "after = [\"review\"]\npolicy.resolved = [\"review\"]\n",
+            "input = [{ from = \"review.result\", target = \"/in/result.json\", access = \"read\" }]\n",
+            "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+            "slots.total = { path = \"/out/total.json\", kind = \"json\", shape = { type = \"integer\", min = 1, max = 5 } }\n\n",
+            "[ritual.summon.finish]\ncommand = [\"true\"]\n",
+            "input = [{ from = \"review.result\", target = \"/in/result.json\", access = \"read\" }]\n",
+        ),
+    );
+
+    let (payload, success) = run(
+        project.path(),
+        &ritual,
+        &[],
+        true,
+        &[],
+        None,
+        &mut Vec::new(),
+    )
+    .expect("the statically valid carry advances across the back edge");
+
+    assert!(success, "the carried recurrence resolves: {payload:?}");
+    assert!(payload.visits.iter().any(|visit| visit.summon == "review"));
+
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) = open_content_substrate(project.path(), &observation).unwrap();
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
+    let records = registry
+        .enumerate(Some(RecordKind::LoopVisit))
+        .expect("the loop visit records are enumerable");
+    let visits: Vec<_> = records
+        .iter()
+        .map(|record| LoopVisitRecord::decode(&content.load(&record.digest()).unwrap()).unwrap())
+        .collect();
+    assert_eq!(visits.len(), 2);
+    assert_ne!(
+        visits[0].carries()[0].value(),
+        visits[1].carries()[0].value()
+    );
+    assert!(matches!(
+        visits[0].carries()[0].origin().source(),
+        LoopCarryValueOrigin::InvocationArgument { .. }
+    ));
+    assert!(matches!(
+        visits[0].carries()[0].origin().stage(),
+        giwri_engine::LoopCarryStage::First
+    ));
+    assert!(matches!(
+        visits[1].carries()[0].origin().stage(),
+        giwri_engine::LoopCarryStage::Next
+    ));
+    assert!(matches!(
+        visits[1].carries()[0].origin().source(),
+        LoopCarryValueOrigin::ActivationResolution { slot, .. } if slot.as_str() == "total"
+    ));
+}
+
+#[test]
+fn shipped_bounded_review_runs_through_the_instrumented_library_engine() {
+    let project = project();
+    fs::write(
+        project.path().join("giwri.toml"),
+        include_str!("../../../../examples/bounded-review/giwri.toml"),
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("ritual.toml"),
+        include_str!("../../../../examples/bounded-review/ritual.toml"),
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("README.md"),
+        include_str!("../../../../examples/bounded-review/README.md"),
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("plan.md"),
+        include_str!("../../../../examples/bounded-review/plan.md"),
+    )
+    .unwrap();
+    let ritual_path = project.path().join("ritual.toml");
+    let arguments = BTreeMap::from([(Name::new("max_rounds").unwrap(), CanonicalJson::integer(3))]);
+
+    let (payload, success) = run_anchored_with_arguments(
+        &held(project.path()),
+        &ritual_path,
+        &["review".to_owned()],
+        &arguments,
+        true,
+        &[],
+        None,
+        &mut Vec::new(),
+    )
+    .expect("the shipped bounded-review example runs in-process");
+
+    assert!(success, "the example resolves through its terminal route");
+    assert!(payload.visits.iter().any(|visit| visit.summon == "review"));
+}
+
+#[test]
+fn a_routed_fork_dispatches_its_selected_successors_concurrently() {
+    let project = project();
+    let left_started = project.path().join("left-started");
+    let right_started = project.path().join("right-started");
+    let wait_for = |mine: &Path, other: &Path| {
+        format!(
+            "touch '{}'\nfor attempt in $(seq 1 300); do\n  \\
+             if test -e '{}'; then exit 0; fi\n  sleep 0.01\ndone\nexit 1",
+            mine.display(),
+            other.display()
+        )
+    };
+    let script_line = |name: &str, script: String| {
+        format!(
+            "[ritual.summon.{name}]\ncommand = [\"sh\", \"-c\", {}]\nafter = [\"fork\"]\n",
+            toml::Value::String(script)
+        )
+    };
+    let ritual_text = format!(
+        concat!(
+            "giwri_schema = \"0.5.1\"\n",
+            "[ritual]\nname = \"routed-parallel\"\nentries = [\"fork\"]\n",
+            "default-runtime = \"local\"\n\n",
+            "[ritual.runtime.local]\ncapabilities = []\n\n",
+            "[ritual.summon.fork]\ncommand = [\"true\"]\n",
+            "route = [{{ when = \"otherwise\", to = [\"left\", \"right\"] }}]\n\n",
+            "{}\n{}"
+        ),
+        script_line("left", wait_for(&left_started, &right_started)),
+        script_line("right", wait_for(&right_started, &left_started)),
+    );
+    let ritual = write_ritual(project.path(), &ritual_text);
+    let result = run_anchored_with_arguments_and_policy(
+        &held(project.path()),
+        &ritual,
+        &["fork".to_owned()],
+        &BTreeMap::new(),
+        true,
+        &[],
+        AwakeningExecutionPolicy::new(2).unwrap(),
+        None,
+        &mut Vec::new(),
+    )
+    .expect("both route-selected successors reach the shared barrier");
+
+    assert!(result.1, "the routed fork resolves: {:?}", result.0);
+    assert!(left_started.is_file());
+    assert!(right_started.is_file());
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) = open_content_substrate(project.path(), &observation).unwrap();
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
+    let decision = registry
+        .enumerate(Some(RecordKind::RouteDecision))
+        .unwrap()
+        .iter()
+        .map(|entry| RouteDecisionRecord::decode(&content.load(&entry.digest()).unwrap()).unwrap())
+        .find(|decision| decision.route_site().as_str() == "fork")
+        .expect("the fork's dispatch has a durable route decision");
+    assert_eq!(
+        decision
+            .requested_targets()
+            .iter()
+            .map(Name::as_str)
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["left", "right"])
+    );
+}
+
+#[test]
+fn bounded_worker_map_overlaps_up_to_limit_and_preserves_input_order() {
+    let inputs = [0, 1, 2, 3];
+    let active = AtomicUsize::new(0);
+    let peak = AtomicUsize::new(0);
+    let pair_barrier = Barrier::new(2);
+
+    let outputs = bounded_parallel_map(&inputs, 2, |input| {
+        let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+        peak.fetch_max(now, Ordering::SeqCst);
+        pair_barrier.wait();
+        active.fetch_sub(1, Ordering::SeqCst);
+        input * 10
+    })
+    .expect("workers return without panicking");
+
+    assert_eq!(outputs, [0, 10, 20, 30]);
+    assert_eq!(peak.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn bounded_worker_map_honors_single_worker_cap() {
+    let inputs = [0, 1, 2, 3, 4];
+    let active = AtomicUsize::new(0);
+    let peak = AtomicUsize::new(0);
+
+    let outputs = bounded_parallel_map(&inputs, 1, |input| {
+        let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+        peak.fetch_max(now, Ordering::SeqCst);
+        active.fetch_sub(1, Ordering::SeqCst);
+        input + 1
+    })
+    .expect("workers return without panicking");
+
+    assert_eq!(outputs, [1, 2, 3, 4, 5]);
+    assert_eq!(peak.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn bounded_worker_map_reports_panics_after_joining_every_worker() {
+    let inputs = [0, 1, 2];
+    let finished = AtomicUsize::new(0);
+    let result = bounded_parallel_map(&inputs, 3, |input| {
+        assert_ne!(*input, 1, "worker panic fixture");
+        finished.fetch_add(1, Ordering::SeqCst);
+    });
+
+    assert!(result.is_err());
+    assert_eq!(finished.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn execute_worker_batch_maps_a_panicked_worker_into_scheduler_error() {
+    let error = execute_worker_batch(&[1], 1, |_| -> () { panic!("simulated worker panic") })
+        .expect_err("a panicked worker cannot return a batch result");
+
+    assert!(error.to_string().contains("worker panicked"));
+}
+
+#[test]
+fn decide_batch_propagates_a_panicked_sandbox_worker() {
+    with_engine_and_sandbox(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "sandbox-worker-panic"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        &AnySandbox::PanicsOnLaunch,
+        |engine| {
+            let name = Name::new("build").unwrap();
+            let mut scheduler = ScheduledOrigins::default();
+            giwri_engine::traverse(engine.graph, &BTreeSet::new(), &mut scheduler).unwrap();
+            let context = scheduler.contexts[&name].clone();
+            engine.visit(&context).unwrap();
+
+            let error = engine
+                .decide_batch(&[(name, context.activation())])
+                .expect_err("a panicked sandbox worker is a scheduler error");
+
+            assert!(error.to_string().contains("worker panicked"), "{error}");
+        },
+    );
+}
+
+#[test]
+fn coordinator_maps_panicked_workers_and_closed_completion_channels() {
+    assert!(worker_batch_result::<()>(Err(())).is_err());
+    assert!(catch_worker_execution(|| panic!("worker panic fixture")).is_err());
+
+    let (sender, receiver) = std::sync::mpsc::channel::<()>();
+    drop(sender);
+    assert!(receive_worker_completion(&receiver).is_err());
+}
+
+#[test]
+fn durable_skip_reports_a_store_failure_for_an_obligation_owned_path() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "skip-storage-failure"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let summon = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            engine.activation_fork_roots.insert(
+                activation,
+                Some(RecordId::generate(RecordKind::EdgeObligation)),
+            );
+
+            let objects = engine.project_root.join(".giwri/store/objects");
+            std::fs::remove_dir_all(&objects).unwrap();
+            std::fs::write(&objects, b"not an object directory").unwrap();
+
+            assert!(engine.skip(&summon, activation).is_err());
+        },
+    );
+}
+
+#[test]
+fn obligation_ids_are_sorted_independently_of_incoming_edge_order() {
+    let first = RecordId::generate(RecordKind::EdgeObligation);
+    let second = RecordId::generate(RecordKind::EdgeObligation);
+    let mut expected = vec![first, second];
+    expected.sort_by_key(ToString::to_string);
+    let mut incoming_edge_order = expected.clone();
+    incoming_edge_order.reverse();
+
+    assert_eq!(canonical_obligation_ids(incoming_edge_order), expected);
+}
+
+#[test]
+fn cli_route_evaluation_exposes_matched_rule_identity_and_targets() {
+    let route_rules = giwri_grammar::RouteRules(vec![giwri_grammar::RouteRule {
+        when: giwri_grammar::RouteWhen::Output {
+            path: giwri_grammar::OutputPath::parse("assessment").unwrap(),
+            comparison: giwri_grammar::RouteComparison::Eq(CanonicalJson::string("accept")),
+        },
+        targets: BTreeSet::from([Name::new("report").unwrap()]),
+    }]);
+    let terminal = TerminalClassification::resolved();
+    let output = SuccessfulJsonOutput::new(BTreeMap::from([(
+        Name::new("assessment").unwrap(),
+        CanonicalJson::string("accept"),
+    )]));
+    let evaluation = evaluate_route(
+        &route_rules,
+        RouteFactInputs::new(&terminal, None, Some(&output), &BTreeMap::new()),
+    )
+    .unwrap();
+
+    assert_eq!(evaluation.matched_rule_indices(), &[0]);
+    assert_eq!(evaluation.matched_rule_identities().len(), 1);
+    assert_eq!(output.slots().len(), 1);
+    assert_eq!(evaluation, evaluation.clone());
+    assert_eq!(
+        evaluation.selected_targets(),
+        &BTreeSet::from([Name::new("report").unwrap()])
+    );
+    assert!(matches!(
+        evaluation.decision_match(&route_rules),
+        RouteDecisionMatch::Rules(rules) if rules.len() == 1
+    ));
+}
+
+#[test]
+fn cli_route_evaluation_supports_every_numeric_comparison() {
+    let terminal = TerminalClassification::resolved();
+    let numeric_output = SuccessfulJsonOutput::new(BTreeMap::from([(
+        Name::new("score").unwrap(),
+        CanonicalJson::integer(5),
+    )]));
+    let comparison = |comparison, target: &str| giwri_grammar::RouteRule {
+        when: giwri_grammar::RouteWhen::Output {
+            path: giwri_grammar::OutputPath::parse("score").unwrap(),
+            comparison,
+        },
+        targets: BTreeSet::from([Name::new(target).unwrap()]),
+    };
+    let numeric_rules = giwri_grammar::RouteRules(vec![
+        comparison(
+            giwri_grammar::RouteComparison::Eq(CanonicalJson::integer(5)),
+            "eq",
+        ),
+        comparison(
+            giwri_grammar::RouteComparison::In(vec![
+                CanonicalJson::integer(5),
+                CanonicalJson::integer(6),
+            ]),
+            "in",
+        ),
+        comparison(giwri_grammar::RouteComparison::Lt(6), "lt"),
+        comparison(giwri_grammar::RouteComparison::Le(5), "le"),
+        comparison(giwri_grammar::RouteComparison::Gt(4), "gt"),
+        comparison(giwri_grammar::RouteComparison::Ge(5), "ge"),
+    ]);
+    let numeric = evaluate_route(
+        &numeric_rules,
+        RouteFactInputs::new(&terminal, None, Some(&numeric_output), &BTreeMap::new()),
+    )
+    .unwrap();
+    assert_eq!(numeric.selected_targets().len(), 6);
+}
+
+#[test]
+fn cli_route_evaluation_reads_typed_semantic_value_paths() {
+    let terminal = TerminalClassification::resolved();
+    let semantic_path = giwri_grammar::ValuePath::parse("invocation.mode.detail").unwrap();
+    let semantic_rules = giwri_grammar::RouteRules(vec![giwri_grammar::RouteRule {
+        when: giwri_grammar::RouteWhen::Classified {
+            disposition: Disposition::Resolved,
+            test: giwri_grammar::ClassifiedTest::Value {
+                source: semantic_path,
+                comparison: giwri_grammar::RouteComparison::Eq(CanonicalJson::string("safe")),
+            },
+        },
+        targets: BTreeSet::from([Name::new("semantic").unwrap()]),
+    }]);
+    let semantic_values = BTreeMap::from([(
+        giwri_grammar::ValueSource::parse("invocation.mode").unwrap(),
+        CanonicalJson::parse(br#"{"detail":"safe"}"#).unwrap(),
+    )]);
+    assert_eq!(
+        evaluate_route(
+            &semantic_rules,
+            RouteFactInputs::new(&terminal, None, None, &semantic_values),
+        )
+        .unwrap()
+        .selected_targets(),
+        &BTreeSet::from([Name::new("semantic").unwrap()])
+    );
+}
+
+#[test]
+fn awaken_records_invocation_value_selectors_used_by_route_rules() {
+    let project = project();
+    let ritual = write_ritual(
+        project.path(),
+        concat!(
+            "giwri_schema = \"0.5.1\"\n",
+            "[ritual]\nname = \"invocation-route\"\nentries = [\"choose\"]\n",
+            "default-runtime = \"local\"\n",
+            "[ritual.runtime.local]\ncapabilities = []\n\n",
+            "[ritual.argument.mode]\nkind = \"json\"\n",
+            "shape = { type = \"string\", max_bytes = 16 }\n",
+            "default = \"safe\"\n\n",
+            "[ritual.summon.choose]\ncommand = [\"printf\", \"ready\"]\n",
+            "slots.value = { stream = \"stdout\", kind = \"file\" }\n",
+            "route = [{ when = { disposition = \"resolved\", source = \"invocation.mode\", eq = \"safe\" }, to = [\"accepted\"] }]\n\n",
+            "[ritual.summon.accepted]\ncommand = [\"true\"]\n",
+            "input = [{ from = \"choose.value\", target = \"/in/value\", access = \"read\" }]\n",
+        ),
+    );
+
+    let (payload, succeeded) = run_anchored_with_arguments(
+        &held(project.path()),
+        &ritual,
+        &["choose".to_owned()],
+        &BTreeMap::new(),
+        true,
+        &[],
+        None,
+        &mut Vec::new(),
+    )
+    .expect("the route reads the admitted default invocation value");
+
+    assert!(succeeded, "the selected branch resolves: {payload:?}");
+    assert_eq!(payload.visits.len(), 2);
+    assert!(
+        payload
+            .visits
+            .iter()
+            .all(|visit| visit.disposition == "resolved")
+    );
+}
+
+#[test]
+fn cli_route_evaluation_classifies_fallback_decisions() {
+    let terminal = TerminalClassification::resolved();
+    let output = SuccessfulJsonOutput::new(BTreeMap::new());
+    let fallback_rules = giwri_grammar::RouteRules(vec![giwri_grammar::RouteRule {
+        when: giwri_grammar::RouteWhen::Otherwise,
+        targets: BTreeSet::from([Name::new("fallback").unwrap()]),
+    }]);
+    let fallback = evaluate_route(
+        &fallback_rules,
+        RouteFactInputs::new(&terminal, None, Some(&output), &BTreeMap::new()),
+    )
+    .unwrap();
+    assert!(matches!(
+        fallback.decision_match(&fallback_rules),
+        RouteDecisionMatch::Fallback(_)
+    ));
+}
+
+#[test]
+fn cli_route_evaluation_without_a_match_or_fallback_selects_no_targets() {
+    let terminal = TerminalClassification::resolved();
+    let output = SuccessfulJsonOutput::new(BTreeMap::from([(
+        Name::new("assessment").unwrap(),
+        CanonicalJson::string("revise"),
+    )]));
+    let rules = giwri_grammar::RouteRules(vec![giwri_grammar::RouteRule {
+        when: giwri_grammar::RouteWhen::Output {
+            path: giwri_grammar::OutputPath::parse("assessment").unwrap(),
+            comparison: giwri_grammar::RouteComparison::Eq(CanonicalJson::string("done")),
+        },
+        targets: BTreeSet::from([Name::new("report").unwrap()]),
+    }]);
+
+    let evaluation = evaluate_route(
+        &rules,
+        RouteFactInputs::new(&terminal, None, Some(&output), &BTreeMap::new()),
+    )
+    .unwrap();
+
+    assert!(evaluation.selected_targets().is_empty());
+    assert_eq!(
+        evaluation.decision_match(&rules),
+        RouteDecisionMatch::NoMatch
+    );
+}
+
+#[test]
+fn cli_route_evaluation_matches_detail_evidence_exactly() {
+    let signalled = TerminalClassification::detailed(DispositionDetail::signalled(9));
+    let detail_rule = |signal, target: &str| giwri_grammar::RouteRule {
+        when: giwri_grammar::RouteWhen::Classified {
+            disposition: Disposition::ExecutionFailed,
+            test: giwri_grammar::ClassifiedTest::Detail(giwri_grammar::RouteDetail {
+                code: giwri_domain::DetailCode::Signalled,
+                evidence: Some(giwri_grammar::RouteDetailEvidence::Signal(signal)),
+            }),
+        },
+        targets: BTreeSet::from([Name::new(target).unwrap()]),
+    };
+    let detail_rules = giwri_grammar::RouteRules(vec![
+        detail_rule(8, "wrong-signal"),
+        detail_rule(9, "matching-signal"),
+    ]);
+    assert_eq!(
+        evaluate_route(
+            &detail_rules,
+            RouteFactInputs::new(&signalled, None, None, &BTreeMap::new()),
+        )
+        .unwrap()
+        .selected_targets(),
+        &BTreeSet::from([Name::new("matching-signal").unwrap()])
+    );
+}
+
+#[test]
+fn command_consumer_checks_physical_attempt_disposition_compatibility() {
+    use std::hint::black_box;
+
+    let cases = [
+        (
+            giwri_grammar::RouteAttempt::Exited(0),
+            Disposition::Resolved,
+            true,
+        ),
+        (
+            giwri_grammar::RouteAttempt::Exited(0),
+            Disposition::ContractFailed,
+            true,
+        ),
+        (
+            giwri_grammar::RouteAttempt::Exited(4),
+            Disposition::Resolved,
+            false,
+        ),
+        (
+            giwri_grammar::RouteAttempt::TimedOut,
+            Disposition::ExecutionFailed,
+            true,
+        ),
+        (
+            giwri_grammar::RouteAttempt::NeverLaunched(
+                giwri_grammar::PreLaunchMatch::CaptureUnenforceable,
+            ),
+            Disposition::Skipped,
+            false,
+        ),
+    ];
+    for (attempt, disposition, expected) in cases {
+        assert_eq!(
+            black_box(attempt).permits_disposition(black_box(disposition)),
+            expected
+        );
+    }
+}
+
+#[test]
+fn cli_route_evaluation_errors_keep_stable_nonempty_diagnostics() {
+    let errors = [
+        giwri_engine::RouteEvaluationError::MissingWakingResult,
+        giwri_engine::RouteEvaluationError::MissingSuccessfulOutput,
+        giwri_engine::RouteEvaluationError::MissingValue("invocation.mode".to_owned()),
+        giwri_engine::RouteEvaluationError::MissingField("assessment.verdict".to_owned()),
+        giwri_engine::RouteEvaluationError::ExpectedScalar("assessment".to_owned()),
+        giwri_engine::RouteEvaluationError::InvalidComparison("score".to_owned()),
+        giwri_engine::RouteEvaluationError::ScalarTypeMismatch("score".to_owned()),
+        giwri_engine::RouteEvaluationError::ExpectedInteger("visit.number".to_owned()),
+        giwri_engine::RouteEvaluationError::MultipleFallbacks,
+        giwri_engine::RouteEvaluationError::InconsistentWakingResult,
+        giwri_engine::RouteEvaluationError::UnrepresentableRuleIdentity("invalid rule".to_owned()),
+    ];
+
+    for error in errors {
+        assert_ne!(error.to_string(), "");
+    }
+}
+
+#[test]
+fn invocation_arguments_resolve_defaults_and_build_the_v2_configuration() {
+    let loaded = crate::document_loading::load_text(
+        concat!(
+            "giwri_schema = \"0.5.1\"\n",
+            "[ritual]\nruntime.local.capabilities = []\n",
+            "default-runtime = \"local\"\nname = \"args\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"true\"]\n\n",
+            "[ritual.argument.region]\nkind = \"json\"\ndefault = \"west\"\n\n",
+            "[ritual.argument.retries]\nkind = \"json\"\n",
+        )
+        .to_owned(),
+    )
+    .unwrap();
+
+    let values = resolve_invocation_arguments(
+        &loaded.graph,
+        &["retries=3".to_owned(), "region=\"east\"".to_owned()],
+    )
+    .unwrap();
+    assert_eq!(values.values().len(), 2);
+    assert_eq!(
+        String::from_utf8(
+            values
+                .get(&Name::new("region").unwrap())
+                .unwrap()
+                .canonical_bytes()
+                .to_vec()
+        )
+        .unwrap(),
+        "\"east\""
+    );
+    let config = EffectiveConfigurationSnapshot::with_invocation_values(
+        &[Name::new("build").unwrap()],
+        giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
+        &values,
+    );
+    assert_eq!(config.arguments().unwrap().len(), 2);
+}
+
+#[test]
+fn invocation_arguments_reject_bad_json_duplicates_unknowns_and_missing_values() {
+    let loaded = crate::document_loading::load_text(
+        concat!(
+            "giwri_schema = \"0.5.1\"\n",
+            "[ritual]\nruntime.local.capabilities = []\n",
+            "default-runtime = \"local\"\nname = \"args\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"true\"]\n\n",
+            "[ritual.argument.count]\nkind = \"json\"\nshape = { type = \"integer\", min = 0, max = 5 }\n",
+        )
+        .to_owned(),
+    )
+    .unwrap();
+    let resolve = |values: &[&str]| {
+        resolve_invocation_arguments(
+            &loaded.graph,
+            &values
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect::<Vec<_>>(),
+        )
+    };
+    for values in [
+        vec!["count"],
+        vec!["bad name=1"],
+        vec!["count=not-json"],
+        vec!["count=6"],
+        vec!["count=1", "count=2"],
+        vec!["missing=1"],
+        vec![],
+    ] {
+        assert!(resolve(&values).is_err(), "{values:?}");
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "this conformance test constructs valid carried visit history and checks all visit route-value selectors"
+)]
+fn visit_scoped_route_values_read_the_recorded_carry_and_counters() {
+    let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+    let carry_name = Name::new("score").unwrap();
+    let json_value = CanonicalJson::integer(7);
+    let json_digest = content
+        .preserve(DigestDomain::JsonValue, &json_value.to_canonical_bytes())
+        .unwrap()
+        .digest();
+    let tree = ContentDigest::compute(DigestDomain::Tree, b"first visit tree");
+    let graph = GraphInstanceRecord::new(
+        RecordId::generate(RecordKind::GraphInstance),
+        ContentDigest::compute(DigestDomain::DefinitionText, b"definition"),
+        ContentDigest::compute(DigestDomain::NormalizedDefinition, b"normalized"),
+        None,
+        None,
+        ContentDigest::compute(DigestDomain::ElaboratedGraph, b"graph"),
+        ContentDigest::compute(DigestDomain::EffectiveConfiguration, b"configuration"),
+        RecordId::generate(RecordKind::Capture),
+        tree,
+        GraphInstanceSource::ExternalLocalPath(PathBuf::from("/fixture/ritual.toml")),
+        ObservationTimestamp::new(1, ClockQuality::Unknown),
+        "test",
+        "0.1.0",
+        None,
+    )
+    .unwrap();
+    let continuation = ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        graph.id(),
+    )
+    .unwrap();
+    let first = giwri_engine::LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        &graph,
+        &continuation,
+        Name::new("review").unwrap(),
+        5,
+        vec![giwri_engine::LoopCarryValueReference::new(
+            carry_name.clone(),
+            tree,
+            giwri_engine::LoopCarryOrigin::first(
+                giwri_engine::LoopCarryValueOrigin::ProjectCapture {
+                    graph_instance: graph.id(),
+                    capture: graph.admission_capture(),
+                },
+            ),
+        )],
+    )
+    .unwrap();
+    let visit = giwri_engine::LoopVisitRecord::next(
+        RecordId::generate(RecordKind::LoopVisit),
+        &first,
+        RecordId::generate(RecordKind::RouteDecision),
+        vec![giwri_engine::LoopCarryValueReference::new(
+            carry_name.clone(),
+            json_digest,
+            giwri_engine::LoopCarryOrigin::next(
+                giwri_engine::LoopCarryValueOrigin::ActivationResolution {
+                    resolution: RecordId::generate(RecordKind::ActivationResolution),
+                    slot: carry_name.clone(),
+                    visit: first.id(),
+                },
+            ),
+        )],
+    )
+    .unwrap();
+    let carries = BTreeMap::from([(
+        carry_name.clone(),
+        giwri_grammar::CarryDeclaration {
+            kind: SlotKind::Json,
+            shape: Some(giwri_grammar::JsonShape::Integer { min: 1, max: 10 }),
+            first: SemanticValueSource::Invocation(Name::new("initial").unwrap()),
+            next: SlotRef::parse("fold.score").unwrap(),
+        },
+    )]);
+
+    let causal_key = visit.causal_key();
+    assert_eq!(causal_key.scope_continuation(), continuation.id());
+    assert_eq!(causal_key.cycle_entry().as_str(), "review");
+    assert_eq!(causal_key.ordinal(), 2);
+    assert_eq!(
+        visit.content_references().collect::<Vec<_>>(),
+        [json_digest]
+    );
+
+    assert_eq!(
+        semantic_visit_route_value(
+            &content,
+            &SemanticValueSource::Visit(giwri_grammar::VisitValue::Carry(carry_name)),
+            &visit,
+            &carries,
+        )
+        .unwrap(),
+        json_value
+    );
+    assert_eq!(
+        semantic_visit_route_value(
+            &content,
+            &SemanticValueSource::Visit(giwri_grammar::VisitValue::Number),
+            &visit,
+            &carries,
+        )
+        .unwrap(),
+        CanonicalJson::integer(2)
+    );
+    assert_eq!(
+        semantic_visit_route_value(
+            &content,
+            &SemanticValueSource::Visit(giwri_grammar::VisitValue::MaxVisits),
+            &visit,
+            &carries,
+        )
+        .unwrap(),
+        CanonicalJson::integer(5)
+    );
+
+    let local_root = TempDir::new().unwrap();
+    let local_content = ContentStore::new(LocalObjectStore::create(local_root.path()).unwrap());
+    assert_eq!(
+        local_content
+            .preserve(DigestDomain::JsonValue, &json_value.to_canonical_bytes())
+            .unwrap()
+            .digest(),
+        json_digest,
+        "the durable local store preserves the same semantic value identity"
+    );
+    assert_eq!(
+        semantic_visit_route_value(
+            &local_content,
+            &SemanticValueSource::Visit(giwri_grammar::VisitValue::Carry(
+                Name::new("score").unwrap()
+            )),
+            &visit,
+            &carries,
+        )
+        .unwrap(),
+        json_value,
+        "visit-scoped routing reads carried JSON through the production object store"
+    );
+
+    assert!(
+        semantic_visit_route_value(
+            &content,
+            &SemanticValueSource::Visit(giwri_grammar::VisitValue::Carry(
+                Name::new("not_carried").unwrap()
+            )),
+            &visit,
+            &carries,
+        )
+        .is_err()
+    );
+    assert!(
+        semantic_visit_route_value(
+            &content,
+            &SemanticValueSource::Visit(giwri_grammar::VisitValue::Carry(
+                Name::new("score").unwrap()
+            )),
+            &first,
+            &carries,
+        )
+        .is_err()
+    );
+    assert!(
+        semantic_visit_route_value(
+            &content,
+            &SemanticValueSource::Invocation(Name::new("initial").unwrap()),
+            &visit,
+            &carries,
+        )
+        .is_err()
+    );
+
+    let missing_blob_digest = ContentDigest::compute(DigestDomain::JsonValue, b"absent payload");
+    let missing_blob_visit = giwri_engine::LoopVisitRecord::next(
+        RecordId::generate(RecordKind::LoopVisit),
+        &first,
+        RecordId::generate(RecordKind::RouteDecision),
+        vec![giwri_engine::LoopCarryValueReference::new(
+            Name::new("score").unwrap(),
+            missing_blob_digest,
+            giwri_engine::LoopCarryOrigin::next(
+                giwri_engine::LoopCarryValueOrigin::ActivationResolution {
+                    resolution: RecordId::generate(RecordKind::ActivationResolution),
+                    slot: Name::new("score").unwrap(),
+                    visit: first.id(),
+                },
+            ),
+        )],
+    )
+    .unwrap();
+    assert!(
+        semantic_visit_route_value(
+            &content,
+            &SemanticValueSource::Visit(giwri_grammar::VisitValue::Carry(
+                Name::new("score").unwrap()
+            )),
+            &missing_blob_visit,
+            &carries,
+        )
+        .is_err()
+    );
+    assert!(
+        semantic_visit_route_value(
+            &local_content,
+            &SemanticValueSource::Visit(giwri_grammar::VisitValue::Carry(
+                Name::new("score").unwrap()
+            )),
+            &missing_blob_visit,
+            &carries,
+        )
+        .is_err(),
+        "a missing carried object is mapped to a provenance refusal for the local store too"
+    );
+
+    let invalid_json_digest = content
+        .preserve(DigestDomain::JsonValue, b"not canonical JSON")
+        .unwrap()
+        .digest();
+    assert_eq!(
+        local_content
+            .preserve(DigestDomain::JsonValue, b"not canonical JSON")
+            .unwrap()
+            .digest(),
+        invalid_json_digest
+    );
+    let invalid_json_visit = giwri_engine::LoopVisitRecord::next(
+        RecordId::generate(RecordKind::LoopVisit),
+        &first,
+        RecordId::generate(RecordKind::RouteDecision),
+        vec![giwri_engine::LoopCarryValueReference::new(
+            Name::new("score").unwrap(),
+            invalid_json_digest,
+            giwri_engine::LoopCarryOrigin::next(
+                giwri_engine::LoopCarryValueOrigin::ActivationResolution {
+                    resolution: RecordId::generate(RecordKind::ActivationResolution),
+                    slot: Name::new("score").unwrap(),
+                    visit: first.id(),
+                },
+            ),
+        )],
+    )
+    .unwrap();
+    assert!(
+        semantic_visit_route_value(
+            &content,
+            &SemanticValueSource::Visit(giwri_grammar::VisitValue::Carry(
+                Name::new("score").unwrap()
+            )),
+            &invalid_json_visit,
+            &carries,
+        )
+        .is_err()
+    );
+    assert!(
+        semantic_visit_route_value(
+            &local_content,
+            &SemanticValueSource::Visit(giwri_grammar::VisitValue::Carry(
+                Name::new("score").unwrap()
+            )),
+            &invalid_json_visit,
+            &carries,
+        )
+        .is_err(),
+        "a malformed carried JSON object is rejected after loading from the local store"
+    );
+
+    let wrong_shape_digest = content
+        .preserve(
+            DigestDomain::JsonValue,
+            &CanonicalJson::string("not an integer").to_canonical_bytes(),
+        )
+        .unwrap()
+        .digest();
+    let wrong_shape_visit = giwri_engine::LoopVisitRecord::next(
+        RecordId::generate(RecordKind::LoopVisit),
+        &first,
+        RecordId::generate(RecordKind::RouteDecision),
+        vec![giwri_engine::LoopCarryValueReference::new(
+            Name::new("score").unwrap(),
+            wrong_shape_digest,
+            giwri_engine::LoopCarryOrigin::next(
+                giwri_engine::LoopCarryValueOrigin::ActivationResolution {
+                    resolution: RecordId::generate(RecordKind::ActivationResolution),
+                    slot: Name::new("score").unwrap(),
+                    visit: first.id(),
+                },
+            ),
+        )],
+    )
+    .unwrap();
+    assert!(
+        semantic_visit_route_value(
+            &content,
+            &SemanticValueSource::Visit(giwri_grammar::VisitValue::Carry(
+                Name::new("score").unwrap()
+            )),
+            &wrong_shape_visit,
+            &carries,
+        )
+        .is_err()
+    );
+    let wrong_shape_bytes = CanonicalJson::string("not an integer").to_canonical_bytes();
+    assert_eq!(
+        local_content
+            .preserve(DigestDomain::JsonValue, &wrong_shape_bytes)
+            .unwrap()
+            .digest(),
+        wrong_shape_digest
+    );
+    assert!(
+        semantic_visit_route_value(
+            &local_content,
+            &SemanticValueSource::Visit(giwri_grammar::VisitValue::Carry(
+                Name::new("score").unwrap()
+            )),
+            &wrong_shape_visit,
+            &carries,
+        )
+        .is_err(),
+        "the local store path enforces the pinned JSON shape"
+    );
+}
+
+#[test]
+fn invocation_typed_env_and_canonical_json_file_reach_a_real_payload() {
+    let project = project();
+    let document = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"typed-delivery\"\nentries = [\"build\"]\n\n",
+        "[ritual.argument.tier]\nkind = \"json\"\n",
+        "shape = { type = \"enum\", values = [\"high\"] }\n\n",
+        "[ritual.argument.settings]\nkind = \"json\"\n\n",
+        "[ritual.summon.build]\n",
+        "command = [\"sh\", \"-c\", \"printf '%s|' \\\"$MODEL_TIER\\\" > out/report.txt; cat in/settings.json >> out/report.txt\"]\n",
+        "input = [",
+        "{ from = \"invocation.tier\", env = \"MODEL_TIER\" }, ",
+        "{ from = \"invocation.settings\", target = \"/in/settings.json\", access = \"read\" }",
+        "]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.report = { path = \"/out/report.txt\", kind = \"file\" }\n",
+    );
+    let ritual = write_ritual(project.path(), document);
+    let anchor = held(project.path());
+    let workspace_root = default_workspace_root();
+    let search = crate::local_config::LocalConfigSearch::of_this_process();
+    let mut choose = unlinked_association_answer;
+    let (payload, sound) = run_observed_with_local_config(
+        &anchor,
+        &ritual,
+        &[],
+        &[
+            "tier=\"high\"".to_owned(),
+            "settings={\"round\":2,\"enabled\":true}".to_owned(),
+        ],
+        true,
+        &[],
+        None,
+        DurabilityObservation::unobserved(),
+        &workspace_root,
+        &mut Vec::new(),
+        &search,
+        crate::history_association::AssociationRequest::Unlinked,
+        &mut choose,
+        2,
+    )
+    .expect("the invocation-typed payload runs");
+    assert!(sound);
+    assert_eq!(payload.visits.len(), 1);
+    assert_eq!(payload.visits[0].disposition, "resolved");
+
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) = open_content_substrate(project.path(), &observation).unwrap();
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
+    let input_sets = registry
+        .enumerate(Some(RecordKind::ResolvedInputSet))
+        .unwrap();
+    let [input_set] = input_sets.as_slice() else {
+        panic!("the one payload Waking has one durable typed input set");
+    };
+    let inputs =
+        giwri_engine::ResolvedInputSet::decode(&content.load(&input_set.digest()).unwrap())
+            .unwrap();
+    assert_eq!(inputs.typed_deliveries().len(), 2);
+    assert!(inputs.typed_deliveries().iter().any(|delivery| {
+        delivery.source().to_string() == "invocation.tier"
+            && matches!(delivery.target(), giwri_engine::TypedDeliveryTarget::Environment(name) if name.as_str() == "MODEL_TIER")
+            && delivery.encoding() == giwri_engine::TypedDeliveryEncoding::JsonEnvironmentUtf8
+    }));
+    assert!(inputs.typed_deliveries().iter().any(|delivery| {
+        delivery.source().to_string() == "invocation.settings"
+            && matches!(delivery.target(), giwri_engine::TypedDeliveryTarget::View(path) if path.as_node() == "/in/settings.json")
+            && delivery.encoding() == giwri_engine::TypedDeliveryEncoding::CanonicalJsonFile
+    }));
+
+    let resolutions = registry
+        .enumerate(Some(RecordKind::ActivationResolution))
+        .unwrap();
+    let [resolution] = resolutions.as_slice() else {
+        panic!("the completed payload has one resolution");
+    };
+    let slots =
+        giwri_engine::recorded_slot_values(&content.load(&resolution.digest()).unwrap()).unwrap();
+    let report = slots
+        .into_iter()
+        .find_map(|(slot, value)| (slot.as_str() == "report").then_some(value))
+        .unwrap();
+    assert_eq!(
+        content.load(&report).unwrap(),
+        br#"high|{"enabled":true,"round":2}"#,
+    );
+}
+
+#[test]
+fn a_real_payload_resolves_a_shape_checked_json_output_slot() {
+    let project = project();
+    let document = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"json-output\"\nentries = [\"assess\"]\n\n",
+        "[ritual.summon.assess]\n",
+        "command = [\"sh\", \"-c\", \"printf '{\\\"score\\\":7,\\\"verdict\\\":\\\"revise\\\"}' > out/result.json\"]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.result = { path = \"/out/result.json\", kind = \"json\", ",
+        "shape = { type = \"object\", fields = { verdict = { type = \"enum\", values = [\"revise\", \"done\"] }, score = { type = \"integer\", min = 0, max = 10 } } } }\n",
+    );
+    let ritual = write_ritual(project.path(), document);
+    let anchor = held(project.path());
+    let workspace_root = default_workspace_root();
+    let search = crate::local_config::LocalConfigSearch::of_this_process();
+    let mut choose = unlinked_association_answer;
+    let (payload, sound) = run_observed_with_local_config(
+        &anchor,
+        &ritual,
+        &[],
+        &[],
+        true,
+        &[],
+        None,
+        DurabilityObservation::unobserved(),
+        &workspace_root,
+        &mut Vec::new(),
+        &search,
+        crate::history_association::AssociationRequest::Unlinked,
+        &mut choose,
+        2,
+    )
+    .expect("the shape-valid JSON output is resolved");
+    assert!(sound);
+    assert_eq!(payload.visits.len(), 1);
+    assert_eq!(payload.visits[0].disposition, "resolved");
+
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) = open_content_substrate(project.path(), &observation).unwrap();
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
+    let resolutions = registry
+        .enumerate(Some(RecordKind::ActivationResolution))
+        .unwrap();
+    let [resolution] = resolutions.as_slice() else {
+        panic!("the resolved Activation has one resolution record");
+    };
+    let slots =
+        giwri_engine::recorded_slot_values(&content.load(&resolution.digest()).unwrap()).unwrap();
+    let value = slots
+        .into_iter()
+        .find_map(|(slot, digest)| (slot.as_str() == "result").then_some(digest))
+        .unwrap();
+    assert_eq!(
+        content.load(&value).unwrap(),
+        br#"{"score":7,"verdict":"revise"}"#
+    );
+}
+
+#[test]
+fn json_input_projection_preserves_typed_source_and_materializes_canonical_file() {
+    let root = TempDir::new().unwrap();
+    let content = source_test_store(root.path());
+    let bytes = br#"{"enabled":true,"round":2}"#;
+    let json = content
+        .preserve(DigestDomain::JsonValue, bytes)
+        .unwrap()
+        .digest();
+
+    let first = json_file_projection(&content, json).unwrap();
+    let second = json_file_projection(&content, json).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(json.domain(), DigestDomain::JsonValue);
+    assert_eq!(first.kind(), TreeEntryKind::File);
+    assert_eq!(first.content().domain(), DigestDomain::FileContent);
+    assert_eq!(first.semantic_content(), json);
+    assert_eq!(content.load(&json).unwrap(), bytes);
+    assert_eq!(content.load(&first.content()).unwrap(), bytes);
+    assert_ne!(
+        json,
+        first.content(),
+        "semantic and file identities stay distinct"
+    );
+}
+
+#[test]
+fn missing_json_input_cannot_be_projected_into_a_file() {
+    let root = TempDir::new().unwrap();
+    let content = source_test_store(root.path());
+    let missing = ContentDigest::compute(DigestDomain::JsonValue, b"\"absent\"");
+    assert!(json_file_projection(&content, missing).is_err());
+    assert!(
+        !content
+            .contains(&ContentDigest::compute(
+                DigestDomain::FileContent,
+                b"\"absent\""
+            ))
+            .unwrap()
+    );
+}
 
 /// A file with the packaged helper's trust shape — a regular, non-symlink
 /// file owned by root and writable by neither group nor other — that every
@@ -32,7 +3871,7 @@ const TRUSTED_FILE: &str = "/proc/version";
 #[test]
 fn resumed_capture_uses_the_admission_grant_not_the_live_manifest_grant() {
     let current = ProjectConfig::parse(
-            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"live\"]\nexclude = [\"old-private\"]\nunmapped = \"refuse\"\n",
+            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"live\"]\nexclude = [\"old-private\"]\nunmapped = \"refuse\"\n",
         )
         .unwrap();
     let pinned = capture_config_with_pinned_grant(
@@ -70,7 +3909,7 @@ fn resumed_capture_uses_the_admission_grant_not_the_live_manifest_grant() {
 #[test]
 fn resumed_capture_refuses_incomplete_or_unrecognized_admission_grants() {
     let current = ProjectConfig::parse(
-            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"live\"]\n",
+            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"live\"]\n",
         )
         .unwrap();
 
@@ -128,7 +3967,7 @@ impl DurabilityObserver for StopAtNthTransaction {
 }
 
 pub(super) const LINEAR: &str = concat!(
-    "giwri_schema = \"0.5.0\"\n\n",
+    "giwri_schema = \"0.5.1\"\n\n",
     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
     // Unsandboxed sets the payload's working directory to the view
     // root but does not remap `/`, so `/dist` here would be the real
@@ -146,7 +3985,7 @@ pub(super) const LINEAR: &str = concat!(
 );
 
 pub(super) const STDIN_RITUAL: &str = concat!(
-    "giwri_schema = \"0.5.0\"\n\n",
+    "giwri_schema = \"0.5.1\"\n\n",
     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
     "name = \"stdin\"\nentries = [\"produce\"]\n\n",
     "[ritual.summon.produce]\n",
@@ -160,7 +3999,7 @@ pub(super) const STDIN_RITUAL: &str = concat!(
 );
 
 const TWO_ENTRIES: &str = concat!(
-    "giwri_schema = \"0.5.0\"\n\n",
+    "giwri_schema = \"0.5.1\"\n\n",
     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
     "[ritual.summon.a]\ncommand = [\"true\"]\n\n",
     "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -197,7 +4036,7 @@ pub(super) fn project() -> Project {
     let directory = TempDir::new().unwrap();
     fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n",
+            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n",
         )
         .unwrap();
     Project(directory)
@@ -389,6 +4228,7 @@ fn an_unreadable_machine_config_stops_awaken_before_loading_the_ritual() {
         &held(project.path()),
         &project.path().join("not-read.r.toml"),
         &[],
+        &[],
         true,
         &[],
         None,
@@ -398,6 +4238,7 @@ fn an_unreadable_machine_config_stops_awaken_before_loading_the_ritual() {
         &search,
         crate::history_association::AssociationRequest::Unlinked,
         &mut super::unlinked_association_answer,
+        2,
     )
     .expect_err("an explicitly named but absent machine config is a refusal");
 
@@ -434,7 +4275,7 @@ fn a_linear_ritual_resolves_every_summon_unsandboxed() {
             .iter()
             .all(|visit| visit.disposition == "resolved")
     );
-    assert!(render_summary(&payload).starts_with("awakened: 2/2"));
+    assert!(render_summary(&payload).starts_with("ritual succeeded: 1 successes out of 1"));
 }
 
 /// A producer whose declared value the consumer reads on its standard
@@ -444,7 +4285,7 @@ fn a_linear_ritual_resolves_every_summon_unsandboxed() {
 /// slot finalizing what a payload wrote, and a `stdin` declaration
 /// materializing that value as the next payload's standard input.
 const READS_STANDARD_INPUT: &str = concat!(
-    "giwri_schema = \"0.5.0\"\n\n",
+    "giwri_schema = \"0.5.1\"\n\n",
     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
     "name = \"ci\"\nentries = [\"produce\"]\n\n",
     "[ritual.summon.produce]\ncommand = [\"sh\", \"-c\", \"printf 'the declared value'\"]\n",
@@ -479,7 +4320,7 @@ fn a_declared_value_reaches_the_next_payloads_standard_input() {
 /// One Runtime declaring a payload-secret requirement, delivered through
 /// the companion path variable rather than a plaintext environment merge.
 const DECLARES_A_SECRET: &str = concat!(
-    "giwri_schema = \"0.5.0\"\n\n",
+    "giwri_schema = \"0.5.1\"\n\n",
     "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
     "[ritual.runtime.agent]\ncapabilities = []\n",
     "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
@@ -725,7 +4566,7 @@ fn an_invocation_removes_its_workspace_whichever_way_it_ends() {
     // missing envelope.
     fs::write(
             refusing.path().join("giwri.toml"),
-            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n",
+            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n",
         )
         .unwrap();
     let refused_path = write_ritual(refusing.path(), LINEAR);
@@ -766,7 +4607,7 @@ fn an_invocation_removes_its_workspace_whichever_way_it_ends() {
 fn a_downstream_summon_may_read_a_file_kind_slot() {
     let project = project();
     let text = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"produce\"]\n\n",
         "[ritual.summon.produce]\ncommand = [\"sh\", \"-c\", \"echo hi > work/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/work/\" }]\n",
@@ -795,7 +4636,7 @@ fn a_downstream_summon_may_read_a_file_kind_slot() {
 fn contradicting_inputs_at_one_target_are_input_conflicted_not_an_error() {
     let project = project();
     let text = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
         "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -841,7 +4682,7 @@ fn contradicting_inputs_at_one_target_are_input_conflicted_not_an_error() {
 fn a_conflict_record_that_never_becomes_durable_is_a_located_infrastructure_error() {
     let project = project();
     let text = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
         "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -862,11 +4703,12 @@ fn a_conflict_record_that_never_becomes_durable_is_a_located_infrastructure_erro
     // crossings. `a` and `b` each then cross six times (their Activation,
     // resolved input set, the bootstrap Runtime's `RuntimeResolution`
     // and `RuntimeResolutionResult` (R3), their Waking, then their
-    // terminal group); `consume`'s Activation is crossing fifteen and its
-    // conflict record is crossing sixteen, which this observer aborts.
+    // terminal group), and their two policy decisions; `consume`'s Activation
+    // is crossing seventeen and its conflict record is crossing eighteen,
+    // which this observer aborts.
     let observer = Arc::new(StopAtNthTransaction::new(
         RegistryFailPoint::BeforeFinalizationBarrier,
-        16,
+        18,
     ));
     let error = run_observed(
         &held(project.path()),
@@ -922,7 +4764,7 @@ fn resolve_inputs_failing_inside_a_real_run_is_a_located_infrastructure_error() 
 
     let project = project();
     let text = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
         "[ritual.summon.a]\n",
         "command = [\"sh\", \"-c\", \"mkdir -p dist/dir && echo hi > dist/dir/f.txt\"]\n",
@@ -951,10 +4793,11 @@ fn resolve_inputs_failing_inside_a_real_run_is_a_located_infrastructure_error() 
         .join("store")
         .join("objects");
     // Capture + graph root (2), then two complete producer Activations
-    // (6 transactions each), then the consumer's Activation (15).
+    // (6 transactions each) and their two policy decisions, then the
+    // consumer's Activation (17).
     let observer = Arc::new(LockObjectsAfterTransaction {
         objects_directory: objects_directory.clone(),
-        remaining: AtomicU32::new(15),
+        remaining: AtomicU32::new(17),
     });
 
     let error = run_observed(
@@ -1164,7 +5007,7 @@ fn a_broken_document_fails_before_any_execution() {
 fn an_edit_binding_with_no_base_fails_staging_rather_than_execution() {
     let project = project();
     let text = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"broken\"]\n\n",
         "[ritual.summon.broken]\ncommand = [\"true\"]\n",
         "binding = [{ kind = \"edit\", path = \"/foo/\" }]\n",
@@ -1230,7 +5073,7 @@ fn without_unsandboxed_a_run_is_either_isolated_or_refused() {
 fn a_failing_command_is_reported_as_a_terminal_disposition_not_an_error() {
     let project = project();
     let text = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"false\"]\n",
     );
@@ -1239,13 +5082,20 @@ fn a_failing_command_is_reported_as_a_terminal_disposition_not_an_error() {
         run(project.path(), &path, &[], true, &[], None, &mut Vec::new()).unwrap();
     assert!(!sound);
     assert_eq!(payload.visits[0].disposition, "execution_failed");
+    let outcome = payload
+        .outcome
+        .as_ref()
+        .expect("authoritative outcome projection");
+    assert_eq!(outcome.successes, 0);
+    assert_eq!(outcome.failures, 1);
+    assert_eq!(outcome.success_fraction.as_deref(), Some("0/1"));
     assert!(render_summary(&payload).contains("not resolved"));
 }
 
 /// A two-Summon Ritual whose producer fails, so its downstream consumer
 /// is skipped by the ordinary AND-join.
 const PRODUCER_FAILS: &str = concat!(
-    "giwri_schema = \"0.5.0\"\n\n",
+    "giwri_schema = \"0.5.1\"\n\n",
     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
     "[ritual.summon.build]\ncommand = [\"false\"]\n",
     "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
@@ -1430,7 +5280,7 @@ fn duplicate_entry_flags_are_reported_once_in_canonical_order() {
 fn an_evidence_from_input_is_a_located_refusal() {
     let project = project();
     let text = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"false\"]\n",
         "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
@@ -1447,6 +5297,45 @@ fn an_evidence_from_input_is_a_located_refusal() {
     );
 }
 
+#[test]
+fn unsupported_semantic_input_is_refused_before_instance_admission() {
+    let project = project();
+    let text = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
+        "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.result = { path = \"/out/result.json\", kind = \"json\", shape = { type = \"enum\", values = [\"ok\"] } }\n\n",
+        "[ritual.summon.consume]\ncommand = [\"true\"]\n",
+        "input = [{ from = \"build.result\", env = \"RESULT\" }]\n",
+    );
+    let path = write_ritual(project.path(), text);
+
+    let error = run(project.path(), &path, &[], true, &[], None, &mut Vec::new())
+        .expect_err("the bounded routed runtime refuses unresolved typed delivery");
+
+    assert_eq!(crate::error_code::code(&error), "unsupported_execution");
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) = open_content_substrate(project.path(), &observation)
+        .expect("the opened preflight project has a readable store");
+    let registry =
+        DurableRecordRegistry::observed_by_with_content_index(content, observation, index.as_ref());
+    assert!(
+        registry
+            .enumerate(Some(RecordKind::GraphInstance))
+            .expect("the GraphInstance family enumerates")
+            .is_empty(),
+        "preflight refusal must happen before durable instance admission"
+    );
+    assert!(
+        registry
+            .enumerate(Some(RecordKind::Capture))
+            .expect("the Capture family enumerates")
+            .is_empty(),
+        "preflight refusal must not observe or persist an admission Capture"
+    );
+}
+
 /// The instance-initial project state is a real pinned value, not a
 /// refusal: an entry that binds `project.capture` reads what the admission
 /// Capture observed, and reads it from the Capture observation rather than
@@ -1456,7 +5345,7 @@ fn project_capture_is_pinned_at_admission_and_bound_by_its_consumers() {
     let project = project();
     fs::write(project.path().join("subject.txt"), "admitted\n").unwrap();
     let text = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\n",
         "command = [\"sh\", \"-c\", \"cat in/subject.txt > out/seen.txt\"]\n",
@@ -1482,7 +5371,7 @@ fn one_capture_admits_the_instance_however_many_consumers_bind_it() {
     let project = project();
     fs::write(project.path().join("subject.txt"), "admitted\n").unwrap();
     let text = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"first\"]\n\n",
         "[ritual.summon.first]\n",
         "command = [\"sh\", \"-c\", \"cat in/subject.txt > out/one.txt\"]\n",
@@ -1592,7 +5481,7 @@ fn an_unmapped_node_under_refuse_stops_the_instance_before_any_activation() {
     fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = [\"r.toml\"]\nunmapped = \"refuse\"\n"
             ),
         )
@@ -1665,7 +5554,7 @@ fn a_useless_admission_narrowing_warns_without_stopping_the_instance() {
     fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = [\"src\"]\nexclude = [\"docs/api\", \"docs\"]\n"
             ),
         )
@@ -1728,7 +5617,7 @@ fn capture_warnings_survive_a_malformed_secret_selection() {
     fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/api/\", \"docs/\"]\n"
             ),
         )
@@ -1764,7 +5653,7 @@ fn capture_warnings_survive_a_malformed_secret_selection() {
 fn a_collection_input_is_a_located_refusal() {
     let project = project();
     let text = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"list\"]\n\n",
         "[ritual.summon.list]\ncommand = [\"sh\", \"-c\", \"echo '[]' > out/manifest.json\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -2044,7 +5933,7 @@ fn the_attempt_and_execution_failure_surface_this_crate_never_calls_directly_sti
 fn an_unreadable_slot_after_a_real_process_is_reported_as_unobserved() {
     let project = project();
     let document = concat!(
-        "giwri_schema = \"0.5.0\"\n\n[ritual]\n",
+        "giwri_schema = \"0.5.1\"\n\n[ritual]\n",
         "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"r\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\n",
@@ -2129,7 +6018,7 @@ fn an_unreadable_slot_after_a_real_process_is_reported_as_unobserved() {
 fn an_unreadable_harvest_candidate_after_a_real_process_is_reported_as_unobserved() {
     let project = project();
     let document = concat!(
-        "giwri_schema = \"0.5.0\"\n\n[ritual]\n",
+        "giwri_schema = \"0.5.1\"\n\n[ritual]\n",
         "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"r\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\n",
@@ -2210,7 +6099,7 @@ fn an_unreadable_harvest_candidate_after_a_real_process_is_reported_as_unobserve
 fn a_terminal_group_that_cannot_be_recorded_is_reported_as_unobserved() {
     let project = project();
     let document = concat!(
-        "giwri_schema = \"0.5.0\"\n\n[ritual]\n",
+        "giwri_schema = \"0.5.1\"\n\n[ritual]\n",
         "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"r\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\n",
@@ -2676,7 +6565,7 @@ fn traversal_errors_the_engine_itself_cannot_reach_still_map_to_stable_codes() {
 #[test]
 fn resume_preflight_refuses_reachable_evidence_and_collection_inputs() {
     let evidence = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"evidence\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"false\"]\n",
@@ -2694,6 +6583,10 @@ fn resume_preflight_refuses_reachable_evidence_and_collection_inputs() {
         &std::collections::BTreeSet::from([Name::new("build").unwrap()]),
         &BTreeMap::new(),
         &BTreeMap::new(),
+        &[],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
         true,
     )
     .expect_err("resume cannot faithfully restore evidence-from inputs");
@@ -2701,7 +6594,7 @@ fn resume_preflight_refuses_reachable_evidence_and_collection_inputs() {
     assert!(evidence_error.contains("diagnose"));
 
     let collection = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"collection\"\nentries = [\"list\"]\n\n",
         "[ritual.summon.list]\ncommand = [\"true\"]\n",
@@ -2718,6 +6611,10 @@ fn resume_preflight_refuses_reachable_evidence_and_collection_inputs() {
         &std::collections::BTreeSet::from([Name::new("list").unwrap()]),
         &BTreeMap::new(),
         &BTreeMap::new(),
+        &[],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
         true,
     )
     .expect_err("resume cannot faithfully restore collection inputs");
@@ -2729,15 +6626,19 @@ fn resume_preflight_refuses_reachable_evidence_and_collection_inputs() {
         &std::collections::BTreeSet::from([Name::new("list").unwrap()]),
         &BTreeMap::new(),
         &BTreeMap::new(),
+        &[],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
         false,
     )
     .expect("a no-work projection does not inspect unreachable input shapes");
 }
 
 #[derive(Default)]
-struct ScheduledOrigins {
+pub(super) struct ScheduledOrigins {
     failure: Option<Name>,
-    contexts: BTreeMap<Name, giwri_engine::ActivationContext>,
+    pub(super) contexts: BTreeMap<Name, giwri_engine::ActivationContext>,
 }
 
 impl giwri_engine::ActivationDecider for ScheduledOrigins {
@@ -2763,9 +6664,436 @@ impl giwri_engine::ActivationDecider for ScheduledOrigins {
 }
 
 #[test]
+fn table_decider_defaults_remain_non_recurrent_and_leave_durable_routing_unspecified() {
+    use giwri_engine::ActivationDecider as _;
+
+    let review = Name::new("review").unwrap();
+    let finish = Name::new("finish").unwrap();
+    let failed = Name::new("failed").unwrap();
+    let first = ActivationId::generate();
+    let second = ActivationId::generate();
+    let mut decider = ScheduledOrigins {
+        failure: Some(failed.clone()),
+        ..ScheduledOrigins::default()
+    };
+
+    assert!(!decider.supports_bounded_cycles());
+    assert!(!decider.supports_bounded_cycle_resume());
+    assert_eq!(decider.max_in_flight(), 1);
+    assert!(matches!(decider.first_loop_visit(&review), Ok(None)));
+    assert!(matches!(
+        std::thread::scope(|scope| decider.dispatch(scope, &review, first)),
+        Ok(giwri_engine::DecisionDispatch::Settled(
+            Disposition::Resolved
+        ))
+    ));
+    assert!(matches!(decider.receive_completion(), Ok(None)));
+    assert!(matches!(
+        decider.decide_batch(&[(review.clone(), first), (failed.clone(), second)]),
+        Ok(outcomes) if outcomes == [Disposition::Resolved, Disposition::ExecutionFailed]
+    ));
+    assert!(matches!(
+        decider.replay(&review, first, Disposition::Resolved),
+        Ok(())
+    ));
+    assert_eq!(
+        decider.disposition_for_routing(&review, first, Disposition::ExecutionFailed),
+        Some(Disposition::ExecutionFailed)
+    );
+    assert!(matches!(
+        decider.route_targets(&review, first, Disposition::Resolved),
+        Ok(None)
+    ));
+    assert!(matches!(
+        decider.policy_targets(
+            &review,
+            first,
+            Disposition::Resolved,
+            BTreeSet::from([finish]),
+        ),
+        Ok(None)
+    ));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the replay invariant couples recorded route targets with their exact next LoopVisit"
+)]
+fn engine_replays_only_pinned_route_targets_and_their_next_visit() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "prior-route-targets"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let build = Name::new("build").unwrap();
+            let activation = ActivationId::generate();
+            let disposition = Disposition::Resolved;
+            let visit = LoopVisitRecord::first(
+                RecordId::generate(RecordKind::LoopVisit),
+                engine.graph_instance_record,
+                engine.continuation_record,
+                build.clone(),
+                2,
+                Vec::new(),
+            )
+            .unwrap();
+
+            assert_eq!(
+                engine.route_targets(&build, activation, disposition),
+                Ok(None)
+            );
+            assert_eq!(
+                engine.route_targets_in_visit(&build, activation, disposition, &visit),
+                Ok(None)
+            );
+            assert_eq!(
+                engine.policy_targets_in_visit(
+                    &build,
+                    activation,
+                    disposition,
+                    BTreeSet::new(),
+                    &visit,
+                ),
+                Ok(None)
+            );
+            assert_eq!(
+                engine.policy_targets(&build, activation, disposition, BTreeSet::new()),
+                Ok(None)
+            );
+
+            let targets = BTreeSet::from([Name::new("finish").unwrap()]);
+            engine
+                .prior_route_targets
+                .insert((build.clone(), activation), targets.clone());
+            assert_eq!(
+                engine.route_targets(&build, activation, disposition),
+                Ok(Some(targets.clone()))
+            );
+            let without_next = engine
+                .route_targets_in_visit(&build, activation, disposition, &visit)
+                .unwrap()
+                .unwrap();
+            assert_eq!(without_next.targets(), &targets);
+            assert_eq!(without_next.next_loop_visit(), None);
+            let policy_without_next = engine
+                .policy_targets_in_visit(&build, activation, disposition, BTreeSet::new(), &visit)
+                .unwrap()
+                .unwrap();
+            assert_eq!(policy_without_next.targets(), &targets);
+            assert_eq!(
+                engine
+                    .policy_targets(&build, activation, disposition, BTreeSet::new())
+                    .unwrap()
+                    .unwrap()
+                    .targets(),
+                &targets
+            );
+
+            let next = LoopVisitRecord::next(
+                RecordId::generate(RecordKind::LoopVisit),
+                &visit,
+                RecordId::generate(RecordKind::RouteDecision),
+                Vec::new(),
+            )
+            .unwrap();
+            engine
+                .prior_next_loop_visits
+                .insert(activation, next.clone());
+            for selection in [
+                engine
+                    .route_targets_in_visit(&build, activation, disposition, &visit)
+                    .unwrap()
+                    .unwrap(),
+                engine
+                    .policy_targets_in_visit(
+                        &build,
+                        activation,
+                        disposition,
+                        BTreeSet::new(),
+                        &visit,
+                    )
+                    .unwrap()
+                    .unwrap(),
+            ] {
+                assert_eq!(selection.targets(), &targets);
+                assert_eq!(selection.next_loop_visit(), Some(&next));
+            }
+        },
+    );
+}
+
+#[test]
+fn an_unstructured_skip_supports_a_configured_event_sink_without_route_authority() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "skip-event"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+        "#,
+        |engine| {
+            engine.events = Some(Box::leak(Box::new(std::io::sink())));
+            let build = Name::new("build").unwrap();
+            let mut scheduler = ScheduledOrigins::default();
+            giwri_engine::traverse(
+                engine.graph,
+                &BTreeSet::from([build.clone()]),
+                &mut scheduler,
+            )
+            .unwrap();
+            let context = scheduler.contexts.get(&build).unwrap().clone();
+            engine.visit(&context).unwrap();
+            engine.skip(&build, context.activation()).unwrap();
+            engine.events = None;
+        },
+    );
+}
+
+#[test]
+fn a_forked_skip_records_its_disposition_before_writing_the_optional_event() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "routed-skip-event"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            engine.events = Some(Box::leak(Box::new(std::io::sink())));
+            let build = Name::new("build").unwrap();
+            let mut scheduler = ScheduledOrigins::default();
+            giwri_engine::traverse(
+                engine.graph,
+                &BTreeSet::from([build.clone()]),
+                &mut scheduler,
+            )
+            .unwrap();
+            let context = scheduler.contexts.get(&build).unwrap().clone();
+            engine.visit(&context).unwrap();
+            engine.activation_fork_roots.insert(
+                context.activation(),
+                Some(RecordId::generate(RecordKind::EdgeObligation)),
+            );
+            engine.skip(&build, context.activation()).unwrap();
+            engine.events = None;
+            assert!(engine.route_sources.contains_key(&context.activation()));
+        },
+    );
+}
+
+#[test]
+fn a_forked_skip_event_refusal_keeps_its_durable_disposition() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "routed-skip-event-refusal"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            let sink = Box::leak(Box::new(FailOnSkip {
+                buffered: String::new(),
+            }));
+            engine.events = Some(sink);
+            let build = Name::new("build").unwrap();
+            let mut scheduler = ScheduledOrigins::default();
+            giwri_engine::traverse(
+                engine.graph,
+                &BTreeSet::from([build.clone()]),
+                &mut scheduler,
+            )
+            .unwrap();
+            let context = scheduler.contexts.get(&build).unwrap().clone();
+            engine.visit(&context).unwrap();
+            engine.activation_fork_roots.insert(
+                context.activation(),
+                Some(RecordId::generate(RecordKind::EdgeObligation)),
+            );
+
+            let error = engine
+                .skip(&build, context.activation())
+                .expect_err("refusal to write a forked skip event propagates");
+
+            assert!(error.to_string().contains("closed at the skip"));
+            assert!(engine.route_sources.contains_key(&context.activation()));
+            engine.events = None;
+        },
+    );
+}
+
+#[test]
+fn completion_poll_with_no_pending_workers_is_empty() {
+    with_engine(
+        r#"
+giwri_schema = "0.5.1"
+[ritual]
+name = "empty-completion-poll"
+entries = ["build"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.build]
+command = ["true"]
+"#,
+        |engine| {
+            assert!(matches!(engine.receive_completion(), Ok(None)));
+        },
+    );
+}
+
+#[test]
+fn route_decision_constructors_keep_legacy_policy_outcomes_typed_and_keyed() {
+    let review = Name::new("review").unwrap();
+    let ritual = crate::document_loading::load_text(
+        r#"
+giwri_schema = "0.5.1"
+
+[ritual]
+name = "route-decision-record"
+entries = ["review"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.summon.review]
+command = ["true"]
+"#
+        .to_owned(),
+    )
+    .expect("the one-entry ritual validates")
+    .graph;
+    let mut decider = ScheduledOrigins::default();
+    giwri_engine::traverse(&ritual, &BTreeSet::new(), &mut decider)
+        .expect("the fixture creates a scheduler Activation context");
+
+    let continuation = ExecutionContinuationId::generate();
+    let source = ActivationRecord::new(&decider.contexts[&review], continuation);
+    let resolution_id = RecordId::generate(RecordKind::ActivationResolution);
+    let fate = ActivationFate::Resolved(
+        ActivationResolution::new(
+            resolution_id,
+            source.activation_id(),
+            giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+            Vec::new(),
+        )
+        .in_continuation(continuation),
+    );
+    let fact = vec![EvaluatedRouteFact::Disposition {
+        fate: resolution_id,
+    }];
+    let targets = vec![Name::new("finish").unwrap()];
+    let matching = RouteDecisionMatch::PolicyDisposition {
+        disposition: Disposition::Resolved,
+        targets: targets.clone(),
+    };
+    let decision = RouteDecisionRecord::new(
+        RecordId::generate(RecordKind::RouteDecision),
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        fact.clone(),
+        matching.clone(),
+        targets.clone(),
+        targets.clone(),
+    )
+    .expect("legacy policy selection is a typed route fact");
+    let explicit_time = ObservationTimestamp::new(42, ClockQuality::Unsynchronized);
+    let explicit = RouteDecisionRecord::new_at(
+        RecordId::generate(RecordKind::RouteDecision),
+        &source,
+        &fate,
+        None,
+        None,
+        None,
+        fact,
+        matching,
+        targets.clone(),
+        targets,
+        explicit_time,
+    )
+    .expect("the explicit-time constructor enforces the same invariants");
+
+    let key = decision.causal_key();
+    assert_eq!(key.continuation(), source.continuation());
+    assert_eq!(key.source_activation(), source.activation_id());
+    assert_eq!(key.route_site(), &review);
+    assert_eq!(key.visit(), None);
+    assert!(matches!(
+        decision.matching(),
+        RouteDecisionMatch::PolicyDisposition {
+            disposition: Disposition::Resolved,
+            targets,
+        } if targets == decision.requested_targets()
+    ));
+    assert_eq!(decision.admitted_targets(), decision.requested_targets());
+    assert_eq!(decision.content_references().next(), None);
+    assert_eq!(explicit.observed_at(), explicit_time);
+
+    assert_route_decision_decode_refuses_unknown_predicate_member(&decision);
+}
+
+fn assert_route_decision_decode_refuses_unknown_predicate_member(decision: &RouteDecisionRecord) {
+    let mut members = CanonicalJson::parse(&decision.to_canonical_bytes())
+        .unwrap()
+        .members()
+        .unwrap()
+        .to_vec();
+    let malformed_rule = CanonicalJson::object_of_distinct_members(vec![
+        (
+            "to".to_owned(),
+            CanonicalJson::array([CanonicalJson::string("finish")]),
+        ),
+        (
+            "when".to_owned(),
+            CanonicalJson::object_of_distinct_members(vec![
+                ("kind".to_owned(), CanonicalJson::string("output")),
+                ("unknown".to_owned(), CanonicalJson::boolean(true)),
+            ]),
+        ),
+    ]);
+    let matching = CanonicalJson::object_of_distinct_members(vec![
+        ("kind".to_owned(), CanonicalJson::string("rules")),
+        ("rules".to_owned(), CanonicalJson::array([malformed_rule])),
+    ]);
+    members
+        .iter_mut()
+        .find(|(member, _)| member == "matching")
+        .expect("the closed record contains matching")
+        .1 = matching;
+    assert!(
+        RouteDecisionRecord::decode(
+            &CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
+        )
+        .is_err(),
+        "persisted route predicates are revalidated when decoded"
+    );
+}
+
+#[test]
 fn resume_preflight_refuses_a_retry_that_could_rewrite_an_admitted_route() {
     let text = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"retry-route\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"true\"]\n",
@@ -2806,14 +7134,20 @@ fn resume_preflight_refuses_a_retry_that_could_rewrite_an_admitted_route() {
             )
         })
         .collect();
-    let last_reported =
-        BTreeMap::from([(Name::new("build").unwrap(), Disposition::ExecutionFailed)]);
+    let last_reported = BTreeMap::from([(
+        prior[&Name::new("build").unwrap()].activation(),
+        Disposition::ExecutionFailed,
+    )]);
 
     let error = preflight_resume(
         &graph,
         &std::collections::BTreeSet::new(),
         &prior,
+        &BTreeMap::new(),
+        &[],
+        &BTreeMap::new(),
         &last_reported,
+        &BTreeMap::new(),
         true,
     )
     .expect_err("the retry could invalidate an already-admitted successor origin");
@@ -2831,7 +7165,7 @@ fn resume_preflight_refuses_a_retry_that_could_rewrite_an_admitted_route() {
 #[test]
 fn resume_preflight_ignores_skip_only_policy_routes_for_eligible_retries() {
     let text = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"skip-policy\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"true\"]\n",
@@ -2871,15 +7205,21 @@ fn resume_preflight_ignores_skip_only_policy_routes_for_eligible_retries() {
             )
         })
         .collect();
-    let last_reported =
-        BTreeMap::from([(Name::new("build").unwrap(), Disposition::ExecutionFailed)]);
+    let last_reported = BTreeMap::from([(
+        prior[&Name::new("build").unwrap()].activation(),
+        Disposition::ExecutionFailed,
+    )]);
 
     assert!(
         preflight_resume(
             &graph,
             &std::collections::BTreeSet::new(),
             &prior,
+            &BTreeMap::new(),
+            &[],
+            &BTreeMap::new(),
             &last_reported,
+            &BTreeMap::new(),
             true,
         )
         .expect("Skipped is not a possible result from an eligible retry"),
@@ -2890,7 +7230,7 @@ fn resume_preflight_ignores_skip_only_policy_routes_for_eligible_retries() {
 #[test]
 fn no_work_does_not_refuse_an_ineligible_activation_for_a_possible_future_route() {
     let text = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"skip-route\"\nentries = [\"gate\"]\n\n",
         "[ritual.summon.gate]\ncommand = [\"true\"]\n",
@@ -2929,6 +7269,10 @@ fn no_work_does_not_refuse_an_ineligible_activation_for_a_possible_future_route(
             )
         })
         .collect();
+    let prior_route_targets = prior
+        .iter()
+        .map(|(summon, activation)| ((summon.clone(), activation.activation()), BTreeSet::new()))
+        .collect();
 
     assert!(
         !preflight_resume(
@@ -2936,6 +7280,10 @@ fn no_work_does_not_refuse_an_ineligible_activation_for_a_possible_future_route(
             &std::collections::BTreeSet::new(),
             &prior,
             &BTreeMap::new(),
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &prior_route_targets,
             true,
         )
         .expect("ineligible skip-only visits are not a retry or execution work"),
@@ -3134,7 +7482,7 @@ fn a_failed_event_stream_write_fails_the_command() {
     // where the stream refuses — the `skip` path.
     let project = self::project();
     let text = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"false\"]\n",
         "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",

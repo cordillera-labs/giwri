@@ -44,6 +44,18 @@ pub enum DigestDomain {
     /// pins a loaded definition, admission evidence, and effective invocation
     /// configuration.
     GraphInstance,
+    /// Canonical `InvocationValues` record bodies for one continuation.
+    InvocationValues,
+    /// Canonical `LoopVisit` record bodies for one bounded recurrence visit.
+    LoopVisit,
+    /// Canonical route-decision record bodies for one control decision.
+    RouteDecision,
+    /// Canonical edge-obligation record bodies authorizing one successor path.
+    EdgeObligation,
+    /// Canonical join-decision record bodies for one cohort-scoped AND-join.
+    JoinDecision,
+    /// Canonical `TerminalOccurrence` record bodies for closed path leaves.
+    TerminalOccurrence,
     /// Canonical `ExecutionContinuation` record bodies: one physical run of
     /// a pinned graph instance from a recorded frontier.
     ExecutionContinuation,
@@ -52,6 +64,9 @@ pub enum DigestDomain {
     Activation,
     /// Recorded finite collection values as canonical values.
     CollectionValue,
+    /// A generic semantic JSON value in canonical JCS encoding, distinct
+    /// from a mapped collection even when its payload is an array.
+    JsonValue,
     /// Semantic gather population records as canonical values.
     GatherPopulation,
     /// Canonical `Grimoire` history-authority record bodies.
@@ -137,7 +152,7 @@ pub enum DigestDomain {
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 41] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -148,9 +163,16 @@ impl DigestDomain {
         Self::RuntimeDefinition,
         Self::EffectiveConfiguration,
         Self::GraphInstance,
+        Self::InvocationValues,
+        Self::LoopVisit,
+        Self::RouteDecision,
+        Self::EdgeObligation,
+        Self::JoinDecision,
+        Self::TerminalOccurrence,
         Self::ExecutionContinuation,
         Self::Activation,
         Self::CollectionValue,
+        Self::JsonValue,
         Self::GatherPopulation,
         Self::HistoryGrimoire,
         Self::HistoryRitualRevision,
@@ -187,9 +209,16 @@ impl DigestDomain {
             Self::RuntimeDefinition => "runtime-definition",
             Self::EffectiveConfiguration => "effective-configuration",
             Self::GraphInstance => "graph-instance",
+            Self::InvocationValues => "invocation-values",
+            Self::LoopVisit => "loop-visit",
+            Self::RouteDecision => "route-decision",
+            Self::EdgeObligation => "edge-obligation",
+            Self::JoinDecision => "join-decision",
+            Self::TerminalOccurrence => "terminal-occurrence",
             Self::ExecutionContinuation => "execution-continuation",
             Self::Activation => "activation",
             Self::CollectionValue => "collection-value",
+            Self::JsonValue => "json-value",
             Self::GatherPopulation => "gather-population",
             Self::HistoryGrimoire => "history-grimoire",
             Self::HistoryRitualRevision => "history-ritual-revision",
@@ -232,9 +261,16 @@ impl DigestDomain {
             Self::RuntimeDefinition => "giwri:v1:runtime-definition",
             Self::EffectiveConfiguration => "giwri:v1:effective-configuration",
             Self::GraphInstance => "giwri:v1:graph-instance",
+            Self::InvocationValues => "giwri:v1:invocation-values",
+            Self::LoopVisit => "giwri:v1:loop-visit",
+            Self::RouteDecision => "giwri:v1:route-decision",
+            Self::EdgeObligation => "giwri:v1:edge-obligation",
+            Self::JoinDecision => "giwri:v1:join-decision",
+            Self::TerminalOccurrence => "giwri:v1:terminal-occurrence",
             Self::ExecutionContinuation => "giwri:v1:execution-continuation",
             Self::Activation => "giwri:v1:activation",
             Self::CollectionValue => "giwri:v1:collection-value",
+            Self::JsonValue => "giwri:v1:json-value",
             Self::GatherPopulation => "giwri:v1:gather-population",
             Self::HistoryGrimoire => "giwri:v1:history-grimoire",
             Self::HistoryRitualRevision => "giwri:v1:history-ritual-revision",
@@ -574,6 +610,7 @@ mod tests {
                 "effective-configuration",
             ),
             (DigestDomain::CollectionValue, "collection-value"),
+            (DigestDomain::JsonValue, "json-value"),
             (DigestDomain::GatherPopulation, "gather-population"),
             (DigestDomain::HistoryGrimoire, "history-grimoire"),
             (
@@ -594,6 +631,12 @@ mod tests {
                 "history-grimoire-derivation",
             ),
             (DigestDomain::GraphInstance, "graph-instance"),
+            (DigestDomain::InvocationValues, "invocation-values"),
+            (DigestDomain::LoopVisit, "loop-visit"),
+            (DigestDomain::RouteDecision, "route-decision"),
+            (DigestDomain::EdgeObligation, "edge-obligation"),
+            (DigestDomain::JoinDecision, "join-decision"),
+            (DigestDomain::TerminalOccurrence, "terminal-occurrence"),
             (
                 DigestDomain::ExecutionContinuation,
                 "execution-continuation",

@@ -77,6 +77,17 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::ExcludeCoversReserved { .. } => "exclude_covers_reserved",
         DefinitionErrorKind::CaptureBindingOutsideGrant { .. } => "capture_binding_outside_grant",
         DefinitionErrorKind::UnknownValue { .. } => "unknown_value",
+        DefinitionErrorKind::InvalidJsonShape(_) => "invalid_json_shape",
+        DefinitionErrorKind::InvalidArgumentDefault(_) => "invalid_argument_default",
+        DefinitionErrorKind::InvalidValueSource(_) => "invalid_value_source",
+        DefinitionErrorKind::InvalidRecurrenceAnnotation(_) => "invalid_recurrence_annotation",
+        DefinitionErrorKind::InvalidRouteComparison(_) => "invalid_route_comparison",
+        DefinitionErrorKind::InvalidRouteAttempt(_) => "invalid_route_attempt",
+        DefinitionErrorKind::InvalidRouteDetail(_) => "invalid_route_detail",
+        DefinitionErrorKind::InvalidRouteRule(_) => "invalid_route_rule",
+        DefinitionErrorKind::ConflictingSummonRouting => "conflicting_summon_routing",
+        DefinitionErrorKind::InvalidTypedInput(_) => "invalid_typed_input",
+        DefinitionErrorKind::ShapeOnNonJsonSlot => "shape_on_non_json_slot",
         DefinitionErrorKind::ConflictingInputSource => "conflicting_input_source",
         DefinitionErrorKind::MissingInputSource => "missing_input_source",
         DefinitionErrorKind::UnexpectedSlotPath => "unexpected_slot_path",
@@ -163,6 +174,9 @@ fn graph_code(kind: &GraphErrorKind) -> &'static str {
             "publish_ambiguous_on_non_publish_summon"
         }
         GraphErrorKind::AutomaticPublishRecovery(_) => "automatic_publish_recovery",
+        GraphErrorKind::InvalidTypedControl { .. } => "invalid_typed_control",
+        GraphErrorKind::RouteTargetHasNoDerivedEdge { .. } => "route_target_has_no_derived_edge",
+        GraphErrorKind::InvalidRecurrence { .. } => "invalid_recurrence",
     }
 }
 
@@ -214,6 +228,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::NoEntrySelected(_) => "no_entry_selected",
         ExecErrorKind::InvalidEntryName(_) => "invalid_entry_name",
         ExecErrorKind::UndecidableProducer(_) => "undecidable_producer",
+        ExecErrorKind::UnsupportedExecution(_) => "unsupported_execution",
         ExecErrorKind::GraphUnorderable(_) => "graph_unorderable",
         ExecErrorKind::UnsupportedEvidenceInput { .. } => "unsupported_evidence_input",
         ExecErrorKind::UnsupportedCollectionInput { .. } => "unsupported_collection_input",
@@ -262,6 +277,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::UnknownRuntimeResolution(_) => "unknown_runtime_resolution",
         ExecErrorKind::UnknownGraphInstance(_) => "unknown_graph_instance",
         ExecErrorKind::MalformedSecretSelection(_) => "malformed_secret_selection",
+        ExecErrorKind::InvocationArgument(_) => "invocation_argument_refused",
         ExecErrorKind::RecordKindMismatch { .. } => "record_kind_mismatch",
         ExecErrorKind::ActivationNotConflicted { .. } => "activation_not_conflicted",
         ExecErrorKind::ActivationNotBoundary { .. } => "activation_not_boundary",
@@ -473,6 +489,54 @@ mod tests {
                     expected: "",
                 },
                 "unknown_value",
+            ),
+            (
+                DefinitionErrorKind::InvalidJsonShape(String::new()),
+                "invalid_json_shape",
+            ),
+            (
+                DefinitionErrorKind::InvalidArgumentDefault(String::new()),
+                "invalid_argument_default",
+            ),
+            (
+                DefinitionErrorKind::InvalidValueSource(
+                    giwri_grammar::ValueSourceError::Malformed(
+                        giwri_grammar::SlotRefError::MissingSeparator,
+                    ),
+                ),
+                "invalid_value_source",
+            ),
+            (
+                DefinitionErrorKind::InvalidRecurrenceAnnotation(String::new()),
+                "invalid_recurrence_annotation",
+            ),
+            (
+                DefinitionErrorKind::InvalidRouteComparison(String::new()),
+                "invalid_route_comparison",
+            ),
+            (
+                DefinitionErrorKind::InvalidRouteAttempt(String::new()),
+                "invalid_route_attempt",
+            ),
+            (
+                DefinitionErrorKind::InvalidRouteDetail(String::new()),
+                "invalid_route_detail",
+            ),
+            (
+                DefinitionErrorKind::InvalidRouteRule(String::new()),
+                "invalid_route_rule",
+            ),
+            (
+                DefinitionErrorKind::ConflictingSummonRouting,
+                "conflicting_summon_routing",
+            ),
+            (
+                DefinitionErrorKind::InvalidTypedInput(String::new()),
+                "invalid_typed_input",
+            ),
+            (
+                DefinitionErrorKind::ShapeOnNonJsonSlot,
+                "shape_on_non_json_slot",
             ),
             (
                 DefinitionErrorKind::ConflictingInputSource,
@@ -744,6 +808,25 @@ mod tests {
                 },
                 "undeclared_member_slot",
             ),
+            (
+                GraphErrorKind::InvalidTypedControl {
+                    reason: "test".to_owned(),
+                },
+                "invalid_typed_control",
+            ),
+            (
+                GraphErrorKind::RouteTargetHasNoDerivedEdge {
+                    source: name("a"),
+                    target: name("b"),
+                },
+                "route_target_has_no_derived_edge",
+            ),
+            (
+                GraphErrorKind::InvalidRecurrence {
+                    reason: "test".to_owned(),
+                },
+                "invalid_recurrence",
+            ),
         ];
         for (kind, expected) in cases {
             let error = GiwriError::Graph(GraphError::new("x", kind.clone()));
@@ -877,7 +960,7 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
@@ -1063,6 +1146,10 @@ mod tests {
             (
                 ExecErrorKind::UndecidableProducer(String::new()),
                 "undecidable_producer",
+            ),
+            (
+                ExecErrorKind::UnsupportedExecution(String::new()),
+                "unsupported_execution",
             ),
             (
                 ExecErrorKind::GraphUnorderable(String::new()),
@@ -1306,6 +1393,10 @@ mod tests {
             (
                 ExecErrorKind::MalformedSecretSelection(String::new()),
                 "malformed_secret_selection",
+            ),
+            (
+                ExecErrorKind::InvocationArgument(String::new()),
+                "invocation_argument_refused",
             ),
             (
                 ExecErrorKind::RecordKindMismatch {

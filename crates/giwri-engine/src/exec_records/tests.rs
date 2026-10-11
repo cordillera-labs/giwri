@@ -339,7 +339,7 @@ fn encoded(bytes: Vec<u8>) -> String {
 
 fn fixture(body: &str) -> ValidatedRitual {
     let document = format!(
-        "giwri_schema = \"0.5.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+        "giwri_schema = \"0.5.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
     );
     let ritual = RitualDocument::parse(&document)
@@ -1637,6 +1637,48 @@ fn a_group_whose_records_disagree_is_refused_and_preserves_nothing() {
     );
 }
 
+#[test]
+fn capture_fates_expose_their_record_identity_domain_and_canonical_body() {
+    let config = giwri_grammar::ProjectConfig::parse(
+        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n[capture]\ninclude = []\n",
+    )
+    .unwrap();
+    let source = crate::SourceRootEvidence::new(
+        "/fixture",
+        &config,
+        &giwri_grammar::ReservedPaths::from(&config),
+    );
+    let record = crate::CaptureRecord::new(
+        giwri_domain::CaptureObservationId::generate(),
+        ContentDigest::compute(DigestDomain::Tree, b"capture fate"),
+        source,
+        None,
+        giwri_domain::AuthorityContext::new(
+            ObservationTimestamp::new(1, giwri_domain::ClockQuality::Unknown),
+            giwri_domain::PrincipalCandidates::none().select(),
+            giwri_domain::InvocationCause::Direct {
+                interface: giwri_domain::Interface::Cli,
+            },
+            crate::attribution_fixture::fixture_project(),
+        ),
+    );
+    let activation = ActivationId::generate();
+    let fate = ActivationFate::Capture {
+        activation,
+        record: Box::new(record.clone()),
+    };
+
+    assert_eq!(fate.activation(), activation);
+    assert_eq!(fate.disposition(), Disposition::Resolved);
+    assert_eq!(fate.resolution(), None);
+    assert_eq!(fate.id(), record.id());
+    assert_eq!(fate.domain(), crate::CaptureRecord::DOMAIN);
+    assert_eq!(
+        fate.to_canonical_bytes(),
+        record.to_canonical_bytes().unwrap()
+    );
+}
+
 /// All-or-nothing across an interruption: the transaction is stopped at a
 /// named boundary and the reopened registry exposes neither record.
 #[test]
@@ -2468,7 +2510,7 @@ fn a_waking_result_carries_the_non_secret_provenance_of_its_secret_delivery() {
     let plan = planned();
     let graph = giwri_ritual::ValidatedRitual::validate(
         giwri_grammar::RitualDocument::parse(
-            "giwri_schema = \"0.5.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"0.5.1\"\n[ritual]\ndefault-runtime = \"agent\"\n\
                  name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n\
                  secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\
                  [ritual.summon.only]\ncommand = [\"true\"]\n",
@@ -2597,6 +2639,72 @@ fn a_waking_result_body_is_validated_whole_before_any_projection_is_believed() {
     assert!(WakingResultFacts::decode(unheard_of.as_bytes()).is_ok());
 }
 
+#[test]
+fn structured_prelaunch_reason_must_agree_with_terminal_detail() {
+    let plan = planned();
+    let contradictory = WakingResult::new(
+        plan.mint_record(RecordKind::WakingResult),
+        WakingId::generate(),
+        plan.activation(),
+        TerminalClassification::detailed(DispositionDetail::spawn_failed()),
+        AttemptOutcome::NeverLaunched(crate::PreLaunchFailure::SecretUnresolved {
+            reference: name("agent-api"),
+            reason: crate::SecretUnavailable::Unconfigured,
+            diagnostic: None,
+        }),
+        Vec::new(),
+        StdioFacts::undrained(),
+        EvidenceRetention::Always,
+        Vec::new(),
+        CleanupOutcome::Removed,
+        SecretDeliveryProvenance::default(),
+        ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+        ObservationDuration::from_millis(4),
+    );
+    assert!(matches!(
+        WakingResult::validate_body(&contradictory.to_canonical_bytes()),
+        Err(crate::RecordDecodeError::UnexpectedShape { member, .. })
+            if member == "outcome.reason"
+    ));
+    assert!(WakingResultRoutingFacts::decode(&contradictory.to_canonical_bytes()).is_err());
+}
+
+#[test]
+fn route_projection_reads_validated_attempt_without_reconstructing_sandbox_error() {
+    let plan = planned();
+    let outcome = AttemptOutcome::NeverLaunched(crate::PreLaunchFailure::Sandbox(
+        giwri_sandbox::SandboxError::Refused("free-form host text".to_owned()),
+    ));
+    let result = WakingResult::new(
+        plan.mint_record(RecordKind::WakingResult),
+        WakingId::generate(),
+        plan.activation(),
+        TerminalClassification::detailed(DispositionDetail::spawn_failed()),
+        outcome,
+        Vec::new(),
+        StdioFacts::undrained(),
+        EvidenceRetention::Always,
+        Vec::new(),
+        CleanupOutcome::Removed,
+        SecretDeliveryProvenance::default(),
+        ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+        ObservationDuration::from_millis(4),
+    );
+    let bytes = result.to_canonical_bytes();
+    assert!(!String::from_utf8_lossy(&bytes).contains("free-form host text"));
+    let facts = WakingResultRoutingFacts::decode(&bytes).unwrap();
+    assert_eq!(facts.id(), result.id());
+    assert_eq!(facts.activation(), plan.activation());
+    assert_eq!(
+        facts.classification().disposition(),
+        Disposition::ExecutionFailed
+    );
+    assert_eq!(
+        facts.attempt(),
+        crate::RecordedAttempt::NeverLaunched(Some(giwri_domain::PreLaunchReason::SandboxRefused,))
+    );
+}
+
 /// The full pass covers the whole evidence vocabulary and both harvested
 /// shapes, not the one code that happened to be written first.
 ///
@@ -2638,18 +2746,13 @@ fn every_registered_evidence_and_harvested_shape_is_held_to_the_shape_it_registe
             "/in",
         )]),
     ] {
+        let outcome = outcome_for_evidence_shape(detail.code());
         let shaped = WakingResult::new(
             plan.mint_record(RecordKind::WakingResult),
             WakingId::generate(),
             plan.activation(),
             TerminalClassification::detailed(detail),
-            // The prose branch of the outcome vocabulary: validated for shape
-            // and deliberately never reconstructed.
-            AttemptOutcome::NeverLaunched(crate::PreLaunchFailure::SecretUnresolved {
-                reference: name("agent-api"),
-                reason: crate::SecretUnavailable::Unconfigured,
-                diagnostic: None,
-            }),
+            outcome,
             Vec::new(),
             StdioFacts::undrained(),
             EvidenceRetention::OnlyWhenResolved,
@@ -2709,6 +2812,21 @@ fn every_registered_evidence_and_harvested_shape_is_held_to_the_shape_it_registe
             "evidence of the wrong registered shape was admitted: {swapped}"
         );
     }
+}
+
+fn outcome_for_evidence_shape(code: DetailCode) -> AttemptOutcome {
+    let terminal = match code {
+        DetailCode::NonzeroExit => TerminalOutcome::Exited { code: 7 },
+        DetailCode::Signalled => TerminalOutcome::Signalled { signal: 9 },
+        DetailCode::Timeout => TerminalOutcome::TimedOut {
+            limit: std::time::Duration::from_millis(1),
+        },
+        DetailCode::SlotMissing | DetailCode::InputConflicted => {
+            TerminalOutcome::Exited { code: 0 }
+        }
+        _ => unreachable!("the fixture enumerates only these registered detail codes"),
+    };
+    AttemptOutcome::Ended(terminal)
 }
 
 /// A harvested entry is held to the shape its own change registers.

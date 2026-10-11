@@ -15,15 +15,24 @@
 //! authored vocabulary, so an authored-key rename can never silently alter
 //! recorded bytes.
 
+mod declaration_normalization;
 mod document_identity;
 mod document_normalization;
 mod elaborated_graph;
 mod graph;
 mod graph_error;
 mod record_members;
+mod recurrence;
+mod route_normalization;
 mod runtime_identity;
 mod static_plan;
 
+pub use declaration_normalization::{
+    normalized_argument_definition_record, normalized_argument_definitions_record,
+    normalized_carry_declaration_record, normalized_carry_declarations_record,
+    normalized_max_visits_record, normalized_typed_input_record, normalized_typed_inputs_record,
+    normalized_typed_stdin_record,
+};
 pub use document_identity::{DocumentIdentity, IdentityError};
 pub use document_normalization::{
     NormalizationError, NormalizationErrorKind, normalized_fault_overlay_record,
@@ -35,5 +44,9 @@ pub use graph::{
     ValidatedRitual, ValueSource,
 };
 pub use graph_error::{GraphError, GraphErrorKind};
+pub use recurrence::{InferredCycle, RecurrenceError, infer_bounded_cycle};
+pub use route_normalization::{
+    RouteRuleIdentity, normalized_route_rule_identity, normalized_route_rules_record,
+};
 pub use runtime_identity::{EffectiveRuntime, effective_runtime, runtime_definition_identity};
 pub use static_plan::StaticPlan;

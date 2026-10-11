@@ -21,6 +21,7 @@
 //!
 //! [`vocabulary`] is where every name an author may write is defined, once.
 
+mod argument;
 mod authored_duration;
 mod byte_limit;
 mod capture_disposition;
@@ -28,17 +29,28 @@ mod capture_refinement;
 mod document;
 mod error;
 mod fault_overlay;
+mod input_declaration;
+mod input_validation;
+mod json_shape;
 mod name;
 mod path_overlap;
 mod project;
 mod reader;
+mod recurrence_annotation;
 mod ritual;
+mod route_attempt;
+mod route_comparison;
+mod route_detail;
+mod route_rule;
 mod runtime_source;
 mod scope;
 mod secret_requirement;
+mod value_contract;
+mod value_source;
 pub mod vocabulary;
 mod worked_example;
 
+pub use argument::ArgumentDefinition;
 pub use authored_duration::{AuthoredDuration, AuthoredDurationError, DurationUnit};
 pub use byte_limit::{ByteLimit, ByteLimitError, ByteUnit};
 pub use capture_disposition::{ExcludeIndex, NodeDisposition, disposition};
@@ -48,6 +60,9 @@ pub use document::{
 };
 pub use error::{DefinitionError, DefinitionErrorKind};
 pub use fault_overlay::{FaultOverlay, FaultRule};
+pub use input_declaration::{InputDelivery, InputValueSource, TypedInput, TypedStdin};
+pub use input_validation::{TypedInputDeliveryError, validate_typed_input_deliveries};
+pub use json_shape::{JsonShape, JsonShapeViolation, JsonShapeViolationKind, MAX_JSON_SHAPE_DEPTH};
 pub use name::{
     Name, NameError, RESERVED_PRODUCER_NAME, RESERVED_PROJECT_SLOT, SlotRef, SlotRefError,
 };
@@ -56,12 +71,17 @@ pub use project::{
     Capture, CaptureWarning, CaptureWarningKind, Project, ProjectConfig, RitualBinding,
     UnmappedPolicy,
 };
+pub use recurrence_annotation::{CarryDeclaration, MaxVisitsDeclaration};
 pub use ritual::{
     AccessMode, Adapter, AmbiguousRetry, Binding, BindingKind, BoundarySummon, Capability,
     CapabilityClass, CaptureSummon, DiagnosticCapture, Disposition, Expansion, Gather, GatherSlot,
     InputEntry, InputSource, ItemBinding, OutputPolicy, PublishSummon, ReusePolicy, Ritual,
     RuntimeDefinition, SlotKind, StreamName, StreamSlot, Summon, SummonSlot,
 };
+pub use route_attempt::{PreLaunchMatch, RouteAttempt};
+pub use route_comparison::RouteComparison;
+pub use route_detail::{RouteDetail, RouteDetailEvidence};
+pub use route_rule::{ClassifiedTest, OutputPath, RouteRule, RouteRules, RouteWhen};
 pub use runtime_source::{
     NixInstallableError, NixRuntimeSource, OciDigest, OciImmutability, OciReference,
     OciReferenceError, OciRuntimeSource, OciTag, RuntimeSource,
@@ -73,5 +93,10 @@ pub use secret_requirement::{
     EnvironmentVariableName, EnvironmentVariableNameError, SecretDelivery, SecretFileName,
     SecretFileNameError, SecretRequirement, secret_path_variable,
 };
+pub use value_contract::{
+    ContractSide, ValueContract, ValueContractCompatibilityError,
+    validate_value_contract_compatibility,
+};
+pub use value_source::{ValuePath, ValueSource, ValueSourceError, VisitValue};
 pub use vocabulary::reserved::ReservedPaths;
 pub use worked_example::WORKED_EXAMPLE;

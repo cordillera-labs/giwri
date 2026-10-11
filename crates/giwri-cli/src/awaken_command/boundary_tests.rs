@@ -6,8 +6,125 @@ use crate::content_substrate::open_content_substrate;
 fn held(root: &Path) -> ProjectAnchor {
     ProjectAnchor::open(root).expect("a fixture project root opens")
 }
+
+#[test]
+fn public_json_shape_authored_decoder_accepts_and_rejects_values() {
+    let authored: toml::Value = toml::from_str("type = 'integer'\nmin = 0\nmax = 4\n").unwrap();
+    let shape = giwri_grammar::JsonShape::from_authored(&authored, "shape").unwrap();
+    let value = giwri_domain::CanonicalJson::parse(b"3").unwrap();
+    assert!(shape.validate(&value).is_ok());
+
+    let invalid: toml::Value = toml::from_str("type = 'integer'\nmin = 5\nmax = 4\n").unwrap();
+    assert!(giwri_grammar::JsonShape::from_authored(&invalid, "shape").is_err());
+
+    let authored_object: toml::Value =
+        toml::from_str("type = 'object'\n[fields.title]\ntype = 'string'\nmax_bytes = 16\n")
+            .unwrap();
+    let object_shape = giwri_grammar::JsonShape::from_authored(&authored_object, "shape").unwrap();
+    let canonical_shape = object_shape.to_canonical_json();
+    assert_eq!(
+        giwri_domain::CanonicalJson::parse(&canonical_shape.to_canonical_bytes()).unwrap(),
+        canonical_shape
+    );
+    assert!(object_shape.refines(&object_shape));
+
+    let invalid_object: toml::Value =
+        toml::from_str("type = 'object'\n[fields.\"not a name\"]\ntype = 'any'\n").unwrap();
+    assert!(giwri_grammar::JsonShape::from_authored(&invalid_object, "shape").is_err());
+}
+
+#[test]
+fn terminal_vocabulary_public_surface_is_exercised_by_a_consumer() {
+    use giwri_engine::{
+        AttemptOutcome, ConflictBinding, DispositionDetail, PreLaunchFailure, TerminalEvidence,
+    };
+
+    let slot = giwri_grammar::Name::new("result").unwrap();
+    let details = [
+        DispositionDetail::slot_kind_mismatch(slot.clone()),
+        DispositionDetail::slot_adapter_failed(slot.clone()),
+        DispositionDetail::capture_unenforceable(),
+        DispositionDetail::retry_limit_exhausted(),
+        DispositionDetail::ambiguous_retry_unsafe(),
+        DispositionDetail::stdio_capture_limit_exceeded(),
+    ];
+    for detail in details {
+        assert_ne!(detail.to_string(), "");
+        assert_eq!(detail.disposition(), detail.code().disposition());
+        assert!(detail.to_canonical_value().members().is_some());
+    }
+
+    let binding = ConflictBinding::new("review.plan", "/in/plan");
+    assert_eq!(binding.from(), "review.plan");
+    assert_eq!(binding.target(), "/in/plan");
+    let conflicted = DispositionDetail::input_conflicted(vec![binding]);
+    assert_eq!(
+        conflicted.evidence().shape(),
+        giwri_engine::EvidenceShape::Bindings
+    );
+    assert!(conflicted.to_canonical_value().members().is_some());
+
+    for evidence in [
+        TerminalEvidence::Absent,
+        TerminalEvidence::ExitCode(1),
+        TerminalEvidence::Signal(9),
+        TerminalEvidence::Slot(slot.clone()),
+        TerminalEvidence::Bindings(Vec::new()),
+    ] {
+        let _ = evidence.shape();
+    }
+
+    let launched = AttemptOutcome::Ended(giwri_sandbox::TerminalOutcome::Exited { code: 0 });
+    assert!(launched.ran());
+    assert_eq!(launched.to_string(), "exited 0");
+    assert_eq!(
+        giwri_engine::TerminalClassification::resolved().to_string(),
+        "resolved"
+    );
+    let never_launched = AttemptOutcome::NeverLaunched(PreLaunchFailure::CaptureUnenforceable {
+        detail: "fixture".to_owned(),
+    });
+    assert!(never_launched.to_string().contains("never launched"));
+    assert!(!never_launched.ran());
+
+    let sandbox_error = giwri_sandbox::SandboxError::Refused("fixture refusal".to_owned());
+    let sandbox_failure = PreLaunchFailure::Sandbox(sandbox_error.clone());
+    let sandbox_accessor: fn(&PreLaunchFailure) -> Option<&giwri_sandbox::SandboxError> =
+        PreLaunchFailure::sandbox;
+    assert_eq!(
+        std::hint::black_box(sandbox_accessor)(std::hint::black_box(&sandbox_failure)),
+        Some(&sandbox_error)
+    );
+    assert!(sandbox_failure.to_string().contains("fixture refusal"));
+
+    let secret_without_diagnostic = PreLaunchFailure::SecretUnresolved {
+        reference: slot.clone(),
+        reason: giwri_domain::SecretUnavailable::Unconfigured,
+        diagnostic: None,
+    };
+    assert!(secret_without_diagnostic.sandbox().is_none());
+    assert!(
+        secret_without_diagnostic
+            .to_string()
+            .contains("could not be delivered")
+    );
+    let secret_with_diagnostic = PreLaunchFailure::SecretUnresolved {
+        reference: slot,
+        reason: giwri_domain::SecretUnavailable::Absent,
+        diagnostic: Some("source is unset".to_owned()),
+    };
+    assert!(
+        secret_with_diagnostic
+            .to_string()
+            .contains("(source is unset)")
+    );
+}
+
 use giwri_domain::{InvocationCause, RecordKind};
-use giwri_engine::{CaptureRecord, PublishAttempt, recorded_family};
+use giwri_engine::{
+    CaptureRecord, EdgeObligationRecord, EvaluatedRouteFact, LoopVisitRecord, PublishAttempt,
+    RouteDecisionMatch, RouteDecisionRecord, RouteValueSelector, recorded_family,
+};
 use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
 use giwri_store::{
     DurabilityObservation, DurabilityPoint, DurableRecordRegistry, RecordRegistry,
@@ -19,7 +136,7 @@ use tempfile::TempDir;
 
 /// A Capture Summon that observes a subtree and hands it to a command.
 const CAPTURES: &str = concat!(
-    "giwri_schema = \"0.5.0\"\n\n",
+    "giwri_schema = \"0.5.1\"\n\n",
     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
     "name = \"ci\"\nentries = [\"observe\"]\n\n",
     "[ritual.summon.observe]\n",
@@ -36,7 +153,7 @@ const CAPTURES: &str = concat!(
 /// The same shape with a `file` slot, which an engine-side Capture of a
 /// subtree cannot truthfully produce.
 const CAPTURES_A_FILE: &str = concat!(
-    "giwri_schema = \"0.5.0\"\n\n",
+    "giwri_schema = \"0.5.1\"\n\n",
     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
     "name = \"ci\"\nentries = [\"observe\"]\n\n",
     "[ritual.summon.observe]\n",
@@ -210,7 +327,7 @@ fn resume_restores_the_recorded_capture_after_the_live_source_changes() {
 )]
 fn resume_keeps_the_pinned_multi_entry_selection_and_skips_unactivated_join() {
     let ritual = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"multi\"\nentries = [\"alpha\", \"beta\", \"unused\"]\n\n",
         "[ritual.summon.alpha]\n",
@@ -813,7 +930,7 @@ fn resume_does_not_replay_a_successful_publish_before_its_successor() {
 fn publishes(destination: &str) -> String {
     format!(
         concat!(
-            "giwri_schema = \"0.5.0\"\n\n",
+            "giwri_schema = \"0.5.1\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -837,6 +954,1199 @@ fn awaken(project: &Project, text: &str) -> (AwakenPayload, bool) {
     let path = write_ritual(project.path(), text);
     run(project.path(), &path, &[], true, &[], None, &mut Vec::new())
         .expect("the engine infrastructure answers")
+}
+
+fn awaken_with_arguments(
+    project: &Project,
+    text: &str,
+    arguments: &[String],
+) -> Result<(AwakenPayload, bool), GiwriError> {
+    let path = write_ritual(project.path(), text);
+    let search = crate::local_config::LocalConfigSearch::of_this_process();
+    let workspace_root = default_workspace_root();
+    let mut choose = super::unlinked_association_answer;
+    run_observed_with_local_config(
+        &held(project.path()),
+        &path,
+        &[],
+        arguments,
+        true,
+        &[],
+        None,
+        DurabilityObservation::unobserved(),
+        &workspace_root,
+        &mut Vec::new(),
+        &search,
+        crate::history_association::AssociationRequest::Unlinked,
+        &mut choose,
+        2,
+    )
+}
+
+#[test]
+fn an_invocation_enum_routes_to_one_declared_branch_from_its_recorded_value() {
+    const RITUAL: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"invocation-route\"\nentries = [\"choose\"]\n\n",
+        "[ritual.argument.channel]\nkind = \"json\"\n",
+        "shape = { type = \"enum\", values = [\"left\", \"right\"] }\ndefault = \"left\"\n\n",
+        "[ritual.summon.choose]\ncommand = [\"sh\", \"-c\", \"printf '\\\"choice\\\"' > out/choice.json\"]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.choice = { path = \"/out/choice.json\", kind = \"json\", shape = { type = \"enum\", values = [\"choice\"] } }\n",
+        "route = [",
+        " { when = { disposition = \"resolved\", source = \"invocation.channel\", eq = \"left\" }, to = [\"left\"] },",
+        " { when = { disposition = \"resolved\", source = \"invocation.channel\", eq = \"right\" }, to = [\"right\"] },",
+        "]\n\n",
+        "[ritual.summon.left]\ncommand = [\"true\"]\n",
+        "input = [{ from = \"choose.choice\", target = \"/in/choice.json\", access = \"read\" }]\n\n",
+        "[ritual.summon.right]\ncommand = [\"true\"]\n",
+        "input = [{ from = \"choose.choice\", target = \"/in/choice.json\", access = \"read\" }]\n",
+    );
+    let project = project();
+    let (payload, sound) =
+        awaken_with_arguments(&project, RITUAL, &["channel=\"right\"".to_owned()])
+            .expect("the invocation value routes successfully");
+
+    assert!(sound, "{payload:?}");
+    assert_eq!(disposition_of(&payload, "left"), "skipped");
+    assert_eq!(disposition_of(&payload, "right"), "resolved");
+    let decisions: Vec<_> = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    )
+    .into_iter()
+    .filter(|decision| decision.route_site().as_str() == "choose")
+    .collect();
+    let [decision] = decisions.as_slice() else {
+        panic!("one source Activation has one durable route decision: {decisions:?}");
+    };
+    assert!(matches!(
+        decision.matching(),
+        RouteDecisionMatch::Rules(matching) if matching.len() == 1
+    ));
+    assert_eq!(
+        decision.requested_targets(),
+        &[giwri_grammar::Name::new("right").unwrap()]
+    );
+    assert!(decision.evaluated_facts().iter().any(|fact| matches!(
+        fact,
+        EvaluatedRouteFact::Value(RouteValueSelector::Invocation { argument, .. })
+            if argument.as_str() == "channel"
+    )));
+}
+
+#[test]
+fn stopping_on_the_first_or_last_admitted_visit_is_success_not_exhaustion() {
+    const RITUAL: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"bounded-stop\"\nentries = [\"iterate\"]\n\n",
+        "[ritual.argument.rounds]\nkind = \"json\"\n",
+        "shape = { type = \"integer\", min = 1, max = 2 }\ndefault = 1\n\n",
+        "[ritual.summon.iterate]\ncommand = [\"true\"]\nafter = [\"fold\"]\n",
+        "max_visits = { from = \"invocation.rounds\" }\n",
+        "policy.resolved = [\"fold\"]\n\n",
+        "[ritual.summon.fold]\n",
+        "command = [\"sh\", \"-c\", \"if [ \\\"$ROUND\\\" -lt \\\"$MAX\\\" ]; then printf true > out/repeat.json; else printf false > out/repeat.json; fi\"]\n",
+        "input = [{ from = \"visit.number\", env = \"ROUND\" }, { from = \"visit.max_visits\", env = \"MAX\" }]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.repeat = { path = \"/out/repeat.json\", kind = \"json\", shape = { type = \"boolean\" } }\n",
+        "route = [",
+        " { when = { output = \"repeat\", eq = true }, to = [\"iterate\"] },",
+        " { when = { output = \"repeat\", eq = false }, to = [\"finish\"] },",
+        "]\n\n",
+        "[ritual.summon.finish]\ncommand = [\"true\"]\nafter = [\"fold\"]\nroute = [{ when = \"otherwise\", to = [] }]\n",
+    );
+
+    for (rounds, expected_visits) in [(1, 1), (2, 2)] {
+        let project = project();
+        let (payload, sound) =
+            awaken_with_arguments(&project, RITUAL, &[format!("rounds={rounds}")])
+                .expect("the bounded invocation executes");
+        assert!(
+            sound,
+            "stopping within the budget succeeds: {payload:?}; occurrences: {:?}",
+            recorded(
+                project.path(),
+                RecordKind::TerminalOccurrence,
+                TerminalOccurrenceRecord::decode,
+            )
+        );
+        let outcome = payload
+            .outcome
+            .as_ref()
+            .expect("terminal accounting exists");
+        assert_eq!(outcome.successes, 1);
+        assert_eq!(outcome.failures, 0);
+        assert_eq!(outcome.exhausted, 0);
+        assert_eq!(outcome.success_fraction.as_deref(), Some("1/1"));
+        assert_eq!(
+            recorded(
+                project.path(),
+                RecordKind::LoopVisit,
+                giwri_engine::LoopVisitRecord::decode,
+            )
+            .len(),
+            expected_visits
+        );
+        assert!(
+            recorded(
+                project.path(),
+                RecordKind::TerminalOccurrence,
+                TerminalOccurrenceRecord::decode,
+            )
+            .iter()
+            .all(|occurrence| occurrence.category() != TerminalOccurrenceCategory::Exhausted)
+        );
+    }
+}
+
+#[test]
+fn an_otherwise_route_is_admitted_atomically_and_claimed_by_its_successor() {
+    const ROUTED: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"routed\"\nentries = [\"build\"]\n\n",
+        "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        "route = [{ when = \"otherwise\", to = [\"finish\"] }]\n\n",
+        "[ritual.summon.finish]\ncommand = [\"true\"]\nafter = [\"build\"]\n",
+    );
+    let project = project();
+    let (payload, sound) = awaken(&project, ROUTED);
+    assert!(sound, "{payload:?}");
+    assert_eq!(disposition_of(&payload, "finish"), "resolved");
+
+    let decisions = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    );
+    let decision = decisions
+        .iter()
+        .find(|decision| decision.route_site().as_str() == "build")
+        .expect("the authored route source records one RouteDecision");
+    assert_eq!(decision.route_site().as_str(), "build");
+    assert_eq!(decision.admitted_targets(), &[Name::new("finish").unwrap()]);
+
+    let obligations = recorded(
+        project.path(),
+        RecordKind::EdgeObligation,
+        EdgeObligationRecord::decode,
+    );
+    let [obligation] = obligations.as_slice() else {
+        panic!("the RouteDecision and its successor obligation are admitted together")
+    };
+    assert_eq!(
+        obligation.origin(),
+        giwri_engine::EdgeObligationOrigin::RouteDecision {
+            decision: decision.id(),
+        }
+    );
+    let finish = recorded(
+        project.path(),
+        RecordKind::Activation,
+        ActivationRecord::decode,
+    )
+    .into_iter()
+    .find(|activation| activation.summon().as_str() == "finish")
+    .expect("the routed target is visited");
+    assert_eq!(finish.obligations(), &[obligation.id()]);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "this end-to-end contract test verifies the durable records and outcome projection together"
+)]
+fn bounded_cycle_admits_visits_and_records_exhaustion_without_a_back_edge_obligation() {
+    const RITUAL: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"bounded\"\nentries = [\"iterate\"]\n\n",
+        "[ritual.argument.rounds]\nkind = \"json\"\n",
+        "shape = { type = \"integer\", min = 1, max = 2 }\ndefault = 2\n\n",
+        "[ritual.summon.iterate]\ncommand = [\"true\"]\n",
+        "max_visits = { from = \"invocation.rounds\" }\n",
+        "policy.resolved = [\"finish\", \"iterate\"]\n\n",
+        "[ritual.summon.finish]\ncommand = [\"true\"]\n",
+    );
+    let project = project();
+    let (payload, sound) = awaken(&project, RITUAL);
+    assert!(
+        !sound,
+        "visit-budget exhaustion is a terminal failure: {payload:?}"
+    );
+    assert_eq!(payload.outcome.as_ref().unwrap().successes, 2);
+    assert_eq!(payload.outcome.as_ref().unwrap().failures, 1);
+    assert_eq!(payload.outcome.as_ref().unwrap().cycles.len(), 1);
+    assert_eq!(payload.outcome.as_ref().unwrap().cycles[0].current_visit, 2);
+    assert_eq!(payload.outcome.as_ref().unwrap().cycles[0].budget, 2);
+    assert_eq!(
+        payload
+            .outcome
+            .as_ref()
+            .unwrap()
+            .success_fraction
+            .as_deref(),
+        Some("2/3")
+    );
+    assert!(render_summary(&payload).contains("iterate visit 2/2"));
+
+    let visits = recorded(
+        project.path(),
+        RecordKind::LoopVisit,
+        LoopVisitRecord::decode,
+    );
+    assert_eq!(visits.len(), 2);
+    assert!(visits.iter().all(|visit| visit.observed_at().utc_ms() > 0));
+
+    let activations = recorded(
+        project.path(),
+        RecordKind::Activation,
+        ActivationRecord::decode,
+    );
+    assert_eq!(
+        activations
+            .iter()
+            .filter(|activation| activation.summon().as_str() == "iterate")
+            .count(),
+        2,
+        "the cycle entry executes exactly at its admitted visit budget"
+    );
+    assert_eq!(
+        activations
+            .iter()
+            .filter(|activation| activation.summon().as_str() == "finish")
+            .count(),
+        2,
+        "independent exit work is admitted once from each visit"
+    );
+    let decisions: Vec<_> = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    )
+    .into_iter()
+    .filter(|decision| decision.route_site().as_str() == "iterate")
+    .collect();
+    assert_eq!(decisions.len(), 2);
+    assert!(matches!(
+        decisions[0].matching(),
+        RouteDecisionMatch::PolicyDisposition {
+            disposition: Disposition::Resolved,
+            targets,
+        } if targets.iter().any(|target| target.as_str() == "iterate")
+    ));
+    let decision_key = decisions[0].causal_key();
+    assert_eq!(decision_key.continuation(), decisions[0].continuation());
+    assert_eq!(
+        decision_key.source_activation(),
+        decisions[0].source_activation()
+    );
+    assert_eq!(decision_key.route_site(), decisions[0].route_site());
+    assert_eq!(decision_key.visit(), decisions[0].visit());
+    assert_eq!(
+        decisions[0].content_references().next(),
+        None,
+        "route facts are typed references, not copied CAS roots"
+    );
+    assert!(decisions[0].observed_at().utc_ms() > 0);
+    let terminal = recorded(
+        project.path(),
+        RecordKind::TerminalOccurrence,
+        TerminalOccurrenceRecord::decode,
+    );
+    let exhausted: Vec<_> = terminal
+        .iter()
+        .filter(|occurrence| occurrence.category() == TerminalOccurrenceCategory::Exhausted)
+        .collect();
+    assert_eq!(exhausted.len(), 1);
+    assert!(matches!(
+        exhausted[0].path(),
+        TerminalOccurrencePath::RequestedEdge { decision, target }
+            if *decision == decisions[1].id() && target.as_str() == "iterate"
+    ));
+    let obligations = recorded(
+        project.path(),
+        RecordKind::EdgeObligation,
+        EdgeObligationRecord::decode,
+    );
+    assert_eq!(
+        obligations
+            .iter()
+            .filter(|obligation| obligation.target().as_str() == "iterate")
+            .count(),
+        1,
+        "only the first visit's back edge is admitted"
+    );
+    assert!(
+        decisions[1]
+            .requested_targets()
+            .iter()
+            .any(|target| target.as_str() == "iterate")
+    );
+    assert!(
+        !decisions[1]
+            .admitted_targets()
+            .iter()
+            .any(|target| target.as_str() == "iterate")
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "this end-to-end assertion follows fork, branch, join, route reset, and recovery as one provenance scenario"
+)]
+fn fork_cohort_survives_single_edge_branches_into_the_derived_join() {
+    const RITUAL: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"cohort\"\nentries = [\"fork\"]\n\n",
+        "[ritual.summon.fork]\ncommand = [\"true\"]\n",
+        "route = [{ when = \"otherwise\", to = [\"left\", \"right\"] }]\n\n",
+        "[ritual.summon.left]\ncommand = [\"true\"]\nafter = [\"fork\"]\n\n",
+        "[ritual.summon.right]\ncommand = [\"true\"]\nafter = [\"fork\"]\n\n",
+        "[ritual.summon.join]\ncommand = [\"true\"]\nafter = [\"left\", \"right\"]\n",
+        "route = [{ when = \"otherwise\", to = [\"finish\"] }]\n\n",
+        "[ritual.summon.finish]\ncommand = [\"true\"]\nafter = [\"join\"]\n",
+    );
+    let project = project();
+    let (payload, sound) = awaken(&project, RITUAL);
+    assert!(sound, "{payload:?}");
+    assert_eq!(payload.outcome.as_ref().unwrap().successes, 1);
+    assert_eq!(payload.outcome.as_ref().unwrap().failures, 0);
+    assert_eq!(
+        payload
+            .outcome
+            .as_ref()
+            .unwrap()
+            .success_fraction
+            .as_deref(),
+        Some("1/1")
+    );
+
+    let decisions = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    );
+    let fork = decisions
+        .iter()
+        .find(|decision| decision.route_site().as_str() == "fork")
+        .expect("the fork has a durable route decision");
+    let left = decisions
+        .iter()
+        .find(|decision| decision.route_site().as_str() == "left")
+        .expect("the left branch has a durable route decision");
+    let right = decisions
+        .iter()
+        .find(|decision| decision.route_site().as_str() == "right")
+        .expect("the right branch has a durable route decision");
+    assert_eq!(left.cohort(), Some(fork.id()));
+    assert_eq!(right.cohort(), Some(fork.id()));
+    let finish = decisions
+        .iter()
+        .find(|decision| decision.route_site().as_str() == "join")
+        .expect("the joined activation has a durable route decision");
+    assert_eq!(
+        finish.cohort(),
+        None,
+        "the completed join closes its fork cohort"
+    );
+
+    let obligations = recorded(
+        project.path(),
+        RecordKind::EdgeObligation,
+        EdgeObligationRecord::decode,
+    );
+    let join_edges: Vec<_> = obligations
+        .iter()
+        .filter(|obligation| obligation.target().as_str() == "join")
+        .collect();
+    assert_eq!(join_edges.len(), 2);
+    assert!(
+        join_edges
+            .iter()
+            .all(|obligation| obligation.cohort() == Some(fork.id()))
+    );
+    let join_activation = recorded(
+        project.path(),
+        RecordKind::Activation,
+        ActivationRecord::decode,
+    )
+    .into_iter()
+    .find(|activation| activation.summon().as_str() == "join")
+    .expect("the AND-join activates after both branches settle");
+    assert_eq!(join_activation.obligations().len(), 2);
+    let join_decisions = recorded(
+        project.path(),
+        RecordKind::JoinDecision,
+        giwri_engine::JoinDecisionRecord::decode,
+    );
+    assert_eq!(join_decisions.len(), 1);
+    assert_eq!(
+        join_decisions[0].cohort(),
+        fork.id(),
+        "the join is paired to the route decision that opened its cohort"
+    );
+    assert!(matches!(
+        join_decisions[0].outcome(),
+        giwri_engine::JoinDecisionOutcome::Eligible { activation }
+            if *activation == join_activation.activation_id()
+    ));
+    assert_eq!(join_decisions[0].required_branches().len(), 2);
+    assert!(join_decisions[0].required_branches().iter().all(|branch| {
+        matches!(
+            branch.evidence(),
+            giwri_engine::JoinBranchEvidence::Satisfied { .. }
+        ) && branch.join_obligation().is_some()
+    }));
+    let root = recorded(
+        project.path(),
+        RecordKind::ExecutionContinuation,
+        ExecutionContinuationRecord::decode,
+    )
+    .into_iter()
+    .find(|continuation| continuation.parent().is_none())
+    .expect("the execution has a root continuation");
+    let root_id = ExecutionContinuationId::from_uuid(root.id().as_uuid())
+        .expect("the root has a typed continuation identity");
+    let (content, index) =
+        open_content_substrate(project.path(), &DurabilityObservation::unobserved())
+            .expect("the branch substrate opens for recovery");
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        DurabilityObservation::unobserved(),
+        index.as_ref(),
+    );
+    let recovered = giwri_engine::reconstruct_branch(
+        content.as_ref(),
+        &registry,
+        root_id,
+        &giwri_store::Promised::nothing(),
+    )
+    .expect("the join decision and its Activation reconstruct together");
+    assert_eq!(recovered.join_decisions().len(), 1);
+}
+
+#[test]
+fn failed_fork_branch_records_a_skipped_join_and_closes_the_live_sibling() {
+    const RITUAL: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"cohort\"\nentries = [\"fork\"]\n\n",
+        "[ritual.summon.fork]\ncommand = [\"true\"]\n",
+        "route = [{ when = \"otherwise\", to = [\"left\", \"right\"] }]\n\n",
+        "[ritual.summon.left]\ncommand = [\"false\"]\nafter = [\"fork\"]\n\n",
+        "[ritual.summon.right]\ncommand = [\"true\"]\nafter = [\"fork\"]\n\n",
+        "[ritual.summon.join]\ncommand = [\"true\"]\nafter = [\"left\", \"right\"]\n",
+    );
+    let project = project();
+    let (payload, sound) = awaken(&project, RITUAL);
+    assert!(
+        !sound,
+        "the failed branch makes the ritual unsuccessful: {payload:?}"
+    );
+
+    let decisions = recorded(
+        project.path(),
+        RecordKind::JoinDecision,
+        giwri_engine::JoinDecisionRecord::decode,
+    );
+    assert_eq!(decisions.len(), 1);
+    let decision = &decisions[0];
+    let giwri_engine::JoinDecisionOutcome::Skipped { blocked_paths } = decision.outcome() else {
+        panic!("the join must durably record its skipped disposition");
+    };
+    assert_eq!(blocked_paths.len(), 1);
+    assert_eq!(decision.required_branches().len(), 2);
+    assert_eq!(
+        decision
+            .required_branches()
+            .iter()
+            .filter(|branch| matches!(
+                branch.evidence(),
+                giwri_engine::JoinBranchEvidence::Closed { .. }
+            ))
+            .count(),
+        1
+    );
+
+    let occurrences = recorded(
+        project.path(),
+        RecordKind::TerminalOccurrence,
+        TerminalOccurrenceRecord::decode,
+    );
+    let blocked: Vec<_> = occurrences
+        .iter()
+        .filter(|occurrence| occurrence.category() == TerminalOccurrenceCategory::Blocked)
+        .collect();
+    assert_eq!(blocked.len(), 1);
+    assert!(matches!(
+        blocked[0].cause(),
+        TerminalOccurrenceCause::BlockedJoin { decision: id, .. } if id == decision.id()
+    ));
+
+    let root = recorded(
+        project.path(),
+        RecordKind::ExecutionContinuation,
+        ExecutionContinuationRecord::decode,
+    )
+    .into_iter()
+    .find(|continuation| continuation.parent().is_none())
+    .expect("the skipped join belongs to the root continuation");
+    let root = giwri_domain::ExecutionContinuationId::from_uuid(root.id().as_uuid())
+        .expect("the root continuation has a typed identity");
+    run_resume_anchored(&held(project.path()), root, &[], None, &mut Vec::new())
+        .expect("recovery validates the skipped join and its exact blocked occurrence");
+}
+
+const JOIN_REPLAY_RITUAL: &str = concat!(
+    "giwri_schema = \"0.5.1\"\n\n",
+    "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+    "name = \"join-replay\"\nentries = [\"fork\"]\n\n",
+    "[ritual.summon.fork]\ncommand = [\"true\"]\n",
+    "route = [{ when = \"otherwise\", to = [\"left\", \"right\"] }]\n\n",
+    "[ritual.summon.left]\ncommand = [\"true\"]\nafter = [\"fork\"]\n",
+    "policy.resolved = [\"join\"]\n\n",
+    "[ritual.summon.right]\ncommand = [\"true\"]\nafter = [\"fork\"]\n",
+    "policy.resolved = [\"join\"]\n\n",
+    "[ritual.summon.join]\ncommand = [\"true\"]\nafter = [\"left\", \"right\"]\n",
+);
+
+fn run_join_fixture_with_interruption(
+    project: &Project,
+    point: RegistryFailPoint,
+    nth: u32,
+) -> Result<(AwakenPayload, bool), GiwriError> {
+    let path = write_ritual(project.path(), JOIN_REPLAY_RITUAL);
+    let observer = Arc::new(StopAtNthTransaction::new(point, nth));
+    run_observed(
+        &held(project.path()),
+        &path,
+        &[],
+        true,
+        &[],
+        None,
+        DurabilityObservation::by(observer),
+        &default_workspace_root(),
+        &mut Vec::new(),
+    )
+}
+
+fn resume_join_fixture_and_assert_single_admission(project: &Project) {
+    let root = recorded(
+        project.path(),
+        RecordKind::ExecutionContinuation,
+        ExecutionContinuationRecord::decode,
+    )
+    .into_iter()
+    .find(|continuation| continuation.parent().is_none())
+    .expect("the interrupted run admitted its root continuation");
+    let continuation = giwri_domain::ExecutionContinuationId::from_uuid(root.id().as_uuid())
+        .expect("the root has a typed continuation identity");
+    let (resumed, sound) = run_resume_anchored(
+        &held(project.path()),
+        continuation,
+        &[],
+        None,
+        &mut Vec::new(),
+    )
+    .expect("resume reconstructs and finishes the admitted join");
+    assert!(sound, "{resumed:?}");
+
+    let joins = recorded(
+        project.path(),
+        RecordKind::JoinDecision,
+        giwri_engine::JoinDecisionRecord::decode,
+    );
+    let [join] = joins.as_slice() else {
+        panic!("one join decision is admitted and replayed, not duplicated: {joins:?}");
+    };
+    assert!(matches!(
+        join.outcome(),
+        giwri_engine::JoinDecisionOutcome::Eligible { .. }
+    ));
+    let join_activations: Vec<_> = recorded(
+        project.path(),
+        RecordKind::Activation,
+        ActivationRecord::decode,
+    )
+    .into_iter()
+    .filter(|activation| activation.summon().as_str() == "join")
+    .collect();
+    assert_eq!(join_activations.len(), 1, "join admission is idempotent");
+    let waking_count = recorded(
+        project.path(),
+        RecordKind::Waking,
+        giwri_engine::Waking::decode,
+    )
+    .iter()
+    .filter(|waking| waking.activation() == join_activations[0].activation_id())
+    .count();
+    assert_eq!(waking_count, 1, "the joined work runs once after replay");
+}
+
+#[test]
+fn interruption_before_join_finalization_replays_the_join_once() {
+    let mut interrupted = None;
+    for nth in 1..100 {
+        let project = project();
+        if run_join_fixture_with_interruption(
+            &project,
+            RegistryFailPoint::BeforeFinalizationBarrier,
+            nth,
+        )
+        .is_ok()
+        {
+            continue;
+        }
+
+        let joins = recorded(
+            project.path(),
+            RecordKind::JoinDecision,
+            giwri_engine::JoinDecisionRecord::decode,
+        );
+        let activations = recorded(
+            project.path(),
+            RecordKind::Activation,
+            ActivationRecord::decode,
+        );
+        if !joins.is_empty() || activations.iter().any(|a| a.summon().as_str() == "join") {
+            continue;
+        }
+        let branch_decisions = recorded(
+            project.path(),
+            RecordKind::RouteDecision,
+            RouteDecisionRecord::decode,
+        );
+        if !["left", "right"].into_iter().all(|branch| {
+            branch_decisions
+                .iter()
+                .any(|decision| decision.route_site().as_str() == branch)
+        }) {
+            continue;
+        }
+        let join_obligations = recorded(
+            project.path(),
+            RecordKind::EdgeObligation,
+            EdgeObligationRecord::decode,
+        )
+        .into_iter()
+        .filter(|obligation| obligation.target().as_str() == "join")
+        .count();
+        if join_obligations == 2 {
+            interrupted = Some(project);
+            break;
+        }
+    }
+    let project = interrupted.expect("the failpoint reaches the atomic join admission");
+    resume_join_fixture_and_assert_single_admission(&project);
+}
+
+#[test]
+fn interruption_after_join_finalization_reuses_its_admission_once() {
+    let mut interrupted = None;
+    for nth in 1..100 {
+        let project = project();
+        if run_join_fixture_with_interruption(
+            &project,
+            RegistryFailPoint::AfterFinalizationBarrier,
+            nth,
+        )
+        .is_ok()
+        {
+            continue;
+        }
+
+        let joins = recorded(
+            project.path(),
+            RecordKind::JoinDecision,
+            giwri_engine::JoinDecisionRecord::decode,
+        );
+        let activations = recorded(
+            project.path(),
+            RecordKind::Activation,
+            ActivationRecord::decode,
+        );
+        let Some(join_activation) = activations
+            .iter()
+            .find(|activation| activation.summon().as_str() == "join")
+        else {
+            continue;
+        };
+        let wake_started = recorded(
+            project.path(),
+            RecordKind::Waking,
+            giwri_engine::Waking::decode,
+        )
+        .iter()
+        .any(|waking| waking.activation() == join_activation.activation_id());
+        if joins.len() == 1 && !wake_started {
+            interrupted = Some(project);
+            break;
+        }
+    }
+    let project = interrupted.expect("the failpoint reaches the finalized join transaction");
+    resume_join_fixture_and_assert_single_admission(&project);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the interrupted provenance, resumed outcome, and exact visit budget are one end-to-end assertion"
+)]
+fn resume_preserves_bounded_cycle_visit_lineage_and_budget() {
+    const RITUAL: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"resume-bounded\"\nentries = [\"iterate\"]\n\n",
+        "[ritual.argument.rounds]\nkind = \"json\"\n",
+        "shape = { type = \"integer\", min = 1, max = 2 }\ndefault = 2\n\n",
+        "[ritual.summon.iterate]\ncommand = [\"true\"]\n",
+        "max_visits = { from = \"invocation.rounds\" }\n",
+        "policy.resolved = [\"finish\", \"iterate\"]\n\n",
+        "[ritual.summon.finish]\ncommand = [\"true\"]\n",
+    );
+    let mut interrupted = None;
+    for nth in 1..150 {
+        let project = project();
+        let path = write_ritual(project.path(), RITUAL);
+        let observer = Arc::new(StopAtNthTransaction::new(
+            RegistryFailPoint::BeforeTransaction,
+            nth,
+        ));
+        let search = crate::local_config::LocalConfigSearch::of_this_process();
+        let mut choose = unlinked_association_answer;
+        let result = run_observed_with_local_config(
+            &held(project.path()),
+            &path,
+            &[],
+            &["rounds=2".to_owned()],
+            true,
+            &[],
+            None,
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+            &mut Vec::new(),
+            &search,
+            crate::history_association::AssociationRequest::Unlinked,
+            &mut choose,
+            2,
+        );
+        if result.is_ok() {
+            continue;
+        }
+        let visits = recorded(
+            project.path(),
+            RecordKind::LoopVisit,
+            giwri_engine::LoopVisitRecord::decode,
+        );
+        let decisions = recorded(
+            project.path(),
+            RecordKind::RouteDecision,
+            RouteDecisionRecord::decode,
+        );
+        let activations = recorded(
+            project.path(),
+            RecordKind::Activation,
+            ActivationRecord::decode,
+        );
+        if visits.len() == 2
+            && decisions.iter().any(|decision| {
+                decision.route_site().as_str() == "iterate"
+                    && decision
+                        .admitted_targets()
+                        .iter()
+                        .any(|target| target.as_str() == "iterate")
+            })
+            && !activations
+                .iter()
+                .any(|activation| activation.summon().as_str() == "finish")
+        {
+            let root = recorded(
+                project.path(),
+                RecordKind::ExecutionContinuation,
+                ExecutionContinuationRecord::decode,
+            )
+            .into_iter()
+            .find(|continuation| continuation.parent().is_none())
+            .expect("interrupted run admitted its root continuation");
+            interrupted = Some((project, root));
+            break;
+        }
+    }
+
+    let (project, root) = interrupted.expect("find interruption after recurrent admission");
+    let invocation_records = recorded(
+        project.path(),
+        RecordKind::InvocationValues,
+        giwri_engine::InvocationValuesRecord::decode,
+    );
+    assert_eq!(
+        invocation_records.len(),
+        1,
+        "root admission includes InvocationValues"
+    );
+    let continuation =
+        ExecutionContinuationId::from_uuid(root.id().as_uuid()).expect("typed root identity");
+    let (resumed, sound) = super::run_resume_anchored_with_policy(
+        &held(project.path()),
+        continuation,
+        &[],
+        AwakeningExecutionPolicy::new(3).unwrap(),
+        None,
+        &mut Vec::new(),
+    )
+    .expect("resume continues the bounded cycle");
+    assert!(
+        !sound,
+        "visit-budget exhaustion remains a terminal failure: {resumed:?}"
+    );
+    assert_eq!(disposition_of(&resumed, "iterate"), "resolved");
+
+    let visits = recorded(
+        project.path(),
+        RecordKind::LoopVisit,
+        giwri_engine::LoopVisitRecord::decode,
+    );
+    assert_eq!(
+        visits.len(),
+        2,
+        "resume does not reset or duplicate the budget"
+    );
+    let continuations = recorded(
+        project.path(),
+        RecordKind::ExecutionContinuation,
+        ExecutionContinuationRecord::decode,
+    );
+    assert_eq!(continuations.len(), 2);
+    assert_eq!(
+        continuations
+            .iter()
+            .find(|continuation| continuation.parent().is_none())
+            .and_then(ExecutionContinuationRecord::max_in_flight),
+        Some(2),
+        "the original root keeps the worker cap that governed it"
+    );
+    assert_eq!(
+        continuations
+            .iter()
+            .find(|continuation| continuation.parent().is_some())
+            .and_then(ExecutionContinuationRecord::max_in_flight),
+        Some(3),
+        "a resumed child records its separately selected worker cap"
+    );
+    let activations = recorded(
+        project.path(),
+        RecordKind::Activation,
+        ActivationRecord::decode,
+    );
+    assert_eq!(
+        activations
+            .iter()
+            .filter(|activation| activation.summon().as_str() == "iterate")
+            .count(),
+        2,
+        "the recurrent Summon executes once per original visit"
+    );
+}
+
+#[test]
+fn empty_route_is_durably_projected_as_a_successful_terminal_leaf() {
+    const RITUAL: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"closed-route\"\nentries = [\"build\"]\n\n",
+        "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        "route = [{ when = \"otherwise\", to = [] }]\n",
+    );
+    let project = project();
+    let (payload, sound) = awaken(&project, RITUAL);
+    assert!(sound, "{payload:?}");
+    let decisions = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    );
+    let [decision] = decisions.as_slice() else {
+        panic!("the route closes under one durable decision")
+    };
+    assert_eq!(decision.requested_targets().len(), 0);
+    let occurrences = recorded(
+        project.path(),
+        RecordKind::TerminalOccurrence,
+        TerminalOccurrenceRecord::decode,
+    );
+    let [occurrence] = occurrences.as_slice() else {
+        panic!("the empty route records one terminal path")
+    };
+    assert_eq!(occurrence.category(), TerminalOccurrenceCategory::Success);
+    assert_eq!(
+        occurrence.cause(),
+        TerminalOccurrenceCause::ClosedRoute {
+            decision: decision.id(),
+        }
+    );
+}
+
+#[test]
+fn a_capture_route_uses_its_capture_record_as_the_resolved_fate() {
+    const ROUTED_CAPTURE: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"capture-route\"\nentries = [\"observe\"]\n\n",
+        "[ritual.summon.observe]\n",
+        "capture = { source = \"incoming/\" }\n",
+        "slots.snapshot = { kind = \"tree\" }\n",
+        "route = [{ when = \"otherwise\", to = [\"finish\"] }]\n\n",
+        "[ritual.summon.finish]\ncommand = [\"true\"]\nafter = [\"observe\"]\n",
+    );
+    let project = project();
+    incoming(&project, b"captured for routing\n");
+    let (payload, sound) = awaken(&project, ROUTED_CAPTURE);
+    assert!(sound, "{payload:?}");
+
+    let decisions = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    );
+    let decision = decisions
+        .iter()
+        .find(|decision| decision.route_site().as_str() == "observe")
+        .expect("the boundary Capture route records one decision");
+    let capture = recorded(project.path(), RecordKind::Capture, CaptureRecord::decode)
+        .into_iter()
+        .find(|capture| {
+            matches!(
+                capture.authority().invocation(),
+                InvocationCause::Boundary { activation, .. }
+                    if *activation == decision.source_activation()
+            )
+        })
+        .expect("the route source's CaptureRecord is retained");
+    assert_eq!(decision.terminal_fate(), capture.id());
+    assert_eq!(decision.admitted_targets(), &[Name::new("finish").unwrap()]);
+}
+
+#[test]
+fn an_output_predicate_routes_from_the_exact_successful_resolution() {
+    const ROUTED: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"output-route\"\nentries = [\"decide\"]\n\n",
+        "[ritual.summon.decide]\n",
+        "command = [\"sh\", \"-c\", \"printf '{\\\"choice\\\":\\\"go\\\"}' > out/result.json\"]\n",
+        "binding = [{ kind = \"create\", path = \"/out\" }]\n",
+        "slots.result = { path = \"/out/result.json\", kind = \"json\", shape = { type = \"object\", fields = { choice = { type = \"enum\", values = [\"go\", \"stop\"] } } } }\n",
+        "route = [\n",
+        "  { when = { output = \"result.choice\", eq = \"go\" }, to = [\"go\"] },\n",
+        "  { when = { output = \"result.choice\", eq = \"go\" }, to = [\"audit\"] },\n",
+        "  { when = { disposition = \"resolved\", source = \"decide.result.choice\", eq = \"go\" }, to = [\"verify\"] },\n",
+        "  { when = \"otherwise\", to = [\"stop\"] },\n",
+        "]\n\n",
+        "[ritual.summon.go]\ncommand = [\"true\"]\n",
+        "input = [{ from = \"decide.result\", target = \"/in/result.json\", access = \"read\" }]\n\n",
+        "[ritual.summon.stop]\ncommand = [\"true\"]\nafter = [\"decide\"]\n",
+        "\n[ritual.summon.audit]\ncommand = [\"true\"]\n",
+        "input = [{ from = \"decide.result\", target = \"/in/result.json\", access = \"read\" }]\n",
+        "\n[ritual.summon.verify]\ncommand = [\"true\"]\n",
+        "input = [{ from = \"decide.result\", target = \"/in/result.json\", access = \"read\" }]\n",
+    );
+    let project = project();
+    let (payload, sound) = awaken(&project, ROUTED);
+    assert!(sound, "{payload:?}");
+    assert_eq!(disposition_of(&payload, "go"), "resolved");
+    assert_eq!(disposition_of(&payload, "audit"), "resolved");
+    assert_eq!(disposition_of(&payload, "verify"), "resolved");
+    assert_eq!(disposition_of(&payload, "stop"), "skipped");
+
+    let decisions = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    );
+    let decision = decisions
+        .iter()
+        .find(|decision| decision.route_site().as_str() == "decide")
+        .expect("the output predicate records a decision");
+    assert_eq!(
+        decision.admitted_targets(),
+        &[
+            Name::new("audit").unwrap(),
+            Name::new("go").unwrap(),
+            Name::new("verify").unwrap(),
+        ]
+    );
+    assert!(decision.evaluated_facts().iter().any(|fact| matches!(
+        fact,
+        giwri_engine::EvaluatedRouteFact::Value(
+            giwri_engine::RouteValueSelector::Resolution { slot, .. }
+        ) if slot.as_str() == "result"
+    )));
+    assert!(decision.evaluated_facts().iter().any(|fact| matches!(
+        fact,
+        giwri_engine::EvaluatedRouteFact::Value(
+            giwri_engine::RouteValueSelector::Resolution { slot, fields, .. }
+        ) if slot.as_str() == "result" && fields == &[Name::new("choice").unwrap()]
+    )));
+    let obligations = recorded(
+        project.path(),
+        RecordKind::EdgeObligation,
+        EdgeObligationRecord::decode,
+    );
+    assert_eq!(obligations.len(), 3);
+    assert!(
+        obligations
+            .iter()
+            .all(|obligation| obligation.cohort() == Some(decision.id()))
+    );
+}
+
+#[test]
+fn successful_route_output_refuses_missing_or_malformed_json_slot_content() {
+    let project = project();
+    let content = giwri_store::ContentStore::new(
+        giwri_store::LocalObjectStore::create(project.path()).expect("the fixture store opens"),
+    );
+    let graph = crate::document_loading::load_text(
+        concat!(
+            "giwri_schema = \"0.5.1\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\n",
+            "default-runtime = \"local\"\nname = \"json-output\"\nentries = [\"build\"]\n\n",
+            "[ritual.summon.build]\ncommand = [\"true\"]\n",
+            "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+            "slots.result = { path = \"/out/result.json\", kind = \"json\" }\n",
+        )
+        .to_owned(),
+    )
+    .expect("the JSON-output Ritual is valid");
+    let build = Name::new("build").unwrap();
+    let result = Name::new("result").unwrap();
+    let resolution = |value| {
+        ActivationResolution::new(
+            RecordId::generate(RecordKind::ActivationResolution),
+            giwri_domain::ActivationId::generate(),
+            giwri_engine::Basis::Waking(giwri_domain::WakingId::generate()),
+            vec![giwri_engine::SlotCandidate::new(
+                result.clone(),
+                SlotKind::Json,
+                value,
+            )],
+        )
+    };
+
+    let missing = giwri_domain::ContentDigest::compute(
+        giwri_domain::DigestDomain::JsonValue,
+        b"missing JSON content",
+    );
+    let error = super::successful_route_output_for_resolution(
+        &content,
+        &graph.graph,
+        &build,
+        &resolution(missing),
+    )
+    .expect_err("a missing successful output cannot be read for routing");
+    assert!(error.to_string().contains("no preserved value"), "{error}");
+
+    let malformed = content
+        .preserve(giwri_domain::DigestDomain::JsonValue, b"not JSON")
+        .expect("malformed bytes still have a valid content identity");
+    let error = super::successful_route_output_for_resolution(
+        &content,
+        &graph.graph,
+        &build,
+        &resolution(malformed.digest()),
+    )
+    .expect_err("a typed JSON output must contain canonical JSON");
+    assert!(
+        error.to_string().contains("not one JSON document"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_attempt_predicate_routes_using_the_governing_waking_result() {
+    const ROUTED: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"attempt-route\"\nentries = [\"build\"]\n\n",
+        "[ritual.summon.build]\ncommand = [\"false\"]\n",
+        "route = [{ when = { disposition = \"execution_failed\", attempt = { kind = \"exited\", exit_code = 1 } }, to = [\"diagnose\"] }]\n\n",
+        "[ritual.summon.diagnose]\ncommand = [\"true\"]\nafter = [\"build\"]\n",
+    );
+    let project = project();
+    let (payload, sound) = awaken(&project, ROUTED);
+    assert!(
+        sound,
+        "the selected diagnostic branch resolves the terminal path"
+    );
+    assert_eq!(disposition_of(&payload, "build"), "execution_failed");
+    assert_eq!(disposition_of(&payload, "diagnose"), "resolved");
+
+    let decisions = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    );
+    let decision = decisions
+        .iter()
+        .find(|decision| decision.route_site().as_str() == "build")
+        .expect("the attempt predicate records a decision");
+    assert!(decision.waking_result().is_some());
+    assert!(decision.evaluated_facts().iter().any(|fact| matches!(
+        fact,
+        giwri_engine::EvaluatedRouteFact::Attempt { waking_result }
+            if Some(*waking_result) == decision.waking_result()
+    )));
+}
+
+#[test]
+fn a_detail_predicate_records_its_typed_evidence_selector() {
+    const ROUTED: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"detail-route\"\nentries = [\"build\"]\n\n",
+        "[ritual.summon.build]\ncommand = [\"false\"]\n",
+        "route = [\n",
+        "  { when = { disposition = \"execution_failed\", detail = { code = \"nonzero_exit\", exit_code = 1 } }, to = [\"diagnose\"] },\n",
+        "  { when = { disposition = \"execution_failed\", detail = { code = \"nonzero_exit\" } }, to = [\"notify\"] },\n",
+        "]\n\n",
+        "[ritual.summon.diagnose]\ncommand = [\"true\"]\nafter = [\"build\"]\n",
+        "\n[ritual.summon.notify]\ncommand = [\"true\"]\nafter = [\"build\"]\n",
+    );
+    let project = project();
+    let (payload, sound) = awaken(&project, ROUTED);
+    assert!(sound, "the diagnostic route resolves: {payload:?}");
+    assert_eq!(disposition_of(&payload, "build"), "execution_failed");
+    assert_eq!(disposition_of(&payload, "diagnose"), "resolved");
+    assert_eq!(disposition_of(&payload, "notify"), "resolved");
+
+    let decisions = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    );
+    let decision = decisions
+        .iter()
+        .find(|decision| decision.route_site().as_str() == "build")
+        .expect("the detail predicate records a decision");
+    assert!(decision.evaluated_facts().iter().any(|fact| matches!(
+        fact,
+        giwri_engine::EvaluatedRouteFact::TerminalDetail {
+            member: Some(giwri_engine::RouteDetailEvidenceMember::ExitCode),
+            ..
+        }
+    )));
+    assert!(decision.evaluated_facts().iter().any(|fact| matches!(
+        fact,
+        giwri_engine::EvaluatedRouteFact::TerminalDetail { member: None, .. }
+    )));
+    assert!(decision.waking_result().is_some());
 }
 
 #[test]
@@ -878,13 +2188,10 @@ fn resume_of_a_settled_leaf_reports_no_work_without_admitting_a_child() {
             no_work: true,
         })
     );
-    assert_eq!(
-        summary_line(&resumed),
-        format!(
-            "resume: no work remains in continuation {}",
-            continuation_record_id(continuation)
-        )
-    );
+    assert!(summary_line(&resumed).starts_with(&format!(
+        "resume: no work remains in continuation {}; ritual succeeded: 1 successes out of 1",
+        continuation_record_id(continuation)
+    )));
     assert_eq!(
         recorded(
             project.path(),
@@ -918,7 +2225,7 @@ fn resume_of_a_settled_collection_output_reports_no_work() {
     let path = write_ritual(
         project.path(),
         concat!(
-            "giwri_schema = \"0.5.0\"\n\n",
+            "giwri_schema = \"0.5.1\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"collection-output\"\nentries = [\"list\"]\n\n",
             "[ritual.summon.list]\ncommand = [\"true\"]\n",
@@ -1204,7 +2511,7 @@ fn resume_refuses_a_missing_settled_collection_value_before_admitting_a_child() 
 )]
 fn resume_finds_a_policy_successor_absent_at_the_selected_cut() {
     let ritual = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"resume-successor\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"true\"]\n",
@@ -1349,6 +2656,312 @@ fn resume_finds_a_policy_successor_absent_at_the_selected_cut() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the interruption, replay, and immutable decision-identity checks are one end-to-end recovery scenario"
+)]
+fn resume_reuses_the_recorded_route_decision_and_obligation() {
+    let ritual = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"resume-routed\"\nentries = [\"build\"]\n\n",
+        "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        "route = [{ when = \"otherwise\", to = [\"finish\", \"notify\"] }]\n\n",
+        "[ritual.summon.finish]\ncommand = [\"true\"]\nafter = [\"build\"]\n",
+        "[ritual.summon.notify]\ncommand = [\"true\"]\nafter = [\"build\"]\n",
+    );
+    let mut interrupted = None;
+    for nth in 1..100 {
+        let project = project();
+        let path = write_ritual(project.path(), ritual);
+        let observer = Arc::new(StopAtNthTransaction::new(
+            RegistryFailPoint::BeforeTransaction,
+            nth,
+        ));
+        let result = run_observed(
+            &held(project.path()),
+            &path,
+            &[],
+            true,
+            &[],
+            None,
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+            &mut Vec::new(),
+        );
+        if result.is_ok() {
+            continue;
+        }
+        let decisions = recorded(
+            project.path(),
+            RecordKind::RouteDecision,
+            RouteDecisionRecord::decode,
+        );
+        let Some(decision) = decisions
+            .iter()
+            .find(|decision| decision.route_site().as_str() == "build")
+        else {
+            continue;
+        };
+        if recorded(
+            project.path(),
+            RecordKind::Activation,
+            ActivationRecord::decode,
+        )
+        .iter()
+        .any(|activation| matches!(activation.summon().as_str(), "finish" | "notify"))
+        {
+            continue;
+        }
+        let obligations: Vec<_> = recorded(
+            project.path(),
+            RecordKind::EdgeObligation,
+            EdgeObligationRecord::decode,
+        )
+        .into_iter()
+        .filter(|obligation| {
+            matches!(
+                obligation.origin(),
+                giwri_engine::EdgeObligationOrigin::RouteDecision { decision: owner }
+                    if owner == decision.id()
+            )
+        })
+        .collect();
+        if obligations.len() != 2
+            || obligations
+                .iter()
+                .map(|obligation| obligation.target().as_str())
+                .collect::<BTreeSet<_>>()
+                != BTreeSet::from(["finish", "notify"])
+        {
+            continue;
+        }
+        let Some(root) = recorded(
+            project.path(),
+            RecordKind::ExecutionContinuation,
+            ExecutionContinuationRecord::decode,
+        )
+        .into_iter()
+        .find(|continuation| continuation.parent().is_none()) else {
+            continue;
+        };
+        interrupted = Some((project, decision.id(), obligations, root));
+        break;
+    }
+    let (project, decision_id, obligations, root) = interrupted
+        .expect("the interruption falls after atomic route admission and before successor visit");
+    let continuation =
+        ExecutionContinuationId::from_uuid(root.id().as_uuid()).expect("typed root identity");
+    let (resumed, sound) = run_resume_anchored(
+        &held(project.path()),
+        continuation,
+        &[],
+        None,
+        &mut Vec::new(),
+    )
+    .expect("resume follows the immutable route decision");
+    assert!(sound, "{resumed:?}");
+    assert_eq!(disposition_of(&resumed, "finish"), "resolved");
+    assert_eq!(disposition_of(&resumed, "notify"), "resolved");
+
+    let decisions = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    );
+    let build_decisions: Vec<_> = decisions
+        .iter()
+        .filter(|decision| decision.route_site().as_str() == "build")
+        .collect();
+    assert_eq!(
+        build_decisions.len(),
+        1,
+        "resume must not reevaluate the route"
+    );
+    assert_eq!(build_decisions[0].id(), decision_id);
+    let successors: BTreeMap<_, _> = recorded(
+        project.path(),
+        RecordKind::Activation,
+        ActivationRecord::decode,
+    )
+    .into_iter()
+    .filter(|activation| matches!(activation.summon().as_str(), "finish" | "notify"))
+    .map(|activation| (activation.summon().clone(), activation))
+    .collect();
+    assert_eq!(successors.len(), 2);
+    let child = recorded(
+        project.path(),
+        RecordKind::ExecutionContinuation,
+        ExecutionContinuationRecord::decode,
+    )
+    .into_iter()
+    .find(|continuation| continuation.parent() == Some(root.id()))
+    .expect("the authorized work is recorded under one child continuation");
+    for (target, activation) in successors {
+        let obligation = obligations
+            .iter()
+            .find(|obligation| obligation.target() == &target)
+            .expect("the route transaction admitted this selected target");
+        assert_eq!(activation.obligations(), &[obligation.id()]);
+        assert_eq!(activation.continuation(), child.id());
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "this fault-injection test verifies the complete before-finalization recovery contract"
+)]
+fn interruption_before_route_finalization_replays_from_the_pinned_source_once() {
+    const RITUAL: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"resume-route-before-finalize\"\nentries = [\"build\"]\n\n",
+        "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        "route = [{ when = \"otherwise\", to = [\"finish\", \"notify\"] }]\n\n",
+        "[ritual.summon.finish]\ncommand = [\"true\"]\nafter = [\"build\"]\n",
+        "[ritual.summon.notify]\ncommand = [\"true\"]\nafter = [\"build\"]\n",
+    );
+    let mut interrupted = None;
+    for nth in 1..100 {
+        let project = project();
+        let path = write_ritual(project.path(), RITUAL);
+        let observer = Arc::new(StopAtNthTransaction::new(
+            RegistryFailPoint::BeforeFinalizationBarrier,
+            nth,
+        ));
+        if run_observed(
+            &held(project.path()),
+            &path,
+            &[],
+            true,
+            &[],
+            None,
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+            &mut Vec::new(),
+        )
+        .is_ok()
+        {
+            continue;
+        }
+
+        let decisions = recorded(
+            project.path(),
+            RecordKind::RouteDecision,
+            RouteDecisionRecord::decode,
+        );
+        if !decisions.is_empty() {
+            continue;
+        }
+        let activations = recorded(
+            project.path(),
+            RecordKind::Activation,
+            ActivationRecord::decode,
+        );
+        let Some(build) = activations
+            .iter()
+            .find(|activation| activation.summon().as_str() == "build")
+        else {
+            continue;
+        };
+        let resolved = recorded(
+            project.path(),
+            RecordKind::ActivationResolution,
+            giwri_engine::ActivationResolutionFacts::decode,
+        )
+        .iter()
+        .any(|resolution| resolution.activation() == build.activation_id());
+        if !resolved {
+            continue;
+        }
+        let route_obligations = recorded(
+            project.path(),
+            RecordKind::EdgeObligation,
+            EdgeObligationRecord::decode,
+        )
+        .iter()
+        .any(|obligation| {
+            matches!(
+                obligation.origin(),
+                giwri_engine::EdgeObligationOrigin::RouteDecision { .. }
+            )
+        });
+        if route_obligations {
+            continue;
+        }
+        let Some(root) = recorded(
+            project.path(),
+            RecordKind::ExecutionContinuation,
+            ExecutionContinuationRecord::decode,
+        )
+        .into_iter()
+        .find(|continuation| continuation.parent().is_none()) else {
+            continue;
+        };
+        interrupted = Some((project, root));
+        break;
+    }
+    let (project, root) = interrupted
+        .expect("the interruption falls before the route decision transaction finalizes");
+    let continuation =
+        ExecutionContinuationId::from_uuid(root.id().as_uuid()).expect("typed root identity");
+    let (resumed, sound) = run_resume_anchored(
+        &held(project.path()),
+        continuation,
+        &[],
+        None,
+        &mut Vec::new(),
+    )
+    .expect("resume reevaluates the pinned terminal source and admits its route");
+    assert!(sound, "{resumed:?}");
+
+    let decisions = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    );
+    let source_decisions = decisions
+        .iter()
+        .filter(|decision| decision.route_site().as_str() == "build")
+        .collect::<Vec<_>>();
+    let [decision] = source_decisions.as_slice() else {
+        panic!("one route decision was admitted for the replayed source: {decisions:?}");
+    };
+    assert_eq!(
+        decision
+            .requested_targets()
+            .iter()
+            .map(Name::as_str)
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["finish", "notify"])
+    );
+    for target in ["finish", "notify"] {
+        assert_eq!(disposition_of(&resumed, target), "resolved");
+    }
+    let build = recorded(
+        project.path(),
+        RecordKind::Activation,
+        ActivationRecord::decode,
+    )
+    .into_iter()
+    .find(|activation| activation.summon().as_str() == "build")
+    .expect("the original resolved source Activation remains authoritative");
+    assert_eq!(
+        recorded(
+            project.path(),
+            RecordKind::Waking,
+            giwri_engine::Waking::decode
+        )
+        .iter()
+        .filter(|waking| waking.activation() == build.activation_id())
+        .count(),
+        1,
+        "route replay does not rerun its settled source"
+    );
+}
+
+#[test]
 fn resume_does_not_treat_project_attribution_as_authorization() {
     let project = project();
     let path = write_ritual(project.path(), LINEAR);
@@ -1456,7 +3069,8 @@ fn resume_replays_a_settled_producer_and_retries_its_consumer() {
     let path = write_ritual(project.path(), &text);
     let observer = Arc::new(StopAtNthTransaction::new(
         RegistryFailPoint::BeforeTransaction,
-        u32::try_from(transactions).expect("the test transaction count fits u32"),
+        u32::try_from(transactions - 1)
+            .expect("the attempt terminal transaction precedes the final policy decision"),
     ));
     let interrupted = run_observed(
         &held(project.path()),
@@ -1621,7 +3235,7 @@ fn resume_replays_a_settled_producer_and_retries_its_consumer() {
 )]
 fn resume_does_not_replay_a_terminal_failure_while_its_interrupted_diagnosis_resumes() {
     let ritual = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"diagnosis\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"sh\", \"-c\", \"exit 7\"]\n",
@@ -1794,7 +3408,7 @@ fn resume_does_not_replay_a_terminal_failure_while_its_interrupted_diagnosis_res
 )]
 fn resume_keeps_an_input_conflict_terminal_and_resumes_only_its_diagnosis() {
     let ritual = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"conflict\"\nentries = [\"a\", \"b\"]\n\n",
         "[ritual.summon.a]\n",
@@ -2008,7 +3622,7 @@ fn resume_keeps_an_input_conflict_terminal_and_resumes_only_its_diagnosis() {
 )]
 fn resume_retries_a_safe_private_waking_with_its_recorded_coordinates() {
     let ritual = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"private\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"true\"]\n",
@@ -2118,6 +3732,137 @@ fn resume_retries_a_safe_private_waking_with_its_recorded_coordinates() {
         .expect("resume adds one safe retry");
     assert_eq!(retry.coordinates().ordinal(), 1);
     assert_eq!(retry.coordinates().previous(), Some(prior_waking));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the ambiguous parent, sibling cuts, and aggregate-versus-leaf report form one durable projection assertion"
+)]
+fn graph_instance_report_counts_a_shared_ambiguous_waking_once_across_sibling_cuts() {
+    const RITUAL: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"ambiguous-report\"\nentries = [\"only\"]\n\n",
+        "[ritual.summon.only]\ncommand = [\"true\"]\n",
+        "ambiguous_retry = \"safe\"\n",
+    );
+    let mut interrupted = None;
+    for nth in 1..24 {
+        let project = project();
+        let path = write_ritual(project.path(), RITUAL);
+        let observer = Arc::new(StopAtNthTransaction::new(
+            RegistryFailPoint::BeforeFinalizationBarrier,
+            nth,
+        ));
+        let result = run_observed(
+            &held(project.path()),
+            &path,
+            &[],
+            true,
+            &[],
+            None,
+            DurabilityObservation::by(observer),
+            &default_workspace_root(),
+            &mut Vec::new(),
+        );
+        if result.is_ok() {
+            continue;
+        }
+
+        let wakings = recorded(
+            project.path(),
+            RecordKind::Waking,
+            giwri_engine::Waking::decode,
+        );
+        let results = recorded(
+            project.path(),
+            RecordKind::WakingResult,
+            giwri_engine::WakingResultFacts::decode,
+        );
+        if let [waking] = wakings.as_slice()
+            && results
+                .iter()
+                .all(|result| result.waking() != waking.waking())
+        {
+            interrupted = Some(project);
+            break;
+        }
+    }
+    let project = interrupted.expect("the durability failpoint leaves one ambiguous Waking");
+
+    let root = recorded(
+        project.path(),
+        RecordKind::ExecutionContinuation,
+        ExecutionContinuationRecord::decode,
+    )
+    .into_iter()
+    .find(|continuation| continuation.parent().is_none())
+    .expect("the ambiguous run admitted one root continuation");
+    let root_id = root.id();
+    let graph_instance = root.graph_instance();
+    let root_typed = ExecutionContinuationId::from_uuid(root_id.as_uuid())
+        .expect("the root continuation has a typed identity");
+    let (content, index) =
+        open_content_substrate(project.path(), &DurabilityObservation::unobserved())
+            .expect("the interrupted project substrate opens");
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        DurabilityObservation::unobserved(),
+        index.as_ref(),
+    );
+    let branch = giwri_engine::reconstruct_branch(
+        content.as_ref(),
+        &registry,
+        root_typed,
+        &giwri_store::Promised::nothing(),
+    )
+    .expect("the ambiguous parent branch reconstructs");
+    let inherited_cut = branch.segments()[0].record_ids().to_vec();
+    drop(branch);
+
+    for _ in 0..2 {
+        let child = ExecutionContinuationRecord::child(
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            graph_instance,
+            root_id,
+            inherited_cut.clone(),
+        )
+        .expect("a sibling continuation pins the shared parent cut");
+        let preserved = content
+            .preserve(
+                ExecutionContinuationRecord::DOMAIN,
+                &child.to_canonical_bytes(),
+            )
+            .expect("the sibling continuation body is preserved");
+        let mut transaction = registry.begin().expect("the registry begins a transaction");
+        transaction
+            .admit(child.id(), preserved)
+            .expect("the sibling continuation is admitted");
+        transaction
+            .finalize()
+            .expect("the sibling cut is finalized");
+    }
+    drop(registry);
+    drop(content);
+    drop(index);
+
+    let report = crate::why_execution_command::run_report_anchored(
+        true,
+        &held(project.path()),
+        &graph_instance.to_string(),
+    )
+    .expect("the GraphInstance report reads both sibling cuts");
+    let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(report["payload"]["branches"].as_array().unwrap().len(), 2);
+    assert_eq!(report["payload"]["outcome"]["ambiguous"], 1);
+    assert!(
+        report["payload"]["branches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|branch| branch["outcome"]["ambiguous"] == 1)
+    );
 }
 
 #[test]
@@ -2519,28 +4264,6 @@ fn resume_child_admission_failure_does_not_expose_a_child_continuation() {
     assert_eq!(after, before, "the failed transaction admits no child");
 }
 
-#[derive(Default)]
-struct ActivationContextProbe {
-    visits: Vec<giwri_engine::ActivationContext>,
-}
-
-impl ActivationDecider for ActivationContextProbe {
-    type Error = String;
-
-    fn visit(&mut self, context: &giwri_engine::ActivationContext) -> Result<(), Self::Error> {
-        self.visits.push(context.clone());
-        Ok(())
-    }
-
-    fn decide(&mut self, _: &Name, _: ActivationId) -> Result<Disposition, Self::Error> {
-        Ok(Disposition::ExecutionFailed)
-    }
-
-    fn skip(&mut self, _: &Name, _: ActivationId) -> Result<(), Self::Error> {
-        Ok(())
-    }
-}
-
 #[expect(
     clippy::too_many_lines,
     reason = "the authentic AttemptObserved fixture exercises the real executor and pins its durable result"
@@ -2560,7 +4283,7 @@ fn interrupted_attempt_observed_root() -> (
         let recover_marker = project.path().join("recover-ran.marker");
         let ritual = format!(
             concat!(
-                "giwri_schema = \"0.5.0\"\n\n",
+                "giwri_schema = \"0.5.1\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\n",
                 "default-runtime = \"local\"\nname = \"attempt-observed\"\n",
                 "entries = [\"build\"]\n\n",
@@ -2645,12 +4368,12 @@ fn interrupted_attempt_observed_root() -> (
         .expect("the pinned Ritual loads from the root GraphInstance");
     let (_, selected) = load_pinned_selection(&content, &instance, &loaded.graph, project.path())
         .expect("the pinned entry selection loads");
-    let mut probe = ActivationContextProbe::default();
+    let mut probe = super::tests::ScheduledOrigins::default();
     traverse(&loaded.graph, &selected, &mut probe)
         .expect("the pinned graph supplies its actual scheduler context");
     let activation_context = probe
-        .visits
-        .into_iter()
+        .contexts
+        .into_values()
         .find(|context| context.summon().as_str() == "build")
         .expect("the selected root entry has an Activation context");
     let activation = activation_context.activation();
@@ -3104,6 +4827,52 @@ fn resume_content_validation_rejects_an_unsupported_digest_domain() {
 
     assert!(error.contains("unsupported digest domain"), "{error}");
     assert!(error.contains("definition-text"), "{error}");
+}
+
+#[test]
+fn resume_content_validation_reads_json_projections_once_and_reports_missing_values() {
+    let project = project();
+    let content = giwri_store::ContentStore::new(
+        giwri_store::LocalObjectStore::create(project.path()).expect("the fixture store opens"),
+    );
+    let missing_file = giwri_domain::ContentDigest::compute(
+        giwri_domain::DigestDomain::FileContent,
+        b"not preserved",
+    );
+    let missing_json = giwri_domain::ContentDigest::compute(
+        giwri_domain::DigestDomain::JsonValue,
+        br#"{"answer":42}"#,
+    );
+    let present_file = content
+        .preserve(giwri_domain::DigestDomain::FileContent, br#"{"answer":42}"#)
+        .expect("the projected JSON bytes are preserved")
+        .digest();
+
+    let missing_file_projection =
+        giwri_engine::ImmutableValue::json_file(missing_file, missing_json)
+            .expect("the semantic and projected identities have their declared domains");
+    let missing_file_error =
+        super::resume::validate_resolved_value(&content, missing_file_projection).unwrap_err();
+    assert!(
+        missing_file_error.contains("no preserved value"),
+        "a missing projected file is reported before its JSON source: {missing_file_error}"
+    );
+
+    let missing_json_projection =
+        giwri_engine::ImmutableValue::json_file(present_file, missing_json)
+            .expect("the semantic and projected identities have their declared domains");
+    let missing_json_error =
+        super::resume::validate_resolved_value(&content, missing_json_projection).unwrap_err();
+    assert!(
+        missing_json_error.contains("no preserved value"),
+        "a missing semantic source is reported: {missing_json_error}"
+    );
+    assert!(
+        super::resume::validate_content_ref(&content, missing_json)
+            .unwrap_err()
+            .contains("required JSON value"),
+        "a direct JSON reference gets the JSON-specific diagnostic"
+    );
 }
 
 #[test]
@@ -3805,6 +5574,60 @@ fn resume_refuses_contradictory_pre_waking_input_sets_for_one_activation() {
 }
 
 #[test]
+fn a_side_branch_process_overlaps_the_next_recurrent_activation() {
+    let project = project();
+    let review2_started = project.path().join("review2-started");
+    let report1_started = project.path().join("report1-started");
+    let overlap = project.path().join("side-branch-overlapped-review2");
+    let review_script = format!(
+        "if test \"$ROUND\" = 2; then touch '{}'; for attempt in $(seq 1 300); do if test -e '{}'; then exit 0; fi; sleep 0.01; done; exit 1; fi\nexit 0",
+        review2_started.display(),
+        overlap.display(),
+    );
+    let report_script = format!(
+        "if test \"$ROUND\" = 1; then touch '{}'; for attempt in $(seq 1 300); do if test -e '{}'; then touch '{}'; exit 0; fi; sleep 0.01; done; exit 1; fi\nexit 0",
+        report1_started.display(),
+        review2_started.display(),
+        overlap.display(),
+    );
+    let command = |script: &str| {
+        format!(
+            "command = [\"sh\", \"-c\", {}]\n",
+            toml::Value::String(script.to_owned())
+        )
+    };
+    let ritual = format!(
+        concat!(
+            "giwri_schema = \"0.5.1\"\n\n",
+            "[ritual]\nruntime.local.capabilities = []\n",
+            "default-runtime = \"local\"\nname = \"side-overlap\"\nentries = [\"review\"]\n\n",
+            "[ritual.argument.rounds]\nkind = \"json\"\n",
+            "shape = {{ type = \"integer\", min = 1, max = 2 }}\ndefault = 2\n\n",
+            "[ritual.summon.review]\n{}",
+            "input = [{{ from = \"visit.number\", env = \"ROUND\" }}]\n",
+            "max_visits = {{ from = \"invocation.rounds\" }}\npolicy.resolved = [\"check\"]\n\n",
+            "[ritual.summon.check]\ncommand = [\"true\"]\n",
+            "input = [{{ from = \"visit.number\", env = \"ROUND\" }}]\n",
+            "policy.resolved = [\"review\", \"report\"]\n\n",
+            "[ritual.summon.report]\n{}",
+            "input = [{{ from = \"visit.number\", env = \"ROUND\" }}]\n",
+        ),
+        command(&review_script),
+        command(&report_script),
+    );
+    let (payload, _) = awaken(&project, &ritual);
+
+    assert!(
+        overlap.is_file(),
+        "the first-visit report and second-visit review ran concurrently: {payload:?}"
+    );
+    assert!(
+        payload.outcome.is_some(),
+        "the run reports an outcome: {payload:?}"
+    );
+}
+
+#[test]
 fn resumed_execution_maps_workspace_failure_before_child_admission() {
     let (project, root, _, _, _) = interrupted_linear_before_report_waking();
     let before = resume_pinned_record_counts(project.path());
@@ -3838,21 +5661,25 @@ fn resumed_execution_maps_workspace_failure_before_child_admission() {
         registry: &registry,
         parent: super::resume::continuation_record_id(root),
         secrets: &secrets,
+        max_in_flight: 1,
     };
+    let mut create_workspace = |_: giwri_domain::ExecutorInstanceId,
+                                project_root: &std::path::Path| {
+        super::resume::map_resume_workspace(
+            Err(std::io::Error::other(
+                "injected temporary-directory refusal",
+            )),
+            project_root,
+        )
+    };
+    let mut select_linux = super::select_sandbox;
     let error = super::resume::execute_resumed_branch_with(
         environment,
         prepared,
         None,
         &mut warnings,
-        |_, project_root| {
-            super::resume::map_resume_workspace(
-                Err(std::io::Error::other(
-                    "injected temporary-directory refusal",
-                )),
-                project_root,
-            )
-        },
-        super::select_sandbox,
+        &mut create_workspace,
+        &mut select_linux,
     )
     .expect_err("a workspace refusal stops before creating a child continuation");
     assert!(
@@ -3901,20 +5728,27 @@ fn resumed_execution_maps_sandbox_failure_before_child_admission() {
         registry: &registry,
         parent: super::resume::continuation_record_id(root),
         secrets: &secrets,
+        max_in_flight: 1,
     };
-    let error = super::resume::execute_resumed_branch_with(
-        environment,
-        prepared,
-        None,
-        &mut warnings,
-        |_, project_root| super::resume::map_resume_workspace(TempDir::new(), project_root),
-        |unsandboxed, _, _| {
+    let mut create_workspace = |_: giwri_domain::ExecutorInstanceId,
+                                project_root: &std::path::Path| {
+        super::resume::map_resume_workspace(TempDir::new(), project_root)
+    };
+    let mut select_linux =
+        |unsandboxed: bool, _: &std::path::Path, _: &mut Vec<giwri_protocol::MachineWarning>| {
             assert!(!unsandboxed, "resume requires the pinned Linux sandbox");
             Err(super::graph_instance_admission_error(
                 project.path(),
                 "injected sandbox selection refusal".to_owned(),
             ))
-        },
+        };
+    let error = super::resume::execute_resumed_branch_with(
+        environment,
+        prepared,
+        None,
+        &mut warnings,
+        &mut create_workspace,
+        &mut select_linux,
     )
     .expect_err("a sandbox refusal stops before creating a child continuation");
     assert!(
@@ -4022,7 +5856,7 @@ fn resume_refuses_a_persisted_admission_capture_without_its_pinned_grant() {
 }
 
 #[test]
-fn resume_refuses_a_selected_activation_naming_an_unknown_summon() {
+fn resume_refuses_an_activation_that_contradicts_its_claimed_edge() {
     let (source, root, report_activation, _, _) = interrupted_linear_before_report_waking();
     let activation = recorded(
         source.path(),
@@ -4037,9 +5871,11 @@ fn resume_refuses_a_selected_activation_naming_an_unknown_summon() {
     });
     let before = resume_registry_snapshot(copied.path());
     let error = run_resume_anchored(&held(copied.path()), root, &[], None, &mut Vec::new())
-        .expect_err("resume refuses an Activation outside its pinned Ritual");
+        .expect_err("resume refuses an Activation that contradicts its claimed edge");
     assert!(
-        error.to_string().contains("unknown Summon 'undeclared'"),
+        error
+            .to_string()
+            .contains("does not match claimed EdgeObligation"),
         "{error}"
     );
     assert_eq!(resume_registry_snapshot(copied.path()), before);
@@ -4048,7 +5884,7 @@ fn resume_refuses_a_selected_activation_naming_an_unknown_summon() {
 #[test]
 fn resume_refuses_pending_work_that_reaches_a_collection_input() {
     let ritual = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"collection-input\"\nentries = [\"list\"]\n\n",
         "[ritual.summon.list]\ncommand = [\"true\"]\n",
@@ -4180,6 +6016,20 @@ fn admit_corrupt_graph_root(
         DurabilityObservation::unobserved(),
         index.as_ref(),
     );
+    let invocation = content
+        .load(&configuration)
+        .ok()
+        .and_then(|bytes| EffectiveConfigurationSnapshot::decode(&bytes).ok())
+        .filter(|effective| effective.arguments().is_some())
+        .map(|effective| {
+            giwri_engine::InvocationValuesRecord::new(
+                giwri_domain::RecordId::generate(RecordKind::InvocationValues),
+                &instance,
+                &root,
+                &effective,
+            )
+            .expect("typed fixture configuration gets a matching invocation fact")
+        });
     let graph_body = content
         .preserve(GraphInstanceRecord::DOMAIN, &instance.to_canonical_bytes())
         .expect("the GraphInstance body is preserved");
@@ -4196,6 +6046,17 @@ fn admit_corrupt_graph_root(
     transaction
         .admit(root.id(), root_body)
         .expect("root admitted");
+    if let Some(invocation) = invocation {
+        let invocation_body = content
+            .preserve(
+                giwri_engine::InvocationValuesRecord::DOMAIN,
+                &invocation.to_canonical_bytes(),
+            )
+            .expect("the InvocationValues body is preserved");
+        transaction
+            .admit(invocation.id(), invocation_body)
+            .expect("InvocationValues admitted");
+    }
     transaction
         .finalize()
         .expect("the pair becomes authoritative");
@@ -4318,7 +6179,7 @@ fn pinned_automatic_entry_selection_refuses_ambiguous_or_inconsistent_history() 
     let digest = |domain| giwri_domain::ContentDigest::compute(domain, b"selection fixture");
     let graph_with_two_entries = crate::document_loading::load_text(
         concat!(
-            "giwri_schema = \"0.5.0\"\n\n",
+            "giwri_schema = \"0.5.1\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\n",
             "default-runtime = \"local\"\nname = \"selection\"\n",
             "entries = [\"first\", \"second\"]\n\n",
@@ -4379,6 +6240,99 @@ fn pinned_automatic_entry_selection_refuses_ambiguous_or_inconsistent_history() 
 
         assert!(error.to_string().contains(expected), "{error}");
     }
+}
+
+#[test]
+fn resume_pinned_selection_refuses_unavailable_or_malformed_configuration_values() {
+    let project = project();
+    let content = giwri_store::ContentStore::new(
+        giwri_store::LocalObjectStore::create(project.path()).expect("the fixture store opens"),
+    );
+    let graph = crate::document_loading::load_text(LINEAR.to_owned())
+        .expect("the single-entry Ritual is valid")
+        .graph;
+    let digest = |domain| giwri_domain::ContentDigest::compute(domain, b"pinned selection fixture");
+    let instance = |effective_configuration| {
+        GraphInstanceRecord::new(
+            RecordId::generate(RecordKind::GraphInstance),
+            digest(giwri_domain::DigestDomain::DefinitionText),
+            digest(giwri_domain::DigestDomain::NormalizedDefinition),
+            None,
+            None,
+            digest(giwri_domain::DigestDomain::ElaboratedGraph),
+            effective_configuration,
+            RecordId::generate(RecordKind::Capture),
+            digest(giwri_domain::DigestDomain::Tree),
+            GraphInstanceSource::ExternalLocalPath(std::path::PathBuf::from(
+                "/fixture/ritual.toml",
+            )),
+            giwri_domain::ObservationTimestamp::new(1, giwri_domain::ClockQuality::Unknown),
+            "fixture-executor",
+            "0.1.0",
+            None,
+        )
+        .expect("the synthetic instance pins valid typed identities")
+    };
+
+    let missing_configuration = digest(giwri_domain::DigestDomain::EffectiveConfiguration);
+    let error = super::resume::load_pinned_selection(
+        &content,
+        &instance(missing_configuration),
+        &graph,
+        project.path(),
+    )
+    .expect_err("the selected GraphInstance's pinned configuration must be present");
+    assert!(error.to_string().contains("no preserved value"), "{error}");
+
+    let malformed_configuration = content
+        .preserve(
+            giwri_domain::DigestDomain::EffectiveConfiguration,
+            b"not an effective configuration",
+        )
+        .expect("the malformed fixture bytes are preserved under their digest");
+    let error = super::resume::load_pinned_selection(
+        &content,
+        &instance(malformed_configuration.digest()),
+        &graph,
+        project.path(),
+    )
+    .expect_err("a digest-valid but malformed selection is refused");
+    assert!(error.to_string().contains("not canonical JSON"), "{error}");
+
+    let argument = Name::new("tier").expect("the invocation name is valid");
+    let declarations = BTreeMap::from([(
+        argument.clone(),
+        giwri_engine::ArgumentDeclaration::new(None, None)
+            .expect("the argument declaration is valid"),
+    )]);
+    let pinned = BTreeMap::from([(
+        argument,
+        (
+            giwri_engine::InvocationValueOrigin::Provided,
+            CanonicalJson::string("high"),
+        ),
+    )]);
+    let values = giwri_engine::InvocationValues::from_pinned(&declarations, &pinned)
+        .expect("the invocation value is valid");
+    let configuration = EffectiveConfigurationSnapshot::with_invocation_values(
+        &[Name::new("build").unwrap()],
+        giwri_engine::EntrySelectionSource::Explicit,
+        &values,
+    );
+    let configuration = content
+        .preserve(
+            giwri_domain::DigestDomain::EffectiveConfiguration,
+            configuration.canonical_bytes(),
+        )
+        .expect("the configuration is preserved but its JSON value is not");
+    let error = super::resume::load_pinned_selection(
+        &content,
+        &instance(configuration.digest()),
+        &graph,
+        project.path(),
+    )
+    .expect_err("resume validates invocation value content before selecting entries");
+    assert!(error.to_string().contains("required JSON value"), "{error}");
 }
 
 #[test]
@@ -4531,6 +6485,44 @@ fn resume_projection_rehydrates_a_pending_linear_branch_from_its_records() {
         input_set,
         "the consumer's pre-Waking input set is restored from its selected lineage"
     );
+}
+
+#[test]
+fn an_interrupted_branch_report_keeps_its_unresolved_consumer_open() {
+    let (project, root, _, _, _) = interrupted_linear_before_report_waking();
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) =
+        open_content_substrate(project.path(), &observation).expect("the substrate opens");
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
+    let branch = giwri_engine::reconstruct_branch(
+        &content,
+        &registry,
+        root,
+        &giwri_store::Promised::nothing(),
+    )
+    .expect("the interrupted branch reconstructs");
+
+    let report = super::report::outcome_report(&branch);
+
+    assert_eq!(report.frontier, super::report::OutcomeFrontier::Open);
+    assert!(
+        report.pending > 0,
+        "the unresolved report consumer remains live"
+    );
+    assert!(report.success_fraction.is_none());
+    let aggregate = super::report::OutcomeReport::from_branches(std::slice::from_ref(&branch));
+    assert_eq!(aggregate.frontier, report.frontier);
+    assert_eq!(aggregate.pending, report.pending);
+    let unresolved: Vec<_> = branch
+        .frontier()
+        .unresolved()
+        .map(giwri_engine::ActivationFrontier::activation)
+        .collect();
+    assert_eq!(branch.frontier().resume().activations(), unresolved);
 }
 
 #[test]
@@ -5815,7 +7807,7 @@ fn a_widening_capture_selection_is_refused_before_anything_is_observed() {
     let project = project();
     fs::write(
             project.path().join(PROJECT_MANIFEST),
-            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"allowed/\"]\n",
+            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"allowed/\"]\n",
         )
         .expect("the fixture configuration is written");
     fs::create_dir(project.path().join("allowed")).expect("the fixture directory");
@@ -5869,6 +7861,57 @@ fn a_capture_slot_that_does_not_match_the_observed_kind_fails_the_activation() {
     );
 }
 
+#[test]
+fn a_boundary_failure_can_follow_a_fallback_without_waking_evidence() {
+    let ritual = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+        "name = \"boundary-failure-route\"\nentries = [\"observe\"]\n\n",
+        "[ritual.summon.observe]\n",
+        "capture = { source = \"incoming/\" }\n",
+        "slots.snapshot = { kind = \"file\" }\n",
+        "route = [{ when = \"otherwise\", to = [\"recover\"] }]\n\n",
+        "[ritual.summon.recover]\ncommand = [\"true\"]\nafter = [\"observe\"]\n",
+    );
+    let project = project();
+    incoming(&project, b"a tree Capture cannot satisfy a file slot\n");
+    let (payload, sound) = awaken(&project, ritual);
+    assert!(
+        sound,
+        "the recovery Summon closes the failed source path successfully: {payload:?}"
+    );
+    assert_eq!(
+        payload
+            .outcome
+            .as_ref()
+            .unwrap()
+            .success_fraction
+            .as_deref(),
+        Some("1/1")
+    );
+    assert_eq!(disposition_of(&payload, "observe"), "execution_failed");
+    assert_eq!(disposition_of(&payload, "recover"), "resolved");
+
+    let decisions = recorded(
+        project.path(),
+        RecordKind::RouteDecision,
+        RouteDecisionRecord::decode,
+    );
+    let decision = decisions
+        .iter()
+        .find(|decision| decision.route_site().as_str() == "observe")
+        .expect("the Capture's terminal disposition routes without a WakingResult");
+    assert_eq!(
+        decision.terminal_fate().kind(),
+        RecordKind::TerminalDisposition
+    );
+    assert!(decision.waking_result().is_none());
+    assert!(matches!(
+        decision.matching(),
+        giwri_engine::RouteDecisionMatch::Fallback(_)
+    ));
+}
+
 /// A sandbox is arranged for the payloads this invocation can reach, and
 /// for no others.
 ///
@@ -5879,7 +7922,7 @@ fn a_capture_slot_that_does_not_match_the_observed_kind_fails_the_activation() {
 #[test]
 fn a_sandbox_is_arranged_only_for_the_payloads_this_invocation_can_reach() {
     let forked = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"ci\"\nentries = [\"observe\", \"build\"]\n\n",
         "[ritual.summon.observe]\n",
@@ -5974,7 +8017,7 @@ fn a_capture_source_is_read_by_kind_and_never_through_an_alias() {
 /// behind it. Both producer kinds reach it: a command that exits non-zero,
 /// and a Capture that refuses its source.
 const FAILED_PRODUCER_NO_VALUE_PUBLISH: &str = concat!(
-    "giwri_schema = \"0.5.0\"\n\n",
+    "giwri_schema = \"0.5.1\"\n\n",
     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
     "name = \"ci\"\nentries = [\"build\"]\n\n",
     "[ritual.summon.build]\n",
@@ -5991,7 +8034,7 @@ const FAILED_PRODUCER_NO_VALUE_PUBLISH: &str = concat!(
 #[test]
 fn a_publish_routed_from_a_producer_that_produced_nothing_records_a_boundary_failure() {
     let refusing_capture = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"ci\"\nentries = [\"observe\"]\n\n",
         "[ritual.summon.observe]\n",
@@ -6010,7 +8053,7 @@ fn a_publish_routed_from_a_producer_that_produced_nothing_records_a_boundary_fai
     ] {
         let project = project();
         let (payload, sound) = awaken(&project, text);
-        assert!(!sound, "{payload:?}");
+        assert!(sound, "the selected recovery path resolves: {payload:?}");
         assert_eq!(disposition_of(&payload, producer), "execution_failed");
         assert_eq!(
             disposition_of(&payload, "release"),
@@ -6237,8 +8280,8 @@ fn resume_keeps_a_boundary_failure_in_its_cause_owned_root_segment() {
         run_resume_anchored(&held(project.path()), root_id, &[], None, &mut Vec::new())
             .expect("resume reconstructs the root-owned BoundaryFailure and routes diagnose");
     assert!(
-        !sound,
-        "the prior build and release failures remain terminal: {resumed:?}"
+        sound,
+        "the resumed diagnostic path resolves the terminal outcome: {resumed:?}"
     );
     assert_eq!(disposition_of(&resumed, "build"), "execution_failed");
     assert_eq!(disposition_of(&resumed, "release"), "execution_failed");
@@ -6387,7 +8430,10 @@ fn an_established_collision_fails_the_activation_and_leaves_the_destination_alon
     fs::write(project.path().join("released/out.txt"), b"mine\n").expect("written");
 
     let (payload, sound) = awaken(&project, &publishes("released/"));
-    assert!(!sound, "{payload:?}");
+    assert!(
+        sound,
+        "the diagnostic branch resolves the terminal path: {payload:?}"
+    );
     assert_eq!(disposition_of(&payload, "release"), "execution_failed");
     assert_eq!(disposition_of(&payload, "diagnose"), "resolved");
     assert_eq!(disposition_of(&payload, "announce"), "skipped");
@@ -6431,6 +8477,15 @@ fn a_publish_stopped_mid_creation_is_ambiguous_and_keeps_its_progress() {
 
     assert!(!sound, "{payload:?}");
     assert_eq!(disposition_of(&payload, "release"), "publish_ambiguous");
+    let outcome = payload.outcome.as_ref().expect("reconstructed outcome");
+    assert_eq!(
+        outcome.frontier,
+        crate::awaken_command::OutcomeFrontier::Open
+    );
+    assert!(outcome.pending > 0);
+    assert_eq!(outcome.ambiguous, 1);
+    assert_eq!(outcome.success_fraction, None);
+    assert_eq!(outcome.provisional_success_fraction.as_deref(), Some("1/2"));
     assert_eq!(
         disposition_of(&payload, "diagnose"),
         "resolved",
@@ -6455,7 +8510,7 @@ fn a_publish_stopped_mid_creation_is_ambiguous_and_keeps_its_progress() {
 fn a_publish_that_never_reached_its_destination_is_a_plain_failure() {
     let project = project();
     let ritual = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\n",
@@ -6508,14 +8563,14 @@ fn a_publish_whose_project_root_stopped_naming_it_is_refused_before_it_crosses()
     fs::create_dir(&root).unwrap();
     fs::write(
             root.join(PROJECT_MANIFEST),
-            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n",
+            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n",
         )
         .unwrap();
 
     let moved = enclosing.path().join("moved");
     let ritual = format!(
         concat!(
-            "giwri_schema = \"0.5.0\"\n\n",
+            "giwri_schema = \"0.5.1\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -6535,7 +8590,10 @@ fn a_publish_whose_project_root_stopped_naming_it_is_refused_before_it_crosses()
     let (payload, sound) = run(&root, &path, &[], true, &[], None, &mut Vec::new())
         .expect("the engine infrastructure answers");
 
-    assert!(!sound, "a refused crossing is not a sound invocation");
+    assert!(
+        sound,
+        "a refused crossing followed by successful diagnosis resolves its path"
+    );
     assert_eq!(disposition_of(&payload, "build"), "resolved");
     assert_eq!(
         disposition_of(&payload, "release"),
@@ -6764,7 +8822,7 @@ fn the_report_renders_what_a_boundary_activation_did() {
         build.created, None,
         "ordinary work creates nothing outside its own private view"
     );
-    assert!(render_summary(&resolved).starts_with("awakened: 3/3"));
+    assert!(render_summary(&resolved).starts_with("ritual succeeded: 1 successes out of 1"));
 
     let unstable = super::tests::project();
     let sealed = unstable.path().join("released");

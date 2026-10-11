@@ -209,6 +209,32 @@ deserialize_from_string!(ProjectId);
 mod tests {
     use super::*;
 
+    macro_rules! check_declared_id_surface {
+        ($id:ty, $wire:literal) => {{
+            let value = <$id>::new($wire).unwrap();
+            assert_eq!(value.as_str(), $wire);
+            assert_eq!(value.to_string(), $wire);
+            assert_eq!($wire.parse::<$id>().unwrap(), value);
+            let encoded = serde_json::to_string(&value).unwrap();
+            assert_eq!(encoded, format!("\"{}\"", $wire));
+            assert_eq!(serde_json::from_str::<$id>(&encoded).unwrap(), value);
+
+            for invalid in ["", " padded", "padded ", "line\nbreak"] {
+                assert!(<$id>::new(invalid).is_err(), "{invalid:?}");
+                assert!(invalid.parse::<$id>().is_err(), "{invalid:?}");
+            }
+            assert!(serde_json::from_str::<$id>("42").is_err());
+        }};
+    }
+
+    #[test]
+    fn every_declared_identifier_uses_the_same_validated_string_surface() {
+        check_declared_id_surface!(GraphDefinitionId, "graph.example");
+        check_declared_id_surface!(ExpansionSiteId, "expansion.example");
+        check_declared_id_surface!(StorageObjectId, "object.example");
+        check_declared_id_surface!(PrincipalId, "principal.example");
+    }
+
     /// A project's durable identity is minted, is a `UUIDv7`, and is spelled
     /// exactly the way its siblings are spelled: bare. Nothing in this crate
     /// prefixes a bare identity with a namespace keyword — only [`crate::RecordId`]

@@ -17,14 +17,18 @@
 #![cfg(unix)]
 
 use assert_cmd::Command;
+use giwri_domain::RecordKind;
+use giwri_engine::{GraphInstanceRecord, RouteDecisionMatch, RouteDecisionRecord};
+use giwri_store::{ContentStore, DurableRecordRegistry, LocalObjectStore, RecordRegistry};
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 /// The executable worked example. Each Summon is annotated with the boundary
 /// law it stands for.
 const EXAMPLE: &str = concat!(
-    "giwri_schema = \"0.5.0\"\n\n",
+    "giwri_schema = \"0.5.1\"\n\n",
     "[ritual]\n",
     "name = \"boundary-summons\"\n",
     "entries = [\"build-report\"]\n",
@@ -46,15 +50,17 @@ const EXAMPLE: &str = concat!(
     // The Vigil is ordinary graph work over immutable data, and it sees the
     // re-observed state beside the artifact it is gating.
     "[ritual.summon.vigil-report]\n",
-    "command = [\"sh\", \"-c\", \"test -s input/report.txt && test -d now\"]\n",
+    "command = [\"sh\", \"-c\", \"test -s input/report.txt && test -d now && cp input/report.txt out/report.txt\"]\n",
     "input = [\n",
     "  { from = \"build-report.report\", target = \"/input/report.txt\", access = \"read\" },\n",
     "  { from = \"reobserve-source.snapshot\", target = \"/now\", access = \"read\" },\n",
     "]\n",
+    "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+    "slots.report = { path = \"/out/report.txt\", kind = \"file\" }\n",
     "after = [\"reobserve-source\"]\n\n",
     // Publish is the engine-side boundary sink: no Runtime, no Waking, no slots.
     "[ritual.summon.publish-report]\n",
-    "publish = { from = \"build-report.report\", destination = \"published/report.txt\" }\n",
+    "publish = { from = \"vigil-report.report\", destination = \"published/report.txt\" }\n",
     "after = [\"vigil-report\"]\n",
 );
 
@@ -68,7 +74,7 @@ fn project() -> TempDir {
     let root = TempDir::new().expect("a temporary project");
     fs::write(
         root.path().join("giwri.toml"),
-        "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"boundary-summons\"\n[capture]\ninclude = [\"src\"]\n",
+        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"boundary-summons\"\n[capture]\ninclude = [\"src\"]\n",
     )
     .expect("the configuration is written");
     fs::create_dir(root.path().join("src")).expect("the fixture directory");
@@ -107,6 +113,83 @@ fn awaken(root: &Path) -> serde_json::Value {
         String::from_utf8_lossy(&output.stderr)
     );
     value
+}
+
+fn awaken_with_rounds(root: &Path, rounds: u8) -> std::process::Output {
+    giwri()
+        .args([
+            "--json",
+            "--project",
+            root.to_str().expect("a UTF-8 path"),
+            "awaken",
+            root.join("ritual.toml").to_str().expect("a UTF-8 path"),
+            "--unsandboxed",
+            "--unlinked",
+            "--max-in-flight",
+            "1",
+            "--argument",
+            &format!("rounds={rounds}"),
+        ])
+        .output()
+        .expect("the command runs")
+}
+
+fn graph_instance_id(root: &Path) -> String {
+    let objects = LocalObjectStore::open_existing(root)
+        .expect("the actual binary leaves a readable object store")
+        .expect("the actual binary creates its object store");
+    let content = Arc::new(ContentStore::new(objects));
+    let registry = DurableRecordRegistry::create(root, content.clone())
+        .expect("the actual binary leaves a readable registry");
+    let admissions = registry
+        .enumerate(Some(RecordKind::GraphInstance))
+        .expect("the registry enumerates GraphInstance admissions");
+    let [admission] = admissions.as_slice() else {
+        panic!("one awaken invocation admits exactly one GraphInstance")
+    };
+    GraphInstanceRecord::decode(
+        &content
+            .load(&admission.digest())
+            .expect("the admitted GraphInstance body is retained"),
+    )
+    .expect("the GraphInstance body decodes")
+    .id()
+    .to_string()
+}
+
+fn route_decisions(root: &Path) -> Vec<RouteDecisionRecord> {
+    let objects = LocalObjectStore::open_existing(root)
+        .expect("the actual binary leaves a readable object store")
+        .expect("the actual binary creates its object store");
+    let content = Arc::new(ContentStore::new(objects));
+    let registry = DurableRecordRegistry::create(root, content.clone())
+        .expect("the actual binary leaves a readable registry");
+    registry
+        .enumerate(Some(RecordKind::RouteDecision))
+        .expect("the registry enumerates route decisions")
+        .iter()
+        .map(|admission| {
+            RouteDecisionRecord::decode(
+                &content
+                    .load(&admission.digest())
+                    .expect("the route decision body is retained"),
+            )
+            .expect("the route decision body decodes")
+        })
+        .collect()
+}
+
+fn report(root: &Path, graph_instance: &str) -> std::process::Output {
+    giwri()
+        .args([
+            "--json",
+            "--project",
+            root.to_str().expect("a UTF-8 path"),
+            "report",
+            graph_instance,
+        ])
+        .output()
+        .expect("the report command runs")
 }
 
 fn disposition(payload: &serde_json::Value, summon: &str) -> String {
@@ -176,4 +259,160 @@ fn the_boundary_example_runs_admission_capture_reobserve_vigil_and_publish() {
         report,
         "GIWRI declined to overwrite what was already at the destination"
     );
+}
+
+/// Bounded recurrence through the actual binary: an invocation value fixes
+/// the visit budget, carry is delivered to two selected branches, their values
+/// are joined, and a typed output predicate requests another visit or closes
+/// successfully.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the end-to-end recurrence specimen and its assertions stay together as one CLI contract"
+)]
+fn the_real_binary_runs_bounded_fanout_join_carry_and_terminal_accounting() {
+    const RECURRENCE: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n\n",
+        "[ritual]\nname = \"bounded-stop\"\nentries = [\"iterate\"]\n",
+        "default-runtime = \"local\"\nruntime.local.capabilities = []\n\n",
+        "[ritual.argument.rounds]\nkind = \"json\"\n",
+        "shape = { type = \"integer\", min = 1, max = 2 }\ndefault = 1\n\n",
+        "[ritual.argument.score]\nkind = \"json\"\n",
+        "shape = { type = \"integer\", min = 0, max = 1 }\ndefault = 0\n\n",
+        "[ritual.summon.iterate]\ncommand = [\"true\"]\n",
+        "max_visits = { from = \"invocation.rounds\" }\npolicy.resolved = [\"fold\"]\n\n",
+        "carry.score = { kind = \"json\", shape = { type = \"integer\", min = 0, max = 2 }, first = \"invocation.score\", next = \"choose.score\" }\n\n",
+        "[ritual.summon.fold]\n",
+        "command = [\"true\"]\n",
+        "policy.resolved = [\"inspect-a\", \"inspect-b\"]\n\n",
+        "[ritual.summon.inspect-a]\n",
+        "command = [\"sh\", \"-c\", \"printf '%s' \\\"$CARRY\\\" > out/score.json\"]\n",
+        "input = [{ from = \"visit.score\", env = \"CARRY\" }]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.score = { path = \"/out/score.json\", kind = \"json\", shape = { type = \"integer\", min = 0, max = 2 } }\n\n",
+        "[ritual.summon.inspect-b]\n",
+        "command = [\"sh\", \"-c\", \"printf '%s' \\\"$CARRY\\\" > out/score.json\"]\n",
+        "input = [{ from = \"visit.score\", env = \"CARRY\" }]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.score = { path = \"/out/score.json\", kind = \"json\", shape = { type = \"integer\", min = 0, max = 2 } }\n\n",
+        "[ritual.summon.choose]\n",
+        "command = [\"sh\", \"-c\", \"A=$(cat in/a.json); B=$(cat in/b.json); test \\\"$A\\\" = \\\"$B\\\"; NEXT=$((A + 1)); printf '%s' \\\"$NEXT\\\" > out/score.json; if [ \\\"$ROUND\\\" -lt \\\"$MAX\\\" ]; then printf true > out/repeat.json; else printf false > out/repeat.json; fi\"]\n",
+        "input = [",
+        " { from = \"inspect-a.score\", target = \"/in/a.json\", access = \"read\" },",
+        " { from = \"inspect-b.score\", target = \"/in/b.json\", access = \"read\" },",
+        " { from = \"visit.number\", env = \"ROUND\" },",
+        " { from = \"visit.max_visits\", env = \"MAX\" },",
+        "]\n",
+        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
+        "slots.score = { path = \"/out/score.json\", kind = \"json\", shape = { type = \"integer\", min = 0, max = 2 } }\n",
+        "slots.repeat = { path = \"/out/repeat.json\", kind = \"json\", shape = { type = \"boolean\" } }\n",
+        "route = [",
+        " { when = { output = \"repeat\", eq = true }, to = [\"iterate\"] },",
+        " { when = { output = \"repeat\", eq = false }, to = [\"finish\"] },",
+        "]\n\n",
+        "[ritual.summon.finish]\ncommand = [\"true\"]\nafter = [\"choose\"]\n",
+        "route = [{ when = \"otherwise\", to = [] }]\n",
+    );
+
+    for (rounds, expected_visits) in [(1, 1), (2, 2)] {
+        let root = project();
+        fs::write(root.path().join("ritual.toml"), RECURRENCE)
+            .expect("the recurrence Ritual is written");
+        let output = awaken_with_rounds(root.path(), rounds);
+        assert!(
+            output.status.success(),
+            "bounded stop is successful: stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        let value: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("the real binary emits a JSON envelope");
+        let payload = &value["payload"];
+        assert_eq!(payload["outcome"]["successes"], 1, "{payload}");
+        assert_eq!(payload["outcome"]["failures"], 0, "{payload}");
+        assert_eq!(payload["outcome"]["exhausted"], 0, "{payload}");
+        assert_eq!(payload["outcome"]["success_fraction"], "1/1", "{payload}");
+        assert_eq!(
+            payload["visits"]
+                .as_array()
+                .expect("the payload includes actual Summon visits")
+                .iter()
+                .filter(|visit| visit["summon"] == "iterate")
+                .count(),
+            expected_visits,
+            "{payload}"
+        );
+        for summon in ["inspect-a", "inspect-b", "choose"] {
+            assert_eq!(
+                payload["visits"]
+                    .as_array()
+                    .expect("the payload includes actual Summon visits")
+                    .iter()
+                    .filter(|visit| visit["summon"] == summon)
+                    .count(),
+                expected_visits,
+                "the fan-out branch and joined selector run once per visit: {payload}"
+            );
+        }
+        let visits = payload["visits"]
+            .as_array()
+            .expect("the payload includes actual Summon visits");
+        assert_eq!(
+            visits
+                .iter()
+                .filter(|visit| visit["summon"] == "finish")
+                .count(),
+            expected_visits,
+            "the unselected terminal alternative is represented as skipped per visit: {payload}"
+        );
+        assert_eq!(
+            visits
+                .iter()
+                .filter(|visit| visit["summon"] == "finish" && visit["disposition"] == "resolved")
+                .count(),
+            1,
+            "one terminal branch resolves after the final joined visit: {payload}"
+        );
+
+        let instance = graph_instance_id(root.path());
+        let policy_decisions = route_decisions(root.path());
+        assert!(
+            policy_decisions.iter().any(|decision| {
+                decision.route_site().as_str() == "iterate"
+                    && matches!(
+                        decision.matching(),
+                        RouteDecisionMatch::PolicyDisposition {
+                            disposition: giwri_domain::Disposition::Resolved,
+                            targets,
+                        } if targets.iter().any(|target| target.as_str() == "fold")
+                    )
+                    && decision.requested_targets().len() == 1
+                    && decision.requested_targets()[0].as_str() == "fold"
+                    && decision.admitted_targets() == decision.requested_targets()
+            }),
+            "the actual binary durably records a resolved legacy policy as a typed policy-disposition match"
+        );
+        let reported = report(root.path(), &instance);
+        assert!(
+            reported.status.success(),
+            "the real report command succeeds: stdout={} stderr={}",
+            String::from_utf8_lossy(&reported.stdout),
+            String::from_utf8_lossy(&reported.stderr),
+        );
+        let report: serde_json::Value = serde_json::from_slice(&reported.stdout)
+            .expect("the real report command emits a JSON envelope");
+        assert_eq!(report["payload"]["outcome"]["successes"], 1, "{report}");
+        assert_eq!(report["payload"]["outcome"]["failures"], 0, "{report}");
+        assert_eq!(
+            report["payload"]["outcome"]["success_fraction"], "1/1",
+            "{report}"
+        );
+        let cycles = report["payload"]["outcome"]["cycles"]
+            .as_array()
+            .expect("the GraphInstance report retains cycle progress");
+        assert_eq!(cycles.len(), 1, "{report}");
+        assert_eq!(cycles[0]["entry"], "iterate", "{report}");
+        assert_eq!(cycles[0]["current_visit"], expected_visits, "{report}");
+        assert_eq!(cycles[0]["budget"], rounds, "{report}");
+    }
 }

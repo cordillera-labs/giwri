@@ -118,7 +118,7 @@ mod tests {
     fn overlay(body: &str) -> std::result::Result<FaultOverlay, DefinitionError> {
         let text = format!(
             concat!(
-                "giwri_schema = \"0.5.0\"\n",
+                "giwri_schema = \"0.5.1\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"r\"\n",
                 "entries = [\"only\"]\n",

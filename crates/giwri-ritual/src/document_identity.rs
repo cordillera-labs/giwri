@@ -178,7 +178,7 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n",
+        "giwri_schema = \"0.5.1\"\n",
         "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"styled\"\n",
@@ -200,7 +200,7 @@ mod tests {
     /// order, array-of-tables instead of inline tables, and different
     /// whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n",
+        "giwri_schema = \"0.5.1\"\n",
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",
@@ -309,6 +309,64 @@ mod tests {
         );
     }
 
+    const DECLARATIONS: &str = concat!(
+        "giwri_schema = \"0.5.1\"\n",
+        "[ritual]\nname = \"recurrence\"\nentries = [\"review\"]\n",
+        "default-runtime = \"local\"\n",
+        "[ritual.runtime.local]\n",
+        "[ritual.argument.rounds]\nkind = \"json\"\n",
+        "shape = { type = \"integer\", min = 1, max = 8 }\ndefault = 3\n",
+        "[ritual.argument.seed]\nkind = \"json\"\nshape = { type = \"string\", max_bytes = 32 }\n",
+        "[ritual.summon.review]\ncommand = [\"true\"]\n",
+        "max_visits = { from = \"invocation.rounds\" }\n",
+        "carry.plan = { kind = \"tree\", first = \"invocation.seed\", next = \"fold.plan\" }\n",
+        "input = [\n",
+        " { from = \"invocation.seed\", env = \"SEED\" },\n",
+        " { from = \"visit.number\", env = \"ROUND\" },\n",
+        "]\nstdin = { from = \"visit.plan\" }\n",
+        "slots.result = { path = \"/out/result\", kind = \"json\" }\n",
+        "route = [\n",
+        " { when = { output = \"result.status\", eq = \"revise\" }, to = [\"again\"] },\n",
+        " { when = { output = \"result.status\", eq = \"done\" }, to = [\"finish\"] },\n",
+        "]\n",
+    );
+
+    #[test]
+    fn typed_declarations_and_recurrence_controls_contribute_to_definition_identity() {
+        let baseline = identity(DECLARATIONS).normalized_definition();
+        for edited in [
+            DECLARATIONS.replace("default = 3", "default = 4"),
+            DECLARATIONS.replace("env = \"SEED\"", "env = \"PLAN\""),
+            DECLARATIONS.replace(
+                "stdin = { from = \"visit.plan\" }",
+                "stdin = { from = \"invocation.seed\" }",
+            ),
+            DECLARATIONS.replace("path = \"/out/result\"", "path = \"/out/other\""),
+            DECLARATIONS.replace("eq = \"revise\"", "eq = \"retry\""),
+            DECLARATIONS.replace("invocation.rounds", "invocation.seed"),
+            DECLARATIONS.replace("next = \"fold.plan\"", "next = \"fold.other\""),
+        ] {
+            assert_ne!(baseline, identity(&edited).normalized_definition());
+        }
+    }
+
+    #[test]
+    fn typed_input_and_route_order_do_not_change_definition_identity() {
+        let reordered = DECLARATIONS
+            .replace(
+                " { from = \"invocation.seed\", env = \"SEED\" },\n { from = \"visit.number\", env = \"ROUND\" },",
+                " { from = \"visit.number\", env = \"ROUND\" },\n { from = \"invocation.seed\", env = \"SEED\" },",
+            )
+            .replace(
+                " { when = { output = \"result.status\", eq = \"revise\" }, to = [\"again\"] },\n { when = { output = \"result.status\", eq = \"done\" }, to = [\"finish\"] },",
+                " { when = { output = \"result.status\", eq = \"done\" }, to = [\"finish\"] },\n { when = { output = \"result.status\", eq = \"revise\" }, to = [\"again\"] },",
+            );
+        assert_eq!(
+            identity(DECLARATIONS).normalized_definition(),
+            identity(&reordered).normalized_definition()
+        );
+    }
+
     /// DB-INV-04: the fault overlay carries its own lineage, and an unfaulted
     /// Ritual has no identity in that domain at all.
     #[test]
@@ -354,7 +412,7 @@ mod tests {
     /// decision.
     ///
     /// The `giwri_schema` `0.2.0`, `0.2.1`, `0.2.2`, `0.2.3`, `0.2.4`,
-    /// `0.3.0`, `0.3.1`, `0.4.0` and `0.5.0` bumps were such decisions, and
+    /// `0.3.0`, `0.3.1`, `0.4.0`, `0.5.0` and `0.5.1` bumps were such decisions, and
     /// their shape is visible here: the definition text changed each time (the
     /// document declares a new constant), while the overlay and metadata
     /// digests below are byte-for-byte the ones taken under `0.0.1`. Every bump
@@ -363,21 +421,19 @@ mod tests {
     /// `0.4.0` — the project's own durable identity — and `0.5.0` — Capture as
     /// an explicit allowlist — moved only the `giwri.toml` surface, so they
     /// are the two bumps whose normalized-Ritual digest below is unchanged as
-    /// well, the same domain-isolation property the overlay has enjoyed all
-    /// along, now exercised on the domain that had never stood still before
-    /// them. That is the domain-isolation property, recorded rather than
-    /// argued: a bump that does not move a domain does not disturb its stored
-    /// identities.
+    /// well. `0.5.1` moves the Ritual domain to `0.3.2`, so the current worked
+    /// example has a new normalized-definition digest while the overlay and
+    /// metadata remain byte-identical.
     #[test]
     fn the_worked_example_pins_the_canonical_record_layout() {
         let identity = identity(WORKED_EXAMPLE);
         assert_eq!(
             identity.definition_text().to_string(),
-            "definition-text:b3:a3b89b54234e94850b35fb095168b978c5354c3a0e9054dfce7aa3193f7f033f"
+            "definition-text:b3:a308e7a4a1330b6ac810b4377a7cb14d834bcabd097ea20471c3140bfe6afed8"
         );
         assert_eq!(
             identity.normalized_definition().to_string(),
-            "normalized-definition:b3:5a967f01e9097986a63e4057886b6a7ddea8cd8a02367e0491a2814c3d624ced"
+            "normalized-definition:b3:5ee73d94dd6eab6ea4b2cd8fb078c645df48d007b6975a563c0eda30f8bbeee4"
         );
         assert_eq!(
             identity.normalized_fault_overlay().unwrap().to_string(),

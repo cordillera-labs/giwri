@@ -445,8 +445,11 @@ fn direct_outcome(outcome: &RunOutcome, limit: Duration) -> TerminalOutcome {
 /// remote implementation, or the development implementation that provides none
 /// — without the Waking lifecycle learning anything about namespaces. What the
 /// lifecycle does learn is [`Sandbox::kind`], which it records.
+///
+/// Implementations are shared by local worker threads: `launch` may be called
+/// concurrently for distinct Awakenings and must not rely on serialized calls.
 #[cfg(target_os = "linux")]
-pub trait Sandbox {
+pub trait Sandbox: Sync {
     /// What kind of isolation this implementation provides. Recorded on every
     /// Waking it runs.
     fn kind(&self) -> SandboxKind;

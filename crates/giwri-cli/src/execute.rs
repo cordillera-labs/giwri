@@ -148,7 +148,9 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         Command::Awaken {
             path,
             entry,
+            argument,
             events,
+            max_in_flight,
             unsandboxed,
             secret,
             history_revision,
@@ -158,7 +160,9 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                 &cli,
                 path,
                 entry,
+                argument,
                 *events,
+                *max_in_flight,
                 *unsandboxed,
                 secret,
                 history_revision.as_deref(),
@@ -170,9 +174,21 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         Command::Resume {
             continuation,
             events,
+            max_in_flight,
             secret,
         } => {
-            return dispatch_resume(&cli, continuation, *events, secret, out, err);
+            return dispatch_resume(
+                &cli,
+                continuation,
+                *events,
+                *max_in_flight,
+                secret,
+                out,
+                err,
+            );
+        }
+        Command::Report { graph_instance } => {
+            return dispatch_report(&cli, graph_instance, out, err);
         }
         Command::Init { grant_existing } => {
             return dispatch_init(&cli, *grant_existing, out, err);
@@ -291,7 +307,9 @@ fn report_awaken(
     anchored: &giwri_engine::ProjectAnchor,
     path: &Path,
     entry: &[String],
+    argument: &[String],
     events: bool,
+    max_in_flight: u8,
     unsandboxed: bool,
     secret: &[String],
     association_request: crate::history_association::AssociationRequest,
@@ -318,12 +336,14 @@ fn report_awaken(
     let mut choose = |question: &crate::history_association::AssociationQuestion| {
         prompt_history_association(question, err)
     };
-    let result = crate::awaken_command::run_anchored_with_association(
+    let result = crate::awaken_command::run_anchored_with_association_and_pool(
         anchored,
         path,
         entry,
+        argument,
         unsandboxed,
         secret,
+        usize::from(max_in_flight),
         association_request,
         &mut choose,
         events_sink,
@@ -463,7 +483,9 @@ fn dispatch_awaken(
     cli: &Cli,
     path: &Path,
     entry: &[String],
+    argument: &[String],
     events: bool,
+    max_in_flight: u8,
     unsandboxed: bool,
     secret: &[String],
     history_revision: Option<&str>,
@@ -502,7 +524,9 @@ fn dispatch_awaken(
         &anchored,
         path,
         entry,
+        argument,
         events,
+        max_in_flight,
         unsandboxed,
         secret,
         association_request,
@@ -518,6 +542,7 @@ fn dispatch_resume(
     cli: &Cli,
     continuation: &str,
     events: bool,
+    max_in_flight: u8,
     secret: &[String],
     out: &mut dyn Write,
     err: &mut dyn Write,
@@ -560,14 +585,34 @@ fn dispatch_resume(
     let render_json = cli.json || events;
     let mut warnings = Vec::new();
     let events_sink: Option<&mut dyn Write> = if events { Some(&mut *out) } else { None };
-    let result = crate::awaken_command::run_resume_anchored(
+    let result = crate::awaken_command::run_resume_anchored_with_pool(
         &anchored,
         continuation,
         secret,
+        usize::from(max_in_flight),
         events_sink,
         &mut warnings,
     );
     render_awaken_result(render_json, result, warnings, out, err)
+}
+
+fn dispatch_report(
+    cli: &Cli,
+    graph_instance: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let anchored = match resolved_project(cli, out, err) {
+        Ok(anchored) => anchored,
+        Err(reported) => return reported,
+    };
+    match crate::why_execution_command::run_report_anchored(cli.json, &anchored, graph_instance) {
+        Ok(rendered) => {
+            let _ = writeln!(out, "{rendered}");
+            ExitCode::from(EXIT_SUCCESS)
+        }
+        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+    }
 }
 
 fn prompt_history_association(
@@ -1229,12 +1274,12 @@ mod tests {
         let ritual = project.path().join("r.toml");
         std::fs::write(
             project.path().join("giwri.toml"),
-            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"r.toml\"]\n",
+            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"r.toml\"]\n",
         )
         .unwrap();
         std::fs::write(
             &ritual,
-            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n[ritual.summon.build]\ncommand = [\"true\"]\n",
+            "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n[ritual.summon.build]\ncommand = [\"true\"]\n",
         )
         .unwrap();
         let wrong_family = giwri_domain::RecordId::generate(giwri_domain::RecordKind::Activation);
@@ -1369,7 +1414,7 @@ mod tests {
     #[test]
     fn a_project_flag_is_validated_before_the_command_runs() {
         let ritual = fixture(WORKED_EXAMPLE);
-        let broken_project = fixture("giwri_schema = \"0.5.0\"\n");
+        let broken_project = fixture("giwri_schema = \"0.5.1\"\n");
         let (stdout, stderr) = run_args(&[
             "giwri",
             "--project",
@@ -1385,7 +1430,7 @@ mod tests {
     fn a_valid_project_flag_lets_the_command_run() {
         let ritual = fixture(WORKED_EXAMPLE);
         let project = fixture(
-            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
+            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
         );
         let (stdout, stderr) = run_args(&[
             "giwri",
@@ -1401,7 +1446,7 @@ mod tests {
     /// A `giwri.toml` whose first `exclude` entry is already covered by its
     /// second: valid path-scope algebra that removes nothing further.
     const USELESS_NARROWING: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
         "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/api/\", \"docs/\"]\n",
     );
 
@@ -1496,7 +1541,7 @@ mod tests {
     #[test]
     fn a_failure_with_no_warnings_carries_no_warnings_array() {
         let effective = concat!(
-            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (stdout, _, _) = run_failing_with_project(effective, true);
@@ -1507,7 +1552,7 @@ mod tests {
     #[test]
     fn an_effective_capture_narrowing_adds_no_warning_in_either_mode() {
         let effective = concat!(
-            "giwri_schema = \"0.5.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (_, stderr, _) = run_with_project(effective, false);
@@ -1947,11 +1992,11 @@ mod tests {
         let directory = tempfile::TempDir::new().unwrap();
         std::fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
+            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.5.0\"\n\n",
+            "giwri_schema = \"0.5.1\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
         );
@@ -1972,11 +2017,48 @@ mod tests {
             "--unsandboxed",
             "--unlinked",
         ]);
-        assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
+        assert!(
+            stdout.starts_with("ritual succeeded: 1 successes out of 1"),
+            "{stdout}"
+        );
         assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
+        );
+    }
+
+    #[test]
+    fn awaken_rejects_invalid_invocation_values_before_creating_engine_state() {
+        let (project, ritual) = awaken_project();
+        std::fs::write(
+            &ritual,
+            concat!(
+                "giwri_schema = \"0.5.1\"\n\n",
+                "[ritual]\nruntime.local.capabilities = []\n",
+                "default-runtime = \"local\"\nname = \"args\"\nentries = [\"build\"]\n\n",
+                "[ritual.summon.build]\ncommand = [\"true\"]\n\n",
+                "[ritual.argument.count]\nkind = \"json\"\n",
+                "shape = { type = \"integer\", min = 0, max = 5 }\n",
+            ),
+        )
+        .unwrap();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "awaken",
+            &ritual,
+            "--argument",
+            "count=6",
+            "--unlinked",
+        ]);
+        assert_eq!(stdout, "");
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+        assert!(stderr.contains("violates its JSON shape"), "{stderr}");
+        assert!(
+            !project.path().join(".giwri").exists(),
+            "argument validation precedes Capture and CAS/registry creation"
         );
     }
 
@@ -1995,7 +2077,10 @@ mod tests {
             "--unsandboxed",
             "--unlinked",
         ]);
-        assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
+        assert!(
+            stdout.starts_with("ritual succeeded: 1 successes out of 1"),
+            "{stdout}"
+        );
         assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
@@ -2022,8 +2107,25 @@ mod tests {
             .first()
             .expect("the completed run admitted its root");
         let root_id = root.id().to_string();
+        let graph_instance = root.graph_instance().to_string();
         drop(registry);
         drop(content);
+
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "report",
+            &graph_instance,
+        ]);
+        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(envelope["payload"]["graph_instance"], graph_instance);
+        assert_eq!(envelope["payload"]["outcome"]["frontier"], "closed");
+        assert_eq!(envelope["payload"]["outcome"]["successes"], 1);
+        assert_eq!(envelope["payload"]["outcome"]["success_fraction"], "1/1");
+        assert_eq!(stderr, "");
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS));
 
         let (stdout, stderr, status) = run_args_with_status(&[
             "giwri",
@@ -2124,6 +2226,52 @@ mod tests {
     }
 
     #[test]
+    fn report_dispatch_reports_project_resolution_failure_for_a_valid_instance_id() {
+        let project = tempfile::TempDir::new().unwrap();
+        let graph_instance =
+            giwri_domain::RecordId::generate(giwri_domain::RecordKind::GraphInstance);
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "report",
+            &graph_instance.to_string(),
+        ]);
+        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(envelope["error"]["code"], "project_not_initialized");
+        assert!(
+            envelope["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("giwri.toml")
+        );
+        assert_eq!(stderr, "");
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+    }
+
+    #[test]
+    fn report_dispatch_maps_unknown_instance_errors_through_the_command_envelope() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("giwri.toml"), "").unwrap();
+        let graph_instance =
+            giwri_domain::RecordId::generate(giwri_domain::RecordKind::GraphInstance);
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "report",
+            &graph_instance.to_string(),
+        ]);
+
+        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert!(envelope["error"]["code"].is_string(), "{envelope}");
+        assert_eq!(stderr, "");
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+    }
+
+    #[test]
     fn headless_awaken_requires_an_association_choice_before_creating_engine_state() {
         let (project, ritual) = awaken_project();
         let (stdout, stderr, status) = run_args_with_status(&[
@@ -2172,6 +2320,7 @@ mod tests {
             entries: vec!["build".to_owned()],
             sandbox: "linux-namespaces".to_owned(),
             visits: Vec::new(),
+            outcome: None,
             resume: None,
         };
 
@@ -2298,11 +2447,11 @@ mod tests {
         let project = tempfile::TempDir::new().unwrap();
         std::fs::write(
             project.path().join("giwri.toml"),
-            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
+            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.5.0\"\n\n",
+            "giwri_schema = \"0.5.1\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
         );
@@ -3207,7 +3356,7 @@ mod tests {
         std::fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.5.0\"\n",
+                "giwri_schema = \"0.5.1\"\n",
                 "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = [\"known/\"]\n",
             ),
@@ -3240,7 +3389,7 @@ mod tests {
         std::fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.5.0\"\n",
+                "giwri_schema = \"0.5.1\"\n",
                 "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = [\"known/\"]\nunmapped = \"refuse\"\n",
             ),
@@ -3277,7 +3426,7 @@ mod tests {
         std::fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.5.0\"\n",
+                "giwri_schema = \"0.5.1\"\n",
                 "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = []\n",
             ),
@@ -3327,7 +3476,7 @@ mod tests {
         std::fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.5.0\"\n",
+                "giwri_schema = \"0.5.1\"\n",
                 "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = [\"known/\"]\n",
             ),
@@ -3498,7 +3647,7 @@ mod tests {
             std::fs::write(
                 project.path().join("giwri.toml"),
                 concat!(
-                    "giwri_schema = \"0.5.0\"\n",
+                    "giwri_schema = \"0.5.1\"\n",
                     "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                     "[capture]\ninclude = []\n",
                 ),
@@ -3593,7 +3742,10 @@ mod tests {
             stderr.starts_with("warning: capture.exclude[0]:"),
             "human mode prints the warning ahead of the report: {stderr:?}"
         );
-        assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
+        assert!(
+            stdout.starts_with("ritual succeeded: 1 successes out of 1"),
+            "{stdout}"
+        );
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS)),
@@ -3632,11 +3784,11 @@ mod tests {
         let project = tempfile::TempDir::new().unwrap();
         std::fs::write(
             project.path().join("giwri.toml"),
-            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
+            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.5.0\"\n\n",
+            "giwri_schema = \"0.5.1\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
         );
@@ -3651,7 +3803,10 @@ mod tests {
             "--unsandboxed",
             "--unlinked",
         ]);
-        assert!(stdout.starts_with("awakened: 1/1"), "{stdout}");
+        assert!(
+            stdout.starts_with("ritual succeeded: 1 successes out of 1"),
+            "{stdout}"
+        );
         assert!(stderr.is_empty(), "no narrowing, nothing to warn about");
         assert_eq!(
             format!("{status:?}"),

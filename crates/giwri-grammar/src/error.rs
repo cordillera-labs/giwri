@@ -61,6 +61,28 @@ pub enum DefinitionErrorKind {
         value: String,
         expected: &'static str,
     },
+    /// A JSON slot/argument constraint is not a closed, realizable shape.
+    InvalidJsonShape(String),
+    /// An argument's authored TOML default cannot become its exact semantic JSON value.
+    InvalidArgumentDefault(String),
+    /// A typed invocation, visit, or producer-slot source was misspelled.
+    InvalidValueSource(crate::value_source::ValueSourceError),
+    /// A bounded-cycle entry annotation has an invalid local form.
+    InvalidRecurrenceAnnotation(String),
+    /// A route's value comparison has an invalid operator or literal set.
+    InvalidRouteComparison(String),
+    /// A route's physical-attempt predicate has an invalid kind or typed subtype.
+    InvalidRouteAttempt(String),
+    /// A route's terminal-detail predicate has an invalid code/evidence pairing.
+    InvalidRouteDetail(String),
+    /// A route rule has an invalid local predicate or target shape.
+    InvalidRouteRule(String),
+    /// A Summon used both the legacy output policy and authored route rules.
+    ConflictingSummonRouting,
+    /// A typed input has an invalid destination or conflicting source.
+    InvalidTypedInput(String),
+    /// A non-JSON slot attempted to declare a JSON value constraint.
+    ShapeOnNonJsonSlot,
     ConflictingInputSource,
     MissingInputSource,
     MissingCommandSlotPath(Name),
@@ -194,6 +216,29 @@ impl fmt::Display for DefinitionErrorKind {
             Self::UnknownValue { value, expected } => {
                 write!(f, "unknown value '{value}'; expected one of {expected}")
             }
+            Self::InvalidJsonShape(message) => write!(f, "invalid JSON shape: {message}"),
+            Self::InvalidArgumentDefault(message) => {
+                write!(f, "invalid invocation argument default: {message}")
+            }
+            Self::InvalidValueSource(error) => write!(f, "invalid value source: {error}"),
+            Self::InvalidRecurrenceAnnotation(message) => {
+                write!(f, "invalid recurrence annotation: {message}")
+            }
+            Self::InvalidRouteComparison(message) => {
+                write!(f, "invalid route comparison: {message}")
+            }
+            Self::InvalidRouteAttempt(message) => {
+                write!(f, "invalid route attempt predicate: {message}")
+            }
+            Self::InvalidRouteDetail(message) => {
+                write!(f, "invalid route detail predicate: {message}")
+            }
+            Self::InvalidRouteRule(message) => write!(f, "invalid route rule: {message}"),
+            Self::ConflictingSummonRouting => {
+                f.write_str("a Summon cannot declare both policy and route")
+            }
+            Self::InvalidTypedInput(message) => write!(f, "invalid typed input: {message}"),
+            Self::ShapeOnNonJsonSlot => f.write_str("only a 'json' slot may declare 'shape'"),
             Self::ConflictingInputSource => {
                 f.write_str("input entry declares both 'from' and 'evidence-from'")
             }
@@ -368,6 +413,10 @@ mod tests {
 
     /// The kinds that reject a document's shape and vocabulary.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the table asserts the public diagnostic for every shape-validation failure in one conformance test"
+    )]
     fn every_shape_error_kind_has_a_stable_message() {
         let cases = [
             (
@@ -392,7 +441,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
-                "unsupported schema version '0.0.2'; this build accepts '0.5.0'",
+                "unsupported schema version '0.0.2'; this build accepts '0.5.1'",
             ),
             (
                 DefinitionErrorKind::CaptureBindingOutsideGrant {
@@ -436,6 +485,54 @@ mod tests {
                     expected: "\"never\", \"exact\"",
                 },
                 "unknown value 'always'; expected one of \"never\", \"exact\"",
+            ),
+            (
+                DefinitionErrorKind::InvalidJsonShape("unknown shape member".to_owned()),
+                "invalid JSON shape: unknown shape member",
+            ),
+            (
+                DefinitionErrorKind::InvalidArgumentDefault("not a JSON scalar".to_owned()),
+                "invalid invocation argument default: not a JSON scalar",
+            ),
+            (
+                DefinitionErrorKind::InvalidValueSource(
+                    crate::value_source::ValueSourceError::Malformed(
+                        SlotRefError::MissingSeparator,
+                    ),
+                ),
+                "invalid value source: slot reference must be written as 'producer.slot'",
+            ),
+            (
+                DefinitionErrorKind::InvalidRecurrenceAnnotation("missing max_visits".to_owned()),
+                "invalid recurrence annotation: missing max_visits",
+            ),
+            (
+                DefinitionErrorKind::InvalidRouteComparison("multiple operators".to_owned()),
+                "invalid route comparison: multiple operators",
+            ),
+            (
+                DefinitionErrorKind::InvalidRouteAttempt("unknown attempt kind".to_owned()),
+                "invalid route attempt predicate: unknown attempt kind",
+            ),
+            (
+                DefinitionErrorKind::InvalidRouteDetail("evidence mismatch".to_owned()),
+                "invalid route detail predicate: evidence mismatch",
+            ),
+            (
+                DefinitionErrorKind::InvalidRouteRule("missing target".to_owned()),
+                "invalid route rule: missing target",
+            ),
+            (
+                DefinitionErrorKind::ConflictingSummonRouting,
+                "a Summon cannot declare both policy and route",
+            ),
+            (
+                DefinitionErrorKind::InvalidTypedInput("missing source".to_owned()),
+                "invalid typed input: missing source",
+            ),
+            (
+                DefinitionErrorKind::ShapeOnNonJsonSlot,
+                "only a 'json' slot may declare 'shape'",
             ),
         ];
 

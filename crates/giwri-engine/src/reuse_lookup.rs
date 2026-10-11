@@ -618,6 +618,7 @@ mod tests {
                 plan.command().to_vec(),
                 BTreeMap::new(),
                 Vec::new(),
+                Vec::new(),
                 None,
                 BTreeMap::new(),
                 Vec::new(),

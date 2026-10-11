@@ -15,13 +15,17 @@ pub use structural::{
 };
 
 use crate::graph_error::{GraphError, GraphErrorKind};
+use crate::recurrence::InferredCycle;
 use giwri_grammar::Name;
-use giwri_grammar::{Disposition, InputSource, Ritual, RuntimeDefinition};
+use giwri_grammar::{
+    Disposition, InputSource, InputValueSource, Ritual, RouteWhen, RuntimeDefinition,
+    ValueSource as SemanticValueSource,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A Ritual whose references, graph shape, scopes, and input-routing
 /// satisfiability have all been statically validated.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ValidatedRitual {
     inner: structural::ValidatedRitual,
 }
@@ -104,6 +108,12 @@ impl ValidatedRitual {
         self.inner.policy(summon)
     }
 
+    /// The statically inferred bounded cycle, if this Ritual has one.
+    #[must_use]
+    pub const fn cycle(&self) -> Option<&InferredCycle> {
+        self.inner.cycle()
+    }
+
     #[must_use]
     pub fn successors(&self) -> BTreeMap<Name, BTreeSet<Name>> {
         self.inner.successors()
@@ -137,8 +147,18 @@ fn check_input_routing(graph: &structural::ValidatedRitual) -> Result<(), GraphE
             }
         }
 
-        for (index, input) in summon.inputs.iter().enumerate() {
-            let reference = input.source.slot_ref();
+        for (index, input) in summon.typed_inputs.iter().enumerate() {
+            let (reference, source) = match &input.source {
+                InputValueSource::Semantic(SemanticValueSource::Resolution(reference)) => {
+                    (reference, InputSource::Resolution(reference.clone()))
+                }
+                InputValueSource::Evidence(reference) => {
+                    (reference, InputSource::Evidence(reference.clone()))
+                }
+                InputValueSource::Semantic(
+                    SemanticValueSource::Invocation(_) | SemanticValueSource::Visit(_),
+                ) => continue,
+            };
             let producer = &reference.producer;
 
             // Instance-initial project state and Gather projection completion
@@ -148,7 +168,7 @@ fn check_input_routing(graph: &structural::ValidatedRitual) -> Result<(), GraphE
                 continue;
             }
 
-            let key = if input.source.is_evidence() {
+            let key = if source.is_evidence() {
                 "evidence-from"
             } else {
                 "from"
@@ -157,7 +177,7 @@ fn check_input_routing(graph: &structural::ValidatedRitual) -> Result<(), GraphE
             let routed = routed_dispositions(graph, producer, consumer, &location)?;
 
             for disposition in routed {
-                match &input.source {
+                match &source {
                     InputSource::Resolution(_) if disposition != Disposition::Resolved => {
                         return Err(GraphError::new(
                             location,
@@ -213,6 +233,22 @@ fn routed_dispositions(
         if candidate != producer {
             continue;
         }
+        if let Some(route) = policy.route() {
+            for rule in &route.0 {
+                if !rule.targets.contains(consumer) {
+                    continue;
+                }
+                match &rule.when {
+                    RouteWhen::Output { .. } => routed.push(Disposition::Resolved),
+                    RouteWhen::Classified { disposition, .. } => routed.push(*disposition),
+                    // The fallback is checked after ordinary rules. The
+                    // static graph cannot prove which terminal class remains
+                    // unmatched, so each class remains a possible route here.
+                    RouteWhen::Otherwise => routed.extend(Disposition::ALL),
+                }
+            }
+            continue;
+        }
         for disposition in Disposition::ALL {
             if policy.successors(disposition).contains(consumer) {
                 routed.push(disposition);
@@ -241,9 +277,32 @@ mod tests {
         Name::new(value).unwrap()
     }
 
+    #[test]
+    fn validated_graph_exposes_its_structural_projection() {
+        let graph = validate(concat!(
+            "entries = [\"only\"]\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+        ))
+        .unwrap();
+        let only = name("only");
+
+        assert_eq!(graph.producer_kind(&only), Some(ProducerKind::Summon));
+        assert_eq!(graph.summons(), std::slice::from_ref(&only));
+        assert_eq!(graph.runtime_selection().get(&only), Some(&name("local")));
+        assert!(graph.runtime(&only).is_some());
+        assert!(graph.entries().contains(&only));
+        assert!(graph.templates().is_empty());
+        assert_eq!(graph.edges(), []);
+        assert_eq!(graph.relations(), []);
+        assert!(graph.policies().contains_key(&only));
+        assert!(graph.policy(&only).is_some());
+        assert!(graph.cycle().is_none());
+        assert!(graph.successors().is_empty());
+    }
+
     fn validate(body: &str) -> Result<ValidatedRitual, GraphError> {
         let text = format!(
-            "giwri_schema = \"0.5.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"
+            "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\n{body}"
         );
         let ritual = RitualDocument::parse(&text)
             .expect("fixture must parse before graph validation")
@@ -341,6 +400,27 @@ mod tests {
             },
             "every activating disposition must be capable of supplying the binding"
         );
+    }
+
+    #[test]
+    fn an_otherwise_route_is_not_proof_of_resolved_input_availability() {
+        let error = validate(concat!(
+            "entries = [\"a\"]\n",
+            "[ritual.summon.a]\n",
+            "command = [\"true\"]\n",
+            "slots.out = { path = \"/out\", kind = \"file\" }\n",
+            "route = [{ when = \"otherwise\", to = [\"b\"] }]\n",
+            "[ritual.summon.b]\n",
+            "command = [\"true\"]\n",
+            "input = [{ from = \"a.out\", target = \"/in\", access = \"read\" }]\n",
+        ))
+        .expect_err("otherwise can match any disposition, including failure");
+
+        assert!(matches!(
+            error.kind(),
+            GraphErrorKind::ResolutionInputUnavailable { reference, .. }
+                if reference == &SlotRef::parse("a.out").unwrap()
+        ));
     }
 
     #[test]

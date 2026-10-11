@@ -264,7 +264,7 @@ mod tests {
     use tempfile::TempDir;
 
     const STATUS_GRANT: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n",
+        "giwri_schema = \"0.5.1\"\n",
         "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"report\"\n",
         "[capture]\n",
         "include = [\"src/\", \"missing/\"]\n",
@@ -358,7 +358,7 @@ mod tests {
     #[test]
     fn human_empty_grant_names_its_reserved_only_meaning() {
         let text = concat!(
-            "giwri_schema = \"0.5.0\"\n",
+            "giwri_schema = \"0.5.1\"\n",
             "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"empty\"\n",
             "[capture]\ninclude = []\nunmapped = \"refuse\"\n",
         );
@@ -390,7 +390,7 @@ mod tests {
     #[test]
     fn local_refuse_provenance_makes_an_unmapped_report_unsound() {
         let text = concat!(
-            "giwri_schema = \"0.5.0\"\n",
+            "giwri_schema = \"0.5.1\"\n",
             "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"refusal\"\n",
             "[capture]\ninclude = [\"known/\"]\n",
         );

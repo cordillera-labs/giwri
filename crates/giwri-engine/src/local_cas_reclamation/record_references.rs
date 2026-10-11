@@ -4,10 +4,11 @@ use super::LocalCasReclamationError;
 use crate::history_payload_refs;
 use crate::record_encoding::RecordDecodeError;
 use crate::{
-    ActivationResolution, BoundaryFailure, CaptureRecord, ExecutionContinuationRecord,
-    GraphInstanceRecord, GraphInstanceSource, InputConflictFact, PublishAttempt, ResolvedInputSet,
-    RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition, Waking,
-    WakingResult,
+    ActivationResolution, BoundaryFailure, CaptureRecord, EdgeObligationRecord,
+    ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource, ImmutableValue,
+    InputConflictFact, InvocationValuesRecord, JoinDecisionRecord, PublishAttempt,
+    ResolvedInputSet, RouteDecisionRecord, RuntimeResolution, RuntimeResolutionResult,
+    StdioFragment, TerminalDisposition, TerminalOccurrenceRecord, Waking, WakingResult,
 };
 use giwri_domain::{ContentDigest, DigestDomain, RecordId, RecordKind};
 use giwri_history::HistoryRecord;
@@ -16,6 +17,12 @@ use giwri_store::{ContentStore, LocalObjectStore, RegisteredRecord};
 #[cfg(test)]
 #[path = "record_reference_tests.rs"]
 mod tests;
+
+fn input_value_references(value: ImmutableValue) -> impl Iterator<Item = ContentDigest> {
+    let projected = value.content();
+    let semantic = value.semantic_content();
+    std::iter::once(projected).chain((semantic != projected).then_some(semantic))
+}
 
 /// Loads, validates, and decodes one admitted record body using the codec that
 /// owns its record family, then returns only typed references to stored CAS
@@ -52,6 +59,12 @@ fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationErro
         RecordKind::BloodlineAdvance => DigestDomain::HistoryBloodlineAdvance,
         RecordKind::GrimoireDerivation => DigestDomain::HistoryGrimoireDerivation,
         RecordKind::GraphInstance => GraphInstanceRecord::DOMAIN,
+        RecordKind::InvocationValues => InvocationValuesRecord::DOMAIN,
+        RecordKind::LoopVisit => crate::LoopVisitRecord::DOMAIN,
+        RecordKind::RouteDecision => RouteDecisionRecord::DOMAIN,
+        RecordKind::EdgeObligation => EdgeObligationRecord::DOMAIN,
+        RecordKind::JoinDecision => JoinDecisionRecord::DOMAIN,
+        RecordKind::TerminalOccurrence => TerminalOccurrenceRecord::DOMAIN,
         RecordKind::ExecutionContinuation => ExecutionContinuationRecord::DOMAIN,
         RecordKind::Activation => crate::ActivationRecord::DOMAIN,
         RecordKind::ResolvedInputSet => ResolvedInputSet::DOMAIN,
@@ -89,9 +102,15 @@ fn decode_typed_body(
         | RecordKind::Bloodline
         | RecordKind::BloodlineAdvance
         | RecordKind::GrimoireDerivation => decode_history(admitted_id, kind, bytes),
-        RecordKind::GraphInstance | RecordKind::ExecutionContinuation | RecordKind::Activation => {
-            decode_provenance(kind, bytes)
-        }
+        RecordKind::GraphInstance
+        | RecordKind::InvocationValues
+        | RecordKind::ExecutionContinuation
+        | RecordKind::LoopVisit
+        | RecordKind::RouteDecision
+        | RecordKind::EdgeObligation
+        | RecordKind::JoinDecision
+        | RecordKind::Activation => decode_provenance(kind, bytes),
+        RecordKind::TerminalOccurrence => decode_terminal_occurrence(kind, bytes),
         RecordKind::ResolvedInputSet | RecordKind::InputConflict => decode_inputs(kind, bytes),
         RecordKind::RuntimeResolution
         | RecordKind::RuntimeResolutionResult
@@ -149,6 +168,38 @@ fn decode_provenance(
             }
             Ok((body.id(), references))
         }
+        RecordKind::InvocationValues => {
+            let body = InvocationValuesRecord::decode(bytes)
+                .map_err(|error| decode_error(kind, &error))?;
+            let references = std::iter::once(body.effective_configuration())
+                .chain(
+                    body.arguments()
+                        .iter()
+                        .map(crate::EffectiveArgumentReference::value),
+                )
+                .collect();
+            Ok((body.id(), references))
+        }
+        RecordKind::LoopVisit => {
+            let body = crate::LoopVisitRecord::decode(bytes)
+                .map_err(|error| decode_error(kind, &error))?;
+            Ok((body.id(), body.content_references().collect()))
+        }
+        RecordKind::RouteDecision => {
+            let body =
+                RouteDecisionRecord::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+            Ok((body.id(), body.content_references().collect()))
+        }
+        RecordKind::EdgeObligation => {
+            let body =
+                EdgeObligationRecord::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+            Ok((body.id(), body.content_references().collect()))
+        }
+        RecordKind::JoinDecision => {
+            let body =
+                JoinDecisionRecord::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+            Ok((body.id(), body.content_references().collect()))
+        }
         RecordKind::ExecutionContinuation => {
             let body = ExecutionContinuationRecord::decode(bytes)
                 .map_err(|error| decode_error(kind, &error))?;
@@ -174,8 +225,12 @@ fn decode_inputs(
             let references = body
                 .inputs()
                 .iter()
-                .map(|input| input.value().content())
-                .chain(body.stdin().map(|stdin| stdin.value().content()))
+                .flat_map(|input| input_value_references(input.value()))
+                .chain(
+                    body.stdin()
+                        .into_iter()
+                        .flat_map(|stdin| input_value_references(stdin.value())),
+                )
                 .collect();
             Ok((body.id(), references))
         }
@@ -187,16 +242,26 @@ fn decode_inputs(
                 .overlaps()
                 .iter()
                 .flat_map(|overlap| {
-                    std::iter::once(overlap.first().value().content())
-                        .chain(std::iter::once(overlap.second().value().content()))
-                        .chain(overlap.overlap().held().map(|value| value.content()))
-                        .chain(std::iter::once(overlap.overlap().asserted().content()))
+                    [overlap.first().value(), overlap.second().value()]
+                        .into_iter()
+                        .chain(overlap.overlap().held())
+                        .chain(std::iter::once(overlap.overlap().asserted()))
+                        .flat_map(input_value_references)
                 })
                 .collect();
             Ok((body.id(), references))
         }
         _ => Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),
     }
+}
+
+fn decode_terminal_occurrence(
+    kind: RecordKind,
+    bytes: &[u8],
+) -> Result<(RecordId, Vec<ContentDigest>), LocalCasReclamationError> {
+    let body =
+        TerminalOccurrenceRecord::decode(bytes).map_err(|error| decode_error(kind, &error))?;
+    Ok((body.id(), body.content_references().collect()))
 }
 
 fn decode_execution(

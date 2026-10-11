@@ -88,7 +88,12 @@
 //! than given an invented spelling; integers outside ±(2^53 − 1) and non-finite
 //! floats are refused for the reasons RFC 8785 gives.
 
+use crate::declaration_normalization::{
+    normalized_argument_definitions_record, normalized_carry_declarations_record,
+    normalized_max_visits_record, normalized_typed_inputs_record, normalized_typed_stdin_record,
+};
 use crate::record_members;
+use crate::route_normalization::normalized_route_rules_record;
 use giwri_domain::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError};
 use giwri_grammar::FaultOverlay;
 use giwri_grammar::Name;
@@ -189,6 +194,12 @@ pub fn normalized_ritual_record(document: &RitualDocument) -> CanonicalJson {
         members.push(member(
             "default-runtime",
             CanonicalJson::string(default_runtime.as_str()),
+        ));
+    }
+    if !ritual.arguments.is_empty() {
+        members.push(member(
+            "argument",
+            normalized_argument_definitions_record(&ritual.arguments),
         ));
     }
     push_keyed_constructs(
@@ -412,6 +423,14 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
     if let Some(stdin) = &summon.stdin {
         members.push(member("stdin", stdin_record(stdin)));
     }
+    // Producer-slot stdin is already stated by the established `stdin`
+    // record. The typed member adds the invocation/visit forms that have no
+    // legacy projection, leaving existing 0.5.0 bytes intact.
+    if summon.stdin.is_none()
+        && let Some(stdin) = &summon.typed_stdin
+    {
+        members.push(member("typed_stdin", normalized_typed_stdin_record(stdin)));
+    }
     if let Some(capture) = summon.diagnostic_capture {
         members.push(member(
             "diagnostic_capture",
@@ -427,6 +446,18 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
         .map(|input| input_record(input, PathSpelling::Authored))
         .collect();
     push_unless_empty(&mut members, "input", canonical_set(inputs));
+    let typed_only_inputs = summon
+        .typed_inputs
+        .iter()
+        .filter(|input| !has_legacy_input_projection(input))
+        .cloned()
+        .collect::<Vec<_>>();
+    if !typed_only_inputs.is_empty() {
+        members.push(member(
+            "typed_input",
+            normalized_typed_inputs_record(&typed_only_inputs),
+        ));
+    }
 
     let bindings = summon
         .bindings
@@ -442,9 +473,43 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
     if let Some(policy) = &summon.policy {
         members.push(member("policy", policy_record(policy)));
     }
+    if let Some(route) = &summon.route {
+        // Route thresholds are parsed from the authored surface, which bounds
+        // them to exact canonical integers before they reach this record.
+        let route_record = normalized_route_rules_record(route)
+            .expect("parsed route thresholds are canonicalizable");
+        members.push(member("route", route_record));
+    }
+    if let Some(max_visits) = &summon.max_visits {
+        members.push(member(
+            "max_visits",
+            normalized_max_visits_record(max_visits),
+        ));
+    }
+    if !summon.carry.is_empty() {
+        members.push(member(
+            "carry",
+            normalized_carry_declarations_record(&summon.carry),
+        ));
+    }
     push_unless_empty(&mut members, "after", canonical_set(names(&summon.after)));
 
     CanonicalJson::object_of_distinct_members(members)
+}
+
+/// Whether the established consumer-input record already carries every
+/// semantic fact from this typed input. Legacy materialized producer inputs
+/// (including evidence inputs) are recorded there with their authored target;
+/// invocation, visit, and environment declarations need their typed record.
+fn has_legacy_input_projection(input: &giwri_grammar::TypedInput) -> bool {
+    matches!(
+        (&input.source, &input.delivery),
+        (
+            giwri_grammar::InputValueSource::Semantic(giwri_grammar::ValueSource::Resolution(_))
+                | giwri_grammar::InputValueSource::Evidence(_),
+            giwri_grammar::InputDelivery::Materialized { .. }
+        )
+    )
 }
 
 pub(crate) fn runtime_definition_record(runtime: &RuntimeDefinition) -> CanonicalJson {
@@ -607,6 +672,9 @@ pub(crate) fn summon_slot_record(slot: &SummonSlot, spelling: PathSpelling) -> C
         None => {}
     }
     members.push(member("kind", CanonicalJson::string(slot.kind.keyword())));
+    if let Some(shape) = &slot.shape {
+        members.push(member("shape", shape.to_canonical_json()));
+    }
     CanonicalJson::object_of_distinct_members(members)
 }
 
@@ -753,7 +821,7 @@ mod tests {
     fn metadata_record(body: &str) -> Result<String, NormalizationError> {
         let text = format!(
             concat!(
-                "giwri_schema = \"0.5.0\"\n",
+                "giwri_schema = \"0.5.1\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"r\"\n",
                 "entries = [\"only\"]\n",
@@ -770,7 +838,7 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n",
+        "giwri_schema = \"0.5.1\"\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"minimal\"\n",
         "entries = [\"only\"]\n",
@@ -787,7 +855,7 @@ mod tests {
             ritual_record(MINIMAL),
             concat!(
                 r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
-                r#""ritual_schema":"0.3.1","runtime":{"local":{}},"schema":1,"#,
+                r#""ritual_schema":"0.3.2","runtime":{"local":{}},"schema":1,"#,
                 r#""summon":{"only":{"command":["true"]}}}"#
             ),
             "a Runtime declaring nothing records an empty definition",
@@ -795,6 +863,23 @@ mod tests {
         assert!(
             !ritual_record(MINIMAL).contains(r#""capabilities""#),
             "an empty capability list is an absent collection like every other"
+        );
+    }
+
+    /// The 0.5.0 mapping remains an immutable part of history even though the
+    /// latest-only parser now rejects that authored value. Reconstructing the
+    /// old domain selection directly pins the historical record bytes.
+    #[test]
+    fn the_historical_050_ritual_record_keeps_its_031_schema_marker() {
+        let mut historical = document(MINIMAL);
+        historical.schemas.ritual = giwri_grammar::SchemaVersion::new("0.3.1").unwrap();
+        assert_eq!(
+            rendered(&normalized_ritual_record(&historical)),
+            concat!(
+                r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
+                r#""ritual_schema":"0.3.1","runtime":{"local":{}},"schema":1,"#,
+                r#""summon":{"only":{"command":["true"]}}}"#
+            )
         );
     }
 
@@ -811,7 +896,7 @@ mod tests {
         let boundary = |body: &str| {
             format!(
                 concat!(
-                    "giwri_schema = \"0.5.0\"\n",
+                    "giwri_schema = \"0.5.1\"\n",
                     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                     "name = \"r\"\n",
                     "entries = [\"only\"]\n",
@@ -886,7 +971,7 @@ mod tests {
     #[test]
     fn a_fully_declared_summon_records_every_authored_key() {
         let text = concat!(
-            "giwri_schema = \"0.5.0\"\n",
+            "giwri_schema = \"0.5.1\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "runtime.net.capabilities = [\"network\"]\n",
             "name = \"r\"\n",
@@ -927,7 +1012,7 @@ mod tests {
                 r#""key":"scenario_id","template":"only"}},"#,
                 r#""gather":{"results":{"expansion":"runs","member-slot":"result","#,
                 r#""slots":{"population":{"kind":"collection"}}}},"#,
-                r#""name":"r","ritual_schema":"0.3.1","#,
+                r#""name":"r","ritual_schema":"0.3.2","#,
                 r#""runtime":{"local":{},"net":{"capabilities":["network"]}},"schema":1,"#,
                 r#""summon":{"first":{"after":["only"],"#,
                 r#""ambiguous_retry":"safe","#,
@@ -943,11 +1028,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_json_slot_records_its_shape() {
+        let record = ritual_record(concat!(
+            "giwri_schema = \"0.5.1\"\n",
+            "[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+            "default-runtime = \"local\"\nruntime.local.capabilities = []\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+            "slots.state = { path = \"/state.json\", kind = \"json\", ",
+            "shape = { type = \"integer\", min = 1, max = 5 } }\n",
+        ));
+
+        assert!(record.contains(
+            r#""slots":{"state":{"kind":"json","path":"/state.json","shape":{"max":5,"min":1,"type":"integer"}}}"#
+        ));
+    }
+
     /// Authored order survives only where order is semantic.
     #[test]
     fn set_valued_lists_are_ordered_and_deduplicated_while_argv_is_not() {
         let text = concat!(
-            "giwri_schema = \"0.5.0\"\n",
+            "giwri_schema = \"0.5.1\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "runtime.net.capabilities = [\"network\", \"network\"]\n",
             "name = \"r\"\n",
@@ -1062,13 +1163,13 @@ mod tests {
     }
 
     /// The bump's whole point, checked rather than asserted: the `giwri_schema`
-    /// the author writes has moved to `0.5.0`, and the overlay domain — which
+    /// the author writes has moved to `0.5.1`, and the overlay domain — which
     /// no row has ever moved — still records `0.0.1`, so every stored
     /// `normalized-fault-overlay` digest survives every bump byte for byte.
     ///
-    /// The `0.5.0` row moved only the `giwri.toml` surface, so the Ritual
-    /// domain stands still across it too and still records `0.3.1`, the version
-    /// the `0.3.1` row gave it. Two domains unmoved by one authored bump is the
+    /// The `0.5.1` row moves the Ritual surface to `0.3.2` while the overlay
+    /// remains at `0.0.1` and project at `0.3.0`. The earlier `0.5.0` row is
+    /// retained unchanged in the historical mapping table. Two domains unmoved by one authored bump is the
     /// same property the overlay has demonstrated all along, and the authored
     /// constant and a domain version being different numbers at the same time
     /// is exactly what the table exists to make possible.
@@ -1083,13 +1184,13 @@ mod tests {
     fn an_unmoved_domain_records_its_own_version_across_an_authored_bump() {
         use giwri_grammar::SCHEMA_VERSION;
 
-        assert_eq!(SCHEMA_VERSION, "0.5.0");
+        assert_eq!(SCHEMA_VERSION, "0.5.1");
         let schemas = document(MINIMAL).schemas;
         assert_eq!(schemas.fault_overlay.to_string(), "0.0.1");
         assert_eq!(
             schemas.ritual.to_string(),
-            "0.3.1",
-            "the `0.5.0` row moved only the manifest surface, so the Ritual domain stands still"
+            "0.3.2",
+            "the `0.5.1` row moves the Ritual domain for bounded recurrence"
         );
         assert_eq!(schemas.project.to_string(), "0.3.0");
 
@@ -1116,7 +1217,7 @@ mod tests {
             "the overlay bytes are pinned across the authored-constant bump"
         );
         assert!(
-            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.3.1""#),
+            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.3.2""#),
             "while the moved domain carries the new surface version"
         );
     }
@@ -1133,7 +1234,7 @@ mod tests {
             ritual_record(MINIMAL),
             concat!(
                 r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
-                r#""ritual_schema":"0.3.1","runtime":{"local":{}},"schema":1,"#,
+                r#""ritual_schema":"0.3.2","runtime":{"local":{}},"schema":1,"#,
                 r#""summon":{"only":{"command":["true"]}}}"#
             ),
             "neither `env` nor `secrets` was authored, so neither member appears"
@@ -1148,7 +1249,7 @@ mod tests {
     #[test]
     fn runtime_secret_requirements_record_reference_and_delivery_as_a_set() {
         let text = concat!(
-            "giwri_schema = \"0.5.0\"\n",
+            "giwri_schema = \"0.5.1\"\n",
             "[ritual]\n",
             "default-runtime = \"publish\"\n",
             "name = \"r\"\n",
@@ -1209,7 +1310,7 @@ mod tests {
         let sourced = |declaration: &str| {
             ritual_record(&format!(
                 concat!(
-                    "giwri_schema = \"0.5.0\"\n",
+                    "giwri_schema = \"0.5.1\"\n",
                     "[ritual]\n",
                     "default-runtime = \"local\"\n",
                     "name = \"minimal\"\n",
@@ -1251,7 +1352,7 @@ mod tests {
     #[test]
     fn runtime_env_is_a_keyed_map_absent_when_omitted() {
         let text = concat!(
-            "giwri_schema = \"0.5.0\"\n",
+            "giwri_schema = \"0.5.1\"\n",
             "[ritual]\n",
             "runtime.local.capabilities = []\n",
             "runtime.local.env = { RUST_LOG = \"debug\", PATH = \"/usr/bin\" }\n",
@@ -1474,7 +1575,7 @@ mod tests {
     #[test]
     fn a_stdin_declaration_is_recorded_as_its_authored_table() {
         let text = concat!(
-            "giwri_schema = \"0.5.0\"\n",
+            "giwri_schema = \"0.5.1\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"minimal\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",

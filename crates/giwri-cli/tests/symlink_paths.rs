@@ -11,7 +11,7 @@ mod unix {
     use tempfile::TempDir;
 
     const BASE: &str = concat!(
-        "giwri_schema = \"0.5.0\"\n\n",
+        "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
@@ -37,7 +37,7 @@ mod unix {
         write_file(
             real_project.path(),
             "giwri.toml",
-            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[capture]\ninclude = []\n",
+            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[capture]\ninclude = []\n",
         );
         let file_via_link = link.join("ci.toml");
 
@@ -69,7 +69,7 @@ mod unix {
             real_project.path(),
             "giwri.toml",
             &format!(
-                "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[capture]\ninclude = [\"ci.toml\"]\n\n{stanza}"
+                "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[capture]\ninclude = [\"ci.toml\"]\n\n{stanza}"
             ),
         );
 
@@ -111,7 +111,7 @@ mod unix {
         write_file(
             project.path(),
             "giwri.toml",
-            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[capture]\ninclude = []\n",
+            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[capture]\ninclude = []\n",
         );
         // Put the file where sub/../ci.toml will actually land after the
         // symlink is resolved: the link target's own parent.
@@ -157,7 +157,7 @@ mod unix {
         write_file(
             project.path(),
             "giwri.toml",
-            "giwri_schema = \"0.5.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[capture]\ninclude = []\n",
+            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[capture]\ninclude = []\n",
         );
         write_file(project.path(), "README.md", "readme\n");
 

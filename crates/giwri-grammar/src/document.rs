@@ -439,6 +439,30 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
             },
         },
     ),
+    // Typed invocation values, bounded recurrence, route decisions, and
+    // consumer-side typed inputs extend the Ritual surface. The project and
+    // fault-overlay domains are unchanged; 0.5.0 remains historical mapping
+    // data, while this build accepts only the new latest row.
+    (
+        "0.5.1",
+        DomainSchemas {
+            ritual: SchemaVersion {
+                major: 0,
+                minor: 3,
+                patch: 2,
+            },
+            fault_overlay: SchemaVersion {
+                major: 0,
+                minor: 0,
+                patch: 1,
+            },
+            project: SchemaVersion {
+                major: 0,
+                minor: 3,
+                patch: 0,
+            },
+        },
+    ),
 ];
 
 /// The domain versions [`SCHEMA_VERSION`] selects: the newest row of
@@ -617,7 +641,7 @@ mod tests {
     fn minimal(extra: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.5.0\"\n",
+                "giwri_schema = \"0.5.1\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
                 "entries = [\"only\"]\n",
@@ -633,7 +657,7 @@ mod tests {
     fn with_root_key(entry: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.5.0\"\n",
+                "giwri_schema = \"0.5.1\"\n",
                 "{}\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
@@ -1102,6 +1126,26 @@ mod tests {
                         },
                     }
                 ),
+                (
+                    "0.5.1",
+                    DomainSchemas {
+                        ritual: SchemaVersion {
+                            major: 0,
+                            minor: 3,
+                            patch: 2
+                        },
+                        fault_overlay: SchemaVersion {
+                            major: 0,
+                            minor: 0,
+                            patch: 1
+                        },
+                        project: SchemaVersion {
+                            major: 0,
+                            minor: 3,
+                            patch: 0
+                        },
+                    }
+                ),
             ]
         );
 
@@ -1118,9 +1162,23 @@ mod tests {
         // moves only the project surface, the first row since the first to
         // leave the Ritual domain standing still, and the tenth — Capture as
         // an explicit allowlist — moves only the project surface too, for the
-        // same reason and with the same consequence.
-        assert_eq!(SCHEMA_TABLE.len(), 11);
-        let (first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh) = (
+        // same reason and with the same consequence. The eleventh — bounded
+        // recurrence and typed routing — moves only the Ritual surface.
+        assert_eq!(SCHEMA_TABLE.len(), 12);
+        let (
+            first,
+            second,
+            third,
+            fourth,
+            fifth,
+            sixth,
+            seventh,
+            eighth,
+            ninth,
+            tenth,
+            eleventh,
+            twelfth,
+        ) = (
             SCHEMA_TABLE[0].1,
             SCHEMA_TABLE[1].1,
             SCHEMA_TABLE[2].1,
@@ -1132,6 +1190,7 @@ mod tests {
             SCHEMA_TABLE[8].1,
             SCHEMA_TABLE[9].1,
             SCHEMA_TABLE[10].1,
+            SCHEMA_TABLE[11].1,
         );
         assert_ne!(first.ritual, second.ritual);
         assert_ne!(first.project, second.project);
@@ -1222,6 +1281,12 @@ mod tests {
             "and leaves the Ritual and fault-overlay domains standing still, so \
              every normalized identity taken under them is byte-identical across it"
         );
+        assert_ne!(eleventh.ritual, twelfth.ritual);
+        assert_eq!(
+            (eleventh.fault_overlay, eleventh.project),
+            (twelfth.fault_overlay, twelfth.project),
+            "bounded recurrence and typed routing move only the Ritual surface"
+        );
         assert_eq!(
             SCHEMA_TABLE.last().unwrap().0,
             SCHEMA_VERSION,
@@ -1283,7 +1348,9 @@ mod tests {
             SCHEMA_TABLE.iter().any(|(version, _)| *version == "0.0.1"),
             "the precondition of the next assertion: history retains the row"
         );
-        for version in ["0.0.0", "0.0.1", "0.0.2", "0.2.2", "0.2.3", "1.0.0"] {
+        for version in [
+            "0.0.0", "0.0.1", "0.0.2", "0.2.2", "0.2.3", "0.5.0", "1.0.0",
+        ] {
             let rejected = RitualDocument::parse(&authored(version)).err().unwrap();
             assert_eq!(
                 (version, rejected.kind()),
@@ -1415,7 +1482,7 @@ mod tests {
 
     #[test]
     fn the_ritual_domain_is_required_and_the_others_must_be_tables() {
-        let missing = RitualDocument::parse("giwri_schema = \"0.5.0\"\n")
+        let missing = RitualDocument::parse("giwri_schema = \"0.5.1\"\n")
             .err()
             .unwrap();
         assert_eq!(missing.location(), "ritual");

@@ -58,6 +58,7 @@
 
 use crate::exec_records::EnvelopeSummary;
 use crate::record_encoding::member;
+use crate::typed_input_delivery::TypedDeliveryProvenance;
 use giwri_domain::CanonicalJson;
 use giwri_domain::{ContentDigest, DigestDomain};
 use giwri_grammar::{AccessMode, Adapter, Name, SecretRequirement, SummonSlot};
@@ -69,7 +70,7 @@ use std::fmt;
 /// Owned by the key rather than by any record family: two builds that compute
 /// over different member sets must not accidentally agree, and a build reading
 /// a stored key must be able to see which set produced it.
-pub const REUSE_KEY_LAYOUT: i32 = 2;
+pub const REUSE_KEY_LAYOUT: i32 = 3;
 
 /// One resolved input, as the payload could observe it.
 ///
@@ -112,6 +113,9 @@ fn slot_value(slot: &SummonSlot) -> CanonicalJson {
     let mut members = vec![member("kind", CanonicalJson::string(slot.kind.keyword()))];
     if let Some(adapter) = &slot.adapter {
         members.push(member("adapter", adapter_value(adapter)));
+    }
+    if let Some(shape) = &slot.shape {
+        members.push(member("shape", shape.to_canonical_json()));
     }
     CanonicalJson::object_of_distinct_members(members)
 }
@@ -157,6 +161,7 @@ pub struct ReuseKeyBody {
     command: Vec<String>,
     environment: BTreeMap<String, String>,
     inputs: Vec<KeyedInput>,
+    typed_inputs: Vec<TypedDeliveryProvenance>,
     stdin: Option<ContentDigest>,
     slots: BTreeMap<Name, SummonSlot>,
     secrets: Vec<SecretRequirement>,
@@ -184,6 +189,7 @@ impl ReuseKeyBody {
         command: Vec<String>,
         environment: BTreeMap<String, String>,
         inputs: Vec<KeyedInput>,
+        typed_inputs: Vec<TypedDeliveryProvenance>,
         stdin: Option<ContentDigest>,
         slots: BTreeMap<Name, SummonSlot>,
         secrets: Vec<SecretRequirement>,
@@ -194,6 +200,7 @@ impl ReuseKeyBody {
             command,
             environment,
             inputs,
+            typed_inputs,
             stdin,
             slots,
             secrets,
@@ -223,6 +230,14 @@ impl ReuseKeyBody {
             member(
                 "inputs",
                 CanonicalJson::array(self.inputs.iter().map(KeyedInput::to_canonical_value)),
+            ),
+            member(
+                "typed_inputs",
+                CanonicalJson::array(
+                    self.typed_inputs
+                        .iter()
+                        .map(TypedDeliveryProvenance::to_reuse_key_value),
+                ),
             ),
             member("layout", CanonicalJson::integer(REUSE_KEY_LAYOUT)),
             member("runtime", CanonicalJson::string(&self.runtime)),
@@ -317,6 +332,7 @@ mod tests {
         SummonSlot {
             adapter: Some(Adapter::Path(ViewPath::new(path).unwrap())),
             kind: SlotKind::File,
+            shape: None,
         }
     }
 
@@ -345,6 +361,7 @@ mod tests {
                 AccessMode::Read,
                 digest(b"the source"),
             )],
+            Vec::new(),
             None,
             BTreeMap::from([(Name::new("report").unwrap(), slot("/dist/report.txt"))]),
             vec![SecretRequirement {
@@ -376,7 +393,7 @@ mod tests {
                 r#""inputs":[{{"access":"read","target":"/in/source.txt","value":"{}"}}]"#,
                 digest(b"the source")
             ),
-            r#""layout":2"#,
+            r#""layout":3"#,
             r#""runtime":"sha256:abcdef""#,
             r#""secrets":[{"delivery":"file","destination":"token","reference":"agent-api"}]"#,
             r#""slots":{"report":{"adapter":{"kind":"path","path":"/dist/report.txt"},"kind":"file"}}"#,
@@ -391,7 +408,7 @@ mod tests {
             "a payload whose standard input is empty reads nothing, and a null would claim \
              it reads something unnamed"
         );
-        assert_eq!(REUSE_KEY_LAYOUT, 2);
+        assert_eq!(REUSE_KEY_LAYOUT, 3);
         assert_eq!(body().key().digest().domain(), DigestDomain::ReuseKey);
         assert_eq!(body(), body().clone());
         assert!(format!("{:?}", body()).contains("ReuseKeyBody"));
@@ -406,6 +423,19 @@ mod tests {
         assert_eq!(base.to_string(), base.digest().to_string());
         assert_eq!(ReuseKey::of_recorded(&base.to_string()), Some(base));
         assert!(format!("{base:?}").contains("ReuseKey"));
+
+        let mut shaped = body();
+        shaped
+            .slots
+            .get_mut(&Name::new("report").unwrap())
+            .unwrap()
+            .shape = Some(giwri_grammar::JsonShape::Integer { min: 0, max: 10 });
+        assert_ne!(shaped.key(), body().key());
+        assert!(
+            String::from_utf8(shaped.to_canonical_bytes())
+                .unwrap()
+                .contains(r#""shape":{"#)
+        );
     }
 
     /// The key with one member changed, so each case below is the difference
@@ -418,7 +448,14 @@ mod tests {
 
     /// A slot declared through `adapter`, with `kind`.
     fn adapted(adapter: Option<Adapter>, kind: SlotKind) -> BTreeMap<Name, SummonSlot> {
-        BTreeMap::from([(Name::new("report").unwrap(), SummonSlot { adapter, kind })])
+        BTreeMap::from([(
+            Name::new("report").unwrap(),
+            SummonSlot {
+                adapter,
+                kind,
+                shape: None,
+            },
+        )])
     }
 
     /// One envelope differing from the fixture's in exactly one member.
@@ -672,6 +709,7 @@ mod tests {
                 limit: Some(ByteLimit::parse("4KiB").unwrap()),
             })),
             kind: SlotKind::File,
+            shape: None,
         };
         let without = SummonSlot {
             adapter: Some(Adapter::Stream(StreamSlot {
@@ -679,12 +717,14 @@ mod tests {
                 limit: None,
             })),
             kind: SlotKind::File,
+            shape: None,
         };
         let keyed = |slot: SummonSlot| {
             ReuseKeyBody::new(
                 body().command,
                 body().environment,
                 body().inputs,
+                Vec::new(),
                 None,
                 BTreeMap::from([(Name::new("report").unwrap(), slot)]),
                 body().secrets,

@@ -111,14 +111,20 @@ use crate::capture::CaptureRecord;
 use crate::exec_records::{ActivationResolutionFacts, Waking, WakingResultFacts, misadmitted};
 use crate::input_conflict::{InputConflictFacts, TerminalDisposition};
 use crate::input_resolution::ResolvedInputSet;
+use crate::invocation_record::InvocationValuesRecord;
+use crate::join_decision_record::{
+    JoinBranchEvidence, JoinDecisionOutcome, JoinDecisionRecord, JoinPathClosure,
+};
 use crate::provenance::{
-    ActivationRecord, ExecutionContinuationRecord, GraphInstanceRecord, is_execution_segment_family,
+    ActivationRecord, EffectiveConfigurationSnapshot, ExecutionContinuationRecord,
+    GraphInstanceRecord, is_execution_segment_family,
 };
 use crate::publish::PublishAttempt;
 use crate::record_encoding::RecordDecodeError;
 use crate::reuse_decision::ReuseDecision;
 use crate::runtime_resolution::{RuntimeResolution, RuntimeResolutionResult};
 use crate::stdio_fragment::StdioFragment;
+use crate::terminal_occurrence_record::TerminalOccurrenceRecord;
 use giwri_domain::{
     ActivationId, ContentDigest, ExecutionContinuationId, RecordId, RecordKind, WakingId,
 };
@@ -514,11 +520,17 @@ pub struct BranchRecovery {
     graph_instance: RecordId,
     graph_instance_record: GraphInstanceRecord,
     root_continuation_record: ExecutionContinuationRecord,
+    invocation_values_record: Option<InvocationValuesRecord>,
     admission_capture_record: CaptureRecord,
     continuation: ExecutionContinuationId,
     segments: Vec<ContinuationSegment>,
     selected_records: Vec<RegisteredRecord>,
     activation_records: Vec<ActivationRecord>,
+    loop_visits: Vec<crate::LoopVisitRecord>,
+    route_decisions: Vec<crate::RouteDecisionRecord>,
+    edge_obligations: Vec<crate::EdgeObligationRecord>,
+    join_decisions: Vec<JoinDecisionRecord>,
+    terminal_occurrences: Vec<TerminalOccurrenceRecord>,
     frontier: ExecutionFrontier,
 }
 
@@ -526,7 +538,19 @@ struct BranchPins {
     graph_instance: RecordId,
     graph: GraphInstanceRecord,
     root: ExecutionContinuationRecord,
+    invocation_values: Option<InvocationValuesRecord>,
     admission_capture: CaptureRecord,
+}
+
+struct SelectedControlRecords {
+    loop_visits: Vec<crate::LoopVisitRecord>,
+    route_decisions: Vec<crate::RouteDecisionRecord>,
+    edge_obligations: Vec<crate::EdgeObligationRecord>,
+    join_decisions: Vec<JoinDecisionRecord>,
+    terminal_occurrences: Vec<TerminalOccurrenceRecord>,
+    resolution_facts: Vec<ActivationResolutionFacts>,
+    terminal_dispositions: Vec<TerminalDisposition>,
+    capture_records: Vec<CaptureRecord>,
 }
 
 impl BranchRecovery {
@@ -546,6 +570,13 @@ impl BranchRecovery {
     #[must_use]
     pub const fn root_continuation_record(&self) -> &ExecutionContinuationRecord {
         &self.root_continuation_record
+    }
+
+    /// The root's validated typed-invocation pin, when the effective
+    /// configuration carries invocation arguments.
+    #[must_use]
+    pub const fn invocation_values_record(&self) -> Option<&InvocationValuesRecord> {
+        self.invocation_values_record.as_ref()
     }
 
     /// The verified instance-admission Capture, including its recorded
@@ -589,11 +620,129 @@ impl BranchRecovery {
         &self.activation_records
     }
 
+    /// Bounded-cycle visits in the selected lineage, in canonical record order.
+    #[must_use]
+    pub fn loop_visits(&self) -> &[crate::LoopVisitRecord] {
+        &self.loop_visits
+    }
+
+    /// The unique recorded visit for one causal cycle coordinate, if present.
+    ///
+    /// UUIDs and timestamps do not elect among duplicate claims for the same
+    /// `(continuation, entry, ordinal)`; such a branch is divergent and must
+    /// be reconciled before execution continues.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecoveryFailure::InvalidBranch`] when multiple durable visits
+    /// claim the requested causal key.
+    pub fn loop_visit_for(
+        &self,
+        key: &crate::LoopVisitKey,
+    ) -> Result<Option<&crate::LoopVisitRecord>, RecoveryFailure> {
+        let mut matching = self
+            .loop_visits
+            .iter()
+            .filter(|visit| visit.causal_key() == *key);
+        let Some(first) = matching.next() else {
+            return Ok(None);
+        };
+        if let Some(rival) = matching.next() {
+            return Err(invalid_branch(format!(
+                "LoopVisit key for scope continuation {}, cycle entry '{}' at ordinal {} has competing claims {} and {}",
+                key.scope_continuation(),
+                key.cycle_entry(),
+                key.ordinal(),
+                first.id(),
+                rival.id()
+            )));
+        }
+        Ok(Some(first))
+    }
+
+    /// Immutable scheduler decisions in the selected lineage.
+    #[must_use]
+    pub fn route_decisions(&self) -> &[crate::RouteDecisionRecord] {
+        &self.route_decisions
+    }
+
+    /// The already-finalized routing choice for one causal source key, if the
+    /// selected lineage contains it. A coordinator uses this before any
+    /// predicate evaluation so replay preserves the immutable admitted edge
+    /// set. Multiple records under the same key are reported as divergence;
+    /// identity order never elects a winner.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecoveryFailure::InvalidBranch`] when more than one durable
+    /// decision claims the requested causal key.
+    pub fn route_decision_for(
+        &self,
+        key: &crate::RouteDecisionKey,
+    ) -> Result<Option<&crate::RouteDecisionRecord>, RecoveryFailure> {
+        let mut matching = self
+            .route_decisions
+            .iter()
+            .filter(|decision| decision.causal_key() == *key);
+        let Some(first) = matching.next() else {
+            return Ok(None);
+        };
+        if let Some(rival) = matching.next() {
+            return Err(invalid_branch(format!(
+                "RouteDecision key for Activation {} at '{}' has competing claims {} and {}",
+                key.source_activation(),
+                key.route_site(),
+                first.id(),
+                rival.id()
+            )));
+        }
+        Ok(Some(first))
+    }
+
+    /// The selected lineage's typed path obligations, in canonical record
+    /// identity order.
+    #[must_use]
+    pub fn edge_obligations(&self) -> &[crate::EdgeObligationRecord] {
+        &self.edge_obligations
+    }
+
+    /// Cohort-scoped joins in the selected lineage.
+    #[must_use]
+    pub fn join_decisions(&self) -> &[JoinDecisionRecord] {
+        &self.join_decisions
+    }
+
+    /// Closed path outcomes in the selected lineage.
+    #[must_use]
+    pub fn terminal_occurrences(&self) -> &[TerminalOccurrenceRecord] {
+        &self.terminal_occurrences
+    }
+
+    /// Obligations in this selected lineage that no Activation has claimed.
+    /// This is a reconstruction primitive, not by itself a dispatch-ready
+    /// queue: a coordinator must still apply join, visit-budget, and path
+    /// closure facts before admitting work. A missing or ambiguous physical
+    /// result remains on its already-claimed Activation.
+    pub fn unclaimed_edge_obligations(&self) -> impl Iterator<Item = &crate::EdgeObligationRecord> {
+        unclaimed_edge_obligations(&self.edge_obligations, &self.activation_records)
+    }
+
     /// The selected branch's composed Activation lifecycle projection.
     #[must_use]
     pub const fn frontier(&self) -> &ExecutionFrontier {
         &self.frontier
     }
+}
+
+fn unclaimed_edge_obligations<'a>(
+    obligations: &'a [crate::EdgeObligationRecord],
+    activations: &'a [ActivationRecord],
+) -> impl Iterator<Item = &'a crate::EdgeObligationRecord> + 'a {
+    obligations.iter().filter(|obligation| {
+        !activations
+            .iter()
+            .any(|activation| activation.obligations().contains(&obligation.id()))
+    })
 }
 
 /// The trusted reads frontier reconstruction composes, with the backends
@@ -1019,12 +1168,33 @@ where
         .copied()
         .filter(|registered| member_ids.contains(&registered.id()))
         .collect();
-    let activation_records: Vec<ActivationRecord> = selected_records
+    // BranchOwnership decoded every Activation from this same registry
+    // snapshot while building the ownership index. Reuse those typed records
+    // for the selected branch rather than loading and decoding the same
+    // immutable bodies a second time.
+    let activation_records = selected_records
         .iter()
-        .copied()
         .filter(|registered| registered.kind() == RecordKind::Activation)
-        .map(|registered| decode_admitted(content, registered, ActivationRecord::decode))
-        .collect::<Result<_, _>>()?;
+        .map(|registered| {
+            let activation = ActivationId::from_uuid(registered.id().as_uuid())
+                .expect("an Activation record identity is an ActivationId");
+            ownership
+                .activation_records
+                .get(&activation)
+                .expect("BranchOwnership decoded every Activation in the snapshot")
+                .clone()
+        })
+        .collect::<Vec<_>>();
+    let control = decode_selected_control_records(content, &selected_records)?;
+    validate_recovered_control_lineage(
+        &activation_records,
+        &control,
+        &continuations,
+        pins.invocation_values
+            .as_ref()
+            .map(InvocationValuesRecord::id),
+        &ownership,
+    )?;
 
     let branch_history = SelectedHistory {
         content,
@@ -1036,13 +1206,876 @@ where
         graph_instance: pins.graph_instance,
         graph_instance_record: pins.graph,
         root_continuation_record: pins.root,
+        invocation_values_record: pins.invocation_values,
         admission_capture_record: pins.admission_capture,
         continuation,
         segments,
         selected_records,
         activation_records,
+        loop_visits: control.loop_visits,
+        route_decisions: control.route_decisions,
+        edge_obligations: control.edge_obligations,
+        join_decisions: control.join_decisions,
+        terminal_occurrences: control.terminal_occurrences,
         frontier: branch_frontier,
     })
+}
+
+/// Refuses recurrence histories whose visit chain cannot be replayed exactly.
+///
+/// A decoded record's typed references prove only that the referenced IDs have
+/// the right family. Recovery also has to prove that each later visit follows
+/// the immediately prior visit through the route decision that admitted the
+/// back edge, and that no two records claim the same causal ordinal.
+fn validate_loop_visit_chain(
+    visits: &[crate::LoopVisitRecord],
+    decisions: &[crate::RouteDecisionRecord],
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+) -> Result<(), RecoveryFailure> {
+    let mut visits_by_id = HashMap::with_capacity(visits.len());
+    let mut visits_by_key = HashMap::with_capacity(visits.len());
+    for visit in visits {
+        if visits_by_id.insert(visit.id(), visit).is_some() {
+            return Err(invalid_branch(format!(
+                "LoopVisit {} has more than one admitted body",
+                visit.id()
+            )));
+        }
+        if let Some(rival) = visits_by_key.insert(visit.causal_key(), visit) {
+            return Err(invalid_branch(format!(
+                "LoopVisit causal key for scope continuation {}, cycle entry '{}' at ordinal {} has competing claims {} and {}",
+                visit.scope_continuation(),
+                visit.cycle_entry(),
+                visit.ordinal(),
+                rival.id(),
+                visit.id()
+            )));
+        }
+    }
+    let decisions_by_id: HashMap<_, _> = decisions
+        .iter()
+        .map(|decision| (decision.id(), decision))
+        .collect();
+
+    for visit in visits {
+        let Some(previous) = visit.previous() else {
+            // LoopVisitRecord::decode has already enforced that only ordinal
+            // one can omit its predecessor. Recovery validates the chain of
+            // typed records; it does not repeat that record-local invariant.
+            continue;
+        };
+        let prior = visits_by_id.get(&previous.visit()).ok_or_else(|| {
+            invalid_branch(format!(
+                "LoopVisit {} references missing prior visit {}",
+                visit.id(),
+                previous.visit()
+            ))
+        })?;
+        let decision = decisions_by_id
+            .get(&previous.back_edge_decision())
+            .ok_or_else(|| {
+                invalid_branch(format!(
+                    "LoopVisit {} references missing back-edge RouteDecision {}",
+                    visit.id(),
+                    previous.back_edge_decision()
+                ))
+            })?;
+        let expected_ordinal = prior.ordinal().checked_add(1);
+        if prior.scope_continuation() != visit.scope_continuation()
+            || prior.cycle_entry() != visit.cycle_entry()
+            || prior.budget() != visit.budget()
+            || expected_ordinal != Some(visit.ordinal())
+            || decision.continuation() != visit.continuation()
+            || !continuation_descends_from(
+                visit.continuation(),
+                prior.continuation(),
+                continuations,
+            )
+            || !continuation_descends_from(
+                visit.continuation(),
+                visit.scope_continuation(),
+                continuations,
+            )
+            || decision.visit() != Some(prior.id())
+            || !decision.requested_targets().contains(visit.cycle_entry())
+            || !decision.admitted_targets().contains(visit.cycle_entry())
+        {
+            return Err(invalid_branch(format!(
+                "LoopVisit {} does not follow prior visit {} through its admitted back-edge decision {}",
+                visit.id(),
+                prior.id(),
+                decision.id()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_activation_loop_visit_refs(
+    activations: &[ActivationRecord],
+    visits: &[crate::LoopVisitRecord],
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+) -> Result<(), RecoveryFailure> {
+    let visits_by_id: HashMap<_, _> = visits.iter().map(|visit| (visit.id(), visit)).collect();
+    for activation in activations {
+        let Some(visit_id) = activation.loop_visit() else {
+            continue;
+        };
+        let visit = visits_by_id.get(&visit_id).ok_or_else(|| {
+            invalid_branch(format!(
+                "Activation {} references missing LoopVisit {visit_id}",
+                activation.id()
+            ))
+        })?;
+        if !continuation_descends_from(
+            activation.continuation(),
+            visit.continuation(),
+            continuations,
+        ) {
+            return Err(invalid_branch(format!(
+                "Activation {} and its LoopVisit {visit_id} belong to different continuations",
+                activation.id()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_route_decision_lineage(
+    activations: &[ActivationRecord],
+    visits: &[crate::LoopVisitRecord],
+    decisions: &[crate::RouteDecisionRecord],
+    obligations: &[crate::EdgeObligationRecord],
+    joins: &[JoinDecisionRecord],
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+) -> Result<(), RecoveryFailure> {
+    let activations_by_id: HashMap<_, _> = activations
+        .iter()
+        .map(|activation| (activation.activation_id(), activation))
+        .collect();
+    let visits_by_id: HashMap<_, _> = visits.iter().map(|visit| (visit.id(), visit)).collect();
+    let obligations_by_id: HashMap<_, _> = obligations
+        .iter()
+        .map(|obligation| (obligation.id(), obligation))
+        .collect();
+    let decisions_by_id: HashMap<_, _> = decisions
+        .iter()
+        .map(|decision| (decision.id(), decision))
+        .collect();
+    let mut decisions_by_key = HashMap::with_capacity(decisions.len());
+    for decision in decisions {
+        if let Some(rival) = decisions_by_key.insert(decision.causal_key(), decision) {
+            let key = decision.causal_key();
+            return Err(invalid_branch(format!(
+                "RouteDecision key for Activation {} at '{}' has competing claims {} and {}",
+                key.source_activation(),
+                key.route_site(),
+                rival.id(),
+                decision.id()
+            )));
+        }
+        let source = activations_by_id
+            .get(&decision.source_activation())
+            .ok_or_else(|| {
+                invalid_branch(format!(
+                    "RouteDecision {} references missing source Activation {}",
+                    decision.id(),
+                    decision.source_activation()
+                ))
+            })?;
+        if source.summon() != decision.route_site()
+            || source.loop_visit() != decision.visit()
+            || !continuation_descends_from(
+                decision.continuation(),
+                source.continuation(),
+                continuations,
+            )
+        {
+            return Err(invalid_branch(format!(
+                "RouteDecision {} does not follow its source Activation in the continuation lineage",
+                decision.id()
+            )));
+        }
+        validate_route_source_cohort(
+            decision,
+            source,
+            &obligations_by_id,
+            &decisions_by_id,
+            joins,
+            continuations,
+        )?;
+        if let Some(visit_id) = decision.visit() {
+            let visit = visits_by_id.get(&visit_id).ok_or_else(|| {
+                invalid_branch(format!(
+                    "RouteDecision {} references missing LoopVisit {visit_id}",
+                    decision.id()
+                ))
+            })?;
+            if !continuation_descends_from(
+                decision.continuation(),
+                visit.continuation(),
+                continuations,
+            ) {
+                return Err(invalid_branch(format!(
+                    "RouteDecision {} is outside LoopVisit {}'s continuation lineage",
+                    decision.id(),
+                    visit.id()
+                )));
+            }
+        }
+    }
+    for obligation in obligations {
+        validate_route_obligation_cohort(obligation, &decisions_by_id)?;
+    }
+    validate_unique_route_obligation_targets(obligations)?;
+    Ok(())
+}
+
+fn validate_unique_route_obligation_targets(
+    obligations: &[crate::EdgeObligationRecord],
+) -> Result<(), RecoveryFailure> {
+    let mut route_targets = HashSet::new();
+    for obligation in obligations {
+        let crate::EdgeObligationOrigin::RouteDecision { decision } = obligation.origin() else {
+            continue;
+        };
+        if !route_targets.insert((decision, obligation.target().clone())) {
+            return Err(invalid_branch(format!(
+                "RouteDecision {decision} admits competing EdgeObligations for target '{}'",
+                obligation.target()
+            )));
+        }
+    }
+    Ok(())
+}
+
+struct JoinLineageRecords<'a> {
+    activations: &'a [ActivationRecord],
+    route_decisions: &'a [crate::RouteDecisionRecord],
+    obligations: &'a [crate::EdgeObligationRecord],
+    joins: &'a [JoinDecisionRecord],
+    occurrences: &'a [TerminalOccurrenceRecord],
+    resolutions: &'a [ActivationResolutionFacts],
+    dispositions: &'a [TerminalDisposition],
+    captures: &'a [CaptureRecord],
+}
+
+fn validate_recovered_control_lineage(
+    activations: &[ActivationRecord],
+    control: &SelectedControlRecords,
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+    invocation_values: Option<RecordId>,
+    ownership: &BranchOwnership,
+) -> Result<(), RecoveryFailure> {
+    validate_loop_visit_chain(
+        &control.loop_visits,
+        &control.route_decisions,
+        continuations,
+    )?;
+    validate_activation_loop_visit_refs(activations, &control.loop_visits, continuations)?;
+    validate_route_decision_lineage(
+        activations,
+        &control.loop_visits,
+        &control.route_decisions,
+        &control.edge_obligations,
+        &control.join_decisions,
+        continuations,
+    )?;
+    validate_route_fact_ownership(&control.route_decisions, invocation_values, ownership)?;
+    validate_join_decision_lineage(
+        &JoinLineageRecords {
+            activations,
+            route_decisions: &control.route_decisions,
+            obligations: &control.edge_obligations,
+            joins: &control.join_decisions,
+            occurrences: &control.terminal_occurrences,
+            resolutions: &control.resolution_facts,
+            dispositions: &control.terminal_dispositions,
+            captures: &control.capture_records,
+        },
+        continuations,
+    )
+}
+
+fn terminal_join_source_matches(
+    source: &ActivationRecord,
+    expected_source: &giwri_grammar::Name,
+    expected_visit: Option<RecordId>,
+) -> bool {
+    source.summon() == expected_source && source.loop_visit() == expected_visit
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "validating a JoinDecision requires one coherent cross-record lineage and all closure branches"
+)]
+fn validate_join_decision_lineage(
+    records: &JoinLineageRecords<'_>,
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+) -> Result<(), RecoveryFailure> {
+    let JoinLineageRecords {
+        activations,
+        route_decisions,
+        obligations,
+        joins,
+        occurrences,
+        resolutions,
+        dispositions,
+        captures,
+    } = *records;
+    let activations_by_id: HashMap<_, _> = activations
+        .iter()
+        .map(|activation| (activation.activation_id(), activation))
+        .collect();
+    let routes_by_id: HashMap<_, _> = route_decisions
+        .iter()
+        .map(|decision| (decision.id(), decision))
+        .collect();
+    let obligations_by_id: HashMap<_, _> = obligations
+        .iter()
+        .map(|obligation| (obligation.id(), obligation))
+        .collect();
+    let resolutions_by_id: HashMap<_, _> = resolutions
+        .iter()
+        .map(|resolution| (resolution.id(), resolution))
+        .collect();
+    let dispositions_by_id: HashMap<_, _> = dispositions
+        .iter()
+        .map(|disposition| (disposition.id(), disposition))
+        .collect();
+    let captures_by_id: HashMap<_, _> = captures
+        .iter()
+        .map(|capture| (capture.id(), capture))
+        .collect();
+    let mut join_keys = HashSet::new();
+
+    for join in joins {
+        if !join_keys.insert(join.causal_key()) {
+            return Err(invalid_branch(format!(
+                "multiple JoinDecisions claim the same causal join key for {}",
+                join.join_summon()
+            )));
+        }
+        let fork = routes_by_id.get(&join.cohort()).ok_or_else(|| {
+            invalid_branch(format!(
+                "JoinDecision {} references missing fork RouteDecision {}",
+                join.id(),
+                join.cohort()
+            ))
+        })?;
+        if fork.admitted_targets().len() < 2
+            || fork.visit() != join.visit()
+            || !continuation_descends_from(join.continuation(), fork.continuation(), continuations)
+        {
+            return Err(invalid_branch(format!(
+                "JoinDecision {} does not belong to its fork RouteDecision's visit and continuation",
+                join.id()
+            )));
+        }
+
+        let mut joined_obligations = Vec::new();
+        let mut blocked_obligations = Vec::new();
+        for branch in join.required_branches() {
+            let fork_obligation = obligations_by_id
+                .get(&branch.fork_obligation())
+                .ok_or_else(|| {
+                    invalid_branch(format!(
+                        "JoinDecision {} references missing fork EdgeObligation {}",
+                        join.id(),
+                        branch.fork_obligation()
+                    ))
+                })?;
+            let direct_join_edge = branch.join_obligation() == Some(fork_obligation.id())
+                && fork_obligation.target() == join.join_summon()
+                && fork_obligation.source() == Some(branch.expected_source());
+            if !matches!(
+                fork_obligation.origin(),
+                crate::EdgeObligationOrigin::RouteDecision { decision }
+                    if decision == fork.id()
+            ) || (!direct_join_edge && fork_obligation.target() != branch.expected_source())
+                || fork_obligation.cohort() != Some(join.cohort())
+                || fork_obligation.visit() != join.visit()
+            {
+                return Err(invalid_branch(format!(
+                    "JoinDecision {} branch {} is not one of its fork's admitted paths",
+                    join.id(),
+                    branch.fork_obligation()
+                )));
+            }
+
+            let mut join_edge_source_decision = None;
+            if let Some(join_edge_id) = branch.join_obligation() {
+                let join_edge = obligations_by_id.get(&join_edge_id).ok_or_else(|| {
+                    invalid_branch(format!(
+                        "JoinDecision {} references missing join EdgeObligation {join_edge_id}",
+                        join.id()
+                    ))
+                })?;
+                let source_decision = match join_edge.origin() {
+                    crate::EdgeObligationOrigin::RouteDecision { decision } => {
+                        routes_by_id.get(&decision).copied().ok_or_else(|| {
+                            invalid_branch(format!(
+                                "JoinDecision {} branch edge references missing RouteDecision {decision}",
+                                join.id()
+                            ))
+                        })?
+                    }
+                    crate::EdgeObligationOrigin::InitialEntry { .. } => {
+                        return Err(invalid_branch(format!(
+                            "JoinDecision {} branch edge unexpectedly comes from an initial entry",
+                            join.id()
+                        )));
+                    }
+                };
+                if join_edge.source() != Some(branch.expected_source())
+                    || join_edge.target() != join.join_summon()
+                    || join_edge.cohort() != Some(join.cohort())
+                    || join_edge.visit() != join.visit()
+                    || source_decision.route_site() != branch.expected_source()
+                    || !source_decision
+                        .admitted_targets()
+                        .contains(join.join_summon())
+                    || !continuation_descends_from(
+                        join.continuation(),
+                        join_edge.continuation(),
+                        continuations,
+                    )
+                {
+                    return Err(invalid_branch(format!(
+                        "JoinDecision {} branch edge does not reach its join from the expected source",
+                        join.id()
+                    )));
+                }
+                join_edge_source_decision = Some(source_decision);
+                joined_obligations.push(join_edge_id);
+                if matches!(branch.evidence(), JoinBranchEvidence::Blocked { .. }) {
+                    blocked_obligations.push(join_edge_id);
+                }
+            }
+
+            match branch.evidence() {
+                JoinBranchEvidence::Satisfied { fate } => {
+                    let source_decision = join_edge_source_decision
+                        .expect("a satisfied join edge was resolved to its RouteDecision above");
+                    if source_decision.terminal_fate() != fate {
+                        return Err(invalid_branch(format!(
+                            "JoinDecision {} satisfied branch fate differs from its source RouteDecision",
+                            join.id()
+                        )));
+                    }
+                    let fate_activation = resolutions_by_id
+                        .get(&fate)
+                        .map(|resolution| resolution.activation())
+                        .or_else(|| {
+                            captures_by_id
+                                .get(&fate)
+                                .and_then(|capture| boundary_activation(capture))
+                        });
+                    if fate_activation != Some(source_decision.source_activation()) {
+                        return Err(invalid_branch(format!(
+                            "JoinDecision {} satisfied branch fate belongs to another Activation",
+                            join.id()
+                        )));
+                    }
+                }
+                JoinBranchEvidence::Closed { cause } => match cause {
+                    JoinPathClosure::RouteDecision { decision } => {
+                        let closing_route = routes_by_id.get(&decision).ok_or_else(|| {
+                            invalid_branch(format!(
+                                "JoinDecision {} references missing closing RouteDecision {decision}",
+                                join.id()
+                            ))
+                        })?;
+                        let source = activations_by_id
+                            .get(&closing_route.source_activation())
+                            .ok_or_else(|| {
+                                invalid_branch(format!(
+                                    "JoinDecision {} closing RouteDecision lacks its Activation",
+                                    join.id()
+                                ))
+                            })?;
+                        if source.summon() != branch.expected_source()
+                            || closing_route
+                                .admitted_targets()
+                                .contains(join.join_summon())
+                            || source.loop_visit() != join.visit()
+                        {
+                            return Err(invalid_branch(format!(
+                                "JoinDecision {} closing RouteDecision does not close the expected branch",
+                                join.id()
+                            )));
+                        }
+                    }
+                    JoinPathClosure::TerminalDisposition { disposition } => {
+                        let terminal = dispositions_by_id.get(&disposition).ok_or_else(|| {
+                            invalid_branch(format!(
+                                "JoinDecision {} references missing TerminalDisposition {disposition}",
+                                join.id()
+                            ))
+                        })?;
+                        let source =
+                            activations_by_id
+                                .get(&terminal.activation())
+                                .ok_or_else(|| {
+                                    invalid_branch(format!(
+                                        "JoinDecision {} terminal branch lacks its Activation",
+                                        join.id()
+                                    ))
+                                })?;
+                        if !terminal_join_source_matches(
+                            source,
+                            branch.expected_source(),
+                            join.visit(),
+                        ) {
+                            return Err(invalid_branch(format!(
+                                "JoinDecision {} terminal disposition does not close the expected branch",
+                                join.id()
+                            )));
+                        }
+                    }
+                    JoinPathClosure::ResolvedTerminal { resolution } => {
+                        let resolved = resolutions_by_id.get(&resolution).ok_or_else(|| {
+                            invalid_branch(format!(
+                                "JoinDecision {} references missing terminal ActivationResolution {resolution}",
+                                join.id()
+                            ))
+                        })?;
+                        let source =
+                            activations_by_id
+                                .get(&resolved.activation())
+                                .ok_or_else(|| {
+                                    invalid_branch(format!(
+                                        "JoinDecision {} terminal resolution lacks its Activation",
+                                        join.id()
+                                    ))
+                                })?;
+                        if !terminal_join_source_matches(
+                            source,
+                            branch.expected_source(),
+                            join.visit(),
+                        ) {
+                            return Err(invalid_branch(format!(
+                                "JoinDecision {} terminal resolution does not close the expected branch",
+                                join.id()
+                            )));
+                        }
+                    }
+                },
+                JoinBranchEvidence::Blocked { .. } => {}
+            }
+        }
+
+        match join.outcome() {
+            JoinDecisionOutcome::Eligible { activation } => {
+                let admitted = activations_by_id.get(activation).ok_or_else(|| {
+                    invalid_branch(format!(
+                        "eligible JoinDecision {} references missing Activation {activation}",
+                        join.id()
+                    ))
+                })?;
+                let mut stated = admitted.obligations().to_vec();
+                joined_obligations.sort_by_key(ToString::to_string);
+                stated.sort_by_key(ToString::to_string);
+                if admitted.summon() != join.join_summon()
+                    || admitted.loop_visit() != join.visit()
+                    || joined_obligations != stated
+                    || !continuation_descends_from(
+                        admitted.continuation(),
+                        join.continuation(),
+                        continuations,
+                    )
+                {
+                    return Err(invalid_branch(format!(
+                        "eligible JoinDecision {} does not authorize its exact Activation",
+                        join.id()
+                    )));
+                }
+            }
+            JoinDecisionOutcome::Skipped { .. } => {
+                let mut blocked_obligations = blocked_obligations;
+                let mut candidates: Vec<_> = activations
+                    .iter()
+                    .filter(|activation| {
+                        activation.summon() == join.join_summon()
+                            && activation.loop_visit() == join.visit()
+                            && continuation_descends_from(
+                                activation.continuation(),
+                                join.continuation(),
+                                continuations,
+                            )
+                    })
+                    .collect();
+                candidates.retain(|activation| {
+                    let mut claimed = activation.obligations().to_vec();
+                    let mut expected = blocked_obligations.clone();
+                    claimed.sort_by_key(ToString::to_string);
+                    expected.sort_by_key(ToString::to_string);
+                    claimed == expected
+                });
+                if candidates.len() != 1 {
+                    return Err(invalid_branch(format!(
+                        "skipped JoinDecision {} does not identify exactly one skipped Activation",
+                        join.id()
+                    )));
+                }
+                blocked_obligations.sort_by_key(ToString::to_string);
+                let mut stated = Vec::new();
+                for occurrence in occurrences {
+                    let crate::TerminalOccurrenceCause::BlockedJoin {
+                        decision,
+                        blocked_path,
+                    } = occurrence.cause()
+                    else {
+                        continue;
+                    };
+                    if decision != join.id() {
+                        continue;
+                    }
+                    // A BlockedJoin cause can only name an EdgeObligation
+                    // token, and TerminalOccurrence validation requires that
+                    // token to equal the path token. No other path variant can
+                    // satisfy both typed identities.
+                    let path = occurrence.path().token();
+                    if occurrence.continuation() != join.continuation()
+                        || occurrence.visit() != join.visit()
+                        || occurrence.cohort() != Some(join.cohort())
+                        || occurrence.category() != crate::TerminalOccurrenceCategory::Blocked
+                        || blocked_path != path
+                    {
+                        return Err(invalid_branch(format!(
+                            "skipped JoinDecision {} has an inconsistent blocked terminal occurrence",
+                            join.id()
+                        )));
+                    }
+                    stated.push(path);
+                }
+                stated.sort_by_key(ToString::to_string);
+                if stated != blocked_obligations {
+                    return Err(invalid_branch(format!(
+                        "skipped JoinDecision {} lacks its exact blocked terminal occurrences",
+                        join.id()
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_route_source_cohort(
+    decision: &crate::RouteDecisionRecord,
+    source: &ActivationRecord,
+    obligations: &HashMap<RecordId, &crate::EdgeObligationRecord>,
+    decisions: &HashMap<RecordId, &crate::RouteDecisionRecord>,
+    joins: &[JoinDecisionRecord],
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+) -> Result<(), RecoveryFailure> {
+    let mut source_cohort = None;
+    for obligation_id in source.obligations() {
+        let obligation = obligations.get(obligation_id).ok_or_else(|| {
+            invalid_branch(format!(
+                "RouteDecision {} source Activation {} claims missing EdgeObligation {obligation_id}",
+                decision.id(),
+                source.activation_id()
+            ))
+        })?;
+        if source_cohort.is_some_and(|cohort| cohort != obligation.cohort()) {
+            return Err(invalid_branch(format!(
+                "RouteDecision {} source Activation {} combines obligations from different cohorts",
+                decision.id(),
+                source.activation_id()
+            )));
+        }
+        source_cohort = Some(obligation.cohort());
+    }
+    let source_cohort = source_cohort.flatten();
+    let joined_activation = joins.iter().any(|join| {
+        matches!(
+            join.outcome(),
+            JoinDecisionOutcome::Eligible { activation }
+                if *activation == source.activation_id()
+        )
+    });
+    let expected_cohort = if joined_activation {
+        None
+    } else {
+        source_cohort
+    };
+    if decision.cohort() != expected_cohort {
+        return Err(invalid_branch(format!(
+            "RouteDecision {} does not preserve the incoming fork cohort of Activation {}",
+            decision.id(),
+            source.activation_id()
+        )));
+    }
+    if let Some(cohort_id) = decision.cohort() {
+        let cohort = decisions.get(&cohort_id).ok_or_else(|| {
+            invalid_branch(format!(
+                "RouteDecision {} references missing fork-cohort decision {cohort_id}",
+                decision.id()
+            ))
+        })?;
+        if cohort.admitted_targets().len() < 2
+            || !continuation_descends_from(
+                decision.continuation(),
+                cohort.continuation(),
+                continuations,
+            )
+        {
+            return Err(invalid_branch(format!(
+                "RouteDecision {} carries a fork cohort that does not authorize this visit and continuation",
+                decision.id()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_route_obligation_cohort(
+    obligation: &crate::EdgeObligationRecord,
+    decisions: &HashMap<RecordId, &crate::RouteDecisionRecord>,
+) -> Result<(), RecoveryFailure> {
+    // Initial-entry obligations are constructed and decoded with no cohort;
+    // only routed obligations participate in fork-cohort lineage validation.
+    let crate::EdgeObligationOrigin::RouteDecision {
+        decision: decision_id,
+    } = obligation.origin()
+    else {
+        return Ok(());
+    };
+    let decision = decisions.get(&decision_id).ok_or_else(|| {
+        invalid_branch(format!(
+            "EdgeObligation {} references missing RouteDecision {decision_id}",
+            obligation.id()
+        ))
+    })?;
+    let expected_cohort = if decision.admitted_targets().len() > 1 {
+        Some(decision.id())
+    } else {
+        decision.cohort()
+    };
+    if obligation.source() != Some(decision.route_site())
+        || !decision.admitted_targets().contains(obligation.target())
+        || obligation.visit() != decision.visit()
+        || obligation.cohort() != expected_cohort
+    {
+        return Err(invalid_branch(format!(
+            "EdgeObligation {} does not preserve its RouteDecision's target, visit, and fork cohort",
+            obligation.id()
+        )));
+    }
+    Ok(())
+}
+
+fn validate_route_fact_ownership(
+    decisions: &[crate::RouteDecisionRecord],
+    invocation_values: Option<RecordId>,
+    ownership: &BranchOwnership,
+) -> Result<(), RecoveryFailure> {
+    for decision in decisions {
+        let source_activation = decision.source_activation();
+        validate_route_reference_owner(
+            decision.id(),
+            decision.terminal_fate(),
+            source_activation,
+            "terminal fate",
+            ownership,
+        )?;
+        if let Some(waking_result) = decision.waking_result() {
+            validate_route_reference_owner(
+                decision.id(),
+                waking_result,
+                source_activation,
+                "governing WakingResult",
+                ownership,
+            )?;
+        }
+        for fact in decision.evaluated_facts() {
+            let referenced = match fact {
+                crate::EvaluatedRouteFact::TerminalDetail { source, .. } => Some(*source),
+                crate::EvaluatedRouteFact::Attempt { waking_result } => Some(*waking_result),
+                crate::EvaluatedRouteFact::Value(crate::RouteValueSelector::Invocation {
+                    invocation_values: referenced,
+                    ..
+                }) => {
+                    if Some(*referenced) != invocation_values {
+                        return Err(invalid_branch(format!(
+                            "RouteDecision {} selects invocation values outside its pinned GraphInstance",
+                            decision.id()
+                        )));
+                    }
+                    None
+                }
+                crate::EvaluatedRouteFact::Value(crate::RouteValueSelector::Resolution {
+                    resolution,
+                    ..
+                }) => {
+                    let fact = ownership.records.get(resolution).ok_or_else(|| {
+                        invalid_branch(format!(
+                            "RouteDecision {} selects missing ActivationResolution {resolution}",
+                            decision.id()
+                        ))
+                    })?;
+                    if fact.activation.is_none() {
+                        return Err(invalid_branch(format!(
+                            "RouteDecision {} selects ActivationResolution {resolution} without an Activation owner",
+                            decision.id()
+                        )));
+                    }
+                    None
+                }
+                crate::EvaluatedRouteFact::Disposition { .. }
+                | crate::EvaluatedRouteFact::Value(crate::RouteValueSelector::Visit { .. }) => None,
+            };
+            if let Some(referenced) = referenced {
+                validate_route_reference_owner(
+                    decision.id(),
+                    referenced,
+                    source_activation,
+                    "evaluated route fact",
+                    ownership,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_route_reference_owner(
+    decision: RecordId,
+    referenced: RecordId,
+    expected_activation: ActivationId,
+    description: &str,
+    ownership: &BranchOwnership,
+) -> Result<(), RecoveryFailure> {
+    let fact = ownership.records.get(&referenced).ok_or_else(|| {
+        invalid_branch(format!(
+            "RouteDecision {decision} references missing {description} {referenced}"
+        ))
+    })?;
+    if fact.activation != Some(expected_activation) {
+        return Err(invalid_branch(format!(
+            "RouteDecision {decision} references {description} {referenced} owned by a different Activation"
+        )));
+    }
+    Ok(())
+}
+
+fn continuation_descends_from(
+    descendant: RecordId,
+    ancestor: RecordId,
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+) -> bool {
+    let mut current = Some(descendant);
+    while let Some(id) = current {
+        if id == ancestor {
+            return true;
+        }
+        current = continuations
+            .get(&id)
+            .and_then(ExecutionContinuationRecord::parent);
+    }
+    false
 }
 
 fn read_branch_pins<P>(
@@ -1097,13 +2130,62 @@ where
             roots.len()
         )));
     };
+    let invocation_values =
+        validate_root_invocation(content, admission_by_id, graph_instance, &graph, root)?;
     ensure_leaf(continuations, graph_instance, selected_continuation)?;
     Ok(BranchPins {
         graph_instance,
         graph,
         root: root.clone(),
+        invocation_values,
         admission_capture,
     })
+}
+
+fn validate_root_invocation<P: PhysicalObjectStore>(
+    content: &ContentStore<P>,
+    admission_by_id: &HashMap<RecordId, RegisteredRecord>,
+    graph_instance: RecordId,
+    graph: &GraphInstanceRecord,
+    root: &ExecutionContinuationRecord,
+) -> Result<Option<InvocationValuesRecord>, RecoveryFailure> {
+    let bytes = content
+        .load(&graph.effective_configuration())
+        .map_err(RecoveryFailure::Storage)?;
+    let configuration = EffectiveConfigurationSnapshot::decode(&bytes).map_err(|error| {
+        invalid_branch(format!(
+            "GraphInstance {graph_instance} has invalid effective configuration: {error}"
+        ))
+    })?;
+    let invocations = admission_by_id
+        .values()
+        .copied()
+        .filter(|registered| registered.kind() == RecordKind::InvocationValues)
+        .map(|registered| {
+            decode_admitted_identity(
+                content,
+                registered,
+                InvocationValuesRecord::decode,
+                InvocationValuesRecord::id,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let matching: Vec<_> = invocations
+        .iter()
+        .filter(|invocation| invocation.graph_instance() == graph_instance)
+        .collect();
+    match (configuration.arguments(), matching.as_slice()) {
+        (None, []) => Ok(None),
+        (Some(_), [invocation])
+            if invocation.continuation() == root.id()
+                && invocation.matches_configuration(&configuration) =>
+        {
+            Ok(Some((*invocation).clone()))
+        }
+        _ => Err(invalid_branch(format!(
+            "GraphInstance {graph_instance} must have exactly one matching root InvocationValues fact for a typed configuration, and none for a legacy configuration"
+        ))),
+    }
 }
 
 fn ensure_leaf(
@@ -1248,6 +2330,7 @@ struct BranchOwnership {
     records: HashMap<RecordId, OwnerFact>,
     activation_owner: HashMap<ActivationId, RecordId>,
     activation_records: HashMap<ActivationId, ActivationRecord>,
+    edge_obligations: HashMap<RecordId, crate::EdgeObligationRecord>,
     waking_record: HashMap<WakingId, (RecordId, RecordId, ActivationId)>,
     runtime_owner: HashMap<RecordId, RecordId>,
 }
@@ -1262,6 +2345,7 @@ impl BranchOwnership {
         admissions: &[RegisteredRecord],
     ) -> Result<Self, RecoveryFailure> {
         let mut ownership = Self::default();
+        let continuations = continuations_from_snapshot(content, admissions)?;
         let by_id: HashMap<RecordId, RegisteredRecord> = admissions
             .iter()
             .copied()
@@ -1291,7 +2375,7 @@ impl BranchOwnership {
                     owner: Some(owner),
                     activation: Some(activation.activation_id()),
                     legacy_root_owner: false,
-                    joined_record: None,
+                    joined_record: activation.loop_visit(),
                     other_joined_record: None,
                 },
             );
@@ -1356,6 +2440,90 @@ impl BranchOwnership {
                 continue;
             }
             let fact = match registered.kind() {
+                RecordKind::LoopVisit => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        crate::LoopVisitRecord::decode,
+                        crate::LoopVisitRecord::id,
+                    )?;
+                    let previous = value.previous();
+                    OwnerFact {
+                        owner: Some(value.continuation()),
+                        activation: None,
+                        legacy_root_owner: false,
+                        joined_record: previous.map(crate::PreviousLoopVisit::visit),
+                        other_joined_record: previous
+                            .map(crate::PreviousLoopVisit::back_edge_decision),
+                    }
+                }
+                RecordKind::RouteDecision => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        crate::RouteDecisionRecord::decode,
+                        crate::RouteDecisionRecord::id,
+                    )?;
+                    OwnerFact {
+                        owner: Some(value.continuation()),
+                        activation: Some(value.source_activation()),
+                        legacy_root_owner: false,
+                        joined_record: Some(value.terminal_fate()),
+                        other_joined_record: value.waking_result(),
+                    }
+                }
+                RecordKind::EdgeObligation => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        crate::EdgeObligationRecord::decode,
+                        crate::EdgeObligationRecord::id,
+                    )?;
+                    ownership
+                        .edge_obligations
+                        .insert(registered.id(), value.clone());
+                    OwnerFact {
+                        owner: Some(value.continuation()),
+                        activation: None,
+                        legacy_root_owner: false,
+                        joined_record: None,
+                        other_joined_record: None,
+                    }
+                }
+                RecordKind::JoinDecision => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        JoinDecisionRecord::decode,
+                        JoinDecisionRecord::id,
+                    )?;
+                    let activation = match value.outcome() {
+                        JoinDecisionOutcome::Eligible { activation } => Some(*activation),
+                        JoinDecisionOutcome::Skipped { .. } => None,
+                    };
+                    OwnerFact {
+                        owner: Some(value.continuation()),
+                        activation,
+                        legacy_root_owner: false,
+                        joined_record: None,
+                        other_joined_record: None,
+                    }
+                }
+                RecordKind::TerminalOccurrence => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        TerminalOccurrenceRecord::decode,
+                        TerminalOccurrenceRecord::id,
+                    )?;
+                    OwnerFact {
+                        owner: Some(value.continuation()),
+                        activation: None,
+                        legacy_root_owner: false,
+                        joined_record: None,
+                        other_joined_record: None,
+                    }
+                }
                 RecordKind::ResolvedInputSet => {
                     let value = decode_admitted_identity(
                         content,
@@ -1551,6 +2719,7 @@ impl BranchOwnership {
                 | RecordKind::BloodlineAdvance
                 | RecordKind::GrimoireDerivation
                 | RecordKind::GraphInstance
+                | RecordKind::InvocationValues
                 | RecordKind::ExecutionContinuation
                 | RecordKind::ExpansionInstance
                 | RecordKind::MappedOccurrence
@@ -1562,6 +2731,38 @@ impl BranchOwnership {
             // before ownership was built. Earlier passes consumed their own
             // disjoint families; this pass skips every ID they inserted.
             let _ = ownership.records.insert(registered.id(), fact);
+        }
+
+        let mut claimed_obligations = HashSet::new();
+        for activation in ownership.activation_records.values() {
+            for obligation_id in activation.obligations() {
+                let obligation =
+                    ownership
+                        .edge_obligations
+                        .get(obligation_id)
+                        .ok_or_else(|| {
+                            invalid_branch(format!(
+                                "Activation {} claims missing EdgeObligation {obligation_id}",
+                                activation.id()
+                            ))
+                        })?;
+                if !continuation_descends_from(
+                    activation.continuation(),
+                    obligation.continuation(),
+                    &continuations,
+                ) || obligation.target() != activation.summon()
+                {
+                    return Err(invalid_branch(format!(
+                        "Activation {} does not match claimed EdgeObligation {obligation_id}",
+                        activation.id()
+                    )));
+                }
+                if !claimed_obligations.insert(*obligation_id) {
+                    return Err(invalid_branch(format!(
+                        "EdgeObligation {obligation_id} is claimed by more than one Activation"
+                    )));
+                }
+            }
         }
 
         // Every join, including both Waking links, is checked against the
@@ -1605,6 +2806,91 @@ where
     let value = decode_admitted(content, registered, decode)?;
     require_body_identity(registered.id(), identity(&value))?;
     Ok(value)
+}
+
+fn decode_selected_family<P, T>(
+    content: &ContentStore<P>,
+    selected: &[RegisteredRecord],
+    kind: RecordKind,
+    decode: impl Fn(&[u8]) -> Result<T, RecordDecodeError>,
+    identity: impl Fn(&T) -> RecordId,
+) -> Result<Vec<T>, RecoveryFailure>
+where
+    P: PhysicalObjectStore,
+{
+    selected
+        .iter()
+        .copied()
+        .filter(|registered| registered.kind() == kind)
+        .map(|registered| decode_admitted_identity(content, registered, &decode, &identity))
+        .collect()
+}
+
+fn decode_selected_control_records<P>(
+    content: &ContentStore<P>,
+    selected: &[RegisteredRecord],
+) -> Result<SelectedControlRecords, RecoveryFailure>
+where
+    P: PhysicalObjectStore,
+{
+    Ok(SelectedControlRecords {
+        loop_visits: decode_selected_family(
+            content,
+            selected,
+            RecordKind::LoopVisit,
+            crate::LoopVisitRecord::decode,
+            crate::LoopVisitRecord::id,
+        )?,
+        route_decisions: decode_selected_family(
+            content,
+            selected,
+            RecordKind::RouteDecision,
+            crate::RouteDecisionRecord::decode,
+            crate::RouteDecisionRecord::id,
+        )?,
+        edge_obligations: decode_selected_family(
+            content,
+            selected,
+            RecordKind::EdgeObligation,
+            crate::EdgeObligationRecord::decode,
+            crate::EdgeObligationRecord::id,
+        )?,
+        join_decisions: decode_selected_family(
+            content,
+            selected,
+            RecordKind::JoinDecision,
+            JoinDecisionRecord::decode,
+            JoinDecisionRecord::id,
+        )?,
+        terminal_occurrences: decode_selected_family(
+            content,
+            selected,
+            RecordKind::TerminalOccurrence,
+            TerminalOccurrenceRecord::decode,
+            TerminalOccurrenceRecord::id,
+        )?,
+        resolution_facts: decode_selected_family(
+            content,
+            selected,
+            RecordKind::ActivationResolution,
+            ActivationResolutionFacts::decode,
+            ActivationResolutionFacts::id,
+        )?,
+        terminal_dispositions: decode_selected_family(
+            content,
+            selected,
+            RecordKind::TerminalDisposition,
+            TerminalDisposition::decode,
+            TerminalDisposition::id,
+        )?,
+        capture_records: decode_selected_family(
+            content,
+            selected,
+            RecordKind::Capture,
+            CaptureRecord::decode,
+            CaptureRecord::id,
+        )?,
+    })
 }
 
 fn boundary_authority(

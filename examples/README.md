@@ -2,10 +2,12 @@
 
 Each directory holds one complete Ritual document and a README explaining what
 it demonstrates, how to run it, and which questions to ask the recorded history
-afterward. They are ordered: each assumes you have run the previous one.
+afterward. The walkthroughs that share project state are ordered; `bounded-review`
+is standalone.
 
 | Example | Demonstrates |
 |---|---|
+| [`bounded-review/`](bounded-review/) | An invocation-bounded plan-review loop with parallel review branches, a typed join, evaluator routing, and visit-scoped carried state |
 | [`hermetic-hello/`](hermetic-hello/) | An OCI-realized Runtime executing under the real sandbox, with retained provenance |
 | [`secret-delivery/`](secret-delivery/) | A declared payload secret resolved through engine-private authority, and the truthful refusal when none is configured |
 | [`least-authority/`](least-authority/) | Three Runtimes with three authority envelopes: each Summon receives only what its own Runtime declares |

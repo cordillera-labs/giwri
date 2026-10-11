@@ -10,6 +10,12 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Status:** Pending | Completed | Cancelled
 -->
 
+## Dynamic argv delivery of typed Summon inputs (2026-10-02)
+- **Deferred from:** `docs/typed-value-flow-design.md` §“One semantic input boundary, three delivery adapters,” building on `docs/semantic-value-and-slot-model.md`, `docs/authored-surface-schema.md`, and `docs/state-transition-and-dataflow-semantics.md`.
+- **What remains:** Add an authored argv-element binding adapter: one constrained scalar value becomes exactly one argument; an explicitly ordered, typed collection may expand to several arguments under declared cardinality and byte ceilings. Preserve exact source/value provenance in the Waking and exact-reuse contract. Reject NUL, ambiguous/unordered expansion, secret values, and interpolation into shell command text; keep the executable selection separately pinned. Validate authored ceilings before launch, classify any operating-system `E2BIG` as a known non-launch, and test option-like values, zero elements, and shell-invoking commands.
+- **Why deferred:** The first recurrence slice can bind its inputs through filesystem projections, dynamic environment variables, and the existing immutable-file stdin adapter. Argv is a useful fourth delivery surface for command-line-only tools but adds command-construction and option-injection risks without helping establish control-flow, join, or loop correctness. It is an additive generic input adapter, not a new control node, secret-delivery mechanism, or live inter-Activation channel; schedule it when a real Ritual needs the command-line-only interface.
+- **Status:** Pending
+
 ## Size-based Capture admission budgets (2026-09-24)
 - **Deferred from:** `agent-plans/2026-09-17-capture-unmapped-reporting.md`.
 - **What remains:** Define and enforce a bounded admission budget for the size of included content, with an operator-visible refusal and tests for files, trees and concurrent mutation.
@@ -588,11 +594,11 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 
 ## Architecture fixtures blocked on unimplemented graph constructs (2026-09-05)
 - **Deferred from:** The architecture-test contract plan's A3 bullets on exact substitution, mapped membership, and Gather populations; full context in `agent-plans/2026-09-03-architecture-test-contract-plan.md` and §6.1 of `docs/architecture-test-contract-assessment.md`.
-- **What was decided:** Ten of the freeze synthesis's seventeen Reference Ritual fixtures — 1, 3, 5, 6, 7, 8, 9, 10, 11 and 15 — are left unwritten rather than approximated. The audit found they are blocked on three constructs that do not exist rather than on ten missing tests: mapped expansion has no executor path at all (`crates/giwri-engine/src/scheduler.rs` refuses to route through one, deliberately), reuse planning is reached on every Activation and wired to always miss (`crates/giwri-engine/src/activation.rs`), and recurrence appears in neither the authored surface nor the executor.
-- **What remains:** Those ten fixtures, written against the constructs once they exist; and, with them, the runtime half of assessment rows 5.7 and 5.11 — membership authoritative before child eligibility, restart reconstructing the same finite population, zero and partial populations, an interrupted expansion, and a substitution record that is provably not a retry record.
-- **Why deferred:** A conformance test for an absent construct is either a compile error or an assertion about a refusal, and the refusals that exist are already asserted. Writing the ten now would mean either testing the refusal ten times or building a model of behavior the engine has not settled on, and the second is exactly what this plan's non-goals exclude.
-- **Prerequisite:** Mapped expansion execution, reuse substitution, and bounded recurrence, in roughly that order — 8 unblocks 9 and 10, 1 unblocks 3, 5, 7, 10 and 15, and 11 needs both.
-- **Until then:** The scheduler's refusals are the anti-vacuity evidence that no half-implemented expansion path is silently reachable, and §6.1 records the dependency rather than listing ten independent gaps.
+- **What was decided:** Ten of the freeze synthesis's seventeen Reference Ritual fixtures — 1, 3, 5, 6, 7, 8, 9, 10, 11 and 15 — were originally left unwritten because their composed behavior depended on mapped expansion, exact reuse substitution, or recurrence. In the current working branch, bounded recurrence and typed routing are implemented, and exact reuse performs a tested substitution without a physical attempt. Mapped expansion still has no executor path.
+- **What remains:** Reconcile those ten fixtures against current behavior rather than treating their original blocker list as current. Map-dependent cases still need authoritative finite membership, child eligibility, restart, zero/partial population, and expansion-interruption evidence. Exact reuse and recurrence have direct runtime evidence; their composed collection/map fixtures remain open where they require mapped expansion.
+- **Why deferred:** A map conformance test for an absent construct is either a compile error or an assertion about refusal, and those refusals are already asserted. The remaining fixtures should be split by the behavior they now can exercise and the specific map behavior still absent.
+- **Prerequisite:** Mapped expansion execution for the map-dependent fixtures. Exact reuse substitution and bounded recurrence are no longer prerequisites by themselves.
+- **Until then:** The scheduler's refusals remain anti-vacuity evidence that no half-implemented expansion path is silently reachable; the architecture assessment must track the revised per-fixture dependencies.
 - **Status:** Pending
 
 ## Whole-model causal convergence algebra fixture (2026-09-05)

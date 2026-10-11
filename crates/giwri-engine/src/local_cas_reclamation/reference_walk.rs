@@ -4,6 +4,7 @@
 mod record_references;
 
 use self::record_references::decode_record_references;
+use crate::EffectiveConfigurationSnapshot;
 use giwri_domain::{ContentDigest, DigestDomain, RecordId, RecordKind, StorageObjectId};
 use giwri_store::{
     ContentDescriptor, ContentIndex, ContentStore, LocalObjectStore, PhysicalObjectStore,
@@ -125,6 +126,9 @@ pub enum LocalCasReclamationError {
     Storage(StoreError),
     /// A body decoder rejected an admitted record.
     MalformedRecordBody { kind: RecordKind, detail: String },
+    /// A reachable effective configuration could not be decoded to follow
+    /// its typed invocation-value references.
+    MalformedEffectiveConfiguration(String),
     /// The registry associates one identity with bytes that name another.
     BodyIdentityMismatch { admission: RecordId, body: RecordId },
     /// The registered body uses a digest domain that disagrees with its family.
@@ -161,6 +165,9 @@ impl fmt::Display for LocalCasReclamationError {
             ),
             Self::MalformedRecordBody { kind, detail } => {
                 write!(f, "cannot traverse admitted {kind} record: {detail}")
+            }
+            Self::MalformedEffectiveConfiguration(detail) => {
+                write!(f, "cannot traverse effective configuration: {detail}")
             }
             Self::BodyIdentityMismatch { admission, body } => write!(
                 f,
@@ -214,6 +221,7 @@ impl Error for LocalCasReclamationError {
             Self::Storage(error) | Self::IndexDiscard(error) => Some(error),
             Self::RemovalInterrupted { .. }
             | Self::MalformedRecordBody { .. }
+            | Self::MalformedEffectiveConfiguration(_)
             | Self::BodyIdentityMismatch { .. }
             | Self::BodyDomainMismatch { .. }
             | Self::UnsupportedRecordFamily(_)
@@ -269,9 +277,26 @@ pub fn plan_local_cas_reclamation<R: RecordRegistry>(
         if !reachable.insert(digest) {
             continue;
         }
-        if digest.domain() == DigestDomain::Tree {
-            let tree = content.load_tree(&digest)?;
-            pending.extend(tree.entries().iter().map(|entry| *entry.child()));
+        match digest.domain() {
+            DigestDomain::Tree => {
+                let tree = content.load_tree(&digest)?;
+                pending.extend(tree.entries().iter().map(|entry| *entry.child()));
+            }
+            DigestDomain::EffectiveConfiguration => {
+                let bytes = content.load(&digest)?;
+                let configuration =
+                    EffectiveConfigurationSnapshot::decode(&bytes).map_err(|error| {
+                        LocalCasReclamationError::MalformedEffectiveConfiguration(error.to_string())
+                    })?;
+                pending.extend(
+                    configuration
+                        .arguments()
+                        .into_iter()
+                        .flatten()
+                        .map(crate::EffectiveArgumentReference::value),
+                );
+            }
+            _ => {}
         }
     }
 

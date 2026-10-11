@@ -139,8 +139,10 @@ mod tests {
 
     #[test]
     fn authority_classes_are_explicit_and_serializable() {
-        assert!(AuthorityClass::Delegable.is_delegable());
-        assert!(!AuthorityClass::EngineReserved.is_delegable());
+        use std::hint::black_box;
+
+        assert!(black_box(AuthorityClass::Delegable).is_delegable());
+        assert!(!black_box(AuthorityClass::EngineReserved).is_delegable());
         assert_eq!(
             serde_json::to_string(&AuthorityClass::EngineReserved).unwrap(),
             "\"engine_reserved\""
@@ -197,7 +199,7 @@ mod tests {
         let target = AuthorityTarget::ProjectPath(path.clone());
         assert_eq!(target.class(), AuthorityClass::Delegable);
         let binding = WorkflowBinding::new(target).unwrap();
-        assert_eq!(binding.path(), &path);
+        assert_eq!(std::hint::black_box(&binding).path(), &path);
     }
 
     #[test]
@@ -217,7 +219,7 @@ mod tests {
             let target = AuthorityTarget::ProjectPath(path.clone());
             assert_eq!(target.class(), AuthorityClass::Delegable);
             let binding = WorkflowBinding::new(target).unwrap();
-            assert_eq!(binding.path(), &path);
+            assert_eq!(std::hint::black_box(&binding).path(), &path);
         }
     }
 

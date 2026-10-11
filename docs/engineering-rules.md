@@ -646,6 +646,28 @@ freeze-new-violations, burn-the-baseline-down shape the ratchet paragraph above
 prescribes. The ceiling binds whether or not a baseline exists; an absent
 baseline disables the ratchet and never the ceiling.
 
+**Three-way triage precedes a marker.** For each *distinct clone pair*, the
+engineer must recommend **refactor**, **extract to a named responsibility module**,
+or **accept** before writing any `clone-accepted:` comment. A local refactor
+is preferable when the sites duplicate behavior but do not establish a new
+responsibility. Extraction is preferable when repeated logic is an independent
+invariant shared by existing modules (and the proposed module has a clear
+charter); neither change may alter persisted record schemas, replay authority,
+or family-specific error semantics by accident. Acceptance is for intentionally
+parallel interfaces, family-owned record layouts, and other situations where
+sharing code would obscure an essential distinction. The accompanying reason
+must defend *why a common implementation is worse*, not merely observe that
+the two sites are different.
+
+The scanner detects duplication; it **cannot choose this disposition**. A
+green judge means marked clones received reasons, not that those reasons were
+correct. For a substantial change, keep a pair-by-pair ledger of the chosen
+disposition, owner, risk, and implementation status. Do not label
+refactor-pending or extraction-pending sites accepted merely to satisfy the
+gate. PR #152's ledger at
+`agent-plans/2026-10-09-pr-152-duplication-triage.md` is the first concrete
+example of this process.
+
 **A marker beside every production clone occurrence.** A clone is not a defect;
 every production clone must have a reason to exist on record, and the reason
 lives in the source beside the code — the same greppable, justified, in-place

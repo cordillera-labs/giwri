@@ -1,4 +1,4 @@
-giwri_schema = "0.5.0"
+giwri_schema = "0.5.1"
 
 [project]
 id = "0192b000-0000-7000-8000-00000000000d"

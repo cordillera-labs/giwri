@@ -50,6 +50,12 @@ impl ContentKind {
             | DigestDomain::HistoryBloodlineAdvance
             | DigestDomain::HistoryGrimoireDerivation
             | DigestDomain::GraphInstance
+            | DigestDomain::InvocationValues
+            | DigestDomain::LoopVisit
+            | DigestDomain::RouteDecision
+            | DigestDomain::EdgeObligation
+            | DigestDomain::JoinDecision
+            | DigestDomain::TerminalOccurrence
             | DigestDomain::ExecutionContinuation
             | DigestDomain::Activation
             | DigestDomain::ResolvedInputSet
@@ -73,6 +79,7 @@ impl ContentKind {
             | DigestDomain::RuntimeDefinition
             | DigestDomain::EffectiveConfiguration
             | DigestDomain::CollectionValue
+            | DigestDomain::JsonValue
             | DigestDomain::GatherPopulation
             // A key is a claim about a program rather than a record or a
             // workflow value: it names no bytes the store ever holds.

@@ -1,11 +1,18 @@
 //! Durable execution-provenance records and their canonical codecs.
 
+use crate::invocation_values::{InvocationValueOrigin, InvocationValues};
+use crate::record_encoding::typed_references::{typed_reference, validate_record_kind};
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, current_timestamp, decode_timestamp, member,
     optional_timestamp, optional_timestamp_member, parsed, path_member, path_value,
     record_identity, timestamp_value,
 };
-use crate::{ActivationContext, ActivationEdgeOrigin, ActivationOrigin, EntrySelectionSource};
+use crate::{
+    ActivationContext, ActivationEdgeOrigin, ActivationOrigin, EdgeObligationOrigin,
+    EdgeObligationRecord, EntrySelectionSource, JoinBranchEvidence, JoinDecisionOutcome,
+    JoinDecisionRecord, LoopVisitRecord, RouteDecisionRecord, TerminalOccurrenceCategory,
+    TerminalOccurrenceCause, TerminalOccurrencePath, TerminalOccurrenceRecord,
+};
 use giwri_domain::CanonicalJson;
 use giwri_domain::{
     ActivationId, ContentDigest, DigestDomain, ExecutionContinuationId, LogicalPath,
@@ -362,24 +369,87 @@ impl GraphInstanceRecord {
 /// Canonical effective invocation configuration, stored separately from the
 /// observation record so its digest remains portable and comparable.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectiveArgumentReference {
+    name: Name,
+    value: ContentDigest,
+    origin: InvocationValueOrigin,
+}
+
+impl EffectiveArgumentReference {
+    #[must_use]
+    pub const fn name(&self) -> &Name {
+        &self.name
+    }
+
+    #[must_use]
+    pub const fn value(&self) -> ContentDigest {
+        self.value
+    }
+
+    #[must_use]
+    pub const fn origin(&self) -> InvocationValueOrigin {
+        self.origin
+    }
+
+    pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(vec![
+            member("digest", CanonicalJson::string(self.value.to_string())),
+            member("name", CanonicalJson::string(self.name.as_str())),
+            member("origin", CanonicalJson::string(self.origin.keyword())),
+        ])
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectiveConfigurationSnapshot {
     digest: ContentDigest,
     canonical_bytes: Vec<u8>,
     entries: Vec<Name>,
     selection_source: EntrySelectionSource,
+    /// `None` is the exact legacy V1 encoding; `Some` is V2, including an
+    /// empty argument set when the new admission contract applies.
+    arguments: Option<Vec<EffectiveArgumentReference>>,
 }
 
 impl EffectiveConfigurationSnapshot {
     /// Creates the V1 snapshot of effective selection and execution-resource defaults.
     #[must_use]
     pub fn new(entries: &[Name], selection: EntrySelectionSource) -> Self {
+        Self::build(entries, selection, None)
+    }
+
+    /// Build the V2 configuration with exact typed argument references and
+    /// their default-versus-provided origins.
+    #[must_use]
+    pub fn with_invocation_values(
+        entries: &[Name],
+        selection: EntrySelectionSource,
+        values: &InvocationValues,
+    ) -> Self {
+        let arguments = values
+            .values()
+            .iter()
+            .map(|value| EffectiveArgumentReference {
+                name: value.name().clone(),
+                value: value.digest(),
+                origin: value.origin(),
+            })
+            .collect();
+        Self::build(entries, selection, Some(arguments))
+    }
+
+    fn build(
+        entries: &[Name],
+        selection: EntrySelectionSource,
+        arguments: Option<Vec<EffectiveArgumentReference>>,
+    ) -> Self {
         let mut entries = entries.to_vec();
         entries.sort();
         entries.dedup();
         let entry_values = entries
             .iter()
             .map(|entry| CanonicalJson::string(entry.as_str()));
-        let bytes = CanonicalJson::object_of_distinct_members(vec![
+        let mut members = vec![
             member("entries", CanonicalJson::array(entry_values)),
             member(
                 "resource_defaults",
@@ -414,27 +484,41 @@ impl EffectiveConfigurationSnapshot {
                     ),
                 ]),
             ),
-            member("schema", CanonicalJson::integer(1)),
+            member(
+                "schema",
+                CanonicalJson::integer(if arguments.is_some() { 2 } else { 1 }),
+            ),
             member(
                 "selection_source",
                 CanonicalJson::string(selection_keyword(selection)),
             ),
-        ])
-        .to_canonical_bytes();
+        ];
+        if let Some(arguments) = &arguments {
+            members.push(member(
+                "arguments",
+                CanonicalJson::array(
+                    arguments
+                        .iter()
+                        .map(EffectiveArgumentReference::to_canonical_value),
+                ),
+            ));
+        }
+        let bytes = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
         let digest = ContentDigest::compute(DigestDomain::EffectiveConfiguration, &bytes);
         Self {
             digest,
             canonical_bytes: bytes,
             entries,
             selection_source: selection,
+            arguments,
         }
     }
 
-    /// Reads and validates one pinned V1 effective configuration.
+    /// Reads and validates a pinned V1 or V2 effective configuration.
     ///
     /// The snapshot is executable authority on resume, so this decoder accepts
-    /// only the schema and resource defaults this build can enforce. It also
-    /// requires the exact canonical spelling produced by [`Self::new`]; an
+    /// only the schemas and resource defaults this build can enforce. It also
+    /// requires the exact canonical spelling produced by the constructors; an
     /// unknown member, reordered/duplicate entry, or changed default is a
     /// refusal rather than a request to reinterpret historical work.
     ///
@@ -442,60 +526,42 @@ impl EffectiveConfigurationSnapshot {
     ///
     /// Returns an error when the JSON is malformed, its schema/defaults are
     /// unsupported, a selected entry is invalid, or the bytes are not this
-    /// build's canonical V1 snapshot.
+    /// build's canonical snapshot for that version.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let value = parsed(bytes)?;
-        let (entries, selection_source) = BodyReader::of_record_schema(&value, 1, |reader| {
-            let entries = reader
-                .array("entries")?
-                .iter()
-                .map(|value| {
-                    value
-                        .text()
-                        .and_then(|text| text.parse::<Name>().ok())
-                        .ok_or_else(|| BodyReader::wrong_shape("entries", "an array of names"))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let selection_source = reader.named("selection_source", selection_of_keyword)?;
-            reader.object("resource_defaults", |defaults| {
-                for (name, expected) in [
-                    (
-                        "core_file_bytes",
-                        i64::try_from(crate::CORE_FILE_BYTES).unwrap_or(i64::MAX),
-                    ),
-                    (
-                        "scratch_bytes",
-                        i64::try_from(crate::DEFAULT_SCRATCH_BYTES).unwrap_or(i64::MAX),
-                    ),
-                    (
-                        "scratch_entries",
-                        i64::try_from(crate::DEFAULT_SCRATCH_ENTRIES).unwrap_or(i64::MAX),
-                    ),
-                    (
-                        "stderr_bytes",
-                        i64::try_from(crate::DEFAULT_CAPTURE_LIMIT).unwrap_or(i64::MAX),
-                    ),
-                    (
-                        "stdout_bytes",
-                        i64::try_from(crate::DEFAULT_CAPTURE_LIMIT).unwrap_or(i64::MAX),
-                    ),
-                    (
-                        "wall_clock_ms",
-                        i64::try_from(crate::DEFAULT_CEILING.as_millis()).unwrap_or(i64::MAX),
-                    ),
-                ] {
-                    let actual = defaults.integral(name)?;
-                    if actual != expected {
-                        return Err(RecordDecodeError::UnreadableValue {
-                            member: format!("resource_defaults.{name}"),
-                            value: actual.to_string(),
-                        });
-                    }
-                }
-                Ok(())
+        let schema = value
+            .members()
+            .ok_or(RecordDecodeError::NotARecordBody)?
+            .iter()
+            .find(|(name, _)| name == "schema")
+            .and_then(|(_, value)| value.integral())
+            .ok_or_else(|| BodyReader::wrong_shape("schema", "a V1 or V2 integer schema"))?;
+        let expected_schema = match schema {
+            1 => 1,
+            2 => 2,
+            other => return Err(RecordDecodeError::UnsupportedSchema(other)),
+        };
+        let (entries, selection_source, arguments) =
+            BodyReader::of_record_schema(&value, expected_schema, |reader| {
+                let entries = reader
+                    .array("entries")?
+                    .iter()
+                    .map(|value| {
+                        value
+                            .text()
+                            .and_then(|text| text.parse::<Name>().ok())
+                            .ok_or_else(|| BodyReader::wrong_shape("entries", "an array of names"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let selection_source = reader.named("selection_source", selection_of_keyword)?;
+                decode_effective_resource_defaults(reader)?;
+                let arguments = if expected_schema == 2 {
+                    Some(decode_effective_arguments(reader)?)
+                } else {
+                    None
+                };
+                Ok((entries, selection_source, arguments))
             })?;
-            Ok((entries, selection_source))
-        })?;
 
         if entries.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err(BodyReader::wrong_shape(
@@ -503,11 +569,21 @@ impl EffectiveConfigurationSnapshot {
                 "strictly sorted, duplicate-free entry names",
             ));
         }
-        let snapshot = Self::new(&entries, selection_source);
+        if let Some(arguments) = &arguments
+            && arguments
+                .windows(2)
+                .any(|pair| pair[0].name >= pair[1].name)
+        {
+            return Err(BodyReader::wrong_shape(
+                "arguments",
+                "strictly sorted, duplicate-free argument names",
+            ));
+        }
+        let snapshot = Self::build(&entries, selection_source, arguments);
         if snapshot.canonical_bytes != bytes {
             return Err(BodyReader::wrong_shape(
                 "effective_configuration",
-                "the exact canonical V1 encoding",
+                "the exact canonical encoding for the stated version",
             ));
         }
         Ok(snapshot)
@@ -536,6 +612,80 @@ impl EffectiveConfigurationSnapshot {
     pub const fn selection_source(&self) -> EntrySelectionSource {
         self.selection_source
     }
+
+    /// The V2 effective argument references, including their origins. `None`
+    /// identifies a legacy V1 configuration rather than an empty V2 set.
+    #[must_use]
+    pub fn arguments(&self) -> Option<&[EffectiveArgumentReference]> {
+        self.arguments.as_deref()
+    }
+}
+
+fn decode_effective_resource_defaults(reader: &BodyReader<'_>) -> Result<(), RecordDecodeError> {
+    reader.object("resource_defaults", |defaults| {
+        for (name, expected) in [
+            (
+                "core_file_bytes",
+                i64::try_from(crate::CORE_FILE_BYTES).unwrap_or(i64::MAX),
+            ),
+            (
+                "scratch_bytes",
+                i64::try_from(crate::DEFAULT_SCRATCH_BYTES).unwrap_or(i64::MAX),
+            ),
+            (
+                "scratch_entries",
+                i64::try_from(crate::DEFAULT_SCRATCH_ENTRIES).unwrap_or(i64::MAX),
+            ),
+            (
+                "stderr_bytes",
+                i64::try_from(crate::DEFAULT_CAPTURE_LIMIT).unwrap_or(i64::MAX),
+            ),
+            (
+                "stdout_bytes",
+                i64::try_from(crate::DEFAULT_CAPTURE_LIMIT).unwrap_or(i64::MAX),
+            ),
+            (
+                "wall_clock_ms",
+                i64::try_from(crate::DEFAULT_CEILING.as_millis()).unwrap_or(i64::MAX),
+            ),
+        ] {
+            let actual = defaults.integral(name)?;
+            if actual != expected {
+                return Err(RecordDecodeError::UnreadableValue {
+                    member: format!("resource_defaults.{name}"),
+                    value: actual.to_string(),
+                });
+            }
+        }
+        Ok(())
+    })
+}
+
+pub(crate) fn decode_effective_arguments(
+    reader: &BodyReader<'_>,
+) -> Result<Vec<EffectiveArgumentReference>, RecordDecodeError> {
+    reader
+        .array("arguments")?
+        .iter()
+        .map(|value| {
+            BodyReader::item("arguments", value, |item| {
+                let name = item.named("name", |name| Name::new(name).ok())?;
+                let value: ContentDigest = item.named("digest", |digest| digest.parse().ok())?;
+                if value.domain() != DigestDomain::JsonValue {
+                    return Err(BodyReader::wrong_shape(
+                        "arguments.digest",
+                        "a JSON-value digest",
+                    ));
+                }
+                let origin = item.named("origin", InvocationValueOrigin::of_keyword)?;
+                Ok(EffectiveArgumentReference {
+                    name,
+                    value,
+                    origin,
+                })
+            })
+        })
+        .collect()
 }
 
 fn validate_digest(
@@ -720,6 +870,82 @@ where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
+    admit_execution_root_inner(
+        content,
+        registry,
+        instance,
+        continuation,
+        source_text,
+        effective_configuration,
+        None,
+    )
+}
+
+/// Admit a V2 root with its invocation fact in the same registry transaction
+/// that makes the `GraphInstance` and root continuation authoritative.
+///
+/// # Errors
+///
+/// Refuses any mismatched value/configuration/fact before CAS writes, or
+/// returns a storage/registry failure. Values are already semantically
+/// validated by [`InvocationValues::resolve`].
+#[allow(clippy::too_many_arguments)]
+pub fn admit_execution_root_with_invocation<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    instance: &GraphInstanceRecord,
+    continuation: &ExecutionContinuationRecord,
+    source_text: &[u8],
+    effective_configuration: &EffectiveConfigurationSnapshot,
+    values: &InvocationValues,
+    invocation: &crate::InvocationValuesRecord,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let reconstructed = EffectiveConfigurationSnapshot::with_invocation_values(
+        effective_configuration.entries(),
+        effective_configuration.selection_source(),
+        values,
+    );
+    if reconstructed != *effective_configuration
+        || !invocation.matches_configuration(effective_configuration)
+        || invocation.graph_instance() != instance.id()
+        || invocation.continuation() != continuation.id()
+        || continuation.parent().is_some()
+        || continuation.frontier().is_some()
+    {
+        return Err(StoreError::new(
+            instance.id().to_string(),
+            StoreErrorKind::ContentDigestMismatch,
+        ));
+    }
+    admit_execution_root_inner(
+        content,
+        registry,
+        instance,
+        continuation,
+        source_text,
+        effective_configuration,
+        Some((values, invocation)),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn admit_execution_root_inner<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    instance: &GraphInstanceRecord,
+    continuation: &ExecutionContinuationRecord,
+    source_text: &[u8],
+    effective_configuration: &EffectiveConfigurationSnapshot,
+    invocation: Option<(&InvocationValues, &crate::InvocationValuesRecord)>,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
     if ContentDigest::compute(DigestDomain::DefinitionText, source_text) != instance.definition_text
         || ContentDigest::compute(
             DigestDomain::EffectiveConfiguration,
@@ -727,6 +953,7 @@ where
         ) != instance.effective_configuration
         || effective_configuration.digest() != instance.effective_configuration
         || continuation.graph_instance != instance.id
+        || effective_configuration.arguments().is_some() != invocation.is_some()
     {
         return Err(StoreError::new(
             instance.id.to_string(),
@@ -734,6 +961,9 @@ where
         ));
     }
 
+    if let Some((values, _)) = invocation {
+        values.preserve(content)?;
+    }
     content.preserve(DigestDomain::DefinitionText, source_text)?;
     let configuration_bytes = effective_configuration.canonical_bytes();
     content.preserve(DigestDomain::EffectiveConfiguration, configuration_bytes)?;
@@ -742,10 +972,21 @@ where
     let continuation_bytes = continuation.to_canonical_bytes();
     let continuation_body =
         content.preserve(ExecutionContinuationRecord::DOMAIN, &continuation_bytes)?;
+    let invocation_body = invocation
+        .map(|(_, record)| {
+            content.preserve(
+                crate::InvocationValuesRecord::DOMAIN,
+                &record.to_canonical_bytes(),
+            )
+        })
+        .transpose()?;
 
     let mut transaction = registry.begin()?;
     transaction.admit(instance.id, instance_body)?;
     transaction.admit(continuation.id, continuation_body)?;
+    if let (Some((_, record)), Some(body)) = (invocation, invocation_body) {
+        transaction.admit(record.id(), body)?;
+    }
     transaction.finalize()
 }
 
@@ -809,6 +1050,629 @@ where
     transaction.finalize()
 }
 
+/// Preserves and admits the first `LoopVisit` before its cycle-entry
+/// Activation can be admitted.
+///
+/// Later visits are admitted atomically with the `RouteDecision` and all of
+/// its selected `EdgeObligation`s by
+/// [`record_route_admission_with_next_visit`]. The first visit has no such
+/// predecessor decision, so it is its own single-record admission boundary.
+///
+/// # Errors
+///
+/// Returns an error when the record body cannot be preserved or the registry
+/// cannot durably admit it.
+pub fn record_loop_visit<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    visit: &LoopVisitRecord,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    if visit.ordinal() != 1 || visit.previous().is_some() {
+        return Err(StoreError::new(
+            visit.id().to_string(),
+            StoreErrorKind::UnexpectedRegistryEntry(
+                "only the first LoopVisit may be admitted independently".to_owned(),
+            ),
+        ));
+    }
+    let body = content.preserve(LoopVisitRecord::DOMAIN, &visit.to_canonical_bytes())?;
+    let mut transaction = registry.begin()?;
+    transaction.admit(visit.id(), body)?;
+    transaction.finalize()
+}
+
+/// Admits an Activation that claims one or more already-admitted path
+/// obligations. The caller serializes this check-and-admit operation with the
+/// continuation's local writer lock; the registry transaction makes the
+/// Activation itself the durable claim, so recovery can safely discover it.
+///
+/// # Errors
+///
+/// Refuses missing obligations, obligations for another continuation or
+/// Summon, or obligations already claimed by another Activation. Store and
+/// content failures are returned unchanged.
+pub fn record_obligation_activation<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    activation: &ActivationRecord,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    record_obligation_activation_with_join(content, registry, activation, None, &[])
+}
+
+/// Atomically admits an eligible AND-join decision together with the
+/// obligation-claiming Activation it authorizes.
+///
+/// The join's satisfied branch set must identify exactly the obligations
+/// claimed by the Activation. Keeping both facts in one registry transaction
+/// prevents recovery from observing an admitted joined Activation without its
+/// causal join decision, or a join decision that never admitted its consumer.
+///
+/// # Errors
+///
+/// Refuses a skipped/ineligible decision, mismatched consumer or continuation,
+/// a different branch-obligation set, or any invalid/missing/already-claimed
+/// obligation. Store and content failures are returned unchanged.
+pub fn record_join_activation<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    activation: &ActivationRecord,
+    decision: &JoinDecisionRecord,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    record_obligation_activation_with_join(content, registry, activation, Some(decision), &[])
+}
+
+/// Atomically admits a skipped join, the Activation the scheduler skipped,
+/// and one blocked terminal occurrence for each stranded admitted branch.
+///
+/// # Errors
+///
+/// Refuses a mismatched skipped decision, activation claim, or blocked-path
+/// occurrence, as well as invalid or already-claimed obligations.
+pub fn record_skipped_join_activation<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    activation: &ActivationRecord,
+    decision: &JoinDecisionRecord,
+    blocked_occurrences: &[TerminalOccurrenceRecord],
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    record_obligation_activation_with_join(
+        content,
+        registry,
+        activation,
+        Some(decision),
+        blocked_occurrences,
+    )
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the joined Activation claim and its shared path-claim validation form one admission barrier"
+)]
+fn record_obligation_activation_with_join<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    activation: &ActivationRecord,
+    join: Option<&JoinDecisionRecord>,
+    terminal_occurrences: &[TerminalOccurrenceRecord],
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    if activation.obligations().is_empty()
+        && !matches!(
+            join.map(JoinDecisionRecord::outcome),
+            Some(JoinDecisionOutcome::Skipped { .. })
+        )
+    {
+        return Err(StoreError::new(
+            activation.id().to_string(),
+            StoreErrorKind::UnexpectedRegistryEntry(
+                "an obligation-backed Activation must claim at least one EdgeObligation".to_owned(),
+            ),
+        ));
+    }
+
+    if let Some(decision) = join {
+        let eligible_activation = match decision.outcome() {
+            JoinDecisionOutcome::Eligible { activation } => Some(*activation),
+            JoinDecisionOutcome::Skipped { .. } => None,
+        };
+        let mut joined_obligations: Vec<_> = decision
+            .required_branches()
+            .iter()
+            .filter_map(|branch| {
+                matches!(
+                    branch.evidence(),
+                    JoinBranchEvidence::Satisfied { .. } | JoinBranchEvidence::Blocked { .. }
+                )
+                .then_some(branch.join_obligation())
+                .flatten()
+            })
+            .map(|id| id.to_string())
+            .collect();
+        joined_obligations.sort_unstable();
+        let mut activation_obligations: Vec<_> = activation
+            .obligations()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        activation_obligations.sort_unstable();
+        if eligible_activation.is_some_and(|id| id != activation.activation_id())
+            || decision.continuation() != activation.continuation()
+            || decision.join_summon() != activation.summon()
+            || joined_obligations != activation_obligations
+        {
+            return Err(StoreError::new(
+                decision.id().to_string(),
+                StoreErrorKind::UnexpectedRegistryEntry(
+                    "eligible JoinDecision does not authorize this Activation and its exact incoming obligations"
+                        .to_owned(),
+                ),
+            ));
+        }
+        match decision.outcome() {
+            JoinDecisionOutcome::Eligible { .. } if !terminal_occurrences.is_empty() => {
+                return Err(StoreError::new(
+                    decision.id().to_string(),
+                    StoreErrorKind::UnexpectedRegistryEntry(
+                        "an eligible JoinDecision cannot close blocked path occurrences".to_owned(),
+                    ),
+                ));
+            }
+            JoinDecisionOutcome::Skipped { .. } => {
+                let mut expected_blocked: Vec<_> = decision
+                    .required_branches()
+                    .iter()
+                    .filter_map(|branch| {
+                        matches!(branch.evidence(), JoinBranchEvidence::Blocked { .. })
+                            .then_some(branch.join_obligation())
+                            .flatten()
+                    })
+                    .map(|id| id.to_string())
+                    .collect();
+                let mut stated_blocked: Vec<_> = terminal_occurrences
+                    .iter()
+                    .filter_map(|occurrence| match occurrence.path() {
+                        TerminalOccurrencePath::Obligation { obligation } => {
+                            Some(obligation.to_string())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                expected_blocked.sort_unstable();
+                stated_blocked.sort_unstable();
+                if expected_blocked != stated_blocked
+                    || terminal_occurrences.iter().any(|occurrence| {
+                        occurrence.continuation() != decision.continuation()
+                            || occurrence.visit() != decision.visit()
+                            || occurrence.cohort() != Some(decision.cohort())
+                            || !matches!(
+                                occurrence.cause(),
+                                TerminalOccurrenceCause::BlockedJoin {
+                                    decision: join_id,
+                                    blocked_path,
+                                } if join_id == decision.id()
+                                    && occurrence.path().token() == blocked_path
+                            )
+                            || occurrence.category() != TerminalOccurrenceCategory::Blocked
+                    })
+                {
+                    return Err(StoreError::new(
+                        decision.id().to_string(),
+                        StoreErrorKind::UnexpectedRegistryEntry(
+                            "skipped JoinDecision does not match its exact blocked path occurrences"
+                                .to_owned(),
+                        ),
+                    ));
+                }
+            }
+            JoinDecisionOutcome::Eligible { .. } => {}
+        }
+    }
+
+    let admitted_obligations: std::collections::HashMap<_, _> = registry
+        .enumerate(Some(RecordKind::EdgeObligation))?
+        .into_iter()
+        .map(|record| (record.id(), record.digest()))
+        .collect();
+    for obligation_id in activation.obligations() {
+        let Some(digest) = admitted_obligations.get(obligation_id) else {
+            return Err(StoreError::new(
+                activation.id().to_string(),
+                StoreErrorKind::UnexpectedRegistryEntry(format!(
+                    "Activation {} claims missing EdgeObligation {obligation_id}",
+                    activation.id()
+                )),
+            ));
+        };
+        let body = content.load(digest)?;
+        let obligation = EdgeObligationRecord::decode(&body).map_err(|error| {
+            StoreError::new(
+                activation.id().to_string(),
+                StoreErrorKind::UnexpectedRegistryEntry(format!(
+                    "EdgeObligation {obligation_id} has an invalid body: {error}"
+                )),
+            )
+        })?;
+        let continuation_authorized = obligation.continuation() == activation.continuation()
+            || obligation_is_in_descendant_cut(
+                content,
+                registry,
+                obligation.id(),
+                obligation.continuation(),
+                activation.continuation(),
+            )?;
+        if obligation.id() != *obligation_id
+            || !continuation_authorized
+            || obligation.target() != activation.summon()
+        {
+            return Err(StoreError::new(
+                activation.id().to_string(),
+                StoreErrorKind::UnexpectedRegistryEntry(format!(
+                    "EdgeObligation {obligation_id} does not authorize Activation {}",
+                    activation.id()
+                )),
+            ));
+        }
+    }
+
+    let claimed: Vec<_> = registry
+        .enumerate(Some(RecordKind::Activation))?
+        .into_iter()
+        .map(|record| {
+            let body = content.load(&record.digest())?;
+            let prior = ActivationRecord::decode(&body).map_err(|error| {
+                StoreError::new(
+                    record.id().to_string(),
+                    StoreErrorKind::UnexpectedRegistryEntry(format!(
+                        "Activation {} has an invalid body: {error}",
+                        record.id()
+                    )),
+                )
+            })?;
+            Ok::<_, StoreError>((record.id(), prior.obligations().to_vec()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(duplicate) = activation.obligations().iter().find(|obligation| {
+        claimed.iter().any(|(prior_id, prior_obligations)| {
+            *prior_id != activation.id() && prior_obligations.contains(obligation)
+        })
+    }) {
+        return Err(StoreError::new(
+            activation.id().to_string(),
+            StoreErrorKind::UnexpectedRegistryEntry(format!(
+                "EdgeObligation {duplicate} is already claimed by an Activation"
+            )),
+        ));
+    }
+
+    let activation_body =
+        content.preserve(ActivationRecord::DOMAIN, &activation.to_canonical_bytes())?;
+    let join_body = join
+        .map(|decision| {
+            content.preserve(JoinDecisionRecord::DOMAIN, &decision.to_canonical_bytes())
+        })
+        .transpose()?;
+    let terminal_bodies = terminal_occurrences
+        .iter()
+        .map(|occurrence| {
+            content.preserve(
+                TerminalOccurrenceRecord::DOMAIN,
+                &occurrence.to_canonical_bytes(),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut transaction = registry.begin()?;
+    if let (Some(decision), Some(body)) = (join, join_body) {
+        transaction.admit(decision.id(), body)?;
+    }
+    transaction.admit(activation.id(), activation_body)?;
+    for (occurrence, body) in terminal_occurrences.iter().zip(terminal_bodies) {
+        transaction.admit(occurrence.id(), body)?;
+    }
+    transaction.finalize()
+}
+
+/// Whether `obligation` was carried across the exact continuation edge from
+/// its owning continuation to a descendant. A resumed Activation may claim a
+/// parent-owned route obligation only when the first child of that owner pins
+/// the obligation in its immutable direct frontier; sibling continuations do
+/// not inherit that authority merely by sharing an ancestor.
+fn obligation_is_in_descendant_cut<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    obligation: RecordId,
+    owner: RecordId,
+    descendant: RecordId,
+) -> Result<bool, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let registered: std::collections::HashMap<_, _> = registry
+        .enumerate(Some(RecordKind::ExecutionContinuation))?
+        .into_iter()
+        .map(|record| (record.id(), record.digest()))
+        .collect();
+    let mut current = descendant;
+    let mut visited = std::collections::HashSet::new();
+    while current != owner {
+        if !visited.insert(current) {
+            return Ok(false);
+        }
+        let Some(digest) = registered.get(&current) else {
+            return Ok(false);
+        };
+        let bytes = content.load(digest)?;
+        let continuation = ExecutionContinuationRecord::decode(&bytes).map_err(|error| {
+            StoreError::new(
+                current.to_string(),
+                StoreErrorKind::UnexpectedRegistryEntry(format!(
+                    "invalid descendant ExecutionContinuation: {error}"
+                )),
+            )
+        })?;
+        if continuation.id() != current {
+            return Ok(false);
+        }
+        let Some(parent) = continuation.parent() else {
+            return Ok(false);
+        };
+        if parent == owner {
+            return Ok(continuation
+                .frontier()
+                .is_some_and(|frontier| frontier.contains(&obligation)));
+        }
+        current = parent;
+    }
+    Ok(false)
+}
+
+/// Atomically admits one finalized route decision and all selected successor
+/// obligations. A coordinator must call this barrier before dispatching any
+/// target; replay can then reuse the same immutable edge set without
+/// reevaluating predicates.
+///
+/// # Errors
+///
+/// Refuses any obligation that does not exactly represent one admitted target
+/// of this decision, and propagates CAS or registry failures. A refusal before
+/// the transaction leaves no authoritative route decision or obligation.
+pub fn record_route_admission<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    decision: &RouteDecisionRecord,
+    obligations: &[EdgeObligationRecord],
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    record_route_admission_with_next_visit(content, registry, decision, obligations, None)
+}
+
+/// Atomically admits a routed back-edge choice, its complete successor edge
+/// set, and the next bounded-cycle visit it authorizes.
+///
+/// The new visit must advance exactly the decision's source visit, preserve
+/// that visit's scope and budget, and name the cycle entry as both a requested
+/// and admitted target. Recovery additionally proves continuation ancestry
+/// from the immutable continuation records.
+///
+/// # Errors
+///
+/// Refuses an obligation set that disagrees with the decision, or a next visit
+/// that does not follow the exact source visit and selected back edge. Store
+/// failures are propagated. A refusal before finalization leaves none of these
+/// records authoritative.
+pub fn record_route_admission_with_next_visit<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    decision: &RouteDecisionRecord,
+    obligations: &[EdgeObligationRecord],
+    next_visit: Option<(&LoopVisitRecord, &LoopVisitRecord)>,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    record_route_admission_with_outcome(content, registry, decision, obligations, next_visit, None)
+}
+
+/// Atomically admits a route decision, its selected obligations, the optional
+/// next recurrence visit, and an optional exhaustion occurrence for a
+/// requested-but-unadmitted back edge.
+///
+/// # Errors
+///
+/// Refuses records that do not agree on the decision, continuation, visit,
+/// selected obligations, or exhausted edge; storage failures are propagated.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one transaction validates and atomically admits the complete route outcome"
+)]
+pub fn record_route_admission_with_outcome<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    decision: &RouteDecisionRecord,
+    obligations: &[EdgeObligationRecord],
+    next_visit: Option<(&LoopVisitRecord, &LoopVisitRecord)>,
+    exhausted: Option<&TerminalOccurrenceRecord>,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let terminal_matches_decision = exhausted.is_some_and(|occurrence| match occurrence.path() {
+        TerminalOccurrencePath::RequestedEdge {
+            decision: path_decision,
+            target,
+        } => {
+            *path_decision == decision.id()
+                && decision.requested_targets().binary_search(target).is_ok()
+                && decision.admitted_targets().binary_search(target).is_err()
+                && occurrence.cause()
+                    == (TerminalOccurrenceCause::ExhaustedRoute {
+                        decision: decision.id(),
+                    })
+                && occurrence.category() == TerminalOccurrenceCategory::Exhausted
+        }
+        TerminalOccurrencePath::ClosedRoute {
+            decision: path_decision,
+        } => {
+            let category_matches = matches!(
+                occurrence.category(),
+                TerminalOccurrenceCategory::Success | TerminalOccurrenceCategory::Failure
+            );
+            *path_decision == decision.id()
+                && decision.requested_targets().is_empty()
+                && decision.admitted_targets().is_empty()
+                && occurrence.cause()
+                    == (TerminalOccurrenceCause::ClosedRoute {
+                        decision: decision.id(),
+                    })
+                && category_matches
+        }
+        TerminalOccurrencePath::Obligation { .. } | TerminalOccurrencePath::Joined { .. } => false,
+    });
+    if let Some(occurrence) = exhausted
+        && (occurrence.continuation() != decision.continuation()
+            || !terminal_matches_decision
+            || occurrence.visit() != decision.visit())
+    {
+        return Err(StoreError::new(
+            decision.id().to_string(),
+            StoreErrorKind::UnexpectedRegistryEntry(
+                "terminal occurrence does not identify its exhausted or empty outcome of the RouteDecision"
+                    .to_owned(),
+            ),
+        ));
+    }
+    if let Some((prior, next)) = next_visit {
+        if exhausted.is_some() {
+            return Err(StoreError::new(
+                decision.id().to_string(),
+                StoreErrorKind::UnexpectedRegistryEntry(
+                    "one RouteDecision cannot both admit and exhaust its back edge".to_owned(),
+                ),
+            ));
+        }
+        let follows_prior = next.previous().is_some_and(|previous| {
+            previous.visit() == prior.id() && previous.back_edge_decision() == decision.id()
+        });
+        if decision.visit() != Some(prior.id())
+            || next.continuation() != decision.continuation()
+            || next.scope_continuation() != prior.scope_continuation()
+            || next.cycle_entry() != prior.cycle_entry()
+            || next.budget() != prior.budget()
+            || prior.ordinal().checked_add(1) != Some(next.ordinal())
+            || !follows_prior
+            || !decision.requested_targets().contains(prior.cycle_entry())
+            || !decision.admitted_targets().contains(prior.cycle_entry())
+        {
+            return Err(StoreError::new(
+                decision.id().to_string(),
+                StoreErrorKind::UnexpectedRegistryEntry(format!(
+                    "LoopVisit {} does not follow the admitted back edge from LoopVisit {}",
+                    next.id(),
+                    prior.id()
+                )),
+            ));
+        }
+    }
+    let mut targets = std::collections::BTreeSet::new();
+    let expected_cohort = if decision.admitted_targets().len() > 1 {
+        Some(decision.id())
+    } else {
+        decision.cohort()
+    };
+    for obligation in obligations {
+        if obligation.continuation() != decision.continuation()
+            || obligation.origin()
+                != (EdgeObligationOrigin::RouteDecision {
+                    decision: decision.id(),
+                })
+            || obligation.source() != Some(decision.route_site())
+            || obligation.visit() != decision.visit()
+            || obligation.cohort() != expected_cohort
+            || !decision.admitted_targets().contains(obligation.target())
+            || !targets.insert(obligation.target().clone())
+        {
+            return Err(StoreError::new(
+                decision.id().to_string(),
+                StoreErrorKind::UnexpectedRegistryEntry(format!(
+                    "EdgeObligation {} does not uniquely represent an admitted target of RouteDecision {}",
+                    obligation.id(),
+                    decision.id()
+                )),
+            ));
+        }
+    }
+    let admitted_targets: std::collections::BTreeSet<_> =
+        decision.admitted_targets().iter().cloned().collect();
+    if targets != admitted_targets {
+        return Err(StoreError::new(
+            decision.id().to_string(),
+            StoreErrorKind::UnexpectedRegistryEntry(format!(
+                "RouteDecision {} and its EdgeObligation set disagree",
+                decision.id()
+            )),
+        ));
+    }
+
+    let decision_body =
+        content.preserve(RouteDecisionRecord::DOMAIN, &decision.to_canonical_bytes())?;
+    let obligation_bodies = obligations
+        .iter()
+        .map(|obligation| {
+            content.preserve(
+                EdgeObligationRecord::DOMAIN,
+                &obligation.to_canonical_bytes(),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let next_visit_body = next_visit
+        .map(|(_, visit)| content.preserve(LoopVisitRecord::DOMAIN, &visit.to_canonical_bytes()))
+        .transpose()?;
+    let exhausted_body = exhausted
+        .map(|occurrence| {
+            content.preserve(
+                TerminalOccurrenceRecord::DOMAIN,
+                &occurrence.to_canonical_bytes(),
+            )
+        })
+        .transpose()?;
+    let mut transaction = registry.begin()?;
+    transaction.admit(decision.id(), decision_body)?;
+    for (obligation, body) in obligations.iter().zip(obligation_bodies) {
+        transaction.admit(obligation.id(), body)?;
+    }
+    if let (Some((_, visit)), Some(body)) = (next_visit, next_visit_body) {
+        transaction.admit(visit.id(), body)?;
+    }
+    if let (Some(occurrence), Some(body)) = (exhausted, exhausted_body) {
+        transaction.admit(occurrence.id(), body)?;
+    }
+    transaction.finalize()
+}
+
 /// One continuation in a `GraphInstance`'s immutable parent/frontier lineage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutionContinuationRecord {
@@ -816,6 +1680,7 @@ pub struct ExecutionContinuationRecord {
     graph_instance: RecordId,
     parent: Option<RecordId>,
     frontier: Option<Vec<RecordId>>,
+    max_in_flight: Option<u8>,
     observed_at: Option<ObservationTimestamp>,
 }
 
@@ -852,6 +1717,7 @@ impl ExecutionContinuationRecord {
             graph_instance,
             parent: None,
             frontier: None,
+            max_in_flight: None,
             observed_at: Some(observed_at),
         })
     }
@@ -878,6 +1744,29 @@ impl ExecutionContinuationRecord {
     #[must_use]
     pub fn frontier(&self) -> Option<&[RecordId]> {
         self.frontier.as_deref()
+    }
+
+    /// The local worker cap governing new Awakening dispatch in this
+    /// continuation. Absent only on legacy continuations.
+    #[must_use]
+    pub const fn max_in_flight(&self) -> Option<u8> {
+        self.max_in_flight
+    }
+
+    /// Attach the execution policy chosen for this continuation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error unless the worker cap is between 1 and 64.
+    pub fn with_max_in_flight(mut self, max_in_flight: u8) -> Result<Self, RecordDecodeError> {
+        if !(1..=64).contains(&max_in_flight) {
+            return Err(BodyReader::wrong_shape(
+                "max_in_flight",
+                "an integer between 1 and 64",
+            ));
+        }
+        self.max_in_flight = Some(max_in_flight);
+        Ok(self)
     }
 
     /// When this continuation fact was observed; absent only on legacy bodies.
@@ -934,6 +1823,7 @@ impl ExecutionContinuationRecord {
             graph_instance,
             parent: Some(parent),
             frontier: Some(frontier),
+            max_in_flight: None,
             observed_at: Some(observed_at),
         })
     }
@@ -961,6 +1851,12 @@ impl ExecutionContinuationRecord {
                 ),
             ));
         }
+        if let Some(max_in_flight) = self.max_in_flight {
+            members.push(member(
+                "max_in_flight",
+                CanonicalJson::integer(i32::from(max_in_flight)),
+            ));
+        }
         members.extend(optional_timestamp_member(self.observed_at));
         body(members)
     }
@@ -977,6 +1873,23 @@ impl ExecutionContinuationRecord {
         BodyReader::of_record(&value, |reader| {
             let id = record_identity(reader, RecordKind::ExecutionContinuation)?;
             let observed_at = optional_timestamp(reader, "observed_at")?;
+            let max_in_flight = reader
+                .optional_member("max_in_flight")
+                .map(|value| {
+                    let value = value.integral().ok_or_else(|| {
+                        BodyReader::wrong_shape("max_in_flight", "an integer between 1 and 64")
+                    })?;
+                    u8::try_from(value).map_err(|_| {
+                        BodyReader::wrong_shape("max_in_flight", "an integer between 1 and 64")
+                    })
+                })
+                .transpose()?;
+            if max_in_flight.is_some_and(|value| !(1..=64).contains(&value)) {
+                return Err(BodyReader::wrong_shape(
+                    "max_in_flight",
+                    "an integer between 1 and 64",
+                ));
+            }
             let graph_instance =
                 typed_reference(reader, "graph_instance", RecordKind::GraphInstance)?;
             let parent_kind = RecordKind::ExecutionContinuation;
@@ -1017,6 +1930,7 @@ impl ExecutionContinuationRecord {
                 graph_instance,
                 parent,
                 frontier,
+                max_in_flight,
                 observed_at,
             })
         })
@@ -1031,6 +1945,8 @@ pub struct ActivationRecord {
     continuation: RecordId,
     summon: Name,
     origin: ActivationOrigin,
+    loop_visit: Option<RecordId>,
+    obligations: Vec<RecordId>,
     observed_at: Option<ObservationTimestamp>,
 }
 
@@ -1074,6 +1990,8 @@ impl ActivationRecord {
             continuation,
             summon: context.summon().clone(),
             origin: context.origin().clone(),
+            loop_visit: context.loop_visit().map(crate::LoopVisitRecord::id),
+            obligations: context.obligations().to_vec(),
             observed_at: Some(observed_at),
         }
     }
@@ -1113,6 +2031,18 @@ impl ActivationRecord {
         &self.origin
     }
 
+    /// The bounded-cycle visit that scopes this Activation, if any.
+    #[must_use]
+    pub const fn loop_visit(&self) -> Option<RecordId> {
+        self.loop_visit
+    }
+
+    /// The admitted path obligations claimed by this Activation.
+    #[must_use]
+    pub fn obligations(&self) -> &[RecordId] {
+        &self.obligations
+    }
+
     /// When this Activation fact was observed; absent only on legacy bodies.
     #[must_use]
     pub const fn observed_at(&self) -> Option<ObservationTimestamp> {
@@ -1131,6 +2061,19 @@ impl ActivationRecord {
             member("origin", origin_value(&self.origin)),
             member("summon", CanonicalJson::string(self.summon.as_str())),
         ];
+        if let Some(visit) = self.loop_visit {
+            members.push(member("visit", CanonicalJson::string(visit.to_string())));
+        }
+        if !self.obligations.is_empty() {
+            members.push(member(
+                "obligations",
+                CanonicalJson::array(
+                    self.obligations
+                        .iter()
+                        .map(|id| CanonicalJson::string(id.to_string())),
+                ),
+            ));
+        }
         members.extend(optional_timestamp_member(self.observed_at));
         body(members)
     }
@@ -1152,43 +2095,33 @@ impl ActivationRecord {
             let summon = reader.named("summon", |value| value.parse::<Name>().ok())?;
             let origin = reader.object("origin", decode_origin)?;
             validate_origin(&origin)?;
+            let obligations = reader
+                .optional_array("obligations")?
+                .unwrap_or_default()
+                .iter()
+                .map(|value| {
+                    value
+                        .text()
+                        .and_then(|value| value.parse::<RecordId>().ok())
+                        .ok_or_else(|| BodyReader::wrong_shape("obligations", "record IDs"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            validate_obligations(&obligations)?;
+            let loop_visit = reader
+                .optional_text("visit")?
+                .map(|value| parse_reference(value, "visit", RecordKind::LoopVisit))
+                .transpose()?;
             Ok(Self {
                 id,
                 continuation,
                 summon,
                 origin,
+                loop_visit,
+                obligations,
                 observed_at,
             })
         })
     }
-}
-
-fn validate_record_kind(
-    id: RecordId,
-    expected: RecordKind,
-    member: &str,
-) -> Result<(), RecordDecodeError> {
-    if id.kind() == expected {
-        Ok(())
-    } else {
-        Err(BodyReader::wrong_shape(
-            member,
-            "a typed reference to the required record family",
-        ))
-    }
-}
-
-fn typed_reference(
-    reader: &BodyReader<'_>,
-    member: &str,
-    expected: RecordKind,
-) -> Result<RecordId, RecordDecodeError> {
-    reader.named(member, |value| {
-        value
-            .parse::<RecordId>()
-            .ok()
-            .filter(|id| id.kind() == expected)
-    })
 }
 
 fn parse_reference(
@@ -1257,6 +2190,11 @@ pub(crate) const fn is_execution_segment_family(kind: RecordKind) -> bool {
             | RecordKind::Waking
             | RecordKind::WakingResult
             | RecordKind::ActivationResolution
+            | RecordKind::LoopVisit
+            | RecordKind::RouteDecision
+            | RecordKind::EdgeObligation
+            | RecordKind::JoinDecision
+            | RecordKind::TerminalOccurrence
             | RecordKind::TerminalDisposition
             | RecordKind::Capture
             | RecordKind::PublishAttempt
@@ -1288,6 +2226,28 @@ fn validate_origin(origin: &ActivationOrigin) -> Result<(), RecordDecodeError> {
                 }
             }
         }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_obligations(obligations: &[RecordId]) -> Result<(), RecordDecodeError> {
+    if obligations
+        .windows(2)
+        .any(|pair| pair[0].to_string() >= pair[1].to_string())
+    {
+        return Err(BodyReader::wrong_shape(
+            "obligations",
+            "a strictly sorted set of EdgeObligation record IDs",
+        ));
+    }
+    if obligations
+        .iter()
+        .any(|obligation| obligation.kind() != RecordKind::EdgeObligation)
+    {
+        return Err(BodyReader::wrong_shape(
+            "obligations",
+            "EdgeObligation record IDs",
+        ));
     }
     Ok(())
 }
@@ -1414,12 +2374,15 @@ fn producer_kind_of_keyword(value: &str) -> Option<ProducerKind> {
 mod tests {
     use super::{
         ActivationRecord, EffectiveConfigurationSnapshot, ExecutionContinuationRecord,
-        GraphInstanceRecord, GraphInstanceSource, RecordDecodeError,
+        GraphInstanceRecord, GraphInstanceSource, LoopVisitRecord, RecordDecodeError,
+        is_execution_segment_family, record_loop_visit, record_obligation_activation,
     };
     use crate::record_encoding::member;
     use crate::{
         ActivationContext, ActivationDecider, ActivationEdgeOrigin, ActivationOrigin,
-        EntrySelectionSource, traverse,
+        EdgeObligationOrigin, EdgeObligationRecord, EntrySelectionSource, InvocationValueOrigin,
+        JoinDecisionOutcome, JoinDecisionRecord, JoinRequiredBranch, record_join_activation,
+        traverse,
     };
     use giwri_domain::{
         ActivationId, CanonicalJson, ClockQuality, ContentDigest, DigestDomain,
@@ -1429,14 +2392,397 @@ mod tests {
     use giwri_grammar::{Disposition, Name, RitualDocument};
     use giwri_ritual::{ProducerKind, ValidatedRitual};
     use giwri_store::{
-        AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry, RecordRegistry,
-        StoreErrorKind,
+        AssumedDurable, ContentStore, Continue, DurabilityObservation, DurabilityObserver,
+        MemoryObjectStore, MemoryRecordRegistry, RecordRegistry, RecordTransaction,
+        RegistryFailPoint, StoreErrorKind,
     };
     use std::collections::BTreeSet;
     use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct ArmedJoinAbort(AtomicBool);
+
+    impl DurabilityObserver for ArmedJoinAbort {
+        fn reach_registry(&self, point: RegistryFailPoint) -> Continue {
+            if point == RegistryFailPoint::MidTransaction && self.0.load(Ordering::SeqCst) {
+                Continue::Abort
+            } else {
+                Continue::Proceed
+            }
+        }
+    }
+
+    #[test]
+    fn join_decision_is_a_resumable_execution_segment_family() {
+        assert!(is_execution_segment_family(RecordKind::JoinDecision));
+        assert!(is_execution_segment_family(RecordKind::TerminalOccurrence));
+    }
+
+    #[test]
+    fn an_interrupted_join_transaction_exposes_neither_join_nor_activation() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let observer = Arc::new(ArmedJoinAbort(AtomicBool::new(false)));
+        let registry = MemoryRecordRegistry::observed_by(DurabilityObservation::by(Arc::clone(
+            &observer,
+        )
+            as Arc<dyn DurabilityObserver>));
+        let graph = record_id(RecordKind::GraphInstance);
+        let continuation =
+            ExecutionContinuationRecord::root(record_id(RecordKind::ExecutionContinuation), graph)
+                .unwrap();
+        let cohort = record_id(RecordKind::RouteDecision);
+        let fork_paths = [
+            record_id(RecordKind::EdgeObligation),
+            record_id(RecordKind::EdgeObligation),
+        ];
+        let join_paths = [
+            record_id(RecordKind::EdgeObligation),
+            record_id(RecordKind::EdgeObligation),
+        ];
+        let expected_sources = [Name::new("left").unwrap(), Name::new("right").unwrap()];
+        let join_target = Name::new("second").unwrap();
+        let mut branches = (0..2)
+            .map(|index| {
+                JoinRequiredBranch::satisfied(
+                    fork_paths[index],
+                    expected_sources[index].clone(),
+                    join_paths[index],
+                    record_id(RecordKind::ActivationResolution),
+                )
+            })
+            .collect::<Vec<_>>();
+        branches.sort_by_key(|branch| branch.fork_obligation().to_string());
+        let activation_context = consumer_context()
+            .with_obligations({
+                let mut obligations = join_paths.to_vec();
+                obligations.sort_by_key(ToString::to_string);
+                obligations
+            })
+            .unwrap();
+        let continuation_id =
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+        let activation = ActivationRecord::new(&activation_context, continuation_id);
+        let decision = JoinDecisionRecord::new(
+            record_id(RecordKind::JoinDecision),
+            &continuation,
+            join_target.clone(),
+            cohort,
+            None,
+            branches,
+            JoinDecisionOutcome::Eligible {
+                activation: activation.activation_id(),
+            },
+        )
+        .unwrap();
+        let join_obligations = join_paths
+            .iter()
+            .zip(expected_sources)
+            .map(|(id, source)| {
+                EdgeObligationRecord::new(
+                    *id,
+                    &continuation,
+                    EdgeObligationOrigin::RouteDecision { decision: cohort },
+                    Some(source),
+                    join_target.clone(),
+                    None,
+                    Some(cohort),
+                    Vec::new(),
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let mut seed = registry.begin().unwrap();
+        for obligation in &join_obligations {
+            let body = content
+                .preserve(
+                    EdgeObligationRecord::DOMAIN,
+                    &obligation.to_canonical_bytes(),
+                )
+                .unwrap();
+            seed.admit(obligation.id(), body).unwrap();
+        }
+        seed.finalize().unwrap();
+
+        observer.0.store(true, Ordering::SeqCst);
+        assert!(record_join_activation(&content, &registry, &activation, &decision).is_err());
+
+        assert_eq!(
+            registry.enumerate(Some(RecordKind::JoinDecision)).unwrap(),
+            [] as [giwri_store::RegisteredRecord; 0]
+        );
+        assert_eq!(
+            registry.enumerate(Some(RecordKind::Activation)).unwrap(),
+            [] as [giwri_store::RegisteredRecord; 0]
+        );
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::EdgeObligation))
+                .unwrap()
+                .len(),
+            2,
+            "the preexisting branch obligations remain, but the failed join claim leaks neither record"
+        );
+    }
+
+    #[test]
+    fn join_activation_refuses_empty_mismatched_and_terminalized_claims() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let graph = record_id(RecordKind::GraphInstance);
+        let continuation =
+            ExecutionContinuationRecord::root(record_id(RecordKind::ExecutionContinuation), graph)
+                .unwrap();
+        let continuation_id =
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+        let join_paths = [
+            record_id(RecordKind::EdgeObligation),
+            record_id(RecordKind::EdgeObligation),
+        ];
+        let fork_paths = [
+            record_id(RecordKind::EdgeObligation),
+            record_id(RecordKind::EdgeObligation),
+        ];
+        let sources = [Name::new("left").unwrap(), Name::new("right").unwrap()];
+        let mut obligations = join_paths.to_vec();
+        obligations.sort_by_key(ToString::to_string);
+        let activation_context = consumer_context()
+            .with_obligations(obligations.clone())
+            .unwrap();
+        let activation = ActivationRecord::new(&activation_context, continuation_id);
+        let cohort = record_id(RecordKind::RouteDecision);
+        let mut branches = (0..2)
+            .map(|index| {
+                JoinRequiredBranch::satisfied(
+                    fork_paths[index],
+                    sources[index].clone(),
+                    join_paths[index],
+                    record_id(RecordKind::ActivationResolution),
+                )
+            })
+            .collect::<Vec<_>>();
+        branches.sort_by_key(|branch| branch.fork_obligation().to_string());
+        let decision = JoinDecisionRecord::new(
+            record_id(RecordKind::JoinDecision),
+            &continuation,
+            Name::new("second").unwrap(),
+            cohort,
+            None,
+            branches,
+            JoinDecisionOutcome::Eligible {
+                activation: activation.activation_id(),
+            },
+        )
+        .unwrap();
+
+        let empty_activation = ActivationRecord::new(&consumer_context(), continuation_id);
+        assert!(
+            super::record_obligation_activation_with_join(
+                &content,
+                &registry,
+                &empty_activation,
+                Some(&decision),
+                &[],
+            )
+            .is_err()
+        );
+
+        let wrong_context = consumer_context()
+            .with_obligations(vec![record_id(RecordKind::EdgeObligation)])
+            .unwrap();
+        let wrong_activation = ActivationRecord::new(&wrong_context, continuation_id);
+        assert!(
+            super::record_obligation_activation_with_join(
+                &content,
+                &registry,
+                &wrong_activation,
+                Some(&decision),
+                &[],
+            )
+            .is_err()
+        );
+
+        let route = record_id(RecordKind::RouteDecision);
+        let terminal = crate::TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation,
+            crate::TerminalOccurrencePath::ClosedRoute { decision: route },
+            crate::TerminalOccurrenceCause::ClosedRoute { decision: route },
+            None,
+            None,
+            crate::TerminalOccurrenceCategory::Success,
+        )
+        .unwrap();
+        assert!(
+            super::record_obligation_activation_with_join(
+                &content,
+                &registry,
+                &activation,
+                Some(&decision),
+                &[terminal],
+            )
+            .is_err()
+        );
+
+        let missing_context = consumer_context()
+            .with_obligations(vec![record_id(RecordKind::EdgeObligation)])
+            .unwrap();
+        let missing_activation = ActivationRecord::new(&missing_context, continuation_id);
+        assert!(record_obligation_activation(&content, &registry, &missing_activation).is_err());
+        assert!(registry.is_empty());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "blocked-join admission requires jointly checking the branch edge and its precise terminal occurrence"
+    )]
+    fn skipped_join_activation_requires_its_exact_blocked_path_occurrence() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let graph = record_id(RecordKind::GraphInstance);
+        let continuation =
+            ExecutionContinuationRecord::root(record_id(RecordKind::ExecutionContinuation), graph)
+                .unwrap();
+        let continuation_id =
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+        let cohort = record_id(RecordKind::RouteDecision);
+        let left_path = record_id(RecordKind::EdgeObligation);
+        let right_path = record_id(RecordKind::EdgeObligation);
+        let blocked_join_edge = record_id(RecordKind::EdgeObligation);
+        let mut branches = vec![
+            JoinRequiredBranch::closed(
+                left_path,
+                Name::new("left").unwrap(),
+                None,
+                crate::JoinPathClosure::TerminalDisposition {
+                    disposition: record_id(RecordKind::TerminalDisposition),
+                },
+            ),
+            JoinRequiredBranch::blocked(
+                right_path,
+                Name::new("right").unwrap(),
+                Some(blocked_join_edge),
+                left_path,
+            ),
+        ];
+        branches.sort_by_key(|branch| branch.fork_obligation().to_string());
+        let decision = JoinDecisionRecord::new(
+            record_id(RecordKind::JoinDecision),
+            &continuation,
+            Name::new("second").unwrap(),
+            cohort,
+            None,
+            branches,
+            JoinDecisionOutcome::Skipped {
+                blocked_paths: vec![right_path],
+            },
+        )
+        .unwrap();
+        let activation_context = consumer_context()
+            .with_obligations(vec![blocked_join_edge])
+            .unwrap();
+        let activation = ActivationRecord::new(&activation_context, continuation_id);
+        let obligation = EdgeObligationRecord::new(
+            blocked_join_edge,
+            &continuation,
+            EdgeObligationOrigin::RouteDecision { decision: cohort },
+            Some(Name::new("right").unwrap()),
+            Name::new("second").unwrap(),
+            None,
+            Some(cohort),
+            Vec::new(),
+        )
+        .unwrap();
+        let body = content
+            .preserve(
+                EdgeObligationRecord::DOMAIN,
+                &obligation.to_canonical_bytes(),
+            )
+            .unwrap();
+        let mut seed = registry.begin().unwrap();
+        seed.admit(obligation.id(), body).unwrap();
+        seed.finalize().unwrap();
+
+        assert!(super::record_skipped_join_activation(
+            &content,
+            &registry,
+            &activation,
+            &decision,
+            &[],
+        )
+        .is_err());
+        assert_eq!(
+            registry.enumerate(Some(RecordKind::JoinDecision)).unwrap(),
+            []
+        );
+
+        let occurrence = crate::TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation,
+            crate::TerminalOccurrencePath::Obligation {
+                obligation: blocked_join_edge,
+            },
+            crate::TerminalOccurrenceCause::BlockedJoin {
+                decision: decision.id(),
+                blocked_path: blocked_join_edge,
+            },
+            None,
+            Some(cohort),
+            crate::TerminalOccurrenceCategory::Blocked,
+        )
+        .unwrap();
+        let unrelated_decision = record_id(RecordKind::RouteDecision);
+        let unrelated_path = crate::TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation,
+            crate::TerminalOccurrencePath::ClosedRoute {
+                decision: unrelated_decision,
+            },
+            crate::TerminalOccurrenceCause::ClosedRoute {
+                decision: unrelated_decision,
+            },
+            None,
+            None,
+            crate::TerminalOccurrenceCategory::Success,
+        )
+        .unwrap();
+        assert!(
+            super::record_skipped_join_activation(
+                &content,
+                &registry,
+                &activation,
+                &decision,
+                &[occurrence.clone(), unrelated_path],
+            )
+            .is_err()
+        );
+        super::record_skipped_join_activation(
+            &content,
+            &registry,
+            &activation,
+            &decision,
+            std::slice::from_ref(&occurrence),
+        )
+        .expect("the exact blocked path occurrence and skipped join finalize together");
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::JoinDecision))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::TerminalOccurrence))
+                .unwrap()
+                .len(),
+            1
+        );
+    }
 
     fn graph(body: &str) -> ValidatedRitual {
-        let document = format!("giwri_schema = \"0.5.0\"\n{body}");
+        let document = format!("giwri_schema = \"0.5.1\"\n{body}");
         ValidatedRitual::validate(
             RitualDocument::parse(&document)
                 .expect("the fixture parses")
@@ -1570,6 +2916,1009 @@ mod tests {
         assert_eq!(registry.len(), 3);
     }
 
+    #[test]
+    fn first_loop_visit_is_admitted_before_the_cycle_entry_activation() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(PathBuf::from(
+            "/outside/ritual.toml",
+        )));
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            instance.id(),
+        )
+        .unwrap();
+        let visit = LoopVisitRecord::first(
+            record_id(RecordKind::LoopVisit),
+            &instance,
+            &continuation,
+            Name::new("review").unwrap(),
+            3,
+            Vec::new(),
+        )
+        .unwrap();
+
+        record_loop_visit(&content, &registry, &visit).unwrap();
+
+        assert_eq!(registry.len(), 1);
+        let registered = registry
+            .enumerate(Some(RecordKind::LoopVisit))
+            .unwrap()
+            .into_iter()
+            .find(|record| record.id() == visit.id())
+            .unwrap();
+        assert_eq!(
+            content.load(&registered.digest()).unwrap(),
+            visit.to_canonical_bytes()
+        );
+    }
+
+    #[test]
+    fn a_later_loop_visit_cannot_bypass_its_route_admission() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(PathBuf::from(
+            "/outside/ritual.toml",
+        )));
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            instance.id(),
+        )
+        .unwrap();
+        let first = LoopVisitRecord::first(
+            record_id(RecordKind::LoopVisit),
+            &instance,
+            &continuation,
+            Name::new("review").unwrap(),
+            3,
+            Vec::new(),
+        )
+        .unwrap();
+        let decision = record_id(RecordKind::RouteDecision);
+        let next = LoopVisitRecord::next(
+            record_id(RecordKind::LoopVisit),
+            &first,
+            decision,
+            Vec::new(),
+        )
+        .unwrap();
+
+        let error = record_loop_visit(&content, &registry, &next).unwrap_err();
+
+        assert!(matches!(
+            error.kind(),
+            StoreErrorKind::UnexpectedRegistryEntry(_)
+        ));
+        assert!(registry.is_empty());
+    }
+
+    #[test]
+    fn obligation_activation_claims_only_admitted_unclaimed_paths() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            record_id(RecordKind::GraphInstance),
+        )
+        .unwrap();
+        let obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::InitialEntry {
+                invocation_values: record_id(RecordKind::InvocationValues),
+            },
+            None,
+            Name::new("only").unwrap(),
+            None,
+            None,
+            vec![],
+        )
+        .unwrap();
+        let body = content
+            .preserve(
+                EdgeObligationRecord::DOMAIN,
+                &obligation.to_canonical_bytes(),
+            )
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(obligation.id(), body).unwrap();
+        transaction.finalize().unwrap();
+
+        let continuation_id =
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+        let activation = ActivationRecord::new(
+            &one_context()
+                .with_obligations(vec![obligation.id()])
+                .unwrap(),
+            continuation_id,
+        );
+        record_obligation_activation(&content, &registry, &activation).unwrap();
+        record_obligation_activation(&content, &registry, &activation)
+            .expect("retrying the same immutable Activation is idempotent");
+
+        let retry_claim = ActivationRecord::new(
+            &one_context()
+                .with_obligations(vec![obligation.id()])
+                .unwrap(),
+            continuation_id,
+        );
+        assert!(record_obligation_activation(&content, &registry, &retry_claim).is_err());
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::Activation))
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let wrong_target = ActivationRecord::new(
+            &consumer_context()
+                .with_obligations(vec![obligation.id()])
+                .unwrap(),
+            continuation_id,
+        );
+        assert!(record_obligation_activation(&content, &registry, &wrong_target).is_err());
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::Activation))
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one admission transaction is altered across several independently malformed durable facts"
+    )]
+    fn obligation_activation_refuses_malformed_admitted_facts() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            record_id(RecordKind::GraphInstance),
+        )
+        .unwrap();
+        let continuation_id =
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+
+        let obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::InitialEntry {
+                invocation_values: record_id(RecordKind::InvocationValues),
+            },
+            None,
+            Name::new("only").unwrap(),
+            None,
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+        let malformed_edge = rewrite_member(
+            &obligation.to_canonical_bytes(),
+            "target",
+            Some(CanonicalJson::integer(7)),
+        );
+        let edge_body = content
+            .preserve(EdgeObligationRecord::DOMAIN, &malformed_edge)
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(obligation.id(), edge_body).unwrap();
+        transaction.finalize().unwrap();
+        let activation = ActivationRecord::new(
+            &one_context()
+                .with_obligations(vec![obligation.id()])
+                .unwrap(),
+            continuation_id,
+        );
+        assert!(record_obligation_activation(&content, &registry, &activation).is_err());
+
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            record_id(RecordKind::GraphInstance),
+        )
+        .unwrap();
+        let continuation_id =
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+        let obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::InitialEntry {
+                invocation_values: record_id(RecordKind::InvocationValues),
+            },
+            None,
+            Name::new("only").unwrap(),
+            None,
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+        let edge_body = content
+            .preserve(
+                EdgeObligationRecord::DOMAIN,
+                &obligation.to_canonical_bytes(),
+            )
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(obligation.id(), edge_body).unwrap();
+        transaction.finalize().unwrap();
+        let prior = ActivationRecord::new(&one_context(), continuation_id);
+        let malformed_prior = rewrite_member(
+            &prior.to_canonical_bytes(),
+            "summon",
+            Some(CanonicalJson::integer(7)),
+        );
+        let prior_body = content
+            .preserve(ActivationRecord::DOMAIN, &malformed_prior)
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(prior.id(), prior_body).unwrap();
+        transaction.finalize().unwrap();
+        let activation = ActivationRecord::new(
+            &one_context()
+                .with_obligations(vec![obligation.id()])
+                .unwrap(),
+            continuation_id,
+        );
+        assert!(record_obligation_activation(&content, &registry, &activation).is_err());
+
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let graph_instance = record_id(RecordKind::GraphInstance);
+        let parent = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            graph_instance,
+        )
+        .unwrap();
+        let obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &parent,
+            EdgeObligationOrigin::RouteDecision {
+                decision: record_id(RecordKind::RouteDecision),
+            },
+            Some(Name::new("build").unwrap()),
+            Name::new("only").unwrap(),
+            None,
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+        let edge_body = content
+            .preserve(
+                EdgeObligationRecord::DOMAIN,
+                &obligation.to_canonical_bytes(),
+            )
+            .unwrap();
+        let child = ExecutionContinuationRecord::child(
+            record_id(RecordKind::ExecutionContinuation),
+            graph_instance,
+            parent.id(),
+            vec![obligation.id()],
+        )
+        .unwrap();
+        let malformed_child = rewrite_member(
+            &child.to_canonical_bytes(),
+            "parent",
+            Some(CanonicalJson::integer(7)),
+        );
+        let child_body = content
+            .preserve(ExecutionContinuationRecord::DOMAIN, &malformed_child)
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(obligation.id(), edge_body).unwrap();
+        transaction.admit(child.id(), child_body).unwrap();
+        transaction.finalize().unwrap();
+        let child_id = ExecutionContinuationId::from_uuid(child.id().as_uuid()).unwrap();
+        let activation = ActivationRecord::new(
+            &one_context()
+                .with_obligations(vec![obligation.id()])
+                .unwrap(),
+            child_id,
+        );
+        assert!(record_obligation_activation(&content, &registry, &activation).is_err());
+    }
+
+    #[test]
+    fn a_resumed_activation_claims_an_obligation_only_through_its_pinned_child_cut() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let graph_instance = record_id(RecordKind::GraphInstance);
+        let parent = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            graph_instance,
+        )
+        .unwrap();
+        let obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &parent,
+            EdgeObligationOrigin::RouteDecision {
+                decision: record_id(RecordKind::RouteDecision),
+            },
+            Some(Name::new("build").unwrap()),
+            Name::new("only").unwrap(),
+            None,
+            None,
+            vec![],
+        )
+        .unwrap();
+        let body = content
+            .preserve(
+                EdgeObligationRecord::DOMAIN,
+                &obligation.to_canonical_bytes(),
+            )
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(obligation.id(), body).unwrap();
+        transaction.finalize().unwrap();
+
+        let sibling = ExecutionContinuationRecord::child(
+            record_id(RecordKind::ExecutionContinuation),
+            graph_instance,
+            parent.id(),
+            vec![],
+        )
+        .unwrap();
+        super::admit_execution_continuation(&content, &registry, &sibling).unwrap();
+        let sibling_id = ExecutionContinuationId::from_uuid(sibling.id().as_uuid()).unwrap();
+        let sibling_claim = ActivationRecord::new(
+            &one_context()
+                .with_obligations(vec![obligation.id()])
+                .unwrap(),
+            sibling_id,
+        );
+        assert!(record_obligation_activation(&content, &registry, &sibling_claim).is_err());
+
+        let child = ExecutionContinuationRecord::child(
+            record_id(RecordKind::ExecutionContinuation),
+            graph_instance,
+            parent.id(),
+            vec![obligation.id()],
+        )
+        .unwrap();
+        super::admit_execution_continuation(&content, &registry, &child).unwrap();
+        let child_id = ExecutionContinuationId::from_uuid(child.id().as_uuid()).unwrap();
+        let child_claim = ActivationRecord::new(
+            &one_context()
+                .with_obligations(vec![obligation.id()])
+                .unwrap(),
+            child_id,
+        );
+        record_obligation_activation(&content, &registry, &child_claim)
+            .expect("the exact parent cut authorizes the resumed successor");
+    }
+
+    #[test]
+    fn typed_root_requires_and_atomically_admits_matching_invocation_fact() {
+        let declarations = std::collections::BTreeMap::from([(
+            Name::new("tier").unwrap(),
+            crate::ArgumentDeclaration::new(None, Some(CanonicalJson::string("mid"))).unwrap(),
+        )]);
+        let values =
+            crate::InvocationValues::resolve(&declarations, &std::collections::BTreeMap::new())
+                .unwrap();
+        let configuration = EffectiveConfigurationSnapshot::with_invocation_values(
+            &[],
+            EntrySelectionSource::AutomaticSoleEntry,
+            &values,
+        );
+        let instance = graph_instance_with_configuration(
+            GraphInstanceSource::ExternalLocalPath(PathBuf::from("/fixture/ritual.toml")),
+            configuration.digest(),
+        );
+        let root = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            instance.id(),
+        )
+        .unwrap();
+        let invocation = crate::InvocationValuesRecord::new(
+            record_id(RecordKind::InvocationValues),
+            &instance,
+            &root,
+            &configuration,
+        )
+        .unwrap();
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+
+        assert!(
+            super::admit_execution_root(
+                &content,
+                &registry,
+                &instance,
+                &root,
+                b"provenance fixture",
+                &configuration,
+            )
+            .is_err()
+        );
+        assert!(registry.is_empty());
+
+        let mismatched_values = crate::InvocationValues::resolve(
+            &declarations,
+            &std::collections::BTreeMap::from([(
+                Name::new("tier").unwrap(),
+                CanonicalJson::string("high"),
+            )]),
+        )
+        .unwrap();
+        assert!(
+            super::admit_execution_root_with_invocation(
+                &content,
+                &registry,
+                &instance,
+                &root,
+                b"provenance fixture",
+                &configuration,
+                &mismatched_values,
+                &invocation,
+            )
+            .is_err()
+        );
+        assert!(registry.is_empty());
+
+        super::admit_execution_root_with_invocation(
+            &content,
+            &registry,
+            &instance,
+            &root,
+            b"provenance fixture",
+            &configuration,
+            &values,
+            &invocation,
+        )
+        .unwrap();
+        assert_eq!(registry.len(), 3);
+        let admitted = registry
+            .enumerate(Some(RecordKind::InvocationValues))
+            .unwrap();
+        assert_eq!(admitted.len(), 1);
+        assert_eq!(admitted[0].id(), invocation.id());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "target coverage, closed decisions and durable admission must be checked against one shared route fixture"
+    )]
+    fn route_admission_checks_target_coverage_and_closed_outcomes_before_recording() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            record_id(RecordKind::GraphInstance),
+        )
+        .unwrap();
+        let continuation_id =
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+
+        let make_decision = |targets: Vec<Name>| {
+            let activation_context = one_context();
+            let activation = ActivationRecord::new(&activation_context, continuation_id);
+            let fate = crate::ActivationFate::Terminal(crate::TerminalDisposition::new(
+                record_id(RecordKind::TerminalDisposition),
+                activation.activation_id(),
+                Disposition::Resolved,
+            ));
+            crate::RouteDecisionRecord::new(
+                record_id(RecordKind::RouteDecision),
+                &activation,
+                &fate,
+                None,
+                None,
+                None,
+                Vec::new(),
+                crate::RouteDecisionMatch::PolicyDisposition {
+                    disposition: Disposition::Resolved,
+                    targets: targets.clone(),
+                },
+                targets.clone(),
+                targets,
+            )
+            .unwrap()
+        };
+
+        let empty = make_decision(Vec::new());
+        let closed = crate::TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation,
+            crate::TerminalOccurrencePath::ClosedRoute {
+                decision: empty.id(),
+            },
+            crate::TerminalOccurrenceCause::ClosedRoute {
+                decision: empty.id(),
+            },
+            None,
+            None,
+            crate::TerminalOccurrenceCategory::Success,
+        )
+        .unwrap();
+        let unrelated_decision = record_id(RecordKind::RouteDecision);
+        let mismatched_closed = crate::TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation,
+            crate::TerminalOccurrencePath::ClosedRoute {
+                decision: unrelated_decision,
+            },
+            crate::TerminalOccurrenceCause::ClosedRoute {
+                decision: unrelated_decision,
+            },
+            None,
+            None,
+            crate::TerminalOccurrenceCategory::Success,
+        )
+        .unwrap();
+        assert!(
+            super::record_route_admission_with_outcome(
+                &content,
+                &registry,
+                &empty,
+                &[],
+                None,
+                Some(&mismatched_closed),
+            )
+            .is_err()
+        );
+        assert!(registry.is_empty());
+        super::record_route_admission_with_outcome(
+            &content,
+            &registry,
+            &empty,
+            &[],
+            None,
+            Some(&closed),
+        )
+        .expect("a canonical empty route can be finalized with its terminal occurrence");
+
+        let empty_failure = make_decision(Vec::new());
+        let failed_closed = crate::TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation,
+            crate::TerminalOccurrencePath::ClosedRoute {
+                decision: empty_failure.id(),
+            },
+            crate::TerminalOccurrenceCause::ClosedRoute {
+                decision: empty_failure.id(),
+            },
+            None,
+            None,
+            crate::TerminalOccurrenceCategory::Failure,
+        )
+        .unwrap();
+        super::record_route_admission_with_outcome(
+            &content,
+            &registry,
+            &empty_failure,
+            &[],
+            None,
+            Some(&failed_closed),
+        )
+        .expect("a failed empty route is a valid terminal occurrence");
+
+        let blocked_join = record_id(RecordKind::JoinDecision);
+        let blocked_path = record_id(RecordKind::EdgeObligation);
+        let non_route_occurrence = crate::TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation,
+            crate::TerminalOccurrencePath::Obligation {
+                obligation: blocked_path,
+            },
+            crate::TerminalOccurrenceCause::BlockedJoin {
+                decision: blocked_join,
+                blocked_path,
+            },
+            None,
+            None,
+            crate::TerminalOccurrenceCategory::Blocked,
+        )
+        .unwrap();
+        assert!(
+            super::record_route_admission_with_outcome(
+                &content,
+                &registry,
+                &make_decision(Vec::new()),
+                &[],
+                None,
+                Some(&non_route_occurrence),
+            )
+            .is_err()
+        );
+
+        let target = Name::new("next").unwrap();
+        let decision = make_decision(vec![target.clone()]);
+        assert!(super::record_route_admission(&content, &registry, &decision, &[]).is_err());
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::RouteDecision))
+                .unwrap()
+                .len(),
+            2,
+            "a route missing its admitted edge is not partially recorded"
+        );
+
+        let obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::RouteDecision {
+                decision: decision.id(),
+            },
+            Some(decision.route_site().clone()),
+            target.clone(),
+            None,
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+        let mismatched_obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::RouteDecision {
+                decision: decision.id(),
+            },
+            Some(decision.route_site().clone()),
+            Name::new("other").unwrap(),
+            None,
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(
+            super::record_route_admission(
+                &content,
+                &registry,
+                &decision,
+                std::slice::from_ref(&mismatched_obligation),
+            )
+            .is_err()
+        );
+        let duplicate_obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::RouteDecision {
+                decision: decision.id(),
+            },
+            Some(decision.route_site().clone()),
+            target.clone(),
+            None,
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(
+            super::record_route_admission(
+                &content,
+                &registry,
+                &decision,
+                &[obligation.clone(), duplicate_obligation],
+            )
+            .is_err()
+        );
+        super::record_route_admission(
+            &content,
+            &registry,
+            &decision,
+            std::slice::from_ref(&obligation),
+        )
+        .expect("one exact obligation covers the admitted target");
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::RouteDecision))
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::EdgeObligation))
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn descendant_cut_rejects_a_cyclic_continuation_chain_without_spinning() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let graph = record_id(RecordKind::GraphInstance);
+        let first_id = record_id(RecordKind::ExecutionContinuation);
+        let second_id = record_id(RecordKind::ExecutionContinuation);
+        let unrelated_owner = record_id(RecordKind::ExecutionContinuation);
+        let obligation = record_id(RecordKind::EdgeObligation);
+        let first =
+            ExecutionContinuationRecord::child(first_id, graph, second_id, vec![obligation])
+                .unwrap();
+        let second =
+            ExecutionContinuationRecord::child(second_id, graph, first_id, Vec::new()).unwrap();
+        super::admit_execution_continuation(&content, &registry, &first).unwrap();
+        super::admit_execution_continuation(&content, &registry, &second).unwrap();
+
+        assert!(
+            !super::obligation_is_in_descendant_cut(
+                &content,
+                &registry,
+                obligation,
+                unrelated_owner,
+                second_id,
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn descendant_cut_requires_a_registered_matching_child_with_the_exact_frontier() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let graph = record_id(RecordKind::GraphInstance);
+        let owner =
+            ExecutionContinuationRecord::root(record_id(RecordKind::ExecutionContinuation), graph)
+                .unwrap();
+        let owner_id = owner.id();
+        let child_id = record_id(RecordKind::ExecutionContinuation);
+        let obligation = record_id(RecordKind::EdgeObligation);
+        let child = ExecutionContinuationRecord::child(child_id, graph, owner_id, vec![obligation])
+            .unwrap();
+        let admit_identity = |record: &ExecutionContinuationRecord| {
+            let preserved = content
+                .preserve(
+                    ExecutionContinuationRecord::DOMAIN,
+                    &record.to_canonical_bytes(),
+                )
+                .unwrap();
+            let mut transaction = registry.begin().unwrap();
+            transaction.admit(record.id(), preserved).unwrap();
+            transaction.finalize().unwrap();
+        };
+        admit_identity(&owner);
+        admit_identity(&child);
+
+        assert!(
+            super::obligation_is_in_descendant_cut(
+                &content, &registry, obligation, owner_id, child_id,
+            )
+            .unwrap()
+        );
+        assert!(
+            !super::obligation_is_in_descendant_cut(
+                &content,
+                &registry,
+                obligation,
+                owner_id,
+                record_id(RecordKind::ExecutionContinuation),
+            )
+            .unwrap()
+        );
+        assert!(
+            !super::obligation_is_in_descendant_cut(
+                &content, &registry, obligation, child_id, owner_id,
+            )
+            .unwrap()
+        );
+        assert!(
+            !super::obligation_is_in_descendant_cut(
+                &content, &registry, obligation, owner_id, owner_id,
+            )
+            .unwrap()
+        );
+
+        let second_root =
+            ExecutionContinuationRecord::root(record_id(RecordKind::ExecutionContinuation), graph)
+                .unwrap();
+        admit_identity(&second_root);
+        assert!(
+            !super::obligation_is_in_descendant_cut(
+                &content,
+                &registry,
+                obligation,
+                owner_id,
+                second_root.id(),
+            )
+            .unwrap()
+        );
+
+        let mismatched_identity = record_id(RecordKind::ExecutionContinuation);
+        let other_body =
+            ExecutionContinuationRecord::root(record_id(RecordKind::ExecutionContinuation), graph)
+                .unwrap();
+        let preserved = content
+            .preserve(
+                ExecutionContinuationRecord::DOMAIN,
+                &other_body.to_canonical_bytes(),
+            )
+            .unwrap();
+        let mut transaction = registry.begin().unwrap();
+        transaction.admit(mismatched_identity, preserved).unwrap();
+        transaction.finalize().unwrap();
+        assert!(
+            !super::obligation_is_in_descendant_cut(
+                &content,
+                &registry,
+                obligation,
+                owner_id,
+                mismatched_identity,
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "next-visit pinning and the back-edge record are one causally connected admission witness"
+    )]
+    fn route_admission_pins_only_the_exact_next_loop_visit_from_its_back_edge() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let instance = graph_instance(GraphInstanceSource::ExternalLocalPath(PathBuf::from(
+            "/fixture/ritual.toml",
+        )));
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            instance.id(),
+        )
+        .unwrap();
+        let prior = LoopVisitRecord::first(
+            record_id(RecordKind::LoopVisit),
+            &instance,
+            &continuation,
+            Name::new("iterate").unwrap(),
+            2,
+            Vec::new(),
+        )
+        .unwrap();
+        let activation_context = one_context().with_loop_visit(&prior);
+        let continuation_id =
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
+        let activation = ActivationRecord::new(&activation_context, continuation_id);
+        let fate = crate::ActivationFate::Terminal(crate::TerminalDisposition::new(
+            record_id(RecordKind::TerminalDisposition),
+            activation.activation_id(),
+            Disposition::Resolved,
+        ));
+        let target = prior.cycle_entry().clone();
+        let decision = crate::RouteDecisionRecord::new(
+            record_id(RecordKind::RouteDecision),
+            &activation,
+            &fate,
+            Some(&prior),
+            None,
+            None,
+            Vec::new(),
+            crate::RouteDecisionMatch::PolicyDisposition {
+                disposition: Disposition::Resolved,
+                targets: vec![target.clone()],
+            },
+            vec![target.clone()],
+            vec![target.clone()],
+        )
+        .unwrap();
+        let next = LoopVisitRecord::next(
+            record_id(RecordKind::LoopVisit),
+            &prior,
+            decision.id(),
+            Vec::new(),
+        )
+        .unwrap();
+        let other_prior = LoopVisitRecord::first(
+            record_id(RecordKind::LoopVisit),
+            &instance,
+            &continuation,
+            target.clone(),
+            2,
+            Vec::new(),
+        )
+        .unwrap();
+        let unrelated_next = LoopVisitRecord::next(
+            record_id(RecordKind::LoopVisit),
+            &other_prior,
+            decision.id(),
+            Vec::new(),
+        )
+        .unwrap();
+        let obligation = EdgeObligationRecord::new(
+            record_id(RecordKind::EdgeObligation),
+            &continuation,
+            EdgeObligationOrigin::RouteDecision {
+                decision: decision.id(),
+            },
+            Some(decision.route_site().clone()),
+            target.clone(),
+            Some(prior.id()),
+            None,
+            Vec::new(),
+        )
+        .unwrap();
+
+        assert!(
+            super::record_route_admission_with_next_visit(
+                &content,
+                &registry,
+                &decision,
+                std::slice::from_ref(&obligation),
+                Some((&prior, &unrelated_next)),
+            )
+            .is_err()
+        );
+        assert!(registry.is_empty());
+
+        super::record_route_admission_with_next_visit(
+            &content,
+            &registry,
+            &decision,
+            &[obligation],
+            Some((&prior, &next)),
+        )
+        .expect("the admitted back edge and its exact next visit are finalized together");
+        assert_eq!(
+            registry
+                .enumerate(Some(RecordKind::LoopVisit))
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let exhausted_activation = ActivationRecord::new(&activation_context, continuation_id);
+        let exhausted_fate = crate::ActivationFate::Terminal(crate::TerminalDisposition::new(
+            record_id(RecordKind::TerminalDisposition),
+            exhausted_activation.activation_id(),
+            Disposition::Resolved,
+        ));
+        let exhausted_decision = crate::RouteDecisionRecord::new(
+            record_id(RecordKind::RouteDecision),
+            &exhausted_activation,
+            &exhausted_fate,
+            Some(&prior),
+            None,
+            None,
+            Vec::new(),
+            crate::RouteDecisionMatch::PolicyDisposition {
+                disposition: Disposition::Resolved,
+                targets: vec![target.clone()],
+            },
+            vec![target.clone()],
+            Vec::new(),
+        )
+        .unwrap();
+        let exhaustion = crate::TerminalOccurrenceRecord::new(
+            record_id(RecordKind::TerminalOccurrence),
+            &continuation,
+            crate::TerminalOccurrencePath::RequestedEdge {
+                decision: exhausted_decision.id(),
+                target: target.clone(),
+            },
+            crate::TerminalOccurrenceCause::ExhaustedRoute {
+                decision: exhausted_decision.id(),
+            },
+            Some(prior.id()),
+            None,
+            crate::TerminalOccurrenceCategory::Exhausted,
+        )
+        .unwrap();
+        super::record_route_admission_with_outcome(
+            &content,
+            &registry,
+            &exhausted_decision,
+            &[],
+            None,
+            Some(&exhaustion),
+        )
+        .expect("an unadmitted requested back edge closes as an exhaustion");
+        assert!(
+            super::record_route_admission_with_outcome(
+                &content,
+                &registry,
+                &exhausted_decision,
+                &[],
+                Some((&prior, &next)),
+                Some(&exhaustion),
+            )
+            .is_err()
+        );
+    }
+
     #[derive(Clone)]
     struct GraphInstanceFields {
         id: RecordId,
@@ -1632,8 +3981,8 @@ mod tests {
     impl ActivationDecider for Contexts {
         type Error = std::convert::Infallible;
 
-        fn visit(&mut self, context: &ActivationContext) -> Result<(), Self::Error> {
-            self.0.push(context.clone());
+        fn visit(&mut self, activation_context: &ActivationContext) -> Result<(), Self::Error> {
+            self.0.push(activation_context.clone());
             Ok(())
         }
 
@@ -1672,7 +4021,7 @@ mod tests {
         contexts
             .0
             .into_iter()
-            .find(|context| context.summon().as_str() == "second")
+            .find(|activation_context| activation_context.summon().as_str() == "second")
             .unwrap()
     }
 
@@ -2065,6 +4414,14 @@ mod tests {
             decoded.selection_source(),
             EntrySelectionSource::AutomaticSoleEntry
         );
+        assert!(matches!(
+            EffectiveConfigurationSnapshot::decode(&rewrite_member(
+                snapshot.canonical_bytes(),
+                "schema",
+                Some(CanonicalJson::integer(3)),
+            )),
+            Err(RecordDecodeError::UnsupportedSchema(3))
+        ));
 
         assert!(
             EffectiveConfigurationSnapshot::decode(&rewrite_member(
@@ -2103,6 +4460,87 @@ mod tests {
             EffectiveConfigurationSnapshot::decode(&noncanonical).is_err(),
             "semantically equivalent but noncanonical bytes are not pinned authority"
         );
+    }
+
+    #[test]
+    fn v2_effective_configuration_pins_argument_values_and_origins() {
+        let entry = Name::new("review").unwrap();
+        let model = Name::new("model_tier").unwrap();
+        let declarations = std::collections::BTreeMap::from([(
+            model.clone(),
+            crate::ArgumentDeclaration::new(
+                Some(giwri_grammar::JsonShape::Enum {
+                    values: ["mid".to_owned(), "high".to_owned()].into(),
+                }),
+                Some(CanonicalJson::string("mid")),
+            )
+            .unwrap(),
+        )]);
+        let defaulted =
+            crate::InvocationValues::resolve(&declarations, &std::collections::BTreeMap::new())
+                .unwrap();
+        let provided = crate::InvocationValues::resolve(
+            &declarations,
+            &std::collections::BTreeMap::from([(model.clone(), CanonicalJson::string("mid"))]),
+        )
+        .unwrap();
+        let legacy = EffectiveConfigurationSnapshot::new(
+            std::slice::from_ref(&entry),
+            EntrySelectionSource::AutomaticSoleEntry,
+        );
+        let v2_defaulted = EffectiveConfigurationSnapshot::with_invocation_values(
+            std::slice::from_ref(&entry),
+            EntrySelectionSource::AutomaticSoleEntry,
+            &defaulted,
+        );
+        let v2_provided = EffectiveConfigurationSnapshot::with_invocation_values(
+            std::slice::from_ref(&entry),
+            EntrySelectionSource::AutomaticSoleEntry,
+            &provided,
+        );
+        assert_ne!(legacy.digest(), v2_defaulted.digest());
+        assert_ne!(v2_defaulted.digest(), v2_provided.digest());
+        assert_eq!(v2_defaulted.arguments().unwrap()[0].name(), &model);
+        assert_eq!(
+            v2_defaulted.arguments().unwrap()[0].value(),
+            defaulted.values()[0].digest()
+        );
+        assert_eq!(
+            v2_defaulted.arguments().unwrap()[0].origin(),
+            InvocationValueOrigin::Default
+        );
+        assert_eq!(
+            v2_provided.arguments().unwrap()[0].origin(),
+            InvocationValueOrigin::Provided
+        );
+        assert_eq!(
+            EffectiveConfigurationSnapshot::decode(v2_defaulted.canonical_bytes()).unwrap(),
+            v2_defaulted
+        );
+
+        let duplicate = v2_defaulted.arguments().unwrap()[0].to_canonical_value();
+        let malformed = rewrite_member(
+            v2_defaulted.canonical_bytes(),
+            "arguments",
+            Some(CanonicalJson::array([duplicate.clone(), duplicate])),
+        );
+        assert!(EffectiveConfigurationSnapshot::decode(&malformed).is_err());
+        let wrong_domain = CanonicalJson::object_of_distinct_members(vec![
+            member(
+                "digest",
+                CanonicalJson::string(
+                    ContentDigest::compute(DigestDomain::FileContent, b"mid").to_string(),
+                ),
+            ),
+            member("name", CanonicalJson::string(model.as_str())),
+            member("origin", CanonicalJson::string("default")),
+        ]);
+        let malformed = rewrite_member(
+            v2_defaulted.canonical_bytes(),
+            "arguments",
+            Some(CanonicalJson::array([wrong_domain])),
+        );
+        assert!(EffectiveConfigurationSnapshot::decode(&malformed).is_err());
     }
 
     #[test]
@@ -2157,14 +4595,19 @@ mod tests {
         let graph_instance = record_id(RecordKind::GraphInstance);
         let id = record_id(RecordKind::ExecutionContinuation);
         let continuation = ExecutionContinuationRecord::root(id, graph_instance).unwrap();
+        let bytes = continuation.to_canonical_bytes();
 
-        let decoded =
-            ExecutionContinuationRecord::decode(&continuation.to_canonical_bytes()).unwrap();
+        let decoded = ExecutionContinuationRecord::decode(&bytes).unwrap();
         assert_eq!(decoded, continuation);
         assert_eq!(decoded.id(), id);
         assert_eq!(decoded.graph_instance(), graph_instance);
         assert!(decoded.parent().is_none());
         assert!(decoded.frontier().is_none());
+        assert_eq!(
+            decoded.max_in_flight(),
+            None,
+            "legacy constructor is retained"
+        );
         assert_eq!(
             decoded
                 .observed_at()
@@ -2178,6 +4621,30 @@ mod tests {
             .expect("the earlier body without time remains readable");
         assert_eq!(decoded_legacy.observed_at(), None);
         assert_eq!(decoded_legacy.to_canonical_bytes(), legacy);
+
+        let governed = continuation.clone().with_max_in_flight(2).unwrap();
+        let governed_bytes = governed.to_canonical_bytes();
+        let governed_decoded = ExecutionContinuationRecord::decode(&governed_bytes).unwrap();
+        assert_eq!(governed_decoded, governed);
+        assert_eq!(governed_decoded.max_in_flight(), Some(2));
+        for invalid in [0_u8, 65_u8] {
+            assert!(continuation.clone().with_max_in_flight(invalid).is_err());
+        }
+        for invalid in [
+            CanonicalJson::integer(0),
+            CanonicalJson::integer(65),
+            CanonicalJson::integer(256),
+            CanonicalJson::string("2"),
+        ] {
+            assert!(
+                ExecutionContinuationRecord::decode(&rewrite_member(
+                    &bytes,
+                    "max_in_flight",
+                    Some(invalid),
+                ))
+                .is_err()
+            );
+        }
     }
 
     #[test]
@@ -2459,6 +4926,84 @@ mod tests {
             .expect("the earlier body without time remains readable");
         assert_eq!(decoded_legacy.observed_at(), None);
         assert_eq!(decoded_legacy.to_canonical_bytes(), legacy);
+    }
+
+    #[test]
+    fn an_activation_round_trips_the_obligations_that_authorize_its_path() {
+        let obligation = record_id(RecordKind::EdgeObligation);
+        let context = one_context()
+            .with_obligations(vec![obligation])
+            .expect("the obligation reference is typed");
+        let activation = ActivationRecord::new(&context, ExecutionContinuationId::generate());
+        let decoded = ActivationRecord::decode(&activation.to_canonical_bytes()).unwrap();
+        assert_eq!(decoded.obligations(), &[obligation]);
+        assert_eq!(decoded, activation);
+
+        assert!(
+            one_context()
+                .with_obligations(vec![record_id(RecordKind::Capture)])
+                .is_err()
+        );
+        assert!(
+            one_context()
+                .with_obligations(vec![obligation, obligation])
+                .is_err()
+        );
+
+        let malformed = rewrite_member(
+            &activation.to_canonical_bytes(),
+            "obligations",
+            Some(CanonicalJson::array([CanonicalJson::string(
+                record_id(RecordKind::Capture).to_string(),
+            )])),
+        );
+        assert!(ActivationRecord::decode(&malformed).is_err());
+
+        let unreadable = rewrite_member(
+            &activation.to_canonical_bytes(),
+            "obligations",
+            Some(CanonicalJson::array([CanonicalJson::string(
+                "not-a-record-id",
+            )])),
+        );
+        assert!(ActivationRecord::decode(&unreadable).is_err());
+    }
+
+    #[test]
+    fn an_activation_round_trips_its_bounded_cycle_visit_scope() {
+        let graph = graph_instance(GraphInstanceSource::ExternalLocalPath(PathBuf::from(
+            "/fixture/ritual.toml",
+        )));
+        let continuation = ExecutionContinuationRecord::root(
+            record_id(RecordKind::ExecutionContinuation),
+            graph.id(),
+        )
+        .unwrap();
+        let visit = crate::LoopVisitRecord::first(
+            record_id(RecordKind::LoopVisit),
+            &graph,
+            &continuation,
+            Name::new("review").unwrap(),
+            3,
+            vec![crate::LoopCarryValueReference::new(
+                Name::new("plan").unwrap(),
+                graph.admission_tree(),
+                crate::LoopCarryOrigin::first(crate::LoopCarryValueOrigin::ProjectCapture {
+                    graph_instance: graph.id(),
+                    capture: graph.admission_capture(),
+                }),
+            )],
+        )
+        .unwrap();
+        let context = one_context().with_loop_visit(&visit);
+        let activation = ActivationRecord::new(
+            &context,
+            ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap(),
+        );
+        let decoded = ActivationRecord::decode(&activation.to_canonical_bytes()).unwrap();
+
+        assert_eq!(decoded, activation);
+        assert_eq!(decoded.loop_visit(), Some(visit.id()));
     }
 
     #[test]
