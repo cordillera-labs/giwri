@@ -1331,8 +1331,7 @@ command = ["true"]
                 resolution: resolution.clone(),
             };
 
-            let decided = engine
-                .settle_execution(&name, activation, &outcome);
+            let decided = engine.settle_execution(&name, activation, &outcome);
 
             assert_eq!(decided.disposition, Disposition::Resolved);
             assert!(
