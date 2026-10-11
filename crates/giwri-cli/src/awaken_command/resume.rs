@@ -2604,7 +2604,7 @@ mod tests {
         let root = tempfile::TempDir::new().unwrap();
         let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
         let graph = graph();
-        let entries = graph.ritual().entries.to_vec();
+        let entries = graph.ritual().entries.clone();
 
         let legacy = EffectiveConfigurationSnapshot::new(
             &entries,
@@ -2636,7 +2636,7 @@ mod tests {
         let root = tempfile::TempDir::new().unwrap();
         let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
         let graph = bounded_graph();
-        let entries = graph.ritual().entries.to_vec();
+        let entries = graph.ritual().entries.clone();
         let declarations = graph
             .ritual()
             .arguments
@@ -2675,7 +2675,7 @@ mod tests {
         let root = tempfile::TempDir::new().unwrap();
         let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
         let graph = bounded_graph();
-        let entries = graph.ritual().entries.to_vec();
+        let entries = graph.ritual().entries.clone();
         let declarations = graph
             .ritual()
             .arguments
@@ -2766,7 +2766,7 @@ mod tests {
         let root = tempfile::TempDir::new().unwrap();
         let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
         let graph = bounded_graph();
-        let entries = graph.ritual().entries.to_vec();
+        let entries = graph.ritual().entries.clone();
         let declarations = graph
             .ritual()
             .arguments
