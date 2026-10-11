@@ -4888,6 +4888,10 @@ pub fn render_summary(payload: &AwakenPayload) -> String {
 }
 
 #[cfg(test)]
+#[path = "awaken_command/test_support.rs"]
+mod test_support;
+
+#[cfg(test)]
 #[path = "awaken_command/tests.rs"]
 mod tests;
 
