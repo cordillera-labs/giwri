@@ -537,12 +537,43 @@ outcomes.fail = "stopped"
 - Membership is declared on the group, so members need not know they are grouped.
 - Groups share the producer namespace with Summons, expansion sites, and gathers.
 
-**Group outcome vocabulary.** It is deliberately small, and decided by enumeration:
-- `{ all = "<member outcome>" }` — every member settled `resolved` with that outcome;
-- `{ any = "<member outcome>" }` — at least one did;
+**Group outcome vocabulary.** It is deliberately small and closed:
+- `{ all = "<r>" }` — every member's result is `r`;
+- `{ any = "<r>" }` — at least one is;
+- `{ at-least = <N or "P%">, of = "<r>" }` — a count or fraction of members have result `r`;
+- `{ at-most = <N or "P%">, of = "<r>" }` — no more than that many do;
 - `"stopped"` — the group's fail-fast stop fired, and is only legal with `fail-fast`.
 
-The outcomes must be pairwise exclusive. With `fail-fast`, `"stopped"` takes precedence. A group occurrence whose settled members match no outcome settles `contract_failed` with detail `group_outcome_unmatched`. An example is a member failing execution when no `fail-fast` was declared.
+Here `r` is a member outcome name or a failure disposition. Each member is counted by its settled result, after its own retries.
+
+**Fractions count against the full membership** of the group occurrence (owner decision 2026-11-07). That includes members that were cancelled or never started. The denominator `n` is fixed when the group occurrence starts, and for an expansion it is the recorded population size. The comparison is exact rational arithmetic: `at-least P%` holds when count ≥ P·n/100, and `at-most P%` holds when count ≤ P·n/100.
+
+**Exclusivity and exhaustiveness.** The outcomes must be pairwise exclusive. Validation decides this over the count space, which stays cheap even for large populations. A missing case is reported (§7.4).
+
+**Precedence under fail-fast.** With `fail-fast`, `"stopped"` takes precedence. Every other outcome is evaluated only when no stop fired, which means every member completed and its full result is known.
+
+**Quorum example: tolerating dissent without fail-fast.**
+
+```toml
+[ritual.group.reviewers]
+members = ["security_review", "perf_review", "api_review"]
+outcomes.approve = { at-least = 2, of = "approve" }
+outcomes.changes = { at-most = 1, of = "approve" }   # a crashed reviewer counts as not approving
+```
+
+**Threshold example: tolerating flaky shards with fail-fast.**
+
+```toml
+[ritual.group.shards]
+members = ["shard_runs"]               # one expansion site, e.g. 100 shards
+fail-fast = { stop-on = ["fail", "execution_failed"], tolerate = "2%" }
+outcomes.pass = "completed"            # no stop fired: at most 2% failed
+outcomes.fail = "stopped"
+```
+
+`"completed"` is the complement of `"stopped"`, and is only legal with `fail-fast`.
+
+Anything beyond count thresholds belongs in a gate Summon with named outcomes: weighted votes, a veto by one member, or per-member rules. A group occurrence whose settled members match no outcome settles `contract_failed` with detail `group_outcome_unmatched`. An example is a member failing execution when no `fail-fast` was declared.
 
 **Group result.** It is recorded once per **group occurrence**: the member Activations anchored on one fact, such as one `implement` attempt.
 - **Without fail-fast:** it is recorded when every member has settled.
@@ -551,16 +582,19 @@ The outcomes must be pairwise exclusive. With `fail-fast`, `"stopped"` takes pre
 The result is consumable as `<group>.disposition`, with the triggering members named in its detail.
 
 **Fail-fast.** It is opt-in, and the default is to run everything to completion. `stop-on` lists member outcomes and failure dispositions; it has no implicit default.
-- **The stop.** When a member settles with a `stop-on` result after its own retries, the scheduler records `GroupStop` for that group occurrence. Its key is `(continuation, group, group-occurrence anchor)` and its body is *only* that key, so concurrent stops by different members write identical records, not divergent claims.
+- **Tolerance.** `tolerate = <N or "P%">` (default 0) makes the group stop only when the count of `stop-on` results *exceeds* it. A fraction is taken against the full membership.
+- **The stop.** When the count of members that settled with a `stop-on` result after their own retries exceeds `tolerate`, the scheduler records `GroupStop` for that group occurrence. Its key is `(continuation, group, group-occurrence anchor)` and its body is *only* that key, so concurrent stops by different members write identical records, not divergent claims.
 - **Triggers.** The triggering members are derived from their own recorded dispositions.
 - **Members not started** settle `cancelled` without a Waking.
 - **Running members** are stopped through a new helper-protocol stop request: termination, a grace period, then a forced kill.
   - Today the only stop is the SIGKILL deadline armed inside the sandbox (`crates/giwri-sandbox/src/linux_namespaces.rs:11-18`, `crates/giwri-threshold/src/process.rs:653`).
   - A stopped member settles `cancelled` unless it settled first.
   - It resolves no artifacts, and partial output is never written to the CAS.
-- **Determinism.** `"stopped"` holds in every ordering in which any member would reach a `stop-on` result. `{ all = "pass" }` holds only when none did. So the group outcome is independent of which siblings happened to be cancelled.
-  - Members' own artifacts may be read under the group's `"stopped"` outcome only as optional inputs, never as frontier requirements.
-  - Under `{ all = … }` every member completed, so non-optional reads are allowed.
+- **Determinism.** The count of `stop-on` results only grows, and cancellation happens only after it has exceeded `tolerate`. So `"stopped"` holds in exactly those runs where running every member to completion would also exceed it. Every non-`"stopped"` outcome is evaluated over complete results. The group outcome is therefore independent of completion order and of which siblings happened to be cancelled.
+  - This is why only monotone count thresholds are allowed. A rule such as "a majority of the members that finished" would depend on timing.
+  - Members' own artifacts may be read under `"stopped"`, threshold, `any`, and `"completed"` outcomes only as optional inputs, never as frontier requirements, because some members may lack them.
+  - Under `{ all = "<outcome>" }` every member resolved with that outcome, so non-optional reads are allowed.
+  - `report` lists tolerated failures under the group result.
 - **Restrictions.**
   - A member with external-effect authority (a Publish boundary, or a Runtime granting network access) cannot be in a fail-fast group. Its cancellation would leave an effect ambiguous.
   - Resume consults `GroupStop` before replaying any member: a member Activation with no Waking settles `cancelled`, and a launched Waking with no result settles `cancelled` (started, outcome unknown), rather than being replayed under `ambiguous_retry` (`crates/giwri-engine/src/instance_recovery.rs:33-45`).
@@ -660,7 +694,7 @@ The selected facts, and explicit absences, are pinned in `ResolvedInputSet` at a
   - an Activation's origin (`provenance.rs:1057-1107`);
   - input-resolution projections (`input_resolution.rs:267`);
   - `TerminalOccurrence` path tokens (`terminal_occurrence_record.rs:55-77`).
-- **`EdgeObligation`** is removed. `report`'s live frontier is derived from admissible-but-unadmitted Summons (§11 Q1).
+- **`EdgeObligation`** is removed. `report`'s live frontier is derived (§6).
 - **`JoinDecision`** becomes an `AdmissionDecision` whose anchor spans several producers.
 - **New fact records:** `GroupResult`, `GroupStop`, and `Exhaustion`.
 - **`skipped`** means only that a continuation-only Summon was not admitted on an exhausted visit. Its detail is `exhausted`. `upstream_not_activated` is retired, because a never-admitted Summon has no Activation.
@@ -677,6 +711,14 @@ The selected facts, and explicit absences, are pinned in `ResolvedInputSet` at a
 - or no Activation that could supply a missing frontier fact remains unsettled or admissible in `S` or a nested scope.
 
 That is computable over the finite unrolled graph. Ambiguous Wakings keep the question open.
+
+**The live frontier is derived, not stored.** With `EdgeObligation` removed, nothing records "this successor is owed". `report` therefore computes the frontier from facts, with the same computation the scheduler runs at every step. Each potential claimant is classified as one of:
+- **active:** admitted, and queued or running;
+- **waiting:** some frontier facts have settled and others are still possible;
+- **blocked:** only an ambiguous Waking keeps it open;
+- **closed:** impossible.
+
+A run is finished when nothing is active, waiting, or blocked. A derived frontier cannot drift from the facts. If it ever proves slow, a cache may be added later, as an explicitly non-authoritative projection that can always be rebuilt (owner decision 2026-11-07).
 
 **Terminal outcomes.**
 - A resolved fact that ends final-unclaimed is a `success` leaf.
@@ -713,7 +755,7 @@ These are located refusals:
    **Side branches** that reach no continuation, such as per-visit trackers or audit spurs, are unrestricted: they run once per visit by design. Revision 1 banned them by mistake.
 
    Example refusal: *"`review` can reach `prep`'s `again` but would trigger on every `implement` visit, because its frontier `implement.work` resolves on every attempt. Anchor it on a gate outcome that excludes `implement`'s `again`."*
-3. **Groups.** No predicate names an individual group member (§4.7). Non-optional reads of member artifacts are legal only under `{ all = … }` group outcomes.
+3. **Groups.** No predicate names an individual group member (§4.7). Non-optional reads of member artifacts are legal only under `{ all = "<outcome>" }` group outcomes. A `tolerate` without a complementary `"completed"` or threshold outcome is reported (§7.4).
 
 ### 7.3 Computed-graph view
 
@@ -788,11 +830,11 @@ Its specimens are superseded by §2.2–§2.3 here.
 
 ## 11. Open questions
 
-1. **Live frontier without `EdgeObligation`.** Is deriving `report`'s live frontier from admissible-but-unadmitted Summons cheap enough for large graphs, or should a projection record be kept?
+1. ~~**Live frontier without `EdgeObligation`.**~~ Resolved 2026-11-07: it is derived on demand. A cache, if ever needed, is non-authoritative (§6).
 2. **Coverage strictness.** Should an unclaimed declared outcome of a loop's gate be refused rather than reported?
 3. **Publish under pull.** Confirm that effect attempts and `publish_ambiguous` need nothing from producer routing.
 4. **Grace period.** What is the stop-request grace period, and is it per Runtime or per group?
-5. **Group outcomes over expansions.** Is `all`/`any`/`stopped` enough for population decisions, or should quorum (`at-least = N`) join the vocabulary rather than being left to gates?
+5. ~~**Quorum.**~~ Resolved 2026-11-07: monotone count and fraction thresholds (`at-least`, `at-most`, and fail-fast `tolerate`) join the group vocabulary, with fractions taken against the full membership. Anything richer is a gate Summon (§4.7).
 
 ## 12. Non-goals
 
@@ -852,6 +894,12 @@ Its specimens are superseded by §2.2–§2.3 here.
     - outside reads of template slots refused;
     - the schema-2 Gather with outcomes and `cancelled`;
     - re-expansion per loop visit.
+15. **Thresholds.** Cover:
+    - three reviewers with `at-least 2 approve` versus `at-most 1`, including one reviewer crashing;
+    - a 100-member expansion with `tolerate = "2%"`, where 2 failures give `completed` and a 3rd gives `stopped`, identically across completion permutations;
+    - fractions computed against full membership when members are cancelled or never started;
+    - exact rational boundaries, for example 3 members at 66% and 67%;
+    - refusal of overlapping thresholds, and a report of non-exhaustive ones.
 
 For every fixture, assert `AdmissionDecision` anchors and alternatives, `ResolvedInputSet` identities and absences, `LoopVisit` paths, group results, and terminal outcomes. Vary completion order, and assert identical admissions.
 
@@ -891,3 +939,4 @@ For every fixture, assert `AdmissionDecision` anchors and alternatives, `Resolve
     - `again` is a top-level key.
     - Cohorts are syntax.
     - The specimens are completed: entries, arguments, comments, and retry context.
+- **2026-11-07, thresholds and live frontier (owner).** Groups gain monotone count and fraction thresholds (`at-least`, `at-most`, fail-fast `tolerate`, `"completed"`). Fractions are taken against the full membership. The live frontier is derived on demand rather than stored. These folds are unreviewed.
