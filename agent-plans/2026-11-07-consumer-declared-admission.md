@@ -148,7 +148,7 @@ How control works here:
 
 ### 2.3 The feature loop, with real gates
 
-This is the owner's design-and-implement loop. Planning and implementation each loop until a gate says they are done. Implementation passes through two parallel deterministic test gates, AND-joined. An agent then splits the change into reviewable groups, which fan out to one review agent each. A deterministic gate tallies the gathered reviews. The outer loop restarts at `prep` when the final review asks for another feature round.
+This is the owner's design-and-implement loop. Planning and implementation each loop until a gate says they are done. Implementation passes through three parallel deterministic test gates, AND-joined in a fail-fast concurrency group. An agent then splits the change into reviewable groups, which fan out to one review agent each. A deterministic gate tallies the gathered reviews. The outer loop restarts at `prep` when the final review asks for another feature round.
 
 ```toml
 giwri_schema = "0.5.2" # illustrative; no parser change has been made
@@ -221,7 +221,7 @@ when = { any = [{ source = "plan_check", outcome = "ready" }, { exhausted = "pla
 #  - the code reviews requested changes.
 # Exclusive along one gate chain: `split`, and so `tally`, requires both shards to pass (§4.3).
 max_visits = { from = "invocation.impl_rounds", again = { any = [
-  { any = [{ source = "unit_tests", outcome = "fail" }, { source = "integration_tests", outcome = "fail" }] },
+  { any = [{ source = "unit_tests", outcome = "fail" }, { source = "integration_tests", outcome = "fail" }, { source = "e2e_tests", outcome = "fail" }] },
   { source = "tally", outcome = "changes" },
 ] } }
 state.work = { kind = "tree", initial = "project.capture", previous = "implement.work" }
@@ -250,10 +250,26 @@ slots.report = { path = "/out/report.txt", kind = "file" }
 outcomes.pass = { exit = 0 }
 outcomes.fail = { exit = 1 }
 
+[ritual.summon.e2e_tests]              # expensive
+command = ["scripts/test", "--suite", "e2e"]
+input = [{ from = "implement.work", target = "/in/work", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report.txt", kind = "file" }
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+
+# Fail fast: the first shard to answer `fail` (or to fail execution) stops the
+# rest, so a broken unit suite never pays for a full e2e run. Stopped shards
+# settle `cancelled` (§4.7). The review fan-out below declares no group, so
+# every review runs to completion.
+[ritual.group.test_shards]
+members = ["unit_tests", "integration_tests", "e2e_tests"]
+fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+
 # AND-join of the parallel gates. An agent splits the change into reviewable groups.
 [ritual.summon.split]
 command = ["agents/split-for-review"]
-when = { all = [{ source = "unit_tests", outcome = "pass" }, { source = "integration_tests", outcome = "pass" }] }
+when = { all = [{ source = "unit_tests", outcome = "pass" }, { source = "integration_tests", outcome = "pass" }, { source = "e2e_tests", outcome = "pass" }] }
 input = [
   { from = "implement.work", target = "/in/work", access = "read" },
   { from = "plan.draft", target = "/in/plan", access = "read" },
@@ -331,7 +347,7 @@ What the gates buy:
 | Question | Answered by | Who consumes the answer |
 | --- | --- | --- |
 | Is the plan ready? | `plan_check` (agent) | `plan`'s `again` (revise); `implement` occurrence 1 (ready) |
-| Do the tests pass? | `unit_tests` ∥ `integration_tests` (deterministic, parallel) | `implement`'s `again` (either fails); `split` (both pass, AND-join) |
+| Do the tests pass? | `unit_tests` ∥ `integration_tests` ∥ `e2e_tests` (deterministic, parallel, fail-fast group) | `implement`'s `again` (any fails); `split` (all pass, AND-join) |
 | How should the change be reviewed? | `split` (agent; emits a collection, not a gate) | the `code_reviews` expansion, one member per group |
 | Does this group look right? | `code_review` (agent, one per group) | `code_review_results` Gather, which projects member outcomes |
 | Did every review approve? | `tally` (deterministic, over the Gather) | `implement`'s `again` (changes); `review`, implicitly, through `tally.approval` (approved) |
@@ -340,7 +356,8 @@ What the gates buy:
 Things to notice:
 - **Nobody routes.** Every Summon declares what it needs, and every decision is a gate's declared outcome.
 - **`review` declares no `when` at all.** Its outcome-specific requirement, `tally.approval`, is the trigger.
-- **Parallelism is never enumerated by a producer.** `implement` does not know its two test gates exist, and `split` does not know how many reviewers will run. The test shards AND-join at `split`, and the dynamic reviews converge through the Gather.
+- **Parallelism is never enumerated by a producer.** `implement` does not know its test gates exist, and `split` does not know how many reviewers will run. The test shards AND-join at `split`, and the dynamic reviews converge through the Gather.
+- **Fail-fast is authored, not assumed.** The test shards stop each other; the review fan-out runs to completion, which is the default.
 - **The gate-anchored loop rule (§7.1) holds.** Each loop's `again` is a gate outcome. Each consumer outside a loop is anchored on an outcome of that loop's gate chain that excludes `again`:
   - `implement` is anchored on `plan_check: ready`;
   - `review` on `tally: approved`;
@@ -353,7 +370,10 @@ Things to notice:
 A settled Activation records:
 - the **artifacts** it resolved into the CAS, one per declared slot that it produced and validated;
 - exactly one **disposition**: `resolved`, `execution_failed`, `contract_failed`, `input_conflicted`, `abandoned`, `skipped`, or `publish_ambiguous`, with its **detail**: exit code, signal, or missing-slot evidence;
-- for a `resolved` Activation of a Summon that declares `outcomes`, exactly one **outcome** name (§4.2).
+- for a `resolved` Activation of a Summon that declares `outcomes`, exactly one **outcome** name (§4.2);
+- a new disposition, **`cancelled`**, for a member of a fail-fast concurrency group that was stopped, or never started, because another member's result triggered the group's stop. Its detail names the group, the triggering Activation, and whether the member had started (§4.7).
+
+The scheduler also records a **group stop** fact, naming the group occurrence and the triggering Activation.
 
 The scheduler also records **loop facts**: a `LoopVisit` per occurrence, and an **exhaustion** fact when a loop's `again` holds on its final allowed occurrence.
 
@@ -422,7 +442,7 @@ So "the answer is no" and "the gate broke" are always distinguishable.
 
 Other cross-producer alternatives remain the deferred alternative-subset join.
 
-**Exclusivity between distinct claimants** is decided by enumeration. Each gate has a finite set of outcomes, so the joint outcome space of one cohort, plus its loop's exhaustion fact, is finite. Two triggers are exclusive when no joint assignment satisfies both. A continuation and an exit of the same loop are one example (§7.1).
+**Exclusivity between distinct claimants** is decided by enumeration. Each gate has a finite set of outcomes, so the joint outcome space of one cohort is finite. It also includes `cancelled` for members of a fail-fast group, under the §4.7 constraint, and its loop's exhaustion fact. Two triggers are exclusive when no joint assignment satisfies both. A continuation and an exit of the same loop are one example (§7.1).
 
 Validation enumerates the space, bounded by a documented limit on the product of outcome counts per cohort; a larger cohort is refused. Dynamic populations from a fan-out are never enumerated. They are decided by a gate over their Gather (§4.6).
 
@@ -474,6 +494,45 @@ max_visits = { from = "invocation.<budget>", again = <when predicate> }
 - A fan-out may sit inside a loop. Each occurrence re-expands, and expansion and Gather identity are scoped to the occurrence path.
 - A population gate may be a loop's continuation gate, as `tally: changes` is in §2.3.
 - Static parallel gates may themselves be expansion templates.
+
+### 4.7 Concurrency groups and fail-fast
+
+**The default is to run to completion.** Every admitted Activation runs to its own terminal disposition. Parallel gates are not stopped because a sibling failed: sharded agent review, for example, wants every shard's review.
+
+**Fail-fast is declared explicitly** on a concurrency group:
+
+```toml
+[ritual.group.test_shards]
+members = ["unit_tests", "integration_tests", "e2e_tests"]   # Summons, or one expansion site
+fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+```
+
+- **Members** are Summons that run in parallel in one cohort, or a single expansion site whose population is the group.
+  - Validation refuses a group whose members do not share one anchor producer, or where one member is an ancestor of another.
+  - Membership is declared on the group, not on the member: members need not know they are grouped.
+  - Groups, Summons, expansion sites, and gathers share one producer namespace.
+- **`stop-on`** lists the member results that stop the group: declared outcome names and failure dispositions. Outcome names must be declared by every member that lists them, and `cancelled` itself cannot be listed. There is no implicit default: an author who wants fail-fast says what failing means.
+- **Group occurrence.** A group occurrence is the set of member Activations anchored on one fact, for example one `implement` attempt. In a loop, each occurrence has its own group occurrence.
+
+**The stop.** When a member settles with a `stop-on` result (after its own retries are exhausted), the scheduler records one group stop fact for that group occurrence, in the same transaction as the triggering member's settlement.
+- **Members not yet started** settle `cancelled` without a Waking.
+- **Running members** are stopped through the runtime's existing timeout path: termination, a grace period, then a forced kill. They settle `cancelled`, unless they settled first.
+- **Artifacts.** A cancelled member resolves no artifacts. Partial output is discarded, never written to the CAS.
+- **Settled members** keep their results.
+- **Simultaneous triggers.** If two members reach `stop-on` results concurrently, one group stop fact wins by the registry's ordinary same-key rule, and the other result is still recorded as that member's own disposition.
+
+**Determinism.** Which members end `cancelled` rather than with their own result depends on timing, and is recorded as fact rather than recomputed.
+- Admission must not depend on that timing.
+- Exclusivity enumeration (§4.3) therefore includes `cancelled` in each fail-fast member's outcome space, under the constraint that a group stop implies at least one `stop-on` result.
+- So `any shard: fail` versus `all shards: pass` stays exclusive and exhaustive over the `fail` outcome: some shard answered `fail`, or none did.
+- A predicate whose truth would depend on which siblings got cancelled is refused, for example `when = { source = "e2e_tests", outcome = "fail" }` alone in a fail-fast group. The message suggests a cohort predicate.
+
+**Restrictions.**
+- A Publish boundary cannot be a group member: an external effect cannot be safely cancelled.
+- A member's `attempt` retries complete before the member's result counts toward `stop-on`.
+- Resume never re-runs a `cancelled` member. The group stop is authoritative.
+
+**Outcome counting.** `cancelled` is not a failure leaf. The triggering member's own result determines how the path is handled and counted. `report` shows cancelled members as a separate subcount under the group stop, and `why` names the stop and its trigger.
 
 ## 5. Computed topology and admission
 
@@ -531,6 +590,8 @@ A same-key claim with a different body is a divergent claim, handled as today.
 
 **`TerminalOccurrence`.** It is derived per §6.
 
+**`GroupStop`.** A new record keyed by `(continuation, group, group-occurrence anchor)`, with the triggering Activation. It is admitted with the triggering settlement, and drives the `cancelled` settlements (§4.7).
+
 ## 6. Unclaimed facts, quiescence, and terminal outcomes
 
 **Claims.** A settled Activation's facts are **claimed** in scope `S` when some `AdmissionDecision` in `S` anchors on them.
@@ -553,7 +614,8 @@ A same-key claim with a different body is a divergent claim, handled as today.
 Outcome counting otherwise follows the contract (`bounded-recurrence-v1-contract.md:160`):
 - a failure claimed by a repair Summon is not terminal;
 - a handled exhaustion is not terminal;
-- joined paths count once.
+- joined paths count once;
+- `cancelled` group members are not failure leaves. They are reported under their group stop (§4.7).
 
 ## 7. Guardrails
 
@@ -622,14 +684,15 @@ Its rules 3, 4, 7, and 12 and its specimens are rewritten in pull form once this
 
 There is no public release, and the parser is latest-only by owner decision, so there is no compatibility layer.
 
-- **Grammar.** Remove `route` and `policy`. Add `when`, `outcomes` (with `exit`/`output` selectors and outcome-specific `slots`), `max_visits.again`, and Gather `member-outcome`. `after` stays as sugar. Bump the authored schema version.
+- **Grammar.** Remove `route` and `policy`. Add `when`, `outcomes` (with `exit`/`output` selectors and outcome-specific `slots`), `max_visits.again`, Gather `member-outcome`, and `[ritual.group.*]` with `members` and `fail-fast.stop-on`. `after` stays as sugar. Bump the authored schema version.
 - **Ritual crate.** Replace `derive_edges` and `effective_policies` with dependency-graph construction. Move route-rule predicate parsing to `when`. Replace `check_route_edges` and `check_structured_joins` with §5.2 and §7 checks.
-- **Engine.** Record the selected outcome on `resolved` Activations, and map unclaimed exit codes and unmatched output selectors to `execution_failed` and `contract_failed`. Replace producer-side route evaluation with consumer-side admission evaluation over settled facts:
+- **Domain.** Add the `cancelled` disposition to `Disposition` (`crates/giwri-domain/src/terminal_classification.rs`). Its detail carries the group, the triggering Activation, and whether the member had started. Update the GatherPopulation disposition table.
+- **Engine.** Add the `GroupStop` record and stop path, reusing the runtime's timeout termination. Record the selected outcome on `resolved` Activations, and map unclaimed exit codes and unmatched output selectors to `execution_failed` and `contract_failed`. Replace producer-side route evaluation with consumer-side admission evaluation over settled facts:
   - add the `AdmissionDecision` record and transaction;
   - re-key recovery;
   - rework or remove `EdgeObligation` (§11).
 - **Command line.** Change `why`, `report`, and `resume` to render admissions and anchors, and add the computed-graph view.
-- **Docs.** Supersede `docs/typed-value-flow-design.md`'s scheduler-decision section and the contract's route, join, and obligation paragraphs. Update `docs/authored-surface-schema.md`.
+- **Docs.** Supersede `docs/control-execution-semantics.md` (its §286 states that activation is "a producer-side declared output policy, not … a consumer-side gating rule"), `docs/typed-value-flow-design.md`'s scheduler-decision section and the contract's route, join, and obligation paragraphs. Update `docs/authored-surface-schema.md`.
 - **Examples and fixtures.** Migrate every Ritual, the landed recurrence and exhaustion tests, and the bounded-review example.
 - **Ordering.** This plan lands first. The recurrence redesign follows on top of it.
 
@@ -673,6 +736,16 @@ There is no public release, and the parser is latest-only by owner decision, so 
     - a member that fails execution, with a Gather projection of the failure and `tally`'s handling;
     - per-occurrence re-expansion inside the loop.
 14. **Exclusivity enumeration.** Refuse a continuation and exit pair that some joint shard outcome satisfies at once. Refuse a cohort whose outcome product exceeds the documented limit.
+15. **Fail-fast group.** Use the three test shards with `e2e_tests` slow. Cover:
+    - `unit_tests: fail` stops `e2e_tests` mid-run (`cancelled`, started) and never starts a queued shard (`cancelled`, not started);
+    - no partial e2e artifact reaches the CAS;
+    - `implement`'s `again` admits exactly once;
+    - all pass gives no stop;
+    - two near-simultaneous failures record one stop;
+    - the same Ritual without the group runs every shard to completion;
+    - an unshared-anchor group and a Publish member are refused;
+    - a predicate that depends on which siblings were cancelled is refused;
+    - resume after a stop does not re-run cancelled members.
 
 For every fixture, assert `AdmissionDecision` anchors, `ResolvedInputSet` identities, `LoopVisit` paths, terminal outcomes, and `why` output. Vary completion order and assert identical results.
 
@@ -684,7 +757,7 @@ For every fixture, assert `AdmissionDecision` anchors, `ResolvedInputSet` identi
 4. **Coverage strictness.** Should an unclaimed declared outcome of a loop's gate be refused rather than reported?
 6. ~~**Agent gates and outcomes.**~~ Resolved 2026-11-07: agent Summons are ordinary processes. Outcomes come from their CAS artifacts, including captured stdout, or their exit status (§4.2).
 7. ~~**Multi-gate ordering.**~~ Resolved 2026-11-07: parallel gates are AND-joined, and they compose with dynamic fan-out (§4.6).
-8. **Fail-fast.** Should a predicate over a cohort be allowed to fire as soon as its result is decided, for example on the first failing shard? If so, what becomes of the still-running siblings: are they abandoned, or left as side branches?
+8. ~~**Fail-fast.**~~ Resolved 2026-11-07: it is authorable through an explicit concurrency group with `fail-fast.stop-on`. Without a group, everything runs to completion. Stopped members settle with the new `cancelled` disposition (§4.7).
 9. **Gather outcome projection.** `member-outcome` changes the frozen GatherPopulation schema-1 encoding (`docs/authored-surface-schema.md:367`). Confirm the schema bump, and how failed or skipped members appear in the projection.
 5. **Publish.** Publish effects and ambiguity (`publish_ambiguous`) under consumer-declared admission: confirm that nothing about effect attempts depends on producer routing.
 
@@ -715,3 +788,4 @@ Write §10 fixtures 1, 2, 5, and 6 in this syntax. Give them, without this plan,
   - **dynamic fan-out composes.** An expansion of gate templates is projected by a Gather with member outcomes, and decided by an ordinary population gate (§4.6).
 
   §2.3's implementation loop now has two parallel test shards and an agent-split review fan-out tallied by a gate. This fold has not been reviewed.
+- **2026-11-07, concurrency groups (owner).** Fail-fast is authorable through an explicit `[ritual.group.*]` with `fail-fast.stop-on`, and the default is to run everything to completion. A new `cancelled` disposition and `GroupStop` record cover stopped and never-started members. Exclusivity enumeration includes cancellation, and predicates that depend on cancellation timing are refused (§4.7). The feature loop's test shards are now a fail-fast group, while its review fan-out runs to completion. This fold has not been reviewed.
