@@ -148,7 +148,7 @@ How control works here:
 
 ### 2.3 The feature loop, with real gates
 
-This is the owner's design-and-implement loop. Planning and implementation each loop until a gate says they are done. Implementation passes through two gates in succession: a deterministic test run, then an agent judge. The outer loop restarts at `prep` when the final review asks for another feature round.
+This is the owner's design-and-implement loop. Planning and implementation each loop until a gate says they are done. Implementation passes through two parallel deterministic test gates, AND-joined. An agent then splits the change into reviewable groups, which fan out to one review agent each. A deterministic gate tallies the gathered reviews. The outer loop restarts at `prep` when the final review asks for another feature round.
 
 ```toml
 giwri_schema = "0.5.2" # illustrative; no parser change has been made
@@ -211,16 +211,18 @@ slots.verdict = { path = "/out/verdict.json", kind = "json", shape = { type = "o
 outcomes.ready = { output = "verdict.ready", eq = true }
 outcomes.revise = { output = "verdict.ready", eq = false }
 
-# ── Implementation loop: tests, then judge ───────────────────────────
+# ── Implementation loop: parallel test gates, then a review fan-out ──
 [ritual.summon.implement]
 command = ["agents/implement"]
 # Occurrence 1: planning said ready, or planning ran out of rounds (best draft so far).
 when = { any = [{ source = "plan_check", outcome = "ready" }, { exhausted = "plan" }] }
-# Occurrence n>1: either gate said no. The alternatives are exclusive along one
-# gate chain: `judge` runs only after `tests: pass` (§4.3).
+# Occurrence n>1, either:
+#  - some test shard failed (evaluated once, when both shards have settled), or
+#  - the code reviews requested changes.
+# Exclusive along one gate chain: `split`, and so `tally`, requires both shards to pass (§4.3).
 max_visits = { from = "invocation.impl_rounds", again = { any = [
-  { source = "tests", outcome = "fail" },
-  { source = "judge", outcome = "incomplete" },
+  { any = [{ source = "unit_tests", outcome = "fail" }, { source = "integration_tests", outcome = "fail" }] },
+  { source = "tally", outcome = "changes" },
 ] } }
 state.work = { kind = "tree", initial = "project.capture", previous = "implement.work" }
 input = [
@@ -231,35 +233,73 @@ input = [
 binding = [{ kind = "create", path = "/out/" }]
 slots.work = { path = "/out/work", kind = "tree" }
 
-[ritual.summon.tests]                  # deterministic gate: "do the tests pass?"
-command = ["scripts/run-tests"]
+# Two parallel deterministic gates. Both trigger on `implement.work`; neither names the other.
+[ritual.summon.unit_tests]
+command = ["scripts/test", "--suite", "unit"]
 input = [{ from = "implement.work", target = "/in/work", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.report = { path = "/out/report.txt", kind = "file" }
 outcomes.pass = { exit = 0 }
 outcomes.fail = { exit = 1 }           # a failing suite is an answer, not an execution failure
 
-[ritual.summon.judge]                  # agent gate: "is implementation complete?"
-command = ["agents/judge"]
-when = { source = "tests", outcome = "pass" }
+[ritual.summon.integration_tests]
+command = ["scripts/test", "--suite", "integration"]
+input = [{ from = "implement.work", target = "/in/work", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report.txt", kind = "file" }
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+
+# AND-join of the parallel gates. An agent splits the change into reviewable groups.
+[ritual.summon.split]
+command = ["agents/split-for-review"]
+when = { all = [{ source = "unit_tests", outcome = "pass" }, { source = "integration_tests", outcome = "pass" }] }
 input = [
   { from = "implement.work", target = "/in/work", access = "read" },
   { from = "plan.draft", target = "/in/plan", access = "read" },
 ]
 binding = [{ kind = "create", path = "/out/" }]
-slots.verdict = { path = "/out/verdict.json", kind = "json", shape = { type = "object", fields = { complete = { type = "boolean" } } } }
+slots.groups = { path = "/out/groups", kind = "collection" }
+
+# Dynamic fan-out: one review agent per group (landed Expansion/Gather design).
+[ritual.expansion.code_reviews]
+template = "code_review"
+collection = "split.groups"
+key = "group_id"
+item = { target = "/in/group.json", access = "read" }
+
+[ritual.summon.code_review]            # agent gate, run once per group
+command = ["agents/code-review"]
+input = [{ from = "implement.work", target = "/in/work", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.notes = { path = "/out/notes.json", kind = "json", shape = { type = "object", fields = { approve = { type = "boolean" } } } }
+outcomes.approve = { output = "notes.approve", eq = true }
+outcomes.changes = { output = "notes.approve", eq = false }
+
+[ritual.gather.code_review_results]
+expansion = "code_reviews"
+member-slot = "notes"
+member-outcome = true                  # new: project each member's declared outcome (§4.6)
+slots.population = { kind = "collection" }
+
+# The population decision is an ordinary gate over the Gather projection.
+[ritual.summon.tally]                  # deterministic gate: "did every review approve?"
+command = ["scripts/tally-reviews"]
+input = [{ from = "code_review_results.population", target = "/in/reviews", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
 slots.approval = { path = "/out/approval.md", kind = "file" }
-outcomes.complete = { output = "verdict.complete", eq = true, slots = ["approval"] }
-outcomes.incomplete = { output = "verdict.complete", eq = false }
+slots.requested = { path = "/out/requested.md", kind = "file" }
+outcomes.approved = { exit = 0, slots = ["approval"] }
+outcomes.changes = { exit = 1, slots = ["requested"] }
 
 # ── Outer gate ───────────────────────────────────────────────────────
 [ritual.summon.review]                 # agent gate: "is the feature acceptable?"
 command = ["agents/review"]
-# No `when`. The frontier requirement is `judge.approval`, which exists only
-# under `judge: complete`. `implement.work` and `plan.draft` resolve through
+# No `when`. The frontier requirement is `tally.approval`, which exists only
+# under `tally: approved`. `implement.work` and `plan.draft` resolve through
 # that trigger's history (§5.2).
 input = [
-  { from = "judge.approval", target = "/in/approval.md", access = "read" },
+  { from = "tally.approval", target = "/in/approval.md", access = "read" },
   { from = "implement.work", target = "/in/work", access = "read" },
   { from = "plan.draft", target = "/in/plan", access = "read" },
   { from = "prep.iteration.number", env = "FEATURE_ROUND" },
@@ -280,7 +320,7 @@ command = ["scripts/escalate"]
 when = { exhausted = "implement" }
 input = [
   { from = "implement.work", target = "/in/work", access = "read" },
-  { from = "tests.report", target = "/in/tests.txt", access = "read" },
+  { from = "unit_tests.report", target = "/in/tests.txt", access = "read" },
 ]
 # An unhandled outer exhaustion (`prep` out of feature rounds) is an
 # `exhausted` terminal outcome, with nothing declared for it.
@@ -291,19 +331,22 @@ What the gates buy:
 | Question | Answered by | Who consumes the answer |
 | --- | --- | --- |
 | Is the plan ready? | `plan_check` (agent) | `plan`'s `again` (revise); `implement` occurrence 1 (ready) |
-| Do the tests pass? | `tests` (deterministic) | `implement`'s `again` (fail); `judge` (pass) |
-| Is implementation complete? | `judge` (agent) | `implement`'s `again` (incomplete); `review`, implicitly, through `judge.approval` (complete) |
+| Do the tests pass? | `unit_tests` ∥ `integration_tests` (deterministic, parallel) | `implement`'s `again` (either fails); `split` (both pass, AND-join) |
+| How should the change be reviewed? | `split` (agent; emits a collection, not a gate) | the `code_reviews` expansion, one member per group |
+| Does this group look right? | `code_review` (agent, one per group) | `code_review_results` Gather, which projects member outcomes |
+| Did every review approve? | `tally` (deterministic, over the Gather) | `implement`'s `again` (changes); `review`, implicitly, through `tally.approval` (approved) |
 | Is the feature acceptable? | `review` (agent) | `prep`'s `again` (revise); `deliver` (accept) |
 
 Things to notice:
 - **Nobody routes.** Every Summon declares what it needs, and every decision is a gate's declared outcome.
-- **`review` declares no `when` at all.** Its outcome-specific requirement, `judge.approval`, is the trigger.
+- **`review` declares no `when` at all.** Its outcome-specific requirement, `tally.approval`, is the trigger.
+- **Parallelism is never enumerated by a producer.** `implement` does not know its two test gates exist, and `split` does not know how many reviewers will run. The test shards AND-join at `split`, and the dynamic reviews converge through the Gather.
 - **The gate-anchored loop rule (§7.1) holds.** Each loop's `again` is a gate outcome. Each consumer outside a loop is anchored on an outcome of that loop's gate chain that excludes `again`:
   - `implement` is anchored on `plan_check: ready`;
-  - `review` on `judge: complete`;
+  - `review` on `tally: approved`;
   - `deliver` on `review: accept`;
   - `escalate` on exhaustion.
-- **Failure context reaches `escalate`.** It reads `tests.report` from the final attempt through history. Both `again` alternatives require `tests` to have run in that attempt, so the requirement always resolves.
+- **Failure context reaches `escalate`.** It reads `unit_tests.report` from the final attempt through history. Both `again` alternatives require both shards to have settled in that attempt, so the requirement always resolves.
 
 ## 3. Facts a Summon records
 
@@ -357,6 +400,8 @@ So "the answer is no" and "the gate broke" are always distinguishable.
 
 **Without outcomes.** A Summon without `outcomes` has one implicit outcome on exit 0 (`resolved`), which is today's behaviour.
 
+**Agent gates are not special.** An agent Summon is a process like any other. It writes files, or captured stdout through a slot `stream` adapter, into the CAS. Its outcome is selected from those artifacts or from its exit status by exactly the rules above. There is no agent-specific outcome channel or helper-protocol extension (owner decision 2026-11-07, resolving §11 Q6).
+
 ### 4.3 `when`, the admission condition
 
 `when` is a predicate over facts:
@@ -366,12 +411,20 @@ So "the answer is no" and "the gate broke" are always distinguishable.
 - `{ source = "<producer>", attempt = … }` — over the attempt count, with today's restrictions.
 - `{ exhausted = "<loop entry>" }` — over an exhaustion fact.
 - `{ all = [...] }` — conjunction.
-- `{ any = [...] }` — alternatives that must be **provably exclusive**:
-  - **One producer:** different outcomes or dispositions of the same producer Activation.
-  - **One gate chain:** the alternatives' producers lie on one chain, and a later producer is admitted only under an outcome of an earlier one that differs from the earlier alternative. `tests: fail` and `judge: incomplete` qualify, because `judge` requires `tests: pass`.
-  - **Exhaustion:** an exhaustion fact versus an outcome of the same loop's gates.
+- `{ any = [...] }` — disjunction.
 
-  Anything else is refused as the deferred alternative-subset join.
+**Evaluation is once per anchor.** A predicate is evaluated once, when its anchor is complete (§5.2), never once per arriving fact.
+- A predicate naming several parallel gates of one cohort is evaluated when all of them have settled. For example, `any [unit_tests: fail, integration_tests: fail]` waits for both shards.
+- It then admits at most one Activation, however many alternatives hold.
+- Fail-fast early evaluation is deferred (§11 Q8).
+
+**Which `any` is admissible.** Its alternatives must lie within one cohort, so they are evaluated together, or along one gate chain, so they are ordered. In the chain case, a later producer is admitted only under an outcome of an earlier one that excludes the earlier alternative. `any [shard fails, tally: changes]` qualifies, because `tally` requires both shards to pass.
+
+Other cross-producer alternatives remain the deferred alternative-subset join.
+
+**Exclusivity between distinct claimants** is decided by enumeration. Each gate has a finite set of outcomes, so the joint outcome space of one cohort, plus its loop's exhaustion fact, is finite. Two triggers are exclusive when no joint assignment satisfies both. A continuation and an exit of the same loop are one example (§7.1).
+
+Validation enumerates the space, bounded by a documented limit on the product of outcome counts per cohort; a larger cohort is refused. Dynamic populations from a fan-out are never enumerated. They are decided by a gate over their Gather (§4.6).
 
 ### 4.4 Loops
 
@@ -401,6 +454,27 @@ max_visits = { from = "invocation.<budget>", again = <when predicate> }
   - slots and shapes;
   - Capture and Publish boundaries.
 
+### 4.6 Parallel gates and fan-out
+
+**Static parallel gates.**
+- Several gates that require the same artifact, such as test shards or review agents with different focus areas, run in parallel. Their producer declares nothing.
+- A consumer that requires several of their outcomes (`when = { all = [...] }`), or their outcome-specific slots, is an ordinary AND-join on one cohort (§5.2).
+- Complementary predicates over the same cohort are evaluated at the same completion point. So `all pass` and `any fail` are exclusive and together exhaustive.
+
+**Dynamic fan-out.**
+- A Summon emits a `collection`. For example, an agent splits a change into reviewable groups.
+- The landed Expansion site maps a template over it (`docs/authored-surface-schema.md`, "Expansion sites and gathers"), and a Gather projects the terminal population.
+- The template may be a gate. The Gather can project each member's declared outcome (new `member-outcome = true`) alongside its `member-slot` value.
+
+**Population decisions are gates.** The landed design already says a Gather "has no Summon-style acceptance or output-branching policy", and that population decisions are "ordinary Summon computation over Gather-projected values".
+- Under this model, that Summon is a gate, such as `tally` in §2.3, with outcomes like `approved` or `changes`.
+- Predefined reusable gates (all-approve, any-approve, quorum) are composition conveniences over the projection, not privileged Gather modes, as the landed design anticipated.
+
+**Composition.**
+- A fan-out may sit inside a loop. Each occurrence re-expands, and expansion and Gather identity are scoped to the occurrence path.
+- A population gate may be a loop's continuation gate, as `tally: changes` is in §2.3.
+- Static parallel gates may themselves be expansion templates.
+
 ## 5. Computed topology and admission
 
 ### 5.1 Static topology
@@ -424,7 +498,8 @@ max_visits = { from = "invocation.<budget>", again = <when predicate> }
 The frontier facts are the admission's **anchor**.
 
 Examples:
-- `review` in §2.3 requires `judge.approval`, `implement.work`, and `plan.draft`. `judge` is downstream of both other producers, so the frontier is `judge.approval` alone, and that slot exists only under `judge: complete`.
+- `review` in §2.3 requires `tally.approval`, `implement.work`, and `plan.draft`. `tally` is downstream of both other producers, so the frontier is `tally.approval` alone, and that slot exists only under `tally: approved`.
+- `split` in §2.3 requires outcomes of `unit_tests` and `integration_tests`. Neither is an ancestor of the other, so both are frontier. `split` is an AND-join, and their cohort is the `implement` Activation both consumed.
 - `review` occurrence n+1 in §2.2 has `again` source `decide` and `previous` source `fold`. `fold` is downstream of `decide`, so the frontier is `fold.plan`.
 
 **Input resolution.** Every non-frontier requirement resolves to the nearest Activation of its producer in the anchor's causal history: the chain of recorded admission anchors. That is the attempt the gate judged, and the plan that led to it. If there is none, the requirement is unsatisfied (§6). The selected facts are pinned in `ResolvedInputSet` at authorization, as today. No value is carried on an edge record.
@@ -489,8 +564,8 @@ A **gate** is a Summon that declares `outcomes`. A **gate chain** is a sequence 
 **Gate-anchored loop rule.** These are located refusals:
 1. **Continuation.** A loop's `again` must be a predicate over outcomes of gates that are members of that loop, possibly through exclusive `any` alternatives along one gate chain (§4.3). It may also reference that loop's state or iteration facts.
 2. **Exit.** Take any Summon outside loop `L` whose frontier includes a fact of a member of `L`. It must be anchored on one of the following:
-   - an outcome of `L`'s gate chain that is provably exclusive with every `again` alternative, such as `judge: complete` versus `judge: incomplete`, or `tests: fail`, which excludes `judge` entirely;
-   - an outcome-specific slot of such an outcome, as `review` is through `judge.approval`;
+   - an outcome of `L`'s gate chain that is provably exclusive with every `again` alternative, decided by enumeration (§4.3). For example, `tally: approved` versus `tally: changes`, or a shard failing, which excludes `tally` entirely;
+   - an outcome-specific slot of such an outcome, as `review` is through `tally.approval`;
    - `L`'s exhaustion fact.
 
    Otherwise it would trigger on every occurrence. The refusal names the problem: *"`review` would trigger on every `implement` occurrence: its frontier `implement.work` resolves on every attempt. Anchor it on a gate outcome that excludes `implement`'s `again`, such as a Summon that answers 'is implementation complete?'."*
@@ -547,7 +622,7 @@ Its rules 3, 4, 7, and 12 and its specimens are rewritten in pull form once this
 
 There is no public release, and the parser is latest-only by owner decision, so there is no compatibility layer.
 
-- **Grammar.** Remove `route` and `policy`. Add `when`, `outcomes` (with `exit`/`output` selectors and outcome-specific `slots`), and `max_visits.again`. `after` stays as sugar. Bump the authored schema version.
+- **Grammar.** Remove `route` and `policy`. Add `when`, `outcomes` (with `exit`/`output` selectors and outcome-specific `slots`), `max_visits.again`, and Gather `member-outcome`. `after` stays as sugar. Bump the authored schema version.
 - **Ritual crate.** Replace `derive_edges` and `effective_policies` with dependency-graph construction. Move route-rule predicate parsing to `when`. Replace `check_route_edges` and `check_structured_joins` with §5.2 and §7 checks.
 - **Engine.** Record the selected outcome on `resolved` Activations, and map unclaimed exit codes and unmatched output selectors to `execution_failed` and `contract_failed`. Replace producer-side route evaluation with consumer-side admission evaluation over settled facts:
   - add the `AdmissionDecision` record and transaction;
@@ -571,9 +646,9 @@ There is no public release, and the parser is latest-only by owner decision, so 
    - occurrence n+1 waiting for `fold.plan`, its frontier, not for `decide: revise`;
    - handled exhaustion to `report`;
    - the §7.1 refusal when `report`'s `when` is removed.
-6. **Feature loop** (§2.3). Use scripted gate answers, for example planning revises once, tests fail once, judge says incomplete once, and review revises once then accepts. Prove each of these:
+6. **Feature loop** (§2.3). Use scripted gate answers: planning revises once, the integration shard fails once, one of three code reviews requests changes once, and the outer review revises once then accepts. Prove each of these:
    - nested restart with fresh budgets;
-   - `review` triggered only by `judge.approval`, with `implement.work` and `plan.draft` resolving to the judged attempt and the plan that led to it;
+   - `review` triggered only by `tally.approval`, with `implement.work` and `plan.draft` resolving to the approved attempt and the plan that led to it;
    - `again` taken through both gate-chain alternatives;
    - `escalate` on implementation exhaustion;
    - an unhandled outer exhaustion becomes an `exhausted` terminal outcome.
@@ -583,9 +658,21 @@ There is no public release, and the parser is latest-only by owner decision, so 
 10. **Declared outcomes.** Cover each of these:
    - `tests` exit 1 records `resolved` with outcome `fail`, not `execution_failed`;
    - exit 2 records `execution_failed`;
-   - `judge` saying `complete` without `approval` records `contract_failed` with missing-slot detail, plus the inferred unsatisfied-input outcome for `review`;
+   - `tally` exiting 0 without `approval` records `contract_failed` with missing-slot detail, plus the inferred unsatisfied-input outcome for `review`;
+   - an agent gate whose outcome is selected from a captured-stdout slot behaves exactly like one selected from a file slot;
    - overlapping selectors are refused at validation.
 11. **Stateless retry.** An `ok`/`retry` exit-code gate with `again` on its own outcome, no `state`.
+12. **Parallel gates.** Run two test shards on one artifact under every outcome combination. In each case:
+    - `split` (`all pass`) and `implement`'s `again` (`any fail`) are evaluated exactly once, after both settle;
+    - exactly one of them admits;
+    - completion order never changes the result;
+    - a slow passing shard delays a fast failing shard's continuation until it settles.
+13. **Review fan-out.** `split` emits three groups, and three `code_review` members run in parallel. The Gather projects outcomes, and `tally` decides. Cover:
+    - one `changes` member continues the loop;
+    - an empty collection, where `tally` sees an empty population;
+    - a member that fails execution, with a Gather projection of the failure and `tally`'s handling;
+    - per-occurrence re-expansion inside the loop.
+14. **Exclusivity enumeration.** Refuse a continuation and exit pair that some joint shard outcome satisfies at once. Refuse a cohort whose outcome product exceeds the documented limit.
 
 For every fixture, assert `AdmissionDecision` anchors, `ResolvedInputSet` identities, `LoopVisit` paths, terminal outcomes, and `why` output. Vary completion order and assert identical results.
 
@@ -595,8 +682,10 @@ For every fixture, assert `AdmissionDecision` anchors, `ResolvedInputSet` identi
 2. ~~**Loop-entry trigger spelling.**~~ Resolved 2026-11-07: `max_visits.again` declares occurrence n>1's condition, and the entry's `when` and requirements declare occurrence 1's (§4.4).
 3. ~~**`any` scope.**~~ Resolved 2026-11-07: successive gates need cross-producer `any`. It is allowed when its alternatives are provably exclusive along one gate chain (§4.3).
 4. **Coverage strictness.** Should an unclaimed declared outcome of a loop's gate be refused rather than reported?
-6. **Agent gates and outcomes.** Is an output-contract selector (`verdict.complete`) the right interface for agent gates, or should agent runtimes report an outcome name directly through the helper protocol?
-7. **Multi-gate ordering.** In the feature loop, deterministic `tests` precedes the agent `judge`. Should validation require a gate chain to be totally ordered, or permit parallel gates whose outcomes are AND-joined?
+6. ~~**Agent gates and outcomes.**~~ Resolved 2026-11-07: agent Summons are ordinary processes. Outcomes come from their CAS artifacts, including captured stdout, or their exit status (§4.2).
+7. ~~**Multi-gate ordering.**~~ Resolved 2026-11-07: parallel gates are AND-joined, and they compose with dynamic fan-out (§4.6).
+8. **Fail-fast.** Should a predicate over a cohort be allowed to fire as soon as its result is decided, for example on the first failing shard? If so, what becomes of the still-running siblings: are they abandoned, or left as side branches?
+9. **Gather outcome projection.** `member-outcome` changes the frozen GatherPopulation schema-1 encoding (`docs/authored-surface-schema.md:367`). Confirm the schema bump, and how failed or skipped members appear in the projection.
 5. **Publish.** Publish effects and ambiguity (`publish_ambiguous`) under consumer-declared admission: confirm that nothing about effect attempts depends on producer routing.
 
 ## 12. Non-goals
@@ -620,3 +709,9 @@ Write §10 fixtures 1, 2, 5, and 6 in this syntax. Give them, without this plan,
   - **exclusive cross-producer `any`** along one gate chain (§4.3).
 
   Loop continuation became `max_visits.again`, and back edges are declared. §2.2 and §2.3 were rewritten with real gates. This fold has not been reviewed.
+- **2026-11-07, parallel gates and fan-out (owner).** Folded in three decisions:
+  - **agent gates** are ordinary processes, with outcomes selected from CAS artifacts or exit status (§4.2);
+  - **parallel gates** AND-join, with predicates evaluated once per completed cohort and exclusivity decided by enumerating finite outcome spaces (§4.3);
+  - **dynamic fan-out composes.** An expansion of gate templates is projected by a Gather with member outcomes, and decided by an ordinary population gate (§4.6).
+
+  §2.3's implementation loop now has two parallel test shards and an agent-split review fan-out tallied by a gate. This fold has not been reviewed.
