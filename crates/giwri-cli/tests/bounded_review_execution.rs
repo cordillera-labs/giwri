@@ -6,7 +6,8 @@ use assert_cmd::Command;
 use giwri_domain::RecordKind;
 use giwri_engine::{
     EvaluatedRouteFact, ExecutionContinuationRecord, GraphInstanceRecord, JoinDecisionRecord,
-    RouteDecisionRecord, RouteValueSelector, VisitValueSelector,
+    RouteDecisionRecord, RouteValueSelector, TerminalOccurrenceCategory, TerminalOccurrencePath,
+    TerminalOccurrenceRecord, VisitValueSelector,
 };
 use giwri_store::{
     ContentStore, DurableRecordRegistry, LocalObjectStore, RecordRegistry, RecordTransaction,
@@ -56,6 +57,28 @@ fn route_decisions(root: &std::path::Path) -> Vec<RouteDecisionRecord> {
                     .expect("the route decision body remains available"),
             )
             .expect("the route decision body decodes")
+        })
+        .collect()
+}
+
+fn terminal_occurrences(root: &std::path::Path) -> Vec<TerminalOccurrenceRecord> {
+    let objects = LocalObjectStore::open_existing(root)
+        .expect("the CLI leaves a readable object store")
+        .expect("the CLI creates an object store");
+    let content = Arc::new(ContentStore::new(objects));
+    let registry = DurableRecordRegistry::create(root, content.clone())
+        .expect("the CLI leaves a readable record registry");
+    registry
+        .enumerate(Some(RecordKind::TerminalOccurrence))
+        .expect("the registry enumerates terminal occurrences")
+        .iter()
+        .map(|admission| {
+            TerminalOccurrenceRecord::decode(
+                &content
+                    .load(&admission.digest())
+                    .expect("the terminal occurrence body remains available"),
+            )
+            .expect("the terminal occurrence body decodes")
         })
         .collect()
 }
@@ -155,6 +178,90 @@ fn shipped_bounded_review_completes_its_recurrence_and_terminal_route() {
         diagnostic.contains("multiple JoinDecisions claim the same causal join key"),
         "the report exposes branch-set divergence instead of selecting by arrival: {diagnostic}"
     );
+}
+
+#[test]
+fn recurrence_ceiling_closes_the_requested_back_edge_without_a_next_waking() {
+    let project = TempDir::new().expect("a temporary project");
+    let root = project.path();
+    fs::write(
+        root.join("giwri.toml"),
+        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000002\"\nname = \"recurrence-exhaustion\"\n[capture]\ninclude = []\n",
+    )
+    .expect("the project configuration is written");
+    fs::write(
+        root.join("ritual.toml"),
+        include_str!("fixtures/recurrence-exhaustion.toml"),
+    )
+    .expect("the exhaustion Ritual is written");
+
+    let output = Command::cargo_bin("giwri")
+        .expect("the CLI binary builds")
+        .args([
+            "--json",
+            "--project",
+            root.to_str().expect("a UTF-8 project path"),
+            "awaken",
+            root.join("ritual.toml")
+                .to_str()
+                .expect("a UTF-8 Ritual path"),
+            "--argument",
+            "rounds=2",
+            "--unsandboxed",
+            "--unlinked",
+        ])
+        .output()
+        .expect("the actual binary runs");
+    let envelope: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("the CLI emits a JSON envelope");
+    assert!(
+        !output.status.success(),
+        "an exhausted back edge is a failed outcome: {envelope}"
+    );
+    assert_eq!(envelope["payload"]["outcome"]["frontier"], "closed");
+    assert_eq!(envelope["payload"]["outcome"]["successes"], 0);
+    assert_eq!(envelope["payload"]["outcome"]["failures"], 1);
+    assert_eq!(envelope["payload"]["outcome"]["exhausted"], 1);
+    assert_eq!(envelope["payload"]["outcome"]["success_fraction"], "0/1");
+
+    let visits = envelope["payload"]["visits"]
+        .as_array()
+        .expect("the execution reports its visits");
+    for summon in ["iterate", "again"] {
+        assert_eq!(
+            visits
+                .iter()
+                .filter(|visit| {
+                    visit["summon"] == summon && visit["attempted"].as_bool() == Some(true)
+                })
+                .count(),
+            2,
+            "the ceiling prevents a third {summon} Waking: {envelope}"
+        );
+    }
+
+    let decisions = route_decisions(root);
+    let ceiling = decisions
+        .iter()
+        .find(|decision| {
+            decision.route_site().as_str() == "again"
+                && decision
+                    .requested_targets()
+                    .iter()
+                    .any(|target| target.as_str() == "iterate")
+                && decision.admitted_targets().is_empty()
+        })
+        .expect("the final back-edge decision retains its request but admits no successor");
+    let occurrences = terminal_occurrences(root);
+    assert!(occurrences.iter().any(|occurrence| {
+        occurrence.category() == TerminalOccurrenceCategory::Exhausted
+            && occurrence.visit() == ceiling.visit()
+            && matches!(
+                occurrence.path(),
+                TerminalOccurrencePath::RequestedEdge { decision, target }
+                    if *decision == ceiling.id() && target.as_str() == "iterate"
+            )
+    }));
 }
 
 fn join_decision(root: &std::path::Path) -> JoinDecisionRecord {
