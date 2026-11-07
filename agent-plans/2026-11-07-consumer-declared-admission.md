@@ -559,7 +559,7 @@ Outcome counting otherwise follows the contract (`bounded-recurrence-v1-contract
 
 ### 7.1 Decisions are gate outcomes, and loops are gate-anchored
 
-A **gate** is a Summon that declares `outcomes`. A **gate chain** is a sequence of gates in which each later gate is admitted only under an outcome of the one before. For example, `tests → judge`, where `judge` requires `tests: pass`.
+A **gate** is a Summon that declares `outcomes`. A **gate chain** is a sequence of gates in which each later gate is admitted only under an outcome of the one before. For example, test shards then `tally`, where `tally` (through `split` and the review fan-out) requires every shard to pass. Parallel gates in one cohort count as one link of a chain (§4.6).
 
 **Gate-anchored loop rule.** These are located refusals:
 1. **Continuation.** A loop's `again` must be a predicate over outcomes of gates that are members of that loop, possibly through exclusive `any` alternatives along one gate chain (§4.3). It may also reference that loop's state or iteration facts.
