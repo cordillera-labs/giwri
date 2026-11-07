@@ -1,7 +1,7 @@
 # Plan: redesign recurrence as explicit causal input dataflow
 
 **Date:** 2026-10-10
-**Status:** Proposed design pass. Do not extend the current `0.5.1` recurrence grammar until this plan is closed. The owner decisions of 2026-11-07 (§13), including multiple and nested loops and routable exhaustion, are folded in. The third fold has not been re-reviewed. Implementation is **not authorized**.
+**Status:** Proposed design pass, **rebasing**. On 2026-11-07 the owner adopted pull-based control: consumer-declared admission, `agent-plans/2026-11-07-consumer-declared-admission.md`. That plan lands first. This plan's §6.3 rules 3, 4, 7, and 12, its §6.5 scope table, and its specimens will be restated on it; see that plan's §8 for what carries over. Do not review or extend the push-style rules below in the meantime. Implementation is **not authorized**.
 **Scope:** Reconcile bounded recurrence with GIWRI's existing exact immutable input-binding model. Preserve the landed scheduler, durability, recovery, exhaustion, and provenance work where its semantics remain independent of authored source spelling; redesign the authoring/value-binding surface before real workflow Rituals depend on it.
 **Motivation:** The currently implemented `visit.*` surface makes carried values look ambient across downstream Summons. That is incompatible with multiple independent loops, convergence, unordered execution, and GIWRI's rule that every consumer input resolves to an exact immutable causal source. The iteration number and frozen iteration limit are valuable engine-produced typed inputs, but do not justify an ambient state namespace.
 
