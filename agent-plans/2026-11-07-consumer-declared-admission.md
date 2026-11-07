@@ -1,45 +1,52 @@
 # Plan: consumer-declared admission (pull-based control)
 
-**Date:** 2026-11-07
-**Status:** Proposed design. Not reviewed. Implementation is **not authorized**.
+**Date:** 2026-11-07, revision 2. This is a coherent rewrite after the first review round (§15).
+**Status:** Proposed design. Revision 2 has not been reviewed. Implementation is **not authorized**.
 **Scope:** Replace GIWRI's producer-routed (push) control model with consumer-declared admission (pull). A Summon declares its outputs, its inputs, and the conditions under which it runs. The scheduler computes the execution graph from those declarations.
+
 **Supersedes, once approved:**
 - producer-side `route` and `policy`;
 - the producer-owned `RouteDecision` admission model;
-- the binding-derived join rule (`docs/bounded-recurrence-v1-contract.md:117`).
+- the binding-derived join rule (`docs/bounded-recurrence-v1-contract.md:117`);
+- the producer-side activation rule in `docs/control-execution-semantics.md:286`.
 
-**Rebases:** `agent-plans/2026-10-10-recurrence-input-dataflow-redesign.md`. Its §6.3 admission, scope, and exhaustion rules are restated here on pull control (§8).
+**Rebases:** `agent-plans/2026-10-10-recurrence-input-dataflow-redesign.md`. See §10.
+
+**Designs for, without implementing:** runtime Expansion/Gather. It is a later plan. §4.8 fixes the control-flow contract it must meet, so that this design and its syntax already work with it.
 
 ## 1. Decision
 
-> **A Summon never names its consumers.** It records facts: artifacts in the CAS, and one terminal disposition with its detail. Every Summon declares what it needs (`input`, `stdin`, `evidence-from`) and when it runs (`when`). Whether a Summon runs is a deterministic function of recorded facts.
+> **A Summon never names its consumers.** It records facts: artifacts in the CAS, one terminal disposition with its detail, and, for a gate, one declared outcome. Every Summon declares what it needs (`input`, `stdin`) and when it runs (`when`, and `again` for a loop entry). Whether a Summon runs is a deterministic function of recorded facts.
 
 The owner decided this on 2026-11-07, after comparing push and pull directly.
 
 **Provenance.**
 - The comparative research adopted Bazel/Nix-style declared inputs for data (`docs/workflow-tooling-failure-matrix-research.md:94-129`, "ADAPT").
-- The control layer was nevertheless built push-based (`docs/typed-value-flow-design.md:65`).
-- Three reviews of the recurrence plan (2026-11-07) traced most of their defects to that mismatch: a binding was both a pull data requirement and a push-routed edge. That produced:
-  - circular edge derivation;
-  - bindings that could never be satisfied because no route selected them;
-  - provenance stranded on edge obligations;
-  - `after` boilerplate.
+- The control layer was nevertheless built push-based (`docs/typed-value-flow-design.md:65`, `docs/control-execution-semantics.md:286`).
+- Three reviews of the recurrence plan traced most of their defects to that mismatch: a binding was both a pull data requirement and a push-routed edge.
 
 **Why pull fits GIWRI.**
 - **Uniform causality.** Data and control share one causal model: every admission and every input resolves against recorded immutable facts.
 - **Idempotent admission.** Admission is a pure function of facts. Any coordinator computes the same answer, so admission is idempotent by key and needs no producer-side decision about successors. That matches the preference for decentralized operation and idempotent merge.
 - **Locality.** Adding a repair Summon, a tracker, or a second reviewer never edits the producer. Fan-out and parallel paths fall out of the dependency graph.
 
-**What push did better, kept by guardrails (§7).**
-- A choice written in one table, readably exclusive and complete.
-- Immediate knowledge that nothing handles an outcome.
-- "What runs after B" readable at B.
+**What push did better, and how pull keeps it.**
+- **A choice in one place.** Kept by gates: declared, exclusive outcomes (§4.2).
+- **Immediate "nothing handles this".** Kept by quiescence and default terminal outcomes (§6).
+- **"What runs after B".** Kept by the computed-graph view (§7.3).
 
 ## 2. Examples first
 
 ### 2.1 Repair on a missing artifact
 
 ```toml
+[ritual]
+name = "repair-example"
+entries = ["a"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
 [ritual.summon.a]
 command = ["scripts/gather-context"]
 binding = [{ kind = "create", path = "/out/" }]
@@ -55,26 +62,40 @@ slots.file = { path = "/out/file.json", kind = "file" }
 [ritual.summon.d]
 command = ["scripts/use"]
 input = [{ from = "b.file", target = "/in/file.json", access = "read" }]
-# No `when`: D runs once every `from` input has resolved.
+# No `when`: D runs once `b.file` has resolved.
 
 [ritual.summon.c]
 command = ["scripts/repair"]
-when = { source = "b", disposition = "contract_failed", detail = { code = "missing_slot", slot = "file" } }
+when = { producer = "b", disposition = "contract_failed", detail = { code = "slot_missing", slot = "file" } }
 input = [
-  { from = "a.context", target = "/in/context", access = "read" },
-  { evidence-from = "b.file", target = "/in/b-failure", access = "read" },
+  { from = "a.context", target = "/in/context", access = "read" },       # the A that B consumed
+  { from = "b.disposition", target = "/in/b-result.json", access = "read" }, # B's recorded result
+  # A retained candidate, if B wrote an invalid `file`; absent when B wrote none.
+  { evidence-from = "b.file", target = "/in/b-candidate.json", access = "read", optional = true },
 ]
 ```
 
 - **D** runs when `b.file` exists. **C** runs when B finished without it. Neither is named by B.
-- **`a.context` in C** resolves to the A Activation that B consumed. That is the nearest A in the causal history of C's triggering fact (§5.2), never "the latest A".
-- **Unhandled failures are diagnosed.** If B fails with `execution_failed` and nothing declares a `when` for that outcome, the path ends in a recorded terminal outcome (§6). Its message names the gap: *"`b` ended `execution_failed`. `d` required `b.file`. No Summon handles this outcome."*
+- **`a.context` in C** resolves to the A Activation that B consumed (§5.3), never "the latest A".
+- **`b.disposition`** is B's recorded result as a json fact: disposition, detail, and outcome (§4.1). It is not a slot B wrote.
+- **`evidence-from b.file`** is optional. Under `slot_missing` no candidate exists, so it is absent. If C also handled an invalid `file`, it would receive the retained candidate.
+- **Unhandled crash.** If B crashes (`execution_failed`), neither C nor D can run. Once that is final, the path ends in a recorded terminal outcome whose message names the gap (§6): *"`b` ended `execution_failed`. `d` required `b.file`. No Summon handles this outcome."*
 
 ### 2.2 The review loop
 
-`decide` is a **gate**: a Summon whose job is to answer a question. Its answers are declared outcomes (§4.2).
-
 ```toml
+[ritual]
+name = "review-loop"
+entries = ["prepare"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.argument.max_rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 10 }
+default = 3
+
 [ritual.summon.prepare]
 command = ["scripts/select-plan"]
 input = [{ from = "project.capture", target = "/in/project", access = "read" }]
@@ -83,8 +104,10 @@ slots.plan = { path = "/out/plan", kind = "tree" }
 
 [ritual.summon.review]
 command = ["scripts/review"]
-# The loop's continuation is declared once, with its budget (§4.4).
-max_visits = { from = "invocation.max_rounds", again = { source = "decide", outcome = "revise" } }
+max_visits = { from = "invocation.max_rounds" }
+# First visit: runs when its inputs resolve (here, `prepare.plan` through `initial`).
+# Later visits: `again` says when the loop continues (§4.4).
+again = { producer = "decide", outcome = "revise" }
 state.plan = { kind = "tree", initial = "prepare.plan", previous = "fold.plan" }
 input = [
   { from = "review.state.plan", target = "/in/plan", access = "read" },
@@ -115,12 +138,12 @@ input = [
 ]
 binding = [{ kind = "create", path = "/out/" }]
 slots.assessment = { path = "/out/assessment.json", kind = "json", shape = { type = "object", fields = { verdict = { type = "enum", values = ["revise", "done"] } } } }
-outcomes.revise = { output = "assessment.verdict", eq = "revise" }
-outcomes.done = { output = "assessment.verdict", eq = "done" }
+outcomes.revise = { value = "assessment.verdict", eq = "revise" }
+outcomes.done = { value = "assessment.verdict", eq = "done" }
 
 [ritual.summon.fold]
 command = ["scripts/fold"]
-when = { source = "decide", outcome = "revise" }
+when = { producer = "decide", outcome = "revise" }
 input = [
   { from = "review.state.plan", target = "/in/plan", access = "read" },
   { from = "decide.assessment", target = "/in/assessment.json", access = "read" },
@@ -130,28 +153,34 @@ slots.plan = { path = "/out/plan", kind = "tree" }
 
 [ritual.summon.report]
 command = ["scripts/report"]
-when = { any = [{ source = "decide", outcome = "done" }, { exhausted = "review" }] }
+when = { any = [{ producer = "decide", outcome = "done" }, { exhausted = "review" }] }
 input = [
+  # The plan this visit reviewed. On exhaustion that is the final visit's plan.
   { from = "review.state.plan", target = "/in/plan", access = "read" },
   { from = "decide.assessment", target = "/in/assessment.json", access = "read" },
 ]
 ```
 
-How control works here:
-- **Occurrence 1** of `review` triggers on its frontier requirement `prepare.plan` (§5.2).
-- **Occurrence n>1** requires `again` (`decide: revise`) and `previous` (`fold.plan`).
-  - `fold` is downstream of `decide`, so the frontier is `fold.plan`.
-  - `review` n+1 therefore waits for the folded plan, and `decide`'s outcome is checked in that plan's history.
-- **Gates.** `fold`, `report`, and the loop's `again` all key on `decide`'s outcomes. Outcomes are exclusive by construction, so one occurrence either continues or exits, never both.
-- **Exhaustion.** It is recorded when `again` holds on the final allowed occurrence, and `report` claims it.
-- **No `route`, `policy`, or `after` anywhere.**
+| Step | Round 1 (`revise`) | Round 2 (`done`) |
+| --- | --- | --- |
+| `review` receives `review.state.plan` | `prepare.plan` (`initial`) | round 1's `fold.plan` (`previous`) |
+| `summarize` ∥ `check`, then `decide` | run; `decide: revise` | run; `decide: done` |
+| `fold` | runs on round 1's plan and assessment | not admitted (`decide: done`) |
+| `review` round 2 | admitted when `fold.plan` resolves (§4.4) | — |
+| `report` | — | receives round 2's reviewed plan and assessment |
 
-### 2.3 The feature loop, with real gates
+**Exhaustion.** Suppose round `max_rounds` ends with `decide: revise`. The scheduler records the exhaustion fact when `decide` settles (§4.4), and `report` claims it. `fold` is a continuation-only Summon: it only feeds the next round. So it is not admitted on an exhausted round, and no Waking is wasted.
 
-This is the owner's design-and-implement loop. Planning and implementation each loop until a gate says they are done. Implementation passes through three parallel deterministic test gates, AND-joined in a fail-fast concurrency group. An agent then splits the change into reviewable groups, which fan out to one review agent each. A deterministic gate tallies the gathered reviews. The outer loop restarts at `prep` when the final review asks for another feature round.
+### 2.3 The feature loop
+
+This is the owner's design-and-implement loop, with every decision made by a gate.
+- **Planning** loops until an agent says the plan is ready.
+- **Implementation** passes three test suites run as one fail-fast group. An agent then splits the change into reviewable groups, which fan out to one review agent each. A gate tallies the reviews.
+- **The outer loop** restarts at `prep` when the final review asks for another feature round.
+- **Nested restart.** Every inner loop restarts at visit 1 with a fresh budget in each outer round (§4.4).
 
 ```toml
-giwri_schema = "0.5.2" # illustrative; no parser change has been made
+giwri_schema = "0.6.0" # illustrative; no parser change has been made
 
 [ritual]
 name = "feature"
@@ -179,10 +208,11 @@ kind = "json"
 shape = { type = "integer", min = 1, max = 10 }
 default = 5
 
-# ── Outer loop: one feature round per occurrence ─────────────────────
+# ── Outer loop: one feature round per visit ──────────────────────────
 [ritual.summon.prep]
 command = ["scripts/prep"]
-max_visits = { from = "invocation.feature_rounds", again = { source = "review", outcome = "revise" } }
+max_visits = { from = "invocation.feature_rounds" }
+again = { producer = "review", outcome = "revise" }
 state.feedback = { kind = "json", shape = { type = "string", max_bytes = 4096 }, initial = "invocation.brief", previous = "review.feedback" }
 input = [
   { from = "prep.state.feedback", target = "/in/feedback.json", access = "read" },
@@ -193,11 +223,14 @@ slots.brief = { path = "/out/brief", kind = "tree" }
 
 # ── Planning loop ────────────────────────────────────────────────────
 [ritual.summon.plan]
-command = ["scripts/plan"]
-max_visits = { from = "invocation.plan_rounds", again = { source = "plan_check", outcome = "revise" } }
+command = ["agents/plan"]
+max_visits = { from = "invocation.plan_rounds" }
+again = { producer = "plan_check", outcome = "revise" }
+# `plan.state.draft` is the draft this visit starts from; `plan.draft` is the one it writes.
 state.draft = { kind = "tree", initial = "prep.brief", previous = "plan.draft" }
 input = [
   { from = "plan.state.draft", target = "/in/draft", access = "read" },
+  { from = "plan_check.notes", target = "/in/last-check.md", access = "read", optional = true }, # why revising
   { from = "plan.iteration.number", env = "PLAN_ROUND" },
 ]
 binding = [{ kind = "create", path = "/out/" }]
@@ -208,32 +241,33 @@ command = ["agents/plan-check"]
 input = [{ from = "plan.draft", target = "/in/draft", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.verdict = { path = "/out/verdict.json", kind = "json", shape = { type = "object", fields = { ready = { type = "boolean" } } } }
-outcomes.ready = { output = "verdict.ready", eq = true }
-outcomes.revise = { output = "verdict.ready", eq = false }
+slots.notes = { path = "/out/notes.md", kind = "file" }
+outcomes.ready = { value = "verdict.ready", eq = true }
+outcomes.revise = { value = "verdict.ready", eq = false }
 
-# ── Implementation loop: parallel test gates, then a review fan-out ──
+# ── Implementation loop ──────────────────────────────────────────────
 [ritual.summon.implement]
 command = ["agents/implement"]
-# Occurrence 1: planning said ready, or planning ran out of rounds (best draft so far).
-when = { any = [{ source = "plan_check", outcome = "ready" }, { exhausted = "plan" }] }
-# Occurrence n>1, either:
-#  - some test shard failed (evaluated once, when both shards have settled), or
-#  - the code reviews requested changes.
-# Exclusive along one gate chain: `split`, and so `tally`, requires both shards to pass (§4.3).
-max_visits = { from = "invocation.impl_rounds", again = { any = [
-  { any = [{ source = "unit_tests", outcome = "fail" }, { source = "integration_tests", outcome = "fail" }, { source = "e2e_tests", outcome = "fail" }] },
-  { source = "tally", outcome = "changes" },
-] } }
+max_visits = { from = "invocation.impl_rounds" }
+# First visit: planning said ready, or planning ran out of rounds (best draft so far).
+when = { any = [{ producer = "plan_check", outcome = "ready" }, { exhausted = "plan" }] }
+# Later visits: the tests failed, or the code reviews asked for changes.
+again = { any = [{ producer = "test_shards", outcome = "fail" }, { producer = "tally", outcome = "changes" }] }
 state.work = { kind = "tree", initial = "project.capture", previous = "implement.work" }
 input = [
   { from = "implement.state.work", target = "/in/work", access = "read" },
   { from = "plan.draft", target = "/in/plan", access = "read" },
+  # Why this visit is a retry. Each resolves only if the previous visit produced it.
+  { from = "test_shards.disposition", target = "/in/last-tests.json", access = "read", optional = true },
+  { from = "unit_tests.report", target = "/in/last-unit.txt", access = "read", optional = true },
+  { from = "integration_tests.report", target = "/in/last-integration.txt", access = "read", optional = true },
+  { from = "e2e_tests.report", target = "/in/last-e2e.txt", access = "read", optional = true },
+  { from = "tally.requested", target = "/in/requested.md", access = "read", optional = true },
   { from = "implement.iteration.number", env = "ATTEMPT" },
 ]
 binding = [{ kind = "create", path = "/out/" }]
 slots.work = { path = "/out/work", kind = "tree" }
 
-# Two parallel deterministic gates. Both trigger on `implement.work`; neither names the other.
 [ritual.summon.unit_tests]
 command = ["scripts/test", "--suite", "unit"]
 input = [{ from = "implement.work", target = "/in/work", access = "read" }]
@@ -258,18 +292,17 @@ slots.report = { path = "/out/report.txt", kind = "file" }
 outcomes.pass = { exit = 0 }
 outcomes.fail = { exit = 1 }
 
-# Fail fast: the first shard to answer `fail` (or to fail execution) stops the
-# rest, so a broken unit suite never pays for a full e2e run. Stopped shards
-# settle `cancelled` (§4.7). The review fan-out below declares no group, so
-# every review runs to completion.
+# A composite gate. Consumers see only the group's outcome, never a member's,
+# so cancellation timing can never change what runs next (§4.7).
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
 fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+outcomes.pass = { all = "pass" }
+outcomes.fail = "stopped"
 
-# AND-join of the parallel gates. An agent splits the change into reviewable groups.
 [ritual.summon.split]
 command = ["agents/split-for-review"]
-when = { all = [{ source = "unit_tests", outcome = "pass" }, { source = "integration_tests", outcome = "pass" }, { source = "e2e_tests", outcome = "pass" }] }
+when = { producer = "test_shards", outcome = "pass" }
 input = [
   { from = "implement.work", target = "/in/work", access = "read" },
   { from = "plan.draft", target = "/in/plan", access = "read" },
@@ -277,28 +310,28 @@ input = [
 binding = [{ kind = "create", path = "/out/" }]
 slots.groups = { path = "/out/groups", kind = "collection" }
 
-# Dynamic fan-out: one review agent per group (landed Expansion/Gather design).
+# Dynamic fan-out: one review agent per group. Expansion/Gather runtime is a
+# later plan; this is the control-flow contract it must honour (§4.8).
 [ritual.expansion.code_reviews]
 template = "code_review"
 collection = "split.groups"
-key = "group_id"
+key = "group_id"                       # a field of each collection item
 item = { target = "/in/group.json", access = "read" }
 
-[ritual.summon.code_review]            # agent gate, run once per group
+[ritual.summon.code_review]            # agent gate template; admitted only by its expansion site
 command = ["agents/code-review"]
 input = [{ from = "implement.work", target = "/in/work", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.notes = { path = "/out/notes.json", kind = "json", shape = { type = "object", fields = { approve = { type = "boolean" } } } }
-outcomes.approve = { output = "notes.approve", eq = true }
-outcomes.changes = { output = "notes.approve", eq = false }
+outcomes.approve = { value = "notes.approve", eq = true }
+outcomes.changes = { value = "notes.approve", eq = false }
 
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-member-outcome = true                  # new: project each member's declared outcome (§4.6)
-slots.population = { kind = "collection" }
+member-outcome = true                  # project each member's outcome alongside its notes
+slots.population = { kind = "collection" }   # an engine value; no path adapter
 
-# The population decision is an ordinary gate over the Gather projection.
 [ritual.summon.tally]                  # deterministic gate: "did every review approve?"
 command = ["scripts/tally-reviews"]
 input = [{ from = "code_review_results.population", target = "/in/reviews", access = "read" }]
@@ -311,9 +344,7 @@ outcomes.changes = { exit = 1, slots = ["requested"] }
 # ── Outer gate ───────────────────────────────────────────────────────
 [ritual.summon.review]                 # agent gate: "is the feature acceptable?"
 command = ["agents/review"]
-# No `when`. The frontier requirement is `tally.approval`, which exists only
-# under `tally: approved`. `implement.work` and `plan.draft` resolve through
-# that trigger's history (§5.2).
+when = { producer = "tally", outcome = "approved" }
 input = [
   { from = "tally.approval", target = "/in/approval.md", access = "read" },
   { from = "implement.work", target = "/in/work", access = "read" },
@@ -323,12 +354,12 @@ input = [
 binding = [{ kind = "create", path = "/out/" }]
 slots.decision = { path = "/out/decision.json", kind = "json", shape = { type = "object", fields = { accept = { type = "boolean" } } } }
 slots.feedback = { path = "/out/feedback.json", kind = "json", shape = { type = "string", max_bytes = 4096 } }
-outcomes.accept = { output = "decision.accept", eq = true }
-outcomes.revise = { output = "decision.accept", eq = false, slots = ["feedback"] }
+outcomes.accept = { value = "decision.accept", eq = true }
+outcomes.revise = { value = "decision.accept", eq = false, slots = ["feedback"] }
 
 [ritual.summon.deliver]
 command = ["scripts/deliver"]
-when = { source = "review", outcome = "accept" }
+when = { producer = "review", outcome = "accept" }
 input = [{ from = "implement.work", target = "/in/work", access = "read" }]
 
 [ritual.summon.escalate]
@@ -336,456 +367,527 @@ command = ["scripts/escalate"]
 when = { exhausted = "implement" }
 input = [
   { from = "implement.work", target = "/in/work", access = "read" },
-  { from = "unit_tests.report", target = "/in/tests.txt", access = "read" },
+  { from = "test_shards.disposition", target = "/in/tests.json", access = "read" },
+  { from = "unit_tests.report", target = "/in/unit.txt", access = "read", optional = true },
+  { from = "integration_tests.report", target = "/in/integration.txt", access = "read", optional = true },
+  { from = "e2e_tests.report", target = "/in/e2e.txt", access = "read", optional = true },
+  { from = "tally.requested", target = "/in/requested.md", access = "read", optional = true },
 ]
-# An unhandled outer exhaustion (`prep` out of feature rounds) is an
-# `exhausted` terminal outcome, with nothing declared for it.
+# Outer exhaustion (`prep` out of feature rounds) is handled by nothing, so it
+# ends as an `exhausted` terminal outcome.
 ```
 
-What the gates buy:
-
-| Question | Answered by | Who consumes the answer |
+| Question | Answered by | Consumed by |
 | --- | --- | --- |
-| Is the plan ready? | `plan_check` (agent) | `plan`'s `again` (revise); `implement` occurrence 1 (ready) |
-| Do the tests pass? | `unit_tests` ∥ `integration_tests` ∥ `e2e_tests` (deterministic, parallel, fail-fast group) | `implement`'s `again` (any fails); `split` (all pass, AND-join) |
-| How should the change be reviewed? | `split` (agent; emits a collection, not a gate) | the `code_reviews` expansion, one member per group |
-| Does this group look right? | `code_review` (agent, one per group) | `code_review_results` Gather, which projects member outcomes |
-| Did every review approve? | `tally` (deterministic, over the Gather) | `implement`'s `again` (changes); `review`, implicitly, through `tally.approval` (approved) |
-| Is the feature acceptable? | `review` (agent) | `prep`'s `again` (revise); `deliver` (accept) |
+| Is the plan ready? | `plan_check` (agent) | `plan`'s `again` (revise); `implement`'s first visit (ready) |
+| Do the tests pass? | `test_shards` group: three deterministic suites, fail-fast | `split` (pass); `implement`'s `again` (fail) |
+| How should the change be reviewed? | `split` (agent; emits a collection, not a gate) | `code_reviews` expansion |
+| Does this group look right? | `code_review` (agent, one per group, all run to completion) | `code_review_results` Gather |
+| Did every review approve? | `tally` (deterministic, over the Gather) | `review` (approved); `implement`'s `again` (changes) |
+| Is the feature acceptable? | `review` (agent) | `deliver` (accept); `prep`'s `again` (revise) |
 
-Things to notice:
-- **Nobody routes.** Every Summon declares what it needs, and every decision is a gate's declared outcome.
-- **`review` declares no `when` at all.** Its outcome-specific requirement, `tally.approval`, is the trigger.
-- **Parallelism is never enumerated by a producer.** `implement` does not know its test gates exist, and `split` does not know how many reviewers will run. The test shards AND-join at `split`, and the dynamic reviews converge through the Gather.
-- **Fail-fast is authored, not assumed.** The test shards stop each other; the review fan-out runs to completion, which is the default.
-- **The gate-anchored loop rule (§7.1) holds.** Each loop's `again` is a gate outcome. Each consumer outside a loop is anchored on an outcome of that loop's gate chain that excludes `again`:
-  - `implement` is anchored on `plan_check: ready`;
-  - `review` on `tally: approved`;
-  - `deliver` on `review: accept`;
-  - `escalate` on exhaustion.
-- **Failure context reaches `escalate`.** It reads `unit_tests.report` from the final attempt through history. Both `again` alternatives require both shards to have settled in that attempt, so the requirement always resolves.
+**One feature round, scripted.**
+
+| Event | What runs |
+| --- | --- |
+| Feature round 1 | `prep` visit 1 |
+| Planning: revise once | `plan`#1 → `plan_check: revise` → `plan`#2 (receives `plan_check.notes`) → `plan_check: ready` |
+| Implementation attempt 1: integration fails | Fail-fast cancels the other two suites, and `test_shards: fail` |
+| Implementation attempt 2: one review requests changes | Receives the shard reports and `test_shards.disposition`. All suites pass, `split` makes three groups, three reviews run, one says `changes`, so `tally: changes` |
+| Implementation attempt 3: all approve | Receives `tally.requested`. Suites pass and all reviews approve, so `tally: approved` |
+| Outer review | `review: accept` → `deliver` |
 
 ## 3. Facts a Summon records
 
 A settled Activation records:
-- the **artifacts** it resolved into the CAS, one per declared slot that it produced and validated;
-- exactly one **disposition**: `resolved`, `execution_failed`, `contract_failed`, `input_conflicted`, `abandoned`, `skipped`, or `publish_ambiguous`, with its **detail**: exit code, signal, or missing-slot evidence;
-- for a `resolved` Activation of a Summon that declares `outcomes`, exactly one **outcome** name (§4.2);
-- a new disposition, **`cancelled`**, for a member of a fail-fast concurrency group that was stopped, or never started, because another member's result triggered the group's stop. Its detail names the group, the triggering Activation, and whether the member had started (§4.7).
+- the **artifacts** it resolved into the CAS, one per declared slot it produced and validated;
+- exactly one **disposition**: `resolved`, `execution_failed`, `contract_failed`, `input_conflicted`, `abandoned`, `skipped`, `publish_ambiguous`, or the new `cancelled` (§4.7), with its **detail**;
+- for a `resolved` Activation of a gate, exactly one declared **outcome** (§4.2).
 
-The scheduler also records a **group stop** fact, naming the group occurrence and the triggering Activation.
-
-The scheduler also records **loop facts**: a `LoopVisit` per occurrence, and an **exhaustion** fact when a loop's `again` holds on its final allowed occurrence.
+The scheduler records:
+- `LoopVisit` facts and **exhaustion** facts (§4.4);
+- **group results** and `GroupStop` facts (§4.7);
+- **`AdmissionDecision`s** (§5.4).
 
 Facts are immutable. A Summon writes nothing about successors.
 
 ## 4. Authored surface
 
-### 4.1 Data requirements
+### 4.1 Inputs
 
-The spelling is unchanged:
-- `input` with `from`;
-- `stdin`;
-- `evidence-from`, which is retained failure evidence, valid only against `execution_failed` and `contract_failed`.
+The landed spelling of `input` and `stdin` is unchanged. `from` names a source. Each input has one delivery: `target` with `access`, or `env`.
 
-A `from` requirement is satisfiable only by a resolved artifact.
+- **`optional = true`** makes an input deliverable only if its source exists.
+  - **Resolution.** An optional input resolves through history like any other input (§5.3). If no matching fact exists in the permitted history, it is **absent**: no file is materialized at `target`, and no variable is set for `env`.
+  - **Never awaited.** An optional input is never part of a frontier. It cannot delay admission, so its producer must not be able to settle after the anchor. Validation requires its producer to be an ancestor of every frontier fact in the acyclic skeleton, or to be in an earlier visit reached only through history.
+  - **Recorded.** Absence is recorded in `ResolvedInputSet` as an explicit absent source.
+- **`<producer>.disposition`** is a reserved fact source. It is a json value `{ disposition, detail, outcome }` describing the producer's settled result. It is not a slot the producer wrote, and the name `disposition` becomes a reserved slot name.
+  - It is how a repair or escalation Summon receives "what happened".
+  - It replaces the `evidence-from` misuse in revision 1's §2.1, where the evidence for a missing slot does not exist.
+- **`evidence-from`** keeps its landed meaning: the retained candidate of a slot after `execution_failed` or `contract_failed`. With `optional = true` it is easy to author, because it is absent when no candidate was retained.
+- A non-optional `from` is satisfiable only by a resolved artifact, or by a settled result for `.disposition`.
 
-### 4.2 Declared outcomes
+### 4.2 Declared outcomes (gates)
 
-A gate answers a question. Today, a deterministic test runner that says "no" exits non-zero, which records `execution_failed` and conflates the answer with a crash. A Summon may instead declare its **outcomes**: named, mutually exclusive answers that are each a *successful* execution.
+A **gate** is a Summon or group (§4.7) that declares `outcomes`: named, mutually exclusive answers, each a *successful* execution.
 
 ```toml
-outcomes.pass = { exit = 0 }                                   # by exit status
-outcomes.fail = { exit = [1] }
-outcomes.complete = { output = "verdict.complete", eq = true, slots = ["approval"] }  # by output contract
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = [1, 2] }
+outcomes.complete = { value = "verdict.complete", eq = true, slots = ["approval"] }
 ```
 
 **Selectors.**
 - **`exit`:** an exit code or list of codes.
-- **`output`:** a comparison on a declared json slot field, exactly the landed route-predicate comparison.
+- **`value`:** a comparison on a declared json slot field, with the landed comparison vocabulary.
 
-A Summon's selectors must all be of one kind and pairwise disjoint: distinct exit codes, or distinct constants on the same field. Validation proves disjointness, so outcomes are exclusive by construction. A Summon with outcomes has at least two.
+A gate's selectors are all of one kind and pairwise disjoint, so they are exclusive by construction. Validation proves disjointness. A gate has at least two outcomes.
 
 **Outcome-specific slots.**
-- A slot listed in an outcome's `slots` is required only under that outcome, and is absent under the others.
+- A slot listed in an outcome's `slots` is required under that outcome and never resolved under the others.
 - A slot listed under no outcome is required under every outcome.
-- A slot listed under some outcome is never produced under the others: the engine refuses to resolve it there.
 
-**Resolution.**
-1. If the selected outcome's required slots validate, the disposition is `resolved` with that outcome.
-2. If the process exits with a code that no `exit` outcome claims, the disposition is `execution_failed`, as today.
-3. If the process exits successfully but matches no `output` outcome, or a required slot is missing or invalid, the disposition is `contract_failed`, with today's detail.
+**Classification.**
+1. If an exit outcome claims the exit code and that outcome's required slots validate, the disposition is `resolved` with that outcome.
+   - This supersedes the contract's "a nonzero process has no successful JSON slot" for declared exit outcomes only.
+   - `classify` (`crates/giwri-engine/src/terminal.rs:1033-1046`) must read slots for a claimed nonzero exit.
+2. If no outcome claims the exit code, the disposition is `execution_failed`, as today. Retry (`attempt`) applies only here.
+3. On an exit outcome or exit 0, if no `value` outcome matches, the disposition is `contract_failed`, with new detail code `outcome_unmatched`. If a required slot is missing or invalid, it is `contract_failed` with today's slot detail.
 
-So "the answer is no" and "the gate broke" are always distinguishable.
+**Without `outcomes`.** A Summon has one implicit outcome on exit 0 (`resolved`), which is today's behaviour.
 
-**Without outcomes.** A Summon without `outcomes` has one implicit outcome on exit 0 (`resolved`), which is today's behaviour.
+**Agent gates are ordinary processes.** An agent writes files, or captured stdout through a slot `stream` adapter, into the CAS. Its outcome is selected from those artifacts or from its exit status. There is no agent-specific channel.
 
-**Agent gates are not special.** An agent Summon is a process like any other. It writes files, or captured stdout through a slot `stream` adapter, into the CAS. Its outcome is selected from those artifacts or from its exit status by exactly the rules above. There is no agent-specific outcome channel or helper-protocol extension (owner decision 2026-11-07, resolving §11 Q6).
+**Outcomes and exact reuse.** The selected outcome is recorded in the `ActivationResolution`. It is part of the exact-reuse witness and is substituted together with the slot values (`crates/giwri-engine/src/reuse_lookup.rs:172-177`). This prevents a reused report from carrying an arbitrary outcome. Exit-selected outcomes are eligible for exact reuse only when the exit code is part of the recorded resolution.
 
 ### 4.3 `when`, the admission condition
 
-`when` is a predicate over facts:
-- `{ source = "<producer>", outcome = "<name>" }` — over a declared outcome. This is the normal way to consume a decision.
-- `{ output = "<producer>.<slot>.<field…>", <comparison> }` — over a resolved json artifact. It implies the artifact is required.
-- `{ source = "<producer>", disposition = "…", detail = {…} }` — over a disposition, mainly failures.
-- `{ source = "<producer>", attempt = … }` — over the attempt count, with today's restrictions.
+`when` is a predicate over settled facts. Its keys replace the landed route-predicate spellings, whose `source` meant a value path (`crates/giwri-grammar/src/route_rule.rs:177-190`):
+- `{ producer = "<p>", outcome = "<name>" }` — over a gate's declared outcome. This is the normal way to consume a decision.
+- `{ value = "<p>.<slot>.<field…>", <comparison> }` — over a resolved json artifact. It implies that artifact is required.
+- `{ producer = "<p>", disposition = "<d>", detail = {…} }` — over a disposition and its detail, mainly failures.
+- `{ producer = "<p>", disposition = "<d>", attempt = {…} }` — over the governing physical outcome (exit code, signal, timeout), with today's restrictions (`crates/giwri-grammar/src/route_attempt.rs`).
 - `{ exhausted = "<loop entry>" }` — over an exhaustion fact.
 - `{ all = [...] }` — conjunction.
 - `{ any = [...] }` — disjunction.
 
-**Evaluation is once per anchor.** A predicate is evaluated once, when its anchor is complete (§5.2), never once per arriving fact.
-- A predicate naming several parallel gates of one cohort is evaluated when all of them have settled. For example, `any [unit_tests: fail, integration_tests: fail]` waits for both shards.
-- It then admits at most one Activation, however many alternatives hold.
-- Fail-fast early evaluation is deferred (§11 Q8).
+**Normal form.** Every `when` and `again` is normalized to disjunctive normal form. Each disjunct, a conjunction of atoms, is an **alternative** with its own frontier and anchor (§5.2).
 
-**Which `any` is admissible.** Its alternatives must lie within one cohort, so they are evaluated together, or along one gate chain, so they are ordered. In the chain case, a later producer is admitted only under an outcome of an earlier one that excludes the earlier alternative. `any [shard fails, tally: changes]` qualifies, because `tally` requires both shards to pass.
+**Exclusivity.** The alternatives of one predicate must be pairwise exclusive, decided by enumeration (§7.1). So at most one alternative can hold for a given cohort, and a Summon is admitted at most once per anchor. The `AdmissionDecision` records which alternative held.
 
-Other cross-producer alternatives remain the deferred alternative-subset join.
-
-**Exclusivity between distinct claimants** is decided by enumeration. Each gate has a finite set of outcomes, so the joint outcome space of one cohort is finite. It also includes `cancelled` for members of a fail-fast group, under the §4.7 constraint, and its loop's exhaustion fact. Two triggers are exclusive when no joint assignment satisfies both. A continuation and an exit of the same loop are one example (§7.1).
-
-Validation enumerates the space, bounded by a documented limit on the product of outcome counts per cohort; a larger cohort is refused. Dynamic populations from a fan-out are never enumerated. They are decided by a gate over their Gather (§4.6).
+**Cohorts are groups.** A predicate never names individual members of a group (§4.7). Parallel results are consumed through the group's outcome, which is evaluated once when the group occurrence completes. This replaces revision 1's comment-only "evaluated once when all shards settle".
 
 ### 4.4 Loops
 
-A loop entry declares its budget and its continuation together:
+A loop entry declares its budget and its continuation as two top-level keys:
 
 ```toml
-max_visits = { from = "invocation.<budget>", again = <when predicate> }
+max_visits = { from = "invocation.<budget>" }
+again = <predicate>          # when the loop runs another visit
 ```
 
-- **Occurrence 1** is admitted by the entry's ordinary requirements and `when`, which form its lead-in.
-- **Occurrence n>1** is admitted when `again` holds for occurrence n−1, its `previous` sources have resolved, and its frontier is satisfied (§5.2).
-- **Back edges are declared.** `again` and `previous` are the entry's **back-edge dependencies**. The back edge is declared, not inferred, which removes the inference ambiguity the recurrence reviews kept finding.
-- **Exhaustion.** When `again` holds on the final allowed occurrence, the scheduler records an exhaustion fact instead of admitting a further occurrence.
-- **Stateless retry.** It needs no `state`: `outcomes = { ok = { exit = 0 }, retry = { exit = 75 } }` plus `again = { source = "<self>", outcome = "retry" }`.
+- **First visit.** It is admitted like any Summon: by its `when` and inputs, which form its lead-in.
+- **Later visit n>1.** `again` must hold on facts of visit n−1. The visit is then admitted once its `previous` sources from visit n−1 have resolved.
+- **Exhaustion.** It is decided when `again`'s alternative anchor settles, not when the `previous` sources resolve. If `again` holds on the final allowed visit, the scheduler records an exhaustion fact in the same transaction, instead of a continuation.
+  - In §2.2 that happens when `decide` settles, so `fold` has not yet been admitted.
+- **Continuation-only Summons.** A **continuation-only** Summon is a loop member whose facts are consumed only by the entry's back-edge dependencies (`again` and `previous`), possibly through other continuation-only Summons. `fold` is one.
+  - On an exhausted visit, continuation-only Summons are not admitted.
+  - Validation identifies them statically.
+- **Back edges are declared.** The entry's back-edge dependencies are `again` and `previous`. Removing them from every loop entry must leave a DAG, the **acyclic skeleton**.
+  - Loops must form a proper loop forest: disjoint or strictly nested, and siblings sequential (recurrence plan §6.3 rule 1).
+- **Nesting.** Inner loops restart at visit 1, with a fresh budget, in each visit of their parent. Identity is path-shaped (`prep#2/implement#1`), as in recurrence plan §6.5.
+- **Stateless retry.** `outcomes = { ok = { exit = 0 }, retry = { exit = 75 } }` plus `again = { producer = "<self>", outcome = "retry" }`. No `state` is needed.
 
 ### 4.5 Defaults, sugar, removals
 
-- **Default `when`.** With no `when`, a Summon runs when its frontier requirements have resolved (§5.2). For an acyclic graph that is exactly today's default-policy behaviour.
-- **`after`.** `after = ["x"]` remains as sugar for `when = { source = "x", disposition = "resolved" }`.
+- **Default `when`.** With no `when`, a Summon runs when its non-optional requirements have resolved, with admission anchored on its frontier (§5.2). For an acyclic graph that is exactly today's default-policy behaviour.
+- **`after = ["x"]`** remains as sugar for `when = { producer = "x", disposition = "resolved" }`.
 - **Removed:**
   - `route`, `policy`, and `RouteRule` targets;
-  - the `RouteTargetHasNoDerivedEdge` and "routed only on `resolved`" checks, which become satisfiability checks (§7.3);
-  - route predicates move to `when`;
-  - the reserved `otherwise` has no pull equivalent, and unclaimed outcomes end in default terminal outcomes (§6).
+  - the reserved `otherwise`;
+  - the `RouteTargetHasNoDerivedEdge` and "routed only on `resolved`" checks, which become the satisfiability checks of §7.4.
 - **Unchanged:**
-  - `state` (with `initial` and `previous`), `iteration`, the three-component references, and reserved names (recurrence plan §6.3 rules 8–10);
+  - `state` (`initial`, `previous`), `iteration`, three-component references, and reserved names (recurrence plan §6.3 rules 8–10);
   - slots and shapes;
   - Capture and Publish boundaries.
+- **Newly reserved slot names:** `disposition`, `state`, `iteration`.
 
-### 4.6 Parallel gates and fan-out
+### 4.6 Parallel gates
 
-**Static parallel gates.**
-- Several gates that require the same artifact, such as test shards or review agents with different focus areas, run in parallel. Their producer declares nothing.
-- A consumer that requires several of their outcomes (`when = { all = [...] }`), or their outcome-specific slots, is an ordinary AND-join on one cohort (§5.2).
-- Complementary predicates over the same cohort are evaluated at the same completion point. So `all pass` and `any fail` are exclusive and together exhaustive.
+- **Running in parallel.** Several Summons that require the same artifact run in parallel, and their producer declares nothing. Examples are test shards and review agents with different focus areas.
+- **Joining their results.** To consume their results together, either:
+  - declare a **group** (§4.7), a composite gate whose outcome is evaluated once all members settle; or
+  - AND-join their outcome-specific slots or outcomes with `all`.
+- **Restriction on `any`.** An `any` over several independent parallel producers is refused. Its alternatives would not be exclusive, and the result would depend on arrival. Declare a group instead.
 
-**Dynamic fan-out.**
-- A Summon emits a `collection`. For example, an agent splits a change into reviewable groups.
-- The landed Expansion site maps a template over it (`docs/authored-surface-schema.md`, "Expansion sites and gathers"), and a Gather projects the terminal population.
-- The template may be a gate. The Gather can project each member's declared outcome (new `member-outcome = true`) alongside its `member-slot` value.
+### 4.7 Concurrency groups: composite gates
 
-**Population decisions are gates.** The landed design already says a Gather "has no Summon-style acceptance or output-branching policy", and that population decisions are "ordinary Summon computation over Gather-projected values".
-- Under this model, that Summon is a gate, such as `tally` in §2.3, with outcomes like `approved` or `changes`.
-- Predefined reusable gates (all-approve, any-approve, quorum) are composition conveniences over the projection, not privileged Gather modes, as the landed design anticipated.
-
-**Composition.**
-- A fan-out may sit inside a loop. Each occurrence re-expands, and expansion and Gather identity are scoped to the occurrence path.
-- A population gate may be a loop's continuation gate, as `tally: changes` is in §2.3.
-- Static parallel gates may themselves be expansion templates.
-
-### 4.7 Concurrency groups and fail-fast
-
-**The default is to run to completion.** Every admitted Activation runs to its own terminal disposition. Parallel gates are not stopped because a sibling failed: sharded agent review, for example, wants every shard's review.
-
-**Fail-fast is declared explicitly** on a concurrency group:
+A group is a declared composite gate over parallel members. Consumers see only the group's outcome: they may not predicate on individual members' outcomes or dispositions. Validation enforces this, and it is easy to lint.
 
 ```toml
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]   # Summons, or one expansion site
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }   # optional
+outcomes.pass = { all = "pass" }
+outcomes.fail = "stopped"
 ```
 
-- **Members** are Summons that run in parallel in one cohort, or a single expansion site whose population is the group.
-  - Validation refuses a group whose members do not share one anchor producer, or where one member is an ancestor of another.
-  - Membership is declared on the group, not on the member: members need not know they are grouped.
-  - Groups, Summons, expansion sites, and gathers share one producer namespace.
-- **`stop-on`** lists the member results that stop the group: declared outcome names and failure dispositions. Outcome names must be declared by every member that lists them, and `cancelled` itself cannot be listed. There is no implicit default: an author who wants fail-fast says what failing means.
-- **Group occurrence.** A group occurrence is the set of member Activations anchored on one fact, for example one `implement` attempt. In a loop, each occurrence has its own group occurrence.
+**Members.** Members are Summons in one cohort, or one expansion site whose population is the group.
+- Validation refuses a group whose members do not share one anchor producer, or where one member is an ancestor of another.
+- Membership is declared on the group, so members need not know they are grouped.
+- Groups share the producer namespace with Summons, expansion sites, and gathers.
 
-**The stop.** When a member settles with a `stop-on` result (after its own retries are exhausted), the scheduler records one group stop fact for that group occurrence, in the same transaction as the triggering member's settlement.
-- **Members not yet started** settle `cancelled` without a Waking.
-- **Running members** are stopped through the runtime's existing timeout path: termination, a grace period, then a forced kill. They settle `cancelled`, unless they settled first.
-- **Artifacts.** A cancelled member resolves no artifacts. Partial output is discarded, never written to the CAS.
-- **Settled members** keep their results.
-- **Simultaneous triggers.** If two members reach `stop-on` results concurrently, one group stop fact wins by the registry's ordinary same-key rule, and the other result is still recorded as that member's own disposition.
+**Group outcome vocabulary.** It is deliberately small, and decided by enumeration:
+- `{ all = "<member outcome>" }` — every member settled `resolved` with that outcome;
+- `{ any = "<member outcome>" }` — at least one did;
+- `"stopped"` — the group's fail-fast stop fired, and is only legal with `fail-fast`.
 
-**Determinism.** Which members end `cancelled` rather than with their own result depends on timing, and is recorded as fact rather than recomputed.
-- Admission must not depend on that timing.
-- Exclusivity enumeration (§4.3) therefore includes `cancelled` in each fail-fast member's outcome space, under the constraint that a group stop implies at least one `stop-on` result.
-- So `any shard: fail` versus `all shards: pass` stays exclusive and exhaustive over the `fail` outcome: some shard answered `fail`, or none did.
-- A predicate whose truth would depend on which siblings got cancelled is refused, for example `when = { source = "e2e_tests", outcome = "fail" }` alone in a fail-fast group. The message suggests a cohort predicate.
+The outcomes must be pairwise exclusive. With `fail-fast`, `"stopped"` takes precedence. A group occurrence whose settled members match no outcome settles `contract_failed` with detail `group_outcome_unmatched`. An example is a member failing execution when no `fail-fast` was declared.
 
-**Restrictions.**
-- A Publish boundary cannot be a group member: an external effect cannot be safely cancelled.
-- A member's `attempt` retries complete before the member's result counts toward `stop-on`.
-- Resume never re-runs a `cancelled` member. The group stop is authoritative.
+**Group result.** It is recorded once per **group occurrence**: the member Activations anchored on one fact, such as one `implement` attempt.
+- **Without fail-fast:** it is recorded when every member has settled.
+- **With fail-fast:** it is recorded when every member has settled or been cancelled after a stop.
 
-**Outcome counting.** `cancelled` is not a failure leaf. The triggering member's own result determines how the path is handled and counted. `report` shows cancelled members as a separate subcount under the group stop, and `why` names the stop and its trigger.
+The result is consumable as `<group>.disposition`, with the triggering members named in its detail.
 
-## 5. Computed topology and admission
+**Fail-fast.** It is opt-in, and the default is to run everything to completion. `stop-on` lists member outcomes and failure dispositions; it has no implicit default.
+- **The stop.** When a member settles with a `stop-on` result after its own retries, the scheduler records `GroupStop` for that group occurrence. Its key is `(continuation, group, group-occurrence anchor)` and its body is *only* that key, so concurrent stops by different members write identical records, not divergent claims.
+- **Triggers.** The triggering members are derived from their own recorded dispositions.
+- **Members not started** settle `cancelled` without a Waking.
+- **Running members** are stopped through a new helper-protocol stop request: termination, a grace period, then a forced kill.
+  - Today the only stop is the SIGKILL deadline armed inside the sandbox (`crates/giwri-sandbox/src/linux_namespaces.rs:11-18`, `crates/giwri-threshold/src/process.rs:653`).
+  - A stopped member settles `cancelled` unless it settled first.
+  - It resolves no artifacts, and partial output is never written to the CAS.
+- **Determinism.** `"stopped"` holds in every ordering in which any member would reach a `stop-on` result. `{ all = "pass" }` holds only when none did. So the group outcome is independent of which siblings happened to be cancelled.
+  - Members' own artifacts may be read under the group's `"stopped"` outcome only as optional inputs, never as frontier requirements.
+  - Under `{ all = … }` every member completed, so non-optional reads are allowed.
+- **Restrictions.**
+  - A member with external-effect authority (a Publish boundary, or a Runtime granting network access) cannot be in a fail-fast group. Its cancellation would leave an effect ambiguous.
+  - Resume consults `GroupStop` before replaying any member: a member Activation with no Waking settles `cancelled`, and a launched Waking with no result settles `cancelled` (started, outcome unknown), rather than being replayed under `ambiguous_retry` (`crates/giwri-engine/src/instance_recovery.rs:33-45`).
+- **Counting.** `cancelled` is not a failure leaf. The group outcome determines what happens next. `report` shows cancelled members under their group stop.
+- **Supersedes** the contract's "a successful terminal branch does not cancel a failed sibling", for fail-fast groups only.
 
-### 5.1 Static topology
+**The new disposition `cancelled`** needs:
+- a domain `Disposition` variant;
+- a `DetailCode` (`group_stop`, with the group, whether the member had started, and the stop anchor);
+- an `AttemptKind`;
+- a sandbox `TerminalOutcome` (`crates/giwri-sandbox/src/boundary.rs:134`);
+- a new GatherPopulation layout (§4.8).
 
-- **Dependency graph.** There is one edge `P → C` for every fact source `P` named by `C`: `from`, `stdin`, `evidence-from`, `when` sources, `initial`, `previous`, and `again` sources. It is the only graph.
-- **Loops.** Loops are the cycles of this graph. Each must close through exactly one loop entry's back-edge dependencies (§4.4).
-  - Removing every entry's back-edge dependencies must leave a DAG: the **acyclic skeleton**.
-  - Loops must form a proper loop forest (recurrence plan §6.3 rule 1).
-  - Because back edges are declared, no edge depends on inferred structure, and nothing is circular.
-- **Lead-ins.** A loop entry's lead-in dependencies are all its other requirements.
+### 4.8 Fan-out: the contract for Expansion/Gather (implemented later)
 
-### 5.2 Admission
+Runtime Expansion/Gather does not exist yet (`crates/giwri-engine/src/scheduler.rs:1124-1131`). The control-flow model and syntax above must work with it unchanged once it lands. This section is the contract that later plan must honour:
 
-**Frontier.** A Summon `C`'s requirements are every fact source it names. Its **frontier** is the requirements whose producers are not strict ancestors, in the acyclic skeleton, of another requirement's producer.
+1. **Templates are admitted only by their expansion site.**
+   - The site is an ordinary consumer. Its `collection` input is a requirement, and its anchor is the producer of that collection.
+   - Each member's Activation is anchored on the site's anchor plus its item.
+   - A template's own `input` entries are resolved through the member's anchor history. They never give the template a default admission of its own. This relaxes the landed rule refusing template inputs (`docs/authored-surface-schema.md:440`), because pull resolution makes them unambiguous.
+2. **Members are unordered siblings of one cohort.**
+   - A requirement on a template's slot from outside its expansion is refused: there is no "nearest" among concurrent members. Use the Gather.
+   - Gathers and groups are the only ways to consume a population.
+3. **Gather projection.** It has a new population layout and digest context (schema 2). Schema 1 is frozen and forbids a new disposition (`docs/gather-population-record-encoding.md:25-31, 204-222`). The new layout represents:
+   - each member's outcome (`member-outcome = true`);
+   - `cancelled`, with its detail;
+   - resolved members with outcomes.
+4. **Population decisions are gates.**
+   - A gate over the Gather projection, such as `tally`, makes the decision, as the landed design already intends.
+   - Alternatively, a group whose single member is the expansion site makes it with `all`, `any`, or `stopped`.
+   - Predefined reusable gates (all-approve, quorum) are conveniences.
+5. **Inside loops.** Expansion inside a loop body is allowed, which lifts the contract's no-expansion-in-cycle rule. Each visit re-expands, and expansion, member, and Gather identities are scoped to the visit path.
+6. **Groups over expansions** follow §4.7, including fail-fast over a dynamic population.
 
-`C` is admitted in scope `S` when:
-1. its frontier facts are final in `S`, meaning their Activations have settled;
-2. its `when` holds on them, or on facts in their history;
-3. every other requirement resolves through the frontier's history.
+## 5. Topology and admission
 
-The frontier facts are the admission's **anchor**.
+### 5.1 Dependency graph
 
-Examples:
-- `review` in §2.3 requires `tally.approval`, `implement.work`, and `plan.draft`. `tally` is downstream of both other producers, so the frontier is `tally.approval` alone, and that slot exists only under `tally: approved`.
-- `split` in §2.3 requires outcomes of `unit_tests` and `integration_tests`. Neither is an ancestor of the other, so both are frontier. `split` is an AND-join, and their cohort is the `implement` Activation both consumed.
-- `review` occurrence n+1 in §2.2 has `again` source `decide` and `previous` source `fold`. `fold` is downstream of `decide`, so the frontier is `fold.plan`.
+There is one edge `P → C` for every fact source `P` that `C` names in any of these:
+- `input` and `stdin` (including optional inputs);
+- `when` and `again` atoms;
+- `state.initial` and `state.previous`;
+- an expansion site's `collection`;
+- a Gather's `expansion`;
+- a group's `members`.
 
-**Input resolution.** Every non-frontier requirement resolves to the nearest Activation of its producer in the anchor's causal history: the chain of recorded admission anchors. That is the attempt the gate judged, and the plan that led to it. If there is none, the requirement is unsatisfied (§6). The selected facts are pinned in `ResolvedInputSet` at authorization, as today. No value is carried on an edge record.
+Exhaustion facts are virtual nodes placed downstream of every producer named in their loop's `again`. A group result is a node downstream of its members.
 
-**Joins.** A frontier spanning several producers is an AND-join.
-- Its anchor facts must share one scope occurrence and one **cohort**: the most recent fact all their histories have in common. That is today's structured-fork rule, with the cohort found from history rather than from a route decision.
-- A join whose cohort cannot be proven unique statically is refused.
-- Cross-cohort and cross-producer alternative joins remain deferred.
+The acyclic skeleton removes back-edge dependencies (§4.4). Every frontier and dominance computation uses it.
 
-**Loops.**
-- Admission by ordinal, path-scoped occurrence identity, and per-parent-occurrence restart apply as in recurrence plan §6.3 rule 2 and §6.5.
-- Occurrence 1 is anchored on its lead-in frontier.
-- Occurrence n>1 is anchored on its back-edge frontier from occurrence n−1.
+### 5.2 Frontier and anchor, per alternative
 
-**Scope of a consumer.** A consumer anchored on facts of a loop's members, but outside that loop, is scoped to the exiting occurrence's path. A side branch keeps its own occurrence identity.
+For a Summon `C`, take each alternative `A` of its `when`, or the single implicit alternative "inputs resolved".
+- **Requirements of `A`.** These are the producers named by `A`'s atoms, plus `C`'s non-optional inputs.
+- **Frontier of `A`.** The requirements whose nodes are not strict ancestors of another requirement's node in the skeleton.
+- **Admission.** `C` is admitted by `A` in scope `S` when all of these hold:
+  - `A`'s frontier facts are settled in `S`;
+  - `A`'s atoms hold;
+  - every non-optional requirement resolves (§5.3).
+- **Anchor.** The settled frontier facts are the admission's anchor.
 
-### 5.3 Records
+For a loop entry's later visits, the same applies to the alternatives of `again`, with `previous` sources added to the requirements (§4.4).
 
-Producer-owned `RouteDecision` is replaced by a consumer-owned **`AdmissionDecision`**:
-- **Key:** `(continuation, consumer, scope occurrence, unordered anchor fact IDs)`.
-- **Body:** the matched `when` predicate, or the default.
-- **Admission:** it is admitted once per key, in the same transaction that creates the Activation and, where relevant, the `LoopVisit`.
+**Examples.**
 
-A same-key claim with a different body is a divergent claim, handled as today.
+| Summon | Alternative | Frontier |
+| --- | --- | --- |
+| `implement` | `test_shards: fail` | the `test_shards` group result |
+| `implement` | `tally: changes` | `tally` |
+| `escalate` | `exhausted implement` | the exhaustion node |
+| `review` (§2.3) | `tally: approved` | `tally` |
+| `split` | `test_shards: pass` | the group result |
 
-**`EdgeObligation`.** It is reduced to a projection of `AdmissionDecision` anchors, or removed. §11 decides which.
+`review`'s `implement.work` and `plan.draft` are upstream of `tally`, so they resolve through history.
 
-**`JoinDecision`.** It becomes an `AdmissionDecision` whose anchor spans several producers.
+### 5.3 Input resolution through history
 
-**`TerminalOccurrence`.** It is derived per §6.
+The **anchor history** is the recorded chain of `AdmissionDecision` anchors behind the anchor facts. A requirement on producer `P` resolves as follows:
+- **`P` in the same loop as the anchor:** to `P`'s Activation in the anchor's visit only. It never falls back to an earlier visit. That would be stale: escalate reading a cancelled shard's report from the previous attempt was revision 1's defect. Earlier visits are reached only through `state.previous`.
+- **`P` in an enclosing loop, or at root:** to `P`'s Activation in the nearest enclosing visit on the anchor's path.
+- **`P` in an inner or earlier sibling loop:** to `P`'s Activation in the inner loop's exiting visit on the anchor history. That is the visit whose fact the history passes through, such as the `plan` visit that said `ready`.
+- **Loop entry at visit n>1:** the anchor is in visit n−1, so requirements on loop members resolve in visit n−1. That is how `implement` receives the previous attempt's reports and `tally.requested`.
+- **Joins.** Where the anchor spans several producers, all their histories must meet at one cohort fact. A requirement resolves within that cohort.
+- **No match, or not unique.** Validation refuses a requirement whose resolution could be non-unique, such as a template slot read from outside its expansion (§4.8). If no Activation exists at runtime, a non-optional requirement is unsatisfied (§6), and an optional one is absent.
 
-**`GroupStop`.** A new record keyed by `(continuation, group, group-occurrence anchor)`, with the triggering Activation. It is admitted with the triggering settlement, and drives the `cancelled` settlements (§4.7).
+The selected facts, and explicit absences, are pinned in `ResolvedInputSet` at authorization. No value is carried on an edge record.
 
-## 6. Unclaimed facts, quiescence, and terminal outcomes
+### 5.4 Records
 
-**Claims.** A settled Activation's facts are **claimed** in scope `S` when some `AdmissionDecision` in `S` anchors on them.
+- **`AdmissionDecision`** (new) replaces producer-owned `RouteDecision`.
+  - **Key:** `(continuation, consumer, scope path, unordered anchor fact IDs)`.
+  - **Body:** the matched alternative.
+  - **Transaction:** it is admitted once per key, in the same transaction that creates the Activation and, where relevant, the `LoopVisit`. A same-key claim with a different body is a divergent claim, handled as today.
+- **Re-keyed families.** The landed families typed on route decisions or obligations are re-keyed on `AdmissionDecision`:
+  - `LoopVisit.back_edge_decision` (`crates/giwri-engine/src/loop_visit_record.rs:161,398`);
+  - an Activation's origin (`provenance.rs:1057-1107`);
+  - input-resolution projections (`input_resolution.rs:267`);
+  - `TerminalOccurrence` path tokens (`terminal_occurrence_record.rs:55-77`).
+- **`EdgeObligation`** is removed. `report`'s live frontier is derived from admissible-but-unadmitted Summons (§11 Q1).
+- **`JoinDecision`** becomes an `AdmissionDecision` whose anchor spans several producers.
+- **New fact records:** `GroupResult`, `GroupStop`, and `Exhaustion`.
+- **`skipped`** means only that a continuation-only Summon was not admitted on an exhausted visit. Its detail is `exhausted`. `upstream_not_activated` is retired, because a never-admitted Summon has no Activation.
 
-**Potential claimants.** These are known statically: the Summons whose `when`, `again`, or frontier requirements name this producer, or one of its outcomes or outcome-specific slots.
+## 6. Quiescence and terminal outcomes
 
-**Final.** A fact is final-unclaimed in `S` once every potential claimant is impossible in `S`. A claimant is impossible when:
-- its `when` is false on final facts;
-- a required artifact is final-absent;
-- or its other anchors can no longer arise.
+**Claims.** A settled fact is **claimed** when any `AdmissionDecision`, in its own scope or any enclosing scope, anchors on it, or when an exhaustion, group result, or Gather consumes it. Exit consumers' admissions live in the parent scope, and they count.
 
-"Can no longer arise" is decided per scope from the static topology and the settled set: no Activation that could produce the missing fact remains unsettled or admissible in `S`. This closes the recurrence plan's third-review finding D1.
+**Potential claimants.** These are known statically from §5.1: every Summon, expansion site, Gather, group, and loop entry naming the producer.
+
+**Final.** A fact is final-unclaimed in `S` once every potential claimant is impossible. A claimant is impossible when:
+- its atoms are false on settled facts;
+- a non-optional requirement is final-absent;
+- or no Activation that could supply a missing frontier fact remains unsettled or admissible in `S` or a nested scope.
+
+That is computable over the finite unrolled graph. Ambiguous Wakings keep the question open.
 
 **Terminal outcomes.**
-- A resolved Activation whose facts end final-unclaimed is a `success` leaf.
-- A failure disposition that ends final-unclaimed is a `failure` leaf.
-- An exhaustion fact that ends final-unclaimed is an `exhausted` leaf.
-- A claimant that was impossible only because an artifact it required is absent records an **inferred unsatisfied-input outcome**. It names the consumer, the missing artifact, the producer occurrence, and that producer's disposition. That outcome is the owner's "useful error message".
+- A resolved fact that ends final-unclaimed is a `success` leaf.
+- A failure that ends final-unclaimed is a `failure` leaf.
+- An exhaustion that ends final-unclaimed is an `exhausted` leaf.
+- A cancelled member is never a leaf: its group result is.
 
-Outcome counting otherwise follows the contract (`bounded-recurrence-v1-contract.md:160`):
-- a failure claimed by a repair Summon is not terminal;
-- a handled exhaustion is not terminal;
-- joined paths count once;
-- `cancelled` group members are not failure leaves. They are reported under their group stop (§4.7).
+**Inferred unsatisfied-input outcome.** This is recorded only when the result of a missing requirement's producer is *itself* final-unclaimed. Example: *"`b` ended `execution_failed`. `d` required `b.file`. No Summon handles this outcome."*
+- It is not recorded when the producer's result was handled. So `review` records nothing on a `tally: changes` round, because `implement`'s `again` claimed it.
+- It is not recorded for D on a repaired run.
+
+Outcome counting otherwise follows the contract (`bounded-recurrence-v1-contract.md:160`): a claimed failure is not terminal, a handled exhaustion is not terminal, and joined paths count once.
 
 ## 7. Guardrails
 
-### 7.1 Decisions are gate outcomes, and loops are gate-anchored
+### 7.1 Exclusivity by enumeration
 
-A **gate** is a Summon that declares `outcomes`. A **gate chain** is a sequence of gates in which each later gate is admitted only under an outcome of the one before. For example, test shards then `tally`, where `tally` (through `split` and the review fan-out) requires every shard to pass. Parallel gates in one cohort count as one link of a chain (§4.6).
+Every gate, Summon or group, has a finite outcome set, and a group outcome is a function of its members' outcomes. For each set of claimants that must be exclusive, validation enumerates the joint outcome space of the facts their alternatives name. Exhaustion facts are included. The claimants must be exclusive when they are any of these:
+- the alternatives of one predicate;
+- a loop's `again` versus every exit claimant;
+- the claimants of a continuation.
 
-**Gate-anchored loop rule.** These are located refusals:
-1. **Continuation.** A loop's `again` must be a predicate over outcomes of gates that are members of that loop, possibly through exclusive `any` alternatives along one gate chain (§4.3). It may also reference that loop's state or iteration facts.
-2. **Exit.** Take any Summon outside loop `L` whose frontier includes a fact of a member of `L`. It must be anchored on one of the following:
-   - an outcome of `L`'s gate chain that is provably exclusive with every `again` alternative, decided by enumeration (§4.3). For example, `tally: approved` versus `tally: changes`, or a shard failing, which excludes `tally` entirely;
-   - an outcome-specific slot of such an outcome, as `review` is through `tally.approval`;
-   - `L`'s exhaustion fact.
+They are exclusive when no assignment satisfies two at once. The space is bounded by a documented limit; a larger space is refused.
 
-   Otherwise it would trigger on every occurrence. The refusal names the problem: *"`review` would trigger on every `implement` occurrence: its frontier `implement.work` resolves on every attempt. Anchor it on a gate outcome that excludes `implement`'s `again`, such as a Summon that answers 'is implementation complete?'."*
-3. **One continuation per occurrence.** Because the exit and continuation anchors of `L` are exclusive outcomes of one gate chain, each occurrence either continues `L` or exits it, never both. A parent loop therefore receives at most one continuation token per occurrence of `L` (recurrence plan third review, M3).
+### 7.2 Gate-anchored loops
 
-**Coverage, reported but not refused.**
-- `giwri check` lists every declared outcome that no `when`, `again`, or outcome-specific requirement claims.
-- It also lists every failure disposition of a Summon whose consumers all require its artifacts.
-- These end in default terminal outcomes at runtime (§6).
+These are located refusals:
+1. **`again` is gated.** A loop's `again` alternatives name only outcomes of gates that are members of the loop, possibly through a group or a Gather-based gate.
+2. **Exits are gated.** A Summon outside loop `L` that can reach a continuation, meaning a parent back-edge dependency or a later sibling loop's entry, must be anchored on one of these:
+   - a gate outcome of `L` that excludes every `again` alternative (§7.1);
+   - an outcome-specific slot of such an outcome;
+   - `L`'s exhaustion.
 
-This replaces the earlier predicate-exclusivity proofs over arbitrary enum comparisons. Exclusivity is now a property of declared outcomes, proved once per gate (§4.2), and of gate-chain structure.
+   **Side branches** that reach no continuation, such as per-visit trackers or audit spurs, are unrestricted: they run once per visit by design. Revision 1 banned them by mistake.
 
-### 7.2 Computed-graph view
+   Example refusal: *"`review` can reach `prep`'s `again` but would trigger on every `implement` visit, because its frontier `implement.work` resolves on every attempt. Anchor it on a gate outcome that excludes `implement`'s `again`."*
+3. **Groups.** No predicate names an individual group member (§4.7). Non-optional reads of member artifacts are legal only under `{ all = … }` group outcomes.
+
+### 7.3 Computed-graph view
 
 `giwri graph` (or `why --successors`) renders, from the computed topology:
-- the dependency graph;
-- for each producer, every claimant grouped by outcome.
+- each producer's claimants, grouped by outcome;
+- loops, groups, and expansions.
 
-That recovers "what runs after `b`" without the author writing successor lists. `why` for an Activation names its `AdmissionDecision`, the matched predicate, and its anchor facts.
+`why` for an Activation names its `AdmissionDecision`, the matched alternative, its anchor, and each resolved or absent input.
 
-### 7.3 Satisfiability
+### 7.4 Satisfiability and coverage
 
-- **No impossible requirements.** Every `from` requirement must be satisfiable on some path. Its producer must be able to resolve that slot in a context that can anchor the consumer.
-- **No dead Summons.** Every `when` must be satisfiable by some combination of declared dispositions and shapes.
-- **`evidence-from` stays restricted.** It is valid only against the failure dispositions that carry evidence (`docs/authored-surface-schema.md:369`).
+- **Refused.** A non-optional requirement that is unsatisfiable on every path, a `when` that no combination of declared outcomes and dispositions satisfies, and an `evidence-from` outside the failure dispositions that carry evidence (`docs/authored-surface-schema.md:369`).
+- **Reported by `giwri check`, not refused.**
+  - Every declared outcome no claimant handles. These end as default terminal outcomes.
+  - Failure dispositions with no handler. Their terminal outcomes and diagnostics are listed. For example: "`unit_tests` exit 2 is `execution_failed`, which stops `test_shards`, which then answers `fail`. A crash and an answer therefore take the same continuation." That lets the author decide whether `stop-on` should include crashes.
 
-These replace the push-era route-compatibility checks.
+## 8. Comprehension notes from review round 1
 
-## 8. What this removes from the recurrence plan
+Revision 2 changes the syntax wherever the newcomer misread it.
+- **`again` is top-level beside `when`,** not hidden inside `max_visits`.
+- **Cohort evaluation is now syntax,** a group, not a comment.
+- **"Which visit does an input mean"** is a stated rule (§5.3), and the specimens annotate it.
+- **The specimens state** nested restart and what `report` receives on exhaustion. Retries carry their reasons as optional inputs.
 
-The recurrence plan's third review found 16 defects. Pull control removes or reshapes most of them:
-- **Rule 4 circularity (M1):** removed. One dependency graph, with no classification by loop.
-- **Value references:** removed. Every binding is a requirement, and control comes from `when`.
-- **Single continuation token (M3):** guaranteed structurally by the gate-anchored loop rule (§7.1). Continuation and exit are exclusive outcomes of one gate chain.
-- **"Unique" ancestry (M4):** replaced by nearest-in-anchor-history resolution (§5.2), with selections pinned in `ResolvedInputSet`.
-- **Exhaustion versus the `RouteDecision` record (D3):** removed. Exhaustion is a fact, and its handler is an ordinary `when`.
-- **Back-edge inference ambiguity:** removed. A loop's back edge is its entry's declared `again` and `previous` (§4.4).
-- **Lead-in join model (D2):** an `AdmissionDecision` anchored on lead-in facts.
-- **Nested ordinal-1 cause (D4):** the `AdmissionDecision` is the recorded cause.
-- **Provenance off obligations (D5):** `ResolvedInputSet` and the `AdmissionDecision` anchor.
-- **Side-branch scope (M2):** §5.2 scope rule.
-- **Quiescence (D1):** §6.
-
-The recurrence plan keeps:
-- its state and iteration surface (§3, §6.1, §6.3 rules 8–10);
-- path identity (§6.5 table, re-keyed on `AdmissionDecision`);
-- loop-forest structure (rule 1), with back edges now declared rather than inferred;
-- admission by ordinal (rule 2, restated on anchors);
-- budgets and ceilings (rule 11).
-
-Its rules 3, 4, 7, and 12 and its specimens are rewritten in pull form once this plan is approved. §2.3 here already supersedes its §6.5 specimen.
+**Still open for documentation:**
+- `state.X` versus slot `X` is legitimate in the self-updating case, but confusable. The specimens comment it, and authoring guidance should recommend comments or distinct names.
+- `binding`, `access`, `env`, and `key` are landed vocabulary that a glossary must cover.
 
 ## 9. Migration
 
-There is no public release, and the parser is latest-only by owner decision, so there is no compatibility layer.
+There is no public release, and the parser is latest-only, so there is no compatibility layer.
 
-- **Grammar.** Remove `route` and `policy`. Add `when`, `outcomes` (with `exit`/`output` selectors and outcome-specific `slots`), `max_visits.again`, Gather `member-outcome`, and `[ritual.group.*]` with `members` and `fail-fast.stop-on`. `after` stays as sugar. Bump the authored schema version.
-- **Ritual crate.** Replace `derive_edges` and `effective_policies` with dependency-graph construction. Move route-rule predicate parsing to `when`. Replace `check_route_edges` and `check_structured_joins` with §5.2 and §7 checks.
-- **Domain.** Add the `cancelled` disposition to `Disposition` (`crates/giwri-domain/src/terminal_classification.rs`). Its detail carries the group, the triggering Activation, and whether the member had started. Update the GatherPopulation disposition table.
-- **Engine.** Add the `GroupStop` record and stop path, reusing the runtime's timeout termination. Record the selected outcome on `resolved` Activations, and map unclaimed exit codes and unmatched output selectors to `execution_failed` and `contract_failed`. Replace producer-side route evaluation with consumer-side admission evaluation over settled facts:
-  - add the `AdmissionDecision` record and transaction;
-  - re-key recovery;
-  - rework or remove `EdgeObligation` (§11).
-- **Command line.** Change `why`, `report`, and `resume` to render admissions and anchors, and add the computed-graph view.
-- **Docs.** Supersede `docs/control-execution-semantics.md` (its §286 states that activation is "a producer-side declared output policy, not … a consumer-side gating rule"), `docs/typed-value-flow-design.md`'s scheduler-decision section and the contract's route, join, and obligation paragraphs. Update `docs/authored-surface-schema.md`.
-- **Examples and fixtures.** Migrate every Ritual, the landed recurrence and exhaustion tests, and the bounded-review example.
-- **Ordering.** This plan lands first. The recurrence redesign follows on top of it.
+- **Grammar.**
+  - Remove `route` and `policy`.
+  - Add `when` (with the §4.3 keys), `again`, `outcomes`, `optional`, the `<producer>.disposition` source, `[ritual.group.*]`, and Gather `member-outcome` (parsed now, executed with Expansion/Gather).
+  - Bump the authored schema.
+- **Domain and sandbox.** Add `cancelled` (§4.7), the `outcome_unmatched` and `group_outcome_unmatched` detail codes, and the outcome on resolutions. Add the helper-protocol stop request.
+- **Ritual crate.**
+  - Replace `derive_edges` and `effective_policies` with the §5.1 dependency graph.
+  - Add DNF normalization, per-alternative frontiers, the enumeration checks, and gate-anchored loop checks.
+  - Classify continuation-only Summons and validate groups.
+- **Engine.**
+  - Add consumer-side admission over settled facts, with `AdmissionDecision`, `GroupResult`, `GroupStop`, and `Exhaustion`.
+  - Re-key the §5.4 families.
+  - Read slots on claimed nonzero exits.
+  - Put outcomes in reuse witnesses.
+  - Make recovery consult `GroupStop`.
+  - Implement optional-input absence in `ResolvedInputSet`.
+- **Command line.** Change `why`, `report`, and `resume` to render admissions, anchors, alternatives, groups, and absences, and add `giwri graph`.
+- **Docs.**
+  - Supersede `docs/control-execution-semantics.md` (producer-side activation, §286), `docs/typed-value-flow-design.md` §65, and the contract's route, join, obligation, cancellation, and nonzero-slot paragraphs.
+  - Update `docs/authored-surface-schema.md`. Its template-input rule is updated when Expansion lands.
+- **Examples and fixtures.** Migrate every Ritual, and the landed recurrence and exhaustion tests.
+- **Order.** This plan lands first. The recurrence redesign is restated on it. Expansion/Gather runtime follows separately against §4.8.
 
-## 10. Reference fixtures (before implementation)
+## 10. Relationship to the recurrence plan
 
-1. **Repair on a missing artifact** (§2.1). Cover three cases:
-   - D on success;
-   - C on `contract_failed` with missing `file`, receiving the exact A that B consumed;
-   - the unhandled-`execution_failed` terminal outcome and its message.
-2. **Acyclic parity.** Existing acyclic fixtures, migrated with no `when`, admit exactly the same Activations as today.
-3. **Fan-out without enumeration.** Three consumers of one artifact run in parallel; the producer declares nothing.
-4. **Join cohort.** A structured fork-join resolves to one cohort. A cross-cohort join is refused.
-5. **Review loop** (§2.2). Cover:
-   - occurrence n+1 waiting for `fold.plan`, its frontier, not for `decide: revise`;
-   - handled exhaustion to `report`;
-   - the §7.1 refusal when `report`'s `when` is removed.
-6. **Feature loop** (§2.3). Use scripted gate answers: planning revises once, the integration shard fails once, one of three code reviews requests changes once, and the outer review revises once then accepts. Prove each of these:
-   - nested restart with fresh budgets;
-   - `review` triggered only by `tally.approval`, with `implement.work` and `plan.draft` resolving to the approved attempt and the plan that led to it;
-   - `again` taken through both gate-chain alternatives;
-   - `escalate` on implementation exhaustion;
-   - an unhandled outer exhaustion becomes an `exhausted` terminal outcome.
-7. **Quiescence.** A claimant made impossible late, after a slow unrelated branch settles, produces its terminal outcome only then, never earlier.
-8. **Crash and resume.** Cover each point: before an `AdmissionDecision`, after it, and mid-join. Each yields identical admissions without re-evaluation.
-9. **Guardrail diagnostics.** Each §7 refusal and coverage report is located and names the facts involved. This includes the toy-loop refusal, where `review` reads `implement.work` with no gate between them, and a non-exclusive cross-producer `any`.
-10. **Declared outcomes.** Cover each of these:
-   - `tests` exit 1 records `resolved` with outcome `fail`, not `execution_failed`;
-   - exit 2 records `execution_failed`;
-   - `tally` exiting 0 without `approval` records `contract_failed` with missing-slot detail, plus the inferred unsatisfied-input outcome for `review`;
-   - an agent gate whose outcome is selected from a captured-stdout slot behaves exactly like one selected from a file slot;
-   - overlapping selectors are refused at validation.
-11. **Stateless retry.** An `ok`/`retry` exit-code gate with `again` on its own outcome, no `state`.
-12. **Parallel gates.** Run two test shards on one artifact under every outcome combination. In each case:
-    - `split` (`all pass`) and `implement`'s `again` (`any fail`) are evaluated exactly once, after both settle;
-    - exactly one of them admits;
-    - completion order never changes the result;
-    - a slow passing shard delays a fast failing shard's continuation until it settles.
-13. **Review fan-out.** `split` emits three groups, and three `code_review` members run in parallel. The Gather projects outcomes, and `tally` decides. Cover:
-    - one `changes` member continues the loop;
-    - an empty collection, where `tally` sees an empty population;
-    - a member that fails execution, with a Gather projection of the failure and `tally`'s handling;
-    - per-occurrence re-expansion inside the loop.
-14. **Exclusivity enumeration.** Refuse a continuation and exit pair that some joint shard outcome satisfies at once. Refuse a cohort whose outcome product exceeds the documented limit.
-15. **Fail-fast group.** Use the three test shards with `e2e_tests` slow. Cover:
-    - `unit_tests: fail` stops `e2e_tests` mid-run (`cancelled`, started) and never starts a queued shard (`cancelled`, not started);
-    - no partial e2e artifact reaches the CAS;
-    - `implement`'s `again` admits exactly once;
-    - all pass gives no stop;
-    - two near-simultaneous failures record one stop;
-    - the same Ritual without the group runs every shard to completion;
-    - an unshared-anchor group and a Publish member are refused;
-    - a predicate that depends on which siblings were cancelled is refused;
-    - resume after a stop does not re-run cancelled members.
+Pull control, declared back edges, and gates remove or reshape the recurrence plan's third-review findings:
+- rule-4 circularity, value references, and the `RouteDecision` exhaustion conflict are gone;
+- the single continuation token is guaranteed by §7.1–§7.2;
+- ancestry resolution is replaced by §5.3;
+- side-branch scope and quiescence are covered by §5.3 and §6.
 
-For every fixture, assert `AdmissionDecision` anchors, `ResolvedInputSet` identities, `LoopVisit` paths, terminal outcomes, and `why` output. Vary completion order and assert identical results.
+The recurrence plan keeps:
+- its state and iteration surface and reserved names;
+- path identity;
+- the loop forest;
+- admission by visit;
+- budgets and ceilings.
+
+Its specimens are superseded by §2.2–§2.3 here.
 
 ## 11. Open questions
 
-1. **`EdgeObligation`.** Keep it as a projection of anchors, useful for `report`'s live frontier, or remove it and derive the frontier from admissible-but-unadmitted Summons?
-2. ~~**Loop-entry trigger spelling.**~~ Resolved 2026-11-07: `max_visits.again` declares occurrence n>1's condition, and the entry's `when` and requirements declare occurrence 1's (§4.4).
-3. ~~**`any` scope.**~~ Resolved 2026-11-07: successive gates need cross-producer `any`. It is allowed when its alternatives are provably exclusive along one gate chain (§4.3).
-4. **Coverage strictness.** Should an unclaimed declared outcome of a loop's gate be refused rather than reported?
-6. ~~**Agent gates and outcomes.**~~ Resolved 2026-11-07: agent Summons are ordinary processes. Outcomes come from their CAS artifacts, including captured stdout, or their exit status (§4.2).
-7. ~~**Multi-gate ordering.**~~ Resolved 2026-11-07: parallel gates are AND-joined, and they compose with dynamic fan-out (§4.6).
-8. ~~**Fail-fast.**~~ Resolved 2026-11-07: it is authorable through an explicit concurrency group with `fail-fast.stop-on`. Without a group, everything runs to completion. Stopped members settle with the new `cancelled` disposition (§4.7).
-9. **Gather outcome projection.** `member-outcome` changes the frozen GatherPopulation schema-1 encoding (`docs/authored-surface-schema.md:367`). Confirm the schema bump, and how failed or skipped members appear in the projection.
-5. **Publish.** Publish effects and ambiguity (`publish_ambiguous`) under consumer-declared admission: confirm that nothing about effect attempts depends on producer routing.
+1. **Live frontier without `EdgeObligation`.** Is deriving `report`'s live frontier from admissible-but-unadmitted Summons cheap enough for large graphs, or should a projection record be kept?
+2. **Coverage strictness.** Should an unclaimed declared outcome of a loop's gate be refused rather than reported?
+3. **Publish under pull.** Confirm that effect attempts and `publish_ambiguous` need nothing from producer routing.
+4. **Grace period.** What is the stop-request grace period, and is it per Runtime or per group?
+5. **Group outcomes over expansions.** Is `all`/`any`/`stopped` enough for population decisions, or should quorum (`at-least = N`) join the vocabulary rather than being left to gates?
 
 ## 12. Non-goals
 
-- Cross-producer alternatives that are not exclusive along one gate chain (alternative-subset joins), cross-cohort joins, and parallel sibling loops.
-- An expression language in `when` or outcome selectors beyond today's route-predicate comparisons.
-- Dynamic graph expansion or runtime-discovered Summons. The topology is static and computed at validation.
-- Compatibility with push-era authored Rituals.
+- Cross-producer alternatives that are not exclusive, cross-cohort joins, and parallel sibling loops.
+- An expression language in `when` or outcome selectors beyond the landed comparison vocabulary.
+- Runtime Expansion/Gather in this plan. Only its contract is in scope (§4.8).
+- Dynamic graph expansion beyond Expansion sites. The topology is static and computed at validation.
+- Compatibility with push-era Rituals.
 
-## 13. Review protocol
+## 13. Reference fixtures (before implementation)
 
-Write §10 fixtures 1, 2, 5, and 6 in this syntax. Give them, without this plan, to a reviewer unfamiliar with the implementation, and ask them to say what runs, in what order, and why. Then run a blind code-grounded review of §§4–7, verifying them against the landed scheduler, records, and contract. Per the fold rule, re-review every fold.
+1. **Repair** (§2.1). Cover:
+   - D on success;
+   - C on `contract_failed`/`slot_missing`, receiving the exact A that B consumed, `b.disposition`, and an absent optional `evidence-from`;
+   - the unhandled-crash terminal outcome and its message.
+2. **Acyclic parity.** Migrated acyclic fixtures admit exactly today's Activations.
+3. **Fan-out without enumeration.** Three consumers of one artifact run in parallel; the producer declares nothing.
+4. **Join cohort.** A structured fork-join resolves within one cohort. A cross-cohort join is refused.
+5. **Review loop** (§2.2). Cover:
+   - visit n+1 waiting for `fold.plan`;
+   - exhaustion recorded at `decide`'s settlement, with `fold` not admitted;
+   - `report` receiving the final reviewed plan;
+   - the §7.2 refusal when `report`'s `when` is removed.
+6. **Feature loop** (§2.3), excluding the fan-out until Expansion lands. Use the §2.3 scripted round, with a group-based gate standing in for `tally`. Cover:
+   - nested restart with fresh budgets;
+   - same-visit resolution (no stale reports);
+   - optional retry inputs present and absent;
+   - `escalate` on implementation exhaustion;
+   - outer exhaustion as a terminal outcome.
+7. **Quiescence.** A claimant made impossible late produces its terminal outcome only then. No spurious unsatisfied-input outcome appears on handled rounds.
+8. **Crash and resume.** Cover each point: before an `AdmissionDecision`, after it, mid-join, and after a `GroupStop`, where pending and launched members settle `cancelled` and nothing is replayed.
+9. **Guardrail diagnostics.** Cover:
+   - each §7 refusal and coverage report, located and naming facts;
+   - the toy-loop refusal;
+   - a predicate naming a group member;
+   - an `any` over independent parallel producers;
+   - an unbounded enumeration.
+10. **Declared outcomes.** Cover:
+    - exit 1 gives `resolved`/`fail`, with slots read;
+    - exit 2 gives `execution_failed`;
+    - an unmatched `value` gives `contract_failed`/`outcome_unmatched`;
+    - a missing outcome-specific slot gives `contract_failed`;
+    - a stdout-selected outcome behaves like a file-selected one;
+    - exact reuse substitutes the outcome with its slots;
+    - overlapping selectors are refused.
+11. **Stateless retry.** An `ok`/`retry` gate with `again` on its own outcome.
+12. **Groups without fail-fast.** Three focus-area reviewers all run. The `{ all = "approve" }` and `{ any = "changes" }` outcomes are evaluated once. A member crash gives `group_outcome_unmatched`.
+13. **Fail-fast group.** Cover:
+    - a slow e2e suite stopped mid-run, and a queued one never started, both `cancelled`;
+    - no partial artifact;
+    - `test_shards: fail` regardless of which member triggered or which got cancelled, across permutations;
+    - concurrent stops writing identical `GroupStop` records;
+    - network-capable and Publish members refused.
+14. **Expansion contract** (when Expansion lands). Cover:
+    - templates admitted only by their site;
+    - template inputs resolved through the member anchor;
+    - outside reads of template slots refused;
+    - the schema-2 Gather with outcomes and `cancelled`;
+    - re-expansion per loop visit.
 
-## 14. Change log
+For every fixture, assert `AdmissionDecision` anchors and alternatives, `ResolvedInputSet` identities and absences, `LoopVisit` paths, group results, and terminal outcomes. Vary completion order, and assert identical admissions.
 
-- **2026-11-07, first draft.** Pull-based control adopted.
-- **2026-11-07, gate model (owner).** The feature-loop concern was a Ritual-design error: work and judgment belonged in separate Summons. Folded in four changes:
-  - **declared outcomes** (§4.2), which separate "the answer is no" from execution failure;
-  - **frontier triggers** (§5.2), so consumers of outcome-specific slots need no `when`;
-  - **the gate-anchored loop rule** (§7.1), replacing predicate-exclusivity proofs;
-  - **exclusive cross-producer `any`** along one gate chain (§4.3).
+## 14. Review protocol
 
-  Loop continuation became `max_visits.again`, and back edges are declared. §2.2 and §2.3 were rewritten with real gates. This fold has not been reviewed.
-- **2026-11-07, parallel gates and fan-out (owner).** Folded in three decisions:
-  - **agent gates** are ordinary processes, with outcomes selected from CAS artifacts or exit status (§4.2);
-  - **parallel gates** AND-join, with predicates evaluated once per completed cohort and exclusivity decided by enumerating finite outcome spaces (§4.3);
-  - **dynamic fan-out composes.** An expansion of gate templates is projected by a Gather with member outcomes, and decided by an ordinary population gate (§4.6).
+1. **Comprehension.** Give the §2 samples, with no plan, to a fresh reader to explain. Compare against revision 1's comprehension findings (§8).
+2. **Blind code review.** Run a blind code-grounded review of §§4–7 against the landed scheduler, records, runtime, and contract.
+3. **Re-review every fold,** per the fold rule.
 
-  §2.3's implementation loop now has two parallel test shards and an agent-split review fan-out tallied by a gate. This fold has not been reviewed.
-- **2026-11-07, concurrency groups (owner).** Fail-fast is authorable through an explicit `[ritual.group.*]` with `fail-fast.stop-on`, and the default is to run everything to completion. A new `cancelled` disposition and `GroupStop` record cover stopped and never-started members. Exclusivity enumeration includes cancellation, and predicates that depend on cancellation timing are refused (§4.7). The feature loop's test shards are now a fail-fast group, while its review fan-out runs to completion. This fold has not been reviewed.
+## 15. Change log
+
+- **2026-11-07, revision 1.** Owner decisions, folded in sequence:
+  - pull-based control;
+  - the gate model: declared outcomes, frontier triggers, gate-anchored loops, `max_visits.again`;
+  - parallel gates and fan-out, with agent gates as ordinary processes;
+  - fail-fast concurrency groups with the `cancelled` disposition.
+- **2026-11-07, review round 1.** A comprehension review of the samples and a blind code review: 4 Major, 7 Moderate, and 9 Minor findings, plus about 25 comprehension notes.
+- **2026-11-07, revision 2 (owner decisions plus all findings).**
+  - **Owner decisions.**
+    - Fail-fast groups are composite gates. Consumers see only the group outcome, which is lintable.
+    - Expansion/Gather is designed for here and implemented later, with a §4.8 contract.
+    - Optional inputs are added.
+  - **Review fixes.**
+    - Per-alternative (DNF) frontiers, with exhaustion as a virtual node. This fixes the frontier dropping the test-failure continuation.
+    - Same-visit input resolution, with no stale fallback.
+    - Exhaustion is decided at `again`'s anchor, and continuation-only Summons are skipped. This fixes the wasted `fold` and the double-counted leaves.
+    - Claims count from enclosing scopes, and unsatisfied-input outcomes are recorded only for unclaimed producers.
+    - `<producer>.disposition` replaces the `evidence-from` misuse.
+    - Exit outcomes are recorded in resolutions and reuse, superseding the nonzero-slot rule.
+    - The stop path goes through a helper-protocol request, with `GroupStop`-aware recovery, an order-free `GroupStop` body, and effect-capable members refused.
+    - The `when` keys are `producer`/`value`, avoiding the landed `source`.
+    - The `attempt` wording is corrected.
+    - The side-branch ban is narrowed to continuation-reaching Summons.
+    - The record re-keying is listed.
+    - The frozen GatherPopulation schema is respected through a schema 2.
+  - **Comprehension fixes.**
+    - `again` is a top-level key.
+    - Cohorts are syntax.
+    - The specimens are completed: entries, arguments, comments, and retry context.
