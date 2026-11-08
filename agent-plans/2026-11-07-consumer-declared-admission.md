@@ -1152,7 +1152,7 @@ Phase 0 is authorized. Phases 1–9 are **not authorized**: each needs the owner
 - [x] 0.2b Fold the re-run's findings N1–N6 into revision 5.
 - [x] 0.2c Verify revision 5 in the spike. Make the revision-5 rules the defaults, including the N2 launch-or-cancel key and held recovery. Re-run everything, including the N1–N5 cases. Done 2026-11-07: `spike/admission-reference-model` at `65f55013`. N1–N5 are resolved and F1–F11 still hold. No plan specimen is wrongly refused. New findings R1–R6 are in FINDINGS.md §8.
 - [x] 0.2d Fold R1–R6 into revision 6: computed scope replaces attachment.
-- [ ] 0.2e Verify revision 6 in the spike, with every side-branch and attachment case (F2, F3, N1, R1–R3) as the test set.
+- [x] 0.2e Verify revision 6 in the spike, with every side-branch and attachment case (F2, F3, N1, R1–R3) as the test set. Done 2026-11-07: `spike/admission-reference-model` at `f63576a7` (FINDINGS.md §9). Every case is resolved under computed scope, F1–F11, N1–N5 and R1–R5 still reproduce under their old settings, and no plan specimen is wrongly refused. New findings S1–S5 are in FINDINGS.md §9.3.
 - [ ] 0.3 Run review round 3 (§14) on revision 6.
 
 ### Phase 1 — Tests first (red)
