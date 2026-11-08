@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-07
 **Status:** Not Started
-**Revision:** 8.1. Revision 3 merged `agent-plans/2026-10-10-recurrence-input-dataflow-redesign.md` into this plan and folded in review round 2. Revisions 4–6 folded in the reference-model spike's findings F1–F11, N1–N6, and R1–R6; revision 6 replaced per-Activation *attachment* with a single computed scope (§5.2). Revision 7 folded in S1–S5, and 7.1 corrected its template rule. Revision 8 folds in review round 3 and two owner decisions: inputs resolve by one bounded causal walk, with previous-visit reads from any loop member and no marker; and §3.1 states the execution model plainly (§16). Revision 8.1 makes the walk return the causally latest fact (owner decision) and folds the spike's U1–U5. Revision 8.1 has not been reviewed. Implementation is **not authorized**. The spike (`agent-plans/2026-11-07-admission-reference-model-spike.md`, phase 0 of §10) is authorized.
+**Revision:** 8.2. Revision 3 merged `agent-plans/2026-10-10-recurrence-input-dataflow-redesign.md` into this plan and folded in review round 2. Revisions 4–6 folded in the reference-model spike's findings F1–F11, N1–N6, and R1–R6; revision 6 replaced per-Activation *attachment* with a single computed scope (§5.2). Revision 7 folded in S1–S5, and 7.1 corrected its template rule. Revision 8 folds in review round 3 and two owner decisions: inputs resolve by one bounded causal walk, with previous-visit reads from any loop member and no marker; and §3.1 states the execution model plainly (§16). Revision 8.1 makes the walk return the causally latest fact (owner decision) and folds the spike's U1–U5. Revision 8.2 folds V1–V4, applying the same owner decision to every in-loop read (V3). Revision 8.2 has not been reviewed. Implementation is **not authorized**. The spike (`agent-plans/2026-11-07-admission-reference-model-spike.md`, phase 0 of §10) is authorized.
 **Scope:** Replace GIWRI's producer-routed (push) control model with consumer-declared admission (pull), and restate bounded recurrence on top of it.
 - A Summon declares its outputs, its inputs, and the conditions under which it runs. The scheduler computes the execution graph from those declarations.
 - Loops are declared at their entry. They carry engine-selected state and iteration inputs, nest, run in sequence, and exhaust into routable facts.
@@ -543,12 +543,12 @@ This is the whole model in plain terms. The rest of the plan makes each sentence
 3. **The scheduler admits whatever is ready.** It repeatedly asks, of every Summon: are its conditions now true on recorded facts? If so, it admits it, exactly once for that place in the run. Because this is a pure function of facts, any coordinator gets the same answer.
 4. **Loops are visits.** A loop entry declares a budget (`max_visits`) and when to go round again (`again`). Each time round is a **visit**, and a nested loop's visits live inside one visit of its parent, giving paths like `prep#2/plan#1`. An inner loop starts again at visit 1, with a fresh budget, in every visit of its parent.
 5. **Inputs are the most recent fact before you, within your round.** An input from Summon `P` resolves by walking back through what caused this Summon, and taking the first `P` met (§5.4). In practice:
-   - a Summon earlier in the same visit gives this visit's fact;
-   - a Summon later in the loop, or the reader itself, gives the most recent earlier visit's fact (usually the previous visit's), and nothing on visit 1;
+   - a Summon earlier in the same visit gives this visit's fact, when it ran in this visit;
+   - a Summon later in the loop, the reader itself, or an earlier Summon that this visit skipped, gives the most recent earlier visit's fact (usually the previous visit's), and nothing on visit 1;
    - a Summon before the loop gives the same fact on every visit;
    - a Summon inside a loop that has finished gives the fact from the visit that finished it.
 
-   The walk never goes back past the start of the reader's own round, so nothing leaks from an earlier outer round.
+   The walk never goes back past the start of the reader's own round, so nothing leaks from an earlier outer round. A Summon in an inner loop therefore never sees an earlier visit of the outer loop; that value is declared as outer `state`.
 6. **`state` is declared memory.** A loop entry's `state` gives every visit a value, including visit 1 through `initial`. Declared on an outer loop, it carries a value across an inner loop's restarts. Anything that must survive a round is declared there, never inherited by accident.
 7. **Leaving a loop takes a decision.** A loop's `again` and its exits must be gates' answers, or its exhaustion, so a loop continues or ends exactly once per visit. Running out of budget records an `Exhaustion` fact that a Summon can handle.
 8. **Parallel results are judged together.** Concurrency groups and Gathers count their members' results with one shared vocabulary (`all`, `any`, `at-least`, `fewer-than`), and consumers see only the group's answer. A fail-fast group stops its remaining members once its tolerance is exceeded.
@@ -564,7 +564,7 @@ The landed spelling of `input` and `stdin` is unchanged. `from` names a source. 
 - **`optional = true`** makes an input deliverable only if its source exists.
   - **Resolution.** It resolves like any other input (§5.4). If no matching fact exists there, it is **absent**: no file is materialized at `target`, and no variable is set for `env`. Absence is recorded in `ResolvedInputSet` as an explicit absent source.
   - **Never awaited.** An optional input is never part of a frontier.
-  - **Decided at the anchor.** For each admission alternative, consider every reachable state that satisfies it (§7.1). In each, the optional source's producer must already have its final record (§4.8), or be impossible to admit in the visit the input resolves to. Validation refuses the input otherwise, because its presence would depend on timing.
+  - **Decided at the anchor.** For each admission alternative, consider every reachable state that satisfies it (§7.1). In each, the optional source's producer must already have its final record (§4.8) in the reader's current visit, or be impossible to admit there. In the second case the walk continues into earlier visits, which are all final (V3). Validation refuses the input otherwise, because its presence would depend on timing.
     - The rule holds when the producer is an ancestor-or-self of a frontier fact.
     - It also holds when the alternative excludes the producer, as for an input from the review Gather under `test_shards: fail`.
     - Previous-visit inputs (§4.4) use this same rule, at the admission of the visit they are read in. Revision 3 tested them at the decision point instead, which refused deterministic inputs (F7).
@@ -652,10 +652,11 @@ state.<name> = { kind = "…", shape = …, initial = "<source>", previous = "<m
 - **Back-edge dependencies.** The entry's back-edge dependencies are:
   - its `again` atoms;
   - its `state.*.previous` sources;
-  - the loop's **previous-visit inputs**: inputs, of *any* member, that the walk (§5.4) resolves to an earlier visit. They are classified statically, with no marker, by one non-iterative construction (U3):
-    1. Build the **required skeleton** from every dependency except optional inputs and the entry's `again` and `previous`: non-optional inputs, `when` atoms, `state.initial`, and the cohort and expansion edges. It must be acyclic; a cycle of required reads with no loop to close it is refused, located.
+  - the loop's **previous-visit inputs**: inputs, of *any* member, that the walk (§5.4) *may* resolve to an earlier visit. They are classified statically, with no marker, by one non-iterative construction (U3):
+    1. Build the **required skeleton** from every dependency except optional inputs and the entry's `again` and `previous`: non-optional inputs, `when` atoms, `state.initial`, and the cohort and expansion edges. It must be acyclic; a cycle of required reads with no loop to close it is refused, located. When making one read of the cycle optional would let a loop close it, the refusal says so (V4; see the located messages below).
     2. Compute loops and members (§5.2) on it, with `again` and `previous` as the back-edge dependencies.
-    3. An optional input of member `M` from producer `P` is a previous-visit input when `M` and `P` share a loop and `P` is not a required-skeleton ancestor of `M`. It belongs to the innermost such loop.
+    3. An optional input of member `M` from producer `P` is a previous-visit input when `M` and `P` share a loop and either `P` is not a required-skeleton ancestor of `M`, or some admission alternative of `M` makes `P` impossible in `M`'s visit (V3). It belongs to the innermost such loop.
+    4. That loop must be `M`'s innermost loop or a loop nested inside it. If it encloses `M`'s innermost loop, every earlier visit of it lies outside `M`'s round, so the read is refused as undeliverable (V1).
 
     This has exactly one answer. Revision 8's fixpoint did not settle on §2.3 and §2.5, and solved exactly it had two answers for natural shapes, such as §2.5 with `review` also reading `attempt.context`. Previous-visit inputs must be optional anyway, so excluding optional inputs from the skeleton loses nothing.
 - **The acyclic skeleton.** Removing every entry's back-edge dependencies from the dependency graph (§5.1) must leave a DAG. That DAG is the acyclic skeleton. A cycle that is not closed by a loop's back-edge dependencies is refused, whatever its other edges are. So two Summons that read each other outside any common loop are refused, and no Summon can read a later sibling loop.
@@ -709,15 +710,20 @@ These come from the merged recurrence plan, §3 and §6.3 rules 5–10.
 
 #### Previous-visit inputs
 
-An input of any loop member that the walk resolves to the previous visit (§5.4), as classified above. §2.5's coding agent is the motivating case: `code` reads the previous attempt's `code.work` and `review.notes`.
-- It resolves, by the walk, to the **most recent** fact of the producer in an earlier visit of the innermost loop containing both reader and producer, within the same parent visit: visit n−1's if that visit produced it, otherwise the latest earlier visit's (owner decision, U1). It is absent on visit 1, including after a nested restart, and when no earlier visit of the round produced it. It never reaches an earlier visit of an *enclosing* loop.
+An input of any loop member that the walk may resolve to an earlier visit (§5.4), as classified above. §2.5's coding agent is the motivating case: `code` reads the previous attempt's `code.work` and `review.notes`.
+- It resolves, by the walk, to the **most recent** fact of the producer in the reader's round: this visit's if the producer ran upstream of the reader in it; otherwise visit n−1's if that visit produced it; otherwise the latest earlier visit's (owner decision, U1, applied to every in-loop read in V3). It is absent on visit 1, including after a nested restart, when no earlier visit of the round produced it. It never reaches an earlier visit of a loop enclosing the reader's innermost loop.
+- **Bypassed producers (V3).** `m` with `when = { any = [ "p resolved", "g: fail" ] }` reading `p.out` optionally, where `p` needs `g: pass`, gets this visit's `p` after `g: pass`, and the most recent earlier visit's `p` after `g: fail`. That is the walk, not a special case. The recorded resolution kind (§5.4) shows which happened. `giwri graph` marks the input as previous-visit.
+- **An outer loop's earlier visit is out of reach (V1).** An inner-loop member cannot read an outer-loop member's fact from an earlier outer visit, because the walk stops at the start of the inner loop's round. Validation refuses the read (step 4 above) and points to `state`: declare `outer.state.notes` with `previous = og.notes`, and read that.
 - It must be `optional = true`, because visit 1 has nothing to find. A value needed on every visit is a `state` with an `initial`.
 - It is decided when visit n is admitted (the rule of §4.1): by then the producer has its final record in visit n−1, or can never be admitted there, and earlier visits are already final. So which visit's fact is the most recent never depends on timing.
   - Under `test_shards: fail`, the Gather is never admitted, because `split` requires `test_shards: pass`.
   - A `fold` output settles after the decision point but before visit n's admission (`fold.plan`), so it is accepted (F7).
   - A producer that is never an ancestor of the reader's history, such as a side branch, is refused. The walk would never find it, in any visit, so the input could never be delivered as written (U5).
 - If the producer is inside a loop nested in that loop, the lookup descends by exiting visits (F5).
-- **Located messages.** Validation names the input and the reason, for example: *"`ritual.summon.code.input[3]`: `audit` is a side branch of loop `attempt`, never upstream of `code`, so this input could never be delivered. Read it after the loop, or make `audit` a member."* and *"`ritual.summon.code.input[2]`: `review.notes` resolves to an earlier attempt and is absent on attempt 1; add `optional = true`, or use `state` with an `initial`."* `giwri graph` and the topology document (§7.4) mark every previous-visit input.
+- **Located messages.** Validation names the input and the reason, for example:
+  - *"`ritual.summon.code.input[3]`: `audit` is a side branch of loop `attempt`, never upstream of `code`, so this input could never be delivered. Read it after the loop, or make `audit` a member."*
+  - *"`ritual.summon.ic.input[1]`: `og.notes` is in loop `oe`, which encloses `ic`'s loop `ie`. `ie` starts afresh in each `oe` visit, so an earlier `oe` visit is never reachable. Declare `oe.state.notes` with `previous = og.notes`, and read that."* (V1)
+  - *"`ritual.summon.code.input[2]`: `review.notes` is downstream of `code` in loop `attempt`, so this required read is a cycle. Make it `optional = true` to read the most recent earlier attempt's (absent on attempt 1), or use `state` with an `initial`."* This message comes from the required-skeleton cycle refusal (step 1), which recognizes that the read closes through loop `attempt` once it is optional (V4). `giwri graph` and the topology document (§7.4) mark every previous-visit input.
 
 #### Forest, nesting, budgets
 
@@ -737,7 +743,7 @@ An input of any loop member that the walk resolves to the previous visit (§5.4)
 
 `outcomes = { ok = { exit = 0 }, retry = { exit = 75 } }` plus `again = { producer = "<self>", outcome = "retry" }` needs no `state`.
 
-**Exact reuse.** A member whose outcome feeds its own loop's `again` may declare `reuse = "exact"` only if some input varies by visit: `<entry>.iteration.number`, a `state` slot, or a previous-visit input.
+**Exact reuse.** A member whose outcome feeds its own loop's `again` may declare `reuse = "exact"` only if some input varies by visit: `<entry>.iteration.number`, a `state` slot, or a previous-visit input whose producer is admitted under every `again` alternative, so each continuing visit reads a fresh fact. A previous-visit input from a conditionally admitted producer does not count, because under U1 it can repeat the same fact across visits (V2).
 - Otherwise every visit has the same reuse key (`crates/giwri-engine/src/reuse_key.rs:1-10`). Visit 1's `retry` would be replayed until exhaustion.
 - With a varying input, identical reuse means the inputs really were identical. Replaying the outcome is then correct, and the budget bounds it.
 
@@ -981,6 +987,7 @@ For a Summon `C`, take each alternative `A` of its `when`, or the single implici
 | Reader and input | Walk | Latest `P` |
 | --- | --- | --- |
 | `review` reads `code.work` (same visit, upstream) | `review#n` ← `code#n` | `code#n` |
+| `m` optionally reads `p.out`, and this visit's alternative skipped `p` | back past visit n, which has no `p` | the most recent earlier visit's `p`; absent on visit 1 (V3) |
 | `code` reads `review.notes` (same loop, downstream) | `code#n` ← `attempt#n` ← `review#(n−1): changes` | `review#(n−1)`; absent on attempt 1 |
 | …when attempt n−1 never reviewed | back through attempt n−1 into attempt n−2 | `review#(n−2)`, the most recent review (U1) |
 | `code` reads its own `code.work` | … ← `review#(n−1)` ← `code#(n−1)` | `code#(n−1)`; absent on attempt 1 |
@@ -989,6 +996,7 @@ For a Summon `C`, take each alternative `A` of its `when`, or the single implici
 | `escalate` reads the review population after a final attempt that failed its tests | back past the final attempt | the most recent attempt that reviewed |
 | a member reads a lead-in fact on visit 5 | back past visits 4…1 to the lead-in | the same fact on every visit |
 | `prep#2/plan#1` reads `plan_check.notes` | stops at the start of `prep#2` | absent |
+| an inner member reads an outer member that runs after the inner loop | stops at the start of the outer visit | never found: refused, use outer `state` (V1) |
 | a frontier producer | the anchor fact itself | the anchor (F3a) |
 
 **Checks that keep the walk deterministic.** Validation proves, using the reachable-state analysis (§7.1):
@@ -1273,7 +1281,9 @@ Phase 0 is authorized. Phases 1–9 are **not authorized**: each needs the owner
 - [x] 0.5 Verify revision 8 in the spike: the walk as the resolution rule, equal to the earlier case rules on every specimen; previous-visit reads from non-entry members (§2.5); launch at dispatch with a pre-launch stop check; fenced cancellation on recovery; scope-continuation keys across resume; the template rule. Done 2026-11-07: `spike/admission-reference-model` at `e41b411c` (FINDINGS.md §11). Cases 26–29 and Mo6 hold and no plan specimen is refused. The walk equals the case rules except where it reaches past visit n−1 (U1). New findings U1–U5 are in FINDINGS.md §11.2; two are Major (U2, the per-path uniqueness wording; U4, literal recovery strands a dispatched member), and all five have executable fixes in `rev8_refined()` or the default.
 - [x] 0.5a Fold U1–U5 into revision 8.1.
 - [x] 0.5b Verify revision 8.1 in the spike: the latest-`P` walk, with U1 as owner-chosen semantics; the required-skeleton classification; dispatch fencing. Done 2026-11-07: `spike/admission-reference-model` at `e3bc45d6` (FINDINGS.md §12, 152 tests). U2–U5 are resolved as worded, and U1 holds as owner-chosen semantics. The U3 construction gives one classification on every specimen, and mutual required readers are refused. The fence terminates every crash case, two crashes included. No plan specimen is refused. New findings V1–V4 are in FINDINGS.md §12.2: two Moderate (V1, an inner member's previous-visit read of an outer loop is accepted but never deliverable; V3, a same-visit read reaches an earlier visit when its alternative bypasses the producer), one Minor (V2, a previous-visit input need not vary for exact reuse), and one Editorial.
-- [ ] 0.6 Run review round 4 on revision 8.1, per the fold rule: comprehension on the §2 samples with §3.1, and a blind code-grounded review of the folded sections.
+- [x] 0.5c Fold V1–V4 into revision 8.2.
+- [ ] 0.5d Verify revision 8.2 in the spike: the bypass resolution and its `decided` check, the outer-visit refusal, the exact-reuse eligibility, and the cycle-refusal message.
+- [ ] 0.6 Run review round 4 on revision 8.2, per the fold rule: comprehension on the §2 samples with §3.1, and a blind code-grounded review of the folded sections.
 
 ### Phase 1 — Tests first (red)
 
@@ -1454,6 +1464,9 @@ Cases 17–25 come from the spike. Each has a minimal specimen in `spikes/admiss
 28. **Fenced cancellation (round 3, M1).** A coordinator crash while stopping a fail-fast member: on resume the launched member closes `cancelled { started: true, outcome: unknown }`, the group result is recorded, and the run continues. An `unsafe` fail-fast member is refused at validation.
 29. **Resume keys (round 3, Mo5).** A crash after an `AdmissionDecision` and before any Waking; resume under a new continuation does not re-admit, and sees a `GroupStop` recorded before the crash.
 30. **Automatic re-Publish refused (round 3, Mo3).** A Publish anchored on a cohort outcome that counts `publish_ambiguous` is refused; a notification Summon on the same outcome is accepted.
+31. **Outer earlier visit refused (V1).** `nested_outer_previous`: inner `ic` optionally reads outer `og.notes` and is refused with the `state` message; the same Ritual reading `oe.state.notes` is accepted.
+32. **Bypassed producer (V3).** `same_visit_bypass`: on a `g: fail` visit, `m#2` receives `e#1:p` with resolution kind previous visit; the input is classified previous-visit and must be optional.
+33. **Exact reuse with a conditional previous-visit input (V2).** `reuse_conditional_previous` is refused; with `p` admitted on every continuing visit it is accepted.
 
 ## 12. Open questions
 
@@ -1660,3 +1673,12 @@ Resolved in earlier revisions: the live frontier is derived on demand (rev 2), a
 | U3 (Moderate): the classification fixpoint did not settle, and had two answers | One construction over the required skeleton, which excludes optional inputs (§4.4) |
 | U4 (Major): a dispatched member with no Waking was stranded on recovery | The dispatch claim is the fence; recovery closes it `cancelled { started: false }` (§4.8) |
 | U5 (Minor): undeliverable reads were justified as timing-dependent | Refused as undeliverable (§4.4, §5.4) |
+
+- **2026-11-07, spike verification of revision 8.1** (spike `e3bc45d6`, 152 tests). U2–U5 resolved as worded; U1 holds as owner-chosen semantics; the required-skeleton construction gives one classification on every specimen; the dispatch fence terminates every crash case, two crashes included.
+
+| Finding | Resolution in revision 8.2 |
+| --- | --- |
+| V1 (Moderate): an inner member's read of an outer loop's earlier visit was accepted but never deliverable | Refused, with a message pointing to outer `state` (§3.1, §4.4 step 4, §5.4) |
+| V2 (Minor): a previous-visit input need not vary, so exact reuse could replay | Counts only when its producer is admitted under every `again` alternative (§4.4) |
+| V3 (Moderate): a read classified same-visit reached an earlier visit when its alternative skipped the producer | The owner's "pure most causally recent" decision applies to every in-loop read: such inputs are classified previous-visit, must be optional, and resolve by the walk; §3.1, §4.1's decided rule, and the §5.4 table now say so |
+| V4 (Editorial): `NonOptionalBackEdgeInput` is unreachable | The "add `optional = true`" message comes from the required-skeleton cycle refusal (§4.4) |
