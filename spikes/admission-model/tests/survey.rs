@@ -2,21 +2,23 @@
 //! property 3 exactness (flagged vs actually varying), and state-space sizes.
 //! Prints a table (run with `--nocapture`).
 //!
-//! Under `Config::default()` (revision 4) it asserts:
+//! Under `Config::default()` (revision 5) it asserts:
 //! - soundness: every accepted case explores clean, except documented defects;
 //! - precision: every refused case shows its defect in exploration, except
-//!   structural refusals and documented imprecisions.
+//!   structural refusals and documented imprecisions (`Spurious`, which must
+//!   explore clean).
 
 mod common;
 
 use admission_model::config::{
-    AdmissionIdentity, AttachmentRule, Config, MemberFinal, NestedVisitLookup, Recovery,
+    AdmissionIdentity, Config, MemberFinal, NestedVisitLookup, PerScopeRule, Recovery,
     SingleAttachment, TimingFlag,
 };
+use admission_model::engine::Env;
 use admission_model::explore::Props;
 use admission_model::ritual::Ritual;
 use admission_model::specimens as s;
-use common::{model, run};
+use common::{model, run, run_env};
 
 /// What the survey asserts about a row.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -27,8 +29,11 @@ enum Expect {
     Exhibited,
     /// Refused by a structural rule (exploration may be clean).
     Structural,
-    /// A documented defect (a revision-3 row, or a new finding): printed only.
+    /// A documented defect (an earlier revision's row, or a new finding):
+    /// printed only.
     Documented,
+    /// Refused, but exploration is clean: a documented precision loss.
+    Spurious,
 }
 
 type Case = (
@@ -36,6 +41,7 @@ type Case = (
     Ritual,
     Config,
     Vec<(&'static str, u32)>,
+    Env,
     Expect,
 );
 
@@ -43,9 +49,13 @@ fn exhibits(p: &Props) -> bool {
     !p.all_hold() || !p.varying_inputs.is_empty()
 }
 
-fn row(name: &str, r: &Ritual, cfg: Config, budgets: &[(&str, u32)]) -> (bool, Props) {
+fn row(name: &str, r: &Ritual, cfg: Config, budgets: &[(&str, u32)], env: Env) -> (bool, Props) {
     let m = model(r, cfg);
-    let (c, e, p) = run(&m, budgets);
+    let (c, e, p) = if env == Env::default() {
+        run(&m, budgets)
+    } else {
+        run_env(&m, budgets, env)
+    };
     let codes: Vec<&str> = c.refusals.iter().map(|x| x.code).collect();
     let mut viol: Vec<String> = vec![];
     for (k, set) in [
@@ -55,6 +65,7 @@ fn row(name: &str, r: &Ritual, cfg: Config, budgets: &[(&str, u32)]) -> (bool, P
         ("ceiling", &p.ceiling),
         ("undecided", &p.undecided),
         ("other", &p.other),
+        ("final-records", &p.final_records),
     ] {
         if !set.is_empty() {
             viol.push(format!("{k}×{}", set.len()));
@@ -62,6 +73,12 @@ fn row(name: &str, r: &Ritual, cfg: Config, budgets: &[(&str, u32)]) -> (bool, P
     }
     if !p.unflagged_varying.is_empty() {
         viol.push(format!("unflagged-varying {:?}", p.unflagged_varying));
+    }
+    if p.held_terminals > 0 {
+        viol.push(format!("(held terminals {})", p.held_terminals));
+    }
+    if p.conflict_terminals > 0 {
+        viol.push(format!("(conflict terminals {})", p.conflict_terminals));
     }
     // Property 6 invariants on every terminal.
     for t in &e.terminals {
@@ -105,7 +122,7 @@ fn row(name: &str, r: &Ritual, cfg: Config, budgets: &[(&str, u32)]) -> (bool, P
 #[allow(clippy::too_many_lines)]
 #[test]
 fn survey() {
-    use Expect::{Clean, Documented, Exhibited, Structural};
+    use Expect::{Clean, Documented, Exhibited, Spurious, Structural};
     let d = Config::default;
     let fo = s::FeatureOpts::default;
     let all_fail = s::FeatureOpts {
@@ -139,14 +156,21 @@ fn survey() {
         .inputs
         .retain(|i| !matches!(&i.source, admission_model::ritual::Source::Slot(p, _) if p == "code_review_results"));
     let rev3 = Config::rev3;
+    let rev4 = Config::rev4;
+    let no = Env::default;
+    let crash = Env {
+        crashes: 1,
+        divergent: true,
+    };
     let cases: Vec<Case> = vec![
-        // ── Specimens (revision 4) ──
-        ("repair", s::repair(), d(), vec![], Clean),
+        // ── Specimens (revision 5) ──
+        ("repair", s::repair(), d(), vec![], no(), Clean),
         (
             "review-loop",
             s::review_loop(true),
             d(),
             vec![("review", 3)],
+            no(),
             Clean,
         ),
         (
@@ -154,6 +178,7 @@ fn survey() {
             s::feature_loop(&all_fail),
             d(),
             vec![("prep", 1), ("plan", 2), ("implement", 2)],
+            no(),
             Clean,
         ),
         (
@@ -161,6 +186,7 @@ fn survey() {
             s::feature_loop(&one_failer),
             d(),
             vec![("prep", 2), ("plan", 2), ("implement", 2)],
+            no(),
             Clean,
         ),
         (
@@ -171,6 +197,7 @@ fn survey() {
             }),
             d(),
             vec![("prep", 1), ("plan", 2), ("implement", 2)],
+            no(),
             Clean,
         ),
         (
@@ -178,6 +205,7 @@ fn survey() {
             s::feature_loop(&crashy),
             d(),
             vec![("prep", 1), ("plan", 1), ("implement", 2)],
+            no(),
             Clean,
         ),
         (
@@ -185,14 +213,16 @@ fn survey() {
             s::feature_loop(&one_failer),
             d(),
             vec![("prep", 1), ("plan", 3), ("implement", 3)],
+            no(),
             Clean,
         ),
-        ("reviewers", s::reviewers_quorum(), d(), vec![], Clean),
+        ("reviewers", s::reviewers_quorum(), d(), vec![], no(), Clean),
         (
             "shards pop≤4",
             s::shards(&[0, 1, 2, 3, 4]),
             d(),
             vec![],
+            no(),
             Clean,
         ),
         (
@@ -200,14 +230,23 @@ fn survey() {
             s::votes(&[0, 1, 2, 3, 4]),
             d(),
             vec![],
+            no(),
             Clean,
         ),
-        ("fail-fast group", s::fail_fast_group(), d(), vec![], Clean),
+        (
+            "fail-fast group",
+            s::fail_fast_group(),
+            d(),
+            vec![],
+            no(),
+            Clean,
+        ),
         (
             "lead-in chain",
             s::lead_in_chain(),
             d(),
             vec![("review", 3)],
+            no(),
             Clean,
         ),
         (
@@ -215,6 +254,7 @@ fn survey() {
             s::two_branch_lead_in(),
             d(),
             vec![("review", 3)],
+            no(),
             Clean,
         ),
         (
@@ -222,6 +262,7 @@ fn survey() {
             s::gated_lead_in(),
             d(),
             vec![("review", 2)],
+            no(),
             Clean,
         ),
         (
@@ -229,6 +270,7 @@ fn survey() {
             s::stateless_retry(false, false),
             d(),
             vec![("job", 3)],
+            no(),
             Clean,
         ),
         (
@@ -236,14 +278,16 @@ fn survey() {
             s::stateless_retry(true, true),
             d(),
             vec![("job", 3)],
+            no(),
             Clean,
         ),
-        // ── §11 cases 17–25 (revision 4) ──
+        // ── §11 cases 17–25 (revision 5) ──
         (
             "17 nested review loop",
             s::nested_review_loop(),
             d(),
             vec![("round", 2), ("review", 2)],
+            no(),
             Clean,
         ),
         (
@@ -251,6 +295,7 @@ fn survey() {
             s::side_branch(),
             d(),
             vec![("review", 3)],
+            no(),
             Clean,
         ),
         (
@@ -258,6 +303,7 @@ fn survey() {
             s::side_branch_join(),
             d(),
             vec![("review", 2)],
+            no(),
             Exhibited,
         ),
         (
@@ -265,6 +311,7 @@ fn survey() {
             s::deep_consumer(),
             d(),
             vec![("outer", 2), ("inner", 2)],
+            no(),
             Clean,
         ),
         (
@@ -272,6 +319,7 @@ fn survey() {
             s::nested_back_edge(),
             d(),
             vec![("outer", 2), ("inner", 2)],
+            no(),
             Clean,
         ),
         (
@@ -279,6 +327,7 @@ fn survey() {
             s::back_edge_from_fold(),
             d(),
             vec![("review", 3)],
+            no(),
             Clean,
         ),
         (
@@ -286,14 +335,16 @@ fn survey() {
             s::fold_without_when(),
             d(),
             vec![("review", 3)],
+            no(),
             Clean,
         ),
-        // ── Guardrail and review-finding mutations (revision 4) ──
+        // ── Guardrail and review-finding mutations (revision 5) ──
         (
             "any over parallel",
             s::any_over_parallel(),
             d(),
             vec![],
+            no(),
             Exhibited,
         ),
         (
@@ -301,6 +352,7 @@ fn survey() {
             s::optional_from_running_member(),
             d(),
             vec![("review", 2)],
+            no(),
             Exhibited,
         ),
         (
@@ -308,6 +360,7 @@ fn survey() {
             s::optional_from_side_branch(),
             d(),
             vec![("review", 2)],
+            no(),
             Exhibited,
         ),
         (
@@ -315,6 +368,7 @@ fn survey() {
             s::non_optional_back_edge(),
             d(),
             vec![("review", 2)],
+            no(),
             Structural,
         ),
         (
@@ -322,6 +376,7 @@ fn survey() {
             split_small,
             d(),
             vec![("prep", 1), ("plan", 1), ("implement", 2)],
+            no(),
             Exhibited,
         ),
         (
@@ -329,6 +384,7 @@ fn survey() {
             review_small,
             d(),
             vec![("prep", 1), ("plan", 1), ("implement", 2)],
+            no(),
             Exhibited,
         ),
         (
@@ -336,69 +392,175 @@ fn survey() {
             s::stateless_retry(true, false),
             d(),
             vec![("job", 3)],
+            no(),
             Structural,
         ),
-        // ── Revision-4 findings ──
+        // ── Revision-5 rule 1 and N2 ──
+        (
+            "again on inner exhaustion",
+            s::again_on_inner_exhaustion(),
+            d(),
+            vec![("outer", 2), ("inner", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "again on a direct member",
+            s::again_on_direct_member(),
+            d(),
+            vec![("outer", 2), ("inner", 2)],
+            no(),
+            Clean,
+        ),
         (
             "N1 side-branch chain",
             s::side_branch_chain(),
             d(),
             vec![("review", 2)],
-            Documented,
-        ),
-        (
-            "N1 chain (inherited)",
-            s::side_branch_chain(),
-            Config {
-                attachment: AttachmentRule::Inherited,
-                ..d()
-            },
-            vec![("review", 2)],
+            no(),
             Clean,
         ),
         (
-            "N2 recovery without stop",
+            "N2 fail-fast group, crash + divergent claims",
+            s::fail_fast_group(),
+            d(),
+            vec![],
+            crash,
+            Clean,
+        ),
+        (
+            "N3 final join",
+            s::final_join(),
+            d(),
+            vec![("review", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "N5 overlapping pair (rule 1)",
+            s::overlapping_loops(),
+            d(),
+            vec![("la", 2), ("lb", 2)],
+            no(),
+            Exhibited,
+        ),
+        // ── Revision-5 findings ──
+        (
+            "R1 nested exit",
+            s::nested_exit(),
+            d(),
+            vec![("outer", 2), ("inner", 2)],
+            no(),
+            Documented,
+        ),
+        (
+            "R1 nested exit (every loop)",
+            s::nested_exit(),
+            Config {
+                per_scope: PerScopeRule::EveryLoop,
+                ..d()
+            },
+            vec![("outer", 2), ("inner", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "R2 per-visit cohorts",
+            s::per_visit_cohorts(),
+            d(),
+            vec![("review", 2)],
+            no(),
+            Documented,
+        ),
+        (
+            "R2 (records inherit)",
+            s::per_visit_cohorts(),
+            Config {
+                records_inherit: true,
+                ..d()
+            },
+            vec![("review", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "R3 per-visit member",
+            s::per_visit_member(),
+            d(),
+            vec![("review", 2), ("q", 2)],
+            no(),
+            Documented,
+        ),
+        (
+            "R3 (per-visit gated)",
+            s::per_visit_member(),
+            Config {
+                per_visit_gated: true,
+                ..d()
+            },
+            vec![("review", 2), ("q", 2)],
+            no(),
+            Exhibited,
+        ),
+        (
+            "R4 again on inner exit gate",
+            s::again_on_inner_exit_gate(),
+            d(),
+            vec![("outer", 2), ("inner", 2)],
+            no(),
+            Spurious,
+        ),
+        (
+            "feature, refinements (rev5_refined)",
+            s::feature_loop(&one_failer),
+            Config::rev5_refined(),
+            vec![("prep", 2), ("plan", 2), ("implement", 2)],
+            no(),
+            Clean,
+        ),
+        // ── Revision 4, for comparison ──
+        (
+            "rev4: N1 side-branch chain",
+            s::side_branch_chain(),
+            rev4(),
+            vec![("review", 2)],
+            no(),
+            Documented,
+        ),
+        (
+            "rev4: N2 crash (AfterStopOnly)",
+            s::fail_fast_group(),
+            rev4(),
+            vec![],
+            crash,
+            Documented,
+        ),
+        (
+            "rev4: N2 crash (Unconditional)",
             s::fail_fast_group(),
             Config {
                 recovery: Recovery::Unconditional,
-                ..d()
+                ..rev4()
             },
             vec![],
+            crash,
             Documented,
         ),
         (
-            "N3 final join (one fact)",
+            "rev4: N3 final join",
             s::final_join(),
-            d(),
+            rev4(),
             vec![("review", 2)],
+            no(),
             Documented,
         ),
         (
-            "N3 final join (any once fact)",
-            s::final_join(),
-            Config {
-                single_attachment: SingleAttachment::AnyOnceFact,
-                ..d()
-            },
-            vec![("review", 2)],
-            Clean,
-        ),
-        (
-            "N5 overlapping pair, nested",
+            "rev4: N5 overlapping pair, nested",
             s::overlapping_loops(),
-            d(),
+            rev4(),
             vec![("la", 2), ("lb", 2)],
+            no(),
             Documented,
-        ),
-        (
-            "N5 (again exit-gated)",
-            s::overlapping_loops(),
-            Config {
-                again_exit_gated: true,
-                ..d()
-            },
-            vec![("la", 2), ("lb", 2)],
-            Exhibited,
         ),
         // ── Revision 3, for comparison ──
         (
@@ -409,6 +571,7 @@ fn survey() {
                 ..d()
             },
             vec![("review", 3)],
+            no(),
             Documented,
         ),
         (
@@ -416,6 +579,7 @@ fn survey() {
             s::side_branch_join(),
             rev3(),
             vec![("review", 2)],
+            no(),
             Documented,
         ),
         (
@@ -426,6 +590,7 @@ fn survey() {
                 ..d()
             },
             vec![("review", 2)],
+            no(),
             Documented,
         ),
         (
@@ -436,6 +601,7 @@ fn survey() {
                 ..d()
             },
             vec![("outer", 2), ("inner", 2)],
+            no(),
             Documented,
         ),
         (
@@ -446,6 +612,7 @@ fn survey() {
                 ..d()
             },
             vec![],
+            no(),
             Documented,
         ),
         (
@@ -453,6 +620,7 @@ fn survey() {
             s::back_edge_from_fold(),
             rev3(),
             vec![("review", 3)],
+            no(),
             Documented,
         ),
         (
@@ -463,24 +631,26 @@ fn survey() {
                 ..d()
             },
             vec![("prep", 2), ("plan", 2), ("implement", 2)],
+            no(),
             Documented,
         ),
     ];
     println!("| case | budgets | states | terminals | checker | exploration | varying | flagged-not-varying | abstract sizes |");
     println!("|---|---|---|---|---|---|---|---|---|");
     let mut bad = vec![];
-    for (name, r, cfg, b, expect) in cases {
-        let (acc, p) = row(name, &r, cfg, &b);
+    for (name, r, cfg, b, env, expect) in cases {
+        let (acc, p) = row(name, &r, cfg, &b, env);
         let ok = match expect {
             Clean => acc && p.all_hold() && p.flagged_not_varying.is_empty(),
             Exhibited => !acc && exhibits(&p),
             Structural => !acc,
+            Spurious => !acc && !exhibits(&p),
             Documented => true,
         };
         if !ok {
             bad.push(name);
         }
-        // Soundness under revision 4: an accepted row explores clean, unless
+        // Soundness under revision 5: an accepted row explores clean, unless
         // it is a documented defect.
         if acc && expect != Documented && !p.all_hold() {
             bad.push(name);

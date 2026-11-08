@@ -193,6 +193,10 @@ pub struct Model {
     pub att_loops: Vec<BTreeSet<usize>>,
     /// §4.4 work ceiling: the loops whose budgets multiply a node's count.
     pub ceiling_loops: Vec<BTreeSet<usize>>,
+    /// §5.2 revision 5: per-visit (as opposed to per-scope) Summons. Under
+    /// `AttachmentRule::Sets` this is also `side`, and `side_exits` holds the
+    /// loops whose visits distinguish its admissions.
+    pub per_visit: Vec<bool>,
     pub refusals: Vec<Refusal>,
 }
 
@@ -254,6 +258,7 @@ impl Model {
             side_loop: vec![],
             att_loops: vec![],
             ceiling_loops: vec![],
+            per_visit: vec![],
             refusals: vec![],
         };
         let blank = |name: &str, kind: Kind| NodeInfo {
@@ -759,7 +764,37 @@ impl Model {
             })
             .collect();
         m.attachments();
+        m.per_visit = vec![false; n];
+        if cfg.attachment == AttachmentRule::Sets {
+            m.classify();
+        }
         m
+    }
+
+    /// §5.2 revision 5: classify every node as per-scope or per-visit, with
+    /// the once-per-parent-visit facts that §7.1 computes, and set the rule-3
+    /// loops and the §4.4 ceiling from the class.
+    fn classify(&mut self) {
+        let pv = crate::checker::per_visit_loops(self);
+        for (x, loops) in pv.into_iter().enumerate() {
+            let enc = self.enclosing(self.ctx[x]);
+            self.per_visit[x] = !loops.is_empty();
+            self.side[x] = !loops.is_empty();
+            self.side_loop[x] = loops.iter().copied().max_by_key(|&l| self.loops[l].depth);
+            let mut cl = enc;
+            if self.cfg.admission_identity == AdmissionIdentity::ByClass {
+                cl.extend(loops.iter().copied());
+            }
+            self.ceiling_loops[x] = cl;
+            self.side_exits[x] = loops;
+        }
+    }
+
+    /// The loops below `x`'s context that an attachment of `x` can name.
+    #[must_use]
+    pub fn attached_loops(&self, x: usize) -> BTreeSet<usize> {
+        let enc = self.enclosing(self.ctx[x]);
+        self.att_loops[x].difference(&enc).copied().collect()
     }
 
     /// The loops enclosing context `c`, including `c`.
@@ -809,9 +844,18 @@ impl Model {
         self.att_loops = vec![BTreeSet::new(); n];
         self.ceiling_loops = vec![BTreeSet::new(); n];
         let inherited = self.cfg.attachment == AttachmentRule::Inherited;
+        let sets = self.cfg.attachment == AttachmentRule::Sets;
         for x in order {
             let enc = self.enclosing(self.ctx[x]);
             let mut att = enc.clone();
+            if sets {
+                // Revision 5: an `Exhaustion` is anchored, through its loop's
+                // members, on its entry, so it can name what the entry names.
+                if let Some(l) = self.nodes[x].exh_of {
+                    let e = self.loops[l].entry;
+                    att.extend(self.att_loops[e].iter().copied());
+                }
+            }
             let mut sx = BTreeSet::new();
             for alt in self.adm_alts(x) {
                 for &f in &alt.frontier {

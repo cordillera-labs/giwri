@@ -1,6 +1,7 @@
 //! New findings against revision 4 (FINDINGS.md §7, N1–N5). Each pins the
-//! defect under `Config::default()` (the literal revision-4 reading) and, where
-//! one exists, the refinement that removes it.
+//! defect under `Config::rev4()` (the literal revision-4 reading) and, where
+//! one exists, the refinement that removes it. `tests/rev5_findings.rs`
+//! shows each resolved under `Config::rev4()` (revision 5).
 
 mod common;
 
@@ -13,7 +14,7 @@ use admission_model::specimens::{
 use common::{assert_holds, model, run};
 
 fn with(f: impl FnOnce(&mut Config)) -> Config {
-    let mut c = Config::default();
+    let mut c = Config::rev4();
     f(&mut c);
     c
 }
@@ -26,7 +27,7 @@ fn with(f: impl FnOnce(&mut Config)) -> Config {
 /// per scope") fails for it.
 #[test]
 fn n1_attachment_not_inherited_downstream_of_a_side_branch() {
-    let m = model(&side_branch_chain(), Config::default());
+    let m = model(&side_branch_chain(), Config::rev4());
     assert!(m.side[m.id("log")] && !m.side[m.id("log2")]);
     let (c, _e, p) = run(&m, &[("review", 2)]);
     assert!(c.accepted(), "the checker accepts: {:?}", c.refusals);
@@ -103,7 +104,7 @@ fn n2_recovery_cancel_without_group_stop() {
         e.result(t, suites) == "unmatched"
             && !t.facts.keys().any(|f| e.describe(*f).contains(":stop:"))
     }));
-    let (_c, _e, p) = run(&model(&fail_fast_group(), Config::default()), &[]);
+    let (_c, _e, p) = run(&model(&fail_fast_group(), Config::rev4()), &[]);
     assert_holds(&p);
 }
 
@@ -115,7 +116,7 @@ fn n2_recovery_cancel_without_group_stop() {
 /// in its exiting visit, so "each descends from SOME such fact" is sound.
 #[test]
 fn n3_single_attachment_one_fact_refuses_final_join() {
-    let m = model(&final_join(), Config::default());
+    let m = model(&final_join(), Config::rev4());
     let (c, _e, p) = run(&m, &[("review", 2)]);
     assert!(c.has("SingleAttachmentViolated"), "{:?}", c.refusals);
     assert_holds(&p);
@@ -133,12 +134,12 @@ fn n3_single_attachment_one_fact_refuses_final_join() {
 /// per `prep` visit but counts 5 × 10.
 #[test]
 fn n4_ceiling_counts_once_per_visit_exits_at_the_budget() {
-    let m = model(&review_loop(false), Config::default());
+    let m = model(&review_loop(false), Config::rev4());
     assert!(m.side[m.id("report")]);
     assert_eq!(m.worst_case(m.id("report")), 10);
     let (_c, e, _p) = run(&m, &[("review", 3)]);
     assert!(e.terminals.iter().all(|t| e.acts(t, "report").len() <= 1));
-    let f = model(&feature_loop(&FeatureOpts::default()), Config::default());
+    let f = model(&feature_loop(&FeatureOpts::default()), Config::rev4());
     assert_eq!(f.worst_case(f.id("escalate")), 50);
     assert_eq!(f.worst_case(f.id("deliver")), 5);
     let o = FeatureOpts {
@@ -148,7 +149,7 @@ fn n4_ceiling_counts_once_per_visit_exits_at_the_budget() {
         review_changes: false,
         ..FeatureOpts::default()
     };
-    let m = model(&feature_loop(&o), Config::default());
+    let m = model(&feature_loop(&o), Config::rev4());
     let (_c, e, _p) = run(&m, &[("prep", 2), ("plan", 1), ("implement", 2)]);
     let most = e
         .terminals
@@ -169,7 +170,7 @@ fn n4_ceiling_counts_once_per_visit_exits_at_the_budget() {
 #[test]
 fn n5_outer_again_on_a_non_exit_gate_of_a_nested_loop() {
     use admission_model::specimens::overlapping_loops;
-    let m = model(&overlapping_loops(), Config::default());
+    let m = model(&overlapping_loops(), Config::rev4());
     assert!(m.refusals.is_empty(), "{:?}", m.refusals);
     assert!(m.member_names("la").is_superset(&m.member_names("lb")));
     let (c, _e, p) = run(&m, &[("la", 2), ("lb", 2)]);

@@ -114,12 +114,45 @@ pub struct Act {
     pub states: Vec<Val>,
 }
 
+/// §4.8 revision 5: a claim on a fail-fast member's final-record key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Claim {
+    Launch,
+    Cancel,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct St {
     pub facts: BTreeMap<u32, FS>,
     pub acts: BTreeMap<u32, Act>,
     pub bodies: BTreeMap<u32, Vec<u32>>,
     pub viol: BTreeSet<String>,
+    /// Durable: the effective (first registered) claim on a member's
+    /// final-record key, or (revision 4, with crashes) its launch.
+    pub claims: BTreeMap<u32, Claim>,
+    /// Durable: members with a recorded divergent second claim.
+    pub conflicts: BTreeSet<u32>,
+    /// Durable: final-record writes per member, provenance-only ones included.
+    pub writes: BTreeMap<u32, u8>,
+    /// Members whose final record recovery wrote while they were launched.
+    pub recovered: BTreeSet<u32>,
+    /// Launched members whose result a crash left unknown (held, §6).
+    pub held: BTreeSet<u32>,
+    /// Held members whose runner's outcome never arrives.
+    pub lost: BTreeSet<u32>,
+    /// Held members whose runner's outcome arrived after recovery.
+    pub unheld: BTreeSet<u32>,
+    pub crashes: u8,
+}
+
+/// The environment exploration may inflict, beyond settlement order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Env {
+    /// Coordinator crashes per run. A crash loses everything but facts.
+    pub crashes: u8,
+    /// Model a second, divergent claim on each launch-or-cancel key (a
+    /// concurrent coordinator with a different view).
+    pub divergent: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -130,6 +163,18 @@ pub enum Ev {
     /// A coordinator crash and resume that settles a pending fail-fast member
     /// `cancelled` without a `GroupStop` (`Recovery::Unconditional`, N2).
     Recover(u32),
+    /// A launch claim (a Waking's authorization) for a fail-fast member.
+    Launch(u32),
+    /// A divergent second claim on a member's launch-or-cancel key.
+    Diverge(u32),
+    /// A coordinator crash, followed by resume under the configured
+    /// `Recovery` (N2). Only with `Env::crashes`.
+    Crash,
+    /// A held member's runner outcome is never recovered.
+    Lose(u32),
+    /// A runner's terminal outcome arriving after recovery already wrote the
+    /// member's final record (revision 4): kept as provenance only.
+    LateReport(u32),
 }
 
 /// A §5.4 resolution result.
@@ -158,6 +203,7 @@ enum Adm {
 pub struct Engine<'m> {
     pub m: &'m Model,
     pub cfg: Config,
+    pub env: Env,
     /// The invocation budget per loop.
     pub budgets: Vec<u32>,
     pub it: Interner,
@@ -176,7 +222,18 @@ pub struct Engine<'m> {
 /// A visit path: (loop, ordinal) from the root down.
 pub type Path = Vec<(usize, u32)>;
 
-type AttMemo = HashMap<(u32, bool), Rc<Vec<Path>>>;
+/// Keyed by (fact, mode): 0 anchor scopes, 1 inherited (revision-4
+/// refinement), 2 revision-5 sets, 3 sets inherited through records.
+type AttMemo = HashMap<(u32, u8), Rc<Vec<Path>>>;
+
+/// Whether `p` names a different visit of a loop on `own` (an earlier visit
+/// of an enclosing loop, reached through a back edge): not an attachment.
+fn names_enclosing_visit(p: &[(usize, u32)], own: &[(usize, u32)]) -> bool {
+    p.iter()
+        .zip(own)
+        .find(|(a, b)| a != b)
+        .is_some_and(|(a, b)| a.0 == b.0)
+}
 
 /// Keep only the paths that are not a prefix of another (an antichain).
 fn maximal(mut v: Vec<Path>) -> Vec<Path> {
@@ -263,6 +320,7 @@ impl<'m> Engine<'m> {
         Self {
             m,
             cfg: m.cfg,
+            env: Env::default(),
             budgets: b,
             it: Interner::new(),
             table,
@@ -389,7 +447,7 @@ impl<'m> Engine<'m> {
     /// than its scope (finding N1).
     #[must_use]
     pub fn attachment_of(&self, f: u32, inherited: bool) -> Rc<Vec<Path>> {
-        if let Some(a) = self.att_memo.borrow().get(&(f, inherited)) {
+        if let Some(a) = self.att_memo.borrow().get(&(f, u8::from(inherited))) {
             return a.clone();
         }
         let k = self.it.key(f);
@@ -411,14 +469,54 @@ impl<'m> Engine<'m> {
         let out = Rc::new(out);
         self.att_memo
             .borrow_mut()
-            .insert((f, inherited), out.clone());
+            .insert((f, u8::from(inherited)), out.clone());
+        out
+    }
+
+    /// §5.2 revision 5: the attachment as a set of visit paths. Each anchor
+    /// adds its own visit path; an anchor that is an Activation (or, with
+    /// `records`, any fact) also adds its own attachment. Paths naming another
+    /// visit of a loop that encloses the fact's scope are dropped, and only the
+    /// deepest path on each nesting chain is kept. The fact's own scope path is
+    /// kept as the base element.
+    #[must_use]
+    pub fn attachment_sets(&self, f: u32, records: bool) -> Rc<Vec<Path>> {
+        let mode = 2 + u8::from(records);
+        if let Some(a) = self.att_memo.borrow().get(&(f, mode)) {
+            return a.clone();
+        }
+        let k = self.it.key(f).clone();
+        let own = self.path_of(f).to_vec();
+        let mut v = vec![own.clone()];
+        for &a in &k.anchor {
+            v.push(self.path_of(a).to_vec());
+            if records || self.it.key(a).kind == FKind::Act {
+                v.extend(self.attachment_sets(a, records).iter().cloned());
+            }
+        }
+        v.retain(|p| !names_enclosing_visit(p, &own));
+        let out = Rc::new(maximal(v));
+        self.att_memo.borrow_mut().insert((f, mode), out.clone());
         out
     }
 
     /// The attachment under the configured rule.
     #[must_use]
     pub fn attachment(&self, f: u32) -> Rc<Vec<Path>> {
-        self.attachment_of(f, self.cfg.attachment == AttachmentRule::Inherited)
+        match self.cfg.attachment {
+            AttachmentRule::Sets => self.attachment_sets(f, self.cfg.records_inherit),
+            a => self.attachment_of(f, a == AttachmentRule::Inherited),
+        }
+    }
+
+    /// The attachment as the facts determine it, for exploration's witnesses:
+    /// inherited through every anchor, whatever the configured rule.
+    fn true_attachment(&self, f: u32) -> Rc<Vec<Path>> {
+        if self.cfg.attachment == AttachmentRule::Sets {
+            self.attachment_sets(f, true)
+        } else {
+            self.attachment_of(f, true)
+        }
     }
 
     #[must_use]
@@ -585,7 +683,98 @@ impl<'m> Engine<'m> {
         self.pick(fs, || name.clone())
     }
 
+    /// The exiting visit of `lp` that the history of `anchors` passes through,
+    /// within the deepest visit on `s` that encloses `lp`.
+    fn exit_scope(&mut self, lp: usize, s: u32, anchors: &[u32]) -> Result<u32, R> {
+        let v = self.deepest_enclosing(s, lp);
+        let top = self.it.path(v).last().map(|x| x.0);
+        let chain = self.loop_chain(top, lp);
+        let h = self.history(anchors, v);
+        let mut cur = v;
+        for &li in &chain {
+            let exits = self.exit_visits(li, cur, &h, anchors);
+            match exits.len() {
+                0 => return Err(R::Missing),
+                1 => cur = exits[0],
+                _ => {
+                    let ev: Vec<String> = exits.iter().map(|e| self.render_scope(*e)).collect();
+                    self.scratch.push(format!(
+                        "rule3-nonunique: history leaves {} more than once within {}: {ev:?}",
+                        self.m.nodes[self.m.loops[li].entry].name,
+                        self.render_scope(cur)
+                    ));
+                    return Err(R::Ambiguous);
+                }
+            }
+        }
+        Ok(cur)
+    }
+
+    /// §5.4 rule 3 for a per-visit producer (revision 5): its Activation whose
+    /// attachment passes through the exiting visit of each loop that
+    /// distinguishes its admissions.
+    fn rule3_sets(&mut self, st: &St, p: usize, s: u32, anchors: &[u32]) -> R {
+        let loops: Vec<usize> = {
+            let all = &self.m.side_exits[p];
+            all.iter()
+                .copied()
+                .filter(|&l| !all.iter().any(|&o| o != l && self.m.loop_encloses(l, o)))
+                .collect()
+        };
+        let mut wants = vec![];
+        for &lp in &loops {
+            match self.exit_scope(lp, s, anchors) {
+                Ok(w) => wants.push(self.it.path(w).to_vec()),
+                Err(r) => return r,
+            }
+        }
+        let pre = match self.prefix_for(self.m.ctx[p], s) {
+            Some(pre) => pre,
+            None => {
+                let w = self.it.scope(wants[0].clone());
+                self.prefix_for(self.m.ctx[p], w).unwrap_or(0)
+            }
+        };
+        let fs: Vec<u32> = self
+            .facts_at(st, p, pre)
+            .into_iter()
+            .filter(|&f| {
+                let att = self.attachment(f);
+                wants.iter().all(|w| att.iter().any(|q| q.starts_with(w)))
+            })
+            .collect();
+        let name = self.m.nodes[p].name.clone();
+        self.pick(fs, || name.clone())
+    }
+
     fn rule3(&mut self, st: &St, p: usize, s: u32, anchors: &[u32], side: bool) -> R {
+        if side && self.cfg.attachment == AttachmentRule::Sets {
+            if anchors.len() > 1 {
+                let mut found = BTreeSet::new();
+                for &a in anchors {
+                    match self.rule3_sets(st, p, s, &[a]) {
+                        R::Found(f) => {
+                            found.insert(f);
+                        }
+                        R::Ambiguous => return R::Ambiguous,
+                        R::Missing => {}
+                    }
+                }
+                return match found.len() {
+                    0 => R::Missing,
+                    1 => R::Found(*found.iter().next().unwrap()),
+                    _ => {
+                        let fs: Vec<String> = found.iter().map(|f| self.describe(*f)).collect();
+                        self.scratch.push(format!(
+                            "join-disagreement: {} resolves to {fs:?}",
+                            self.m.nodes[p].name
+                        ));
+                        R::Ambiguous
+                    }
+                };
+            }
+            return self.rule3_sets(st, p, s, anchors);
+        }
         let lp = if side {
             self.m.side_loop[p].expect("a side branch exits a loop")
         } else {
@@ -864,8 +1053,8 @@ impl<'m> Engine<'m> {
         let ctx = self.m.ctx[x];
         for (i, &a) in anchors.iter().enumerate() {
             for &b in &anchors[i + 1..] {
-                let pa = self.attachment_of(a, true);
-                let pb = self.attachment_of(b, true);
+                let pa = self.true_attachment(a);
+                let pb = self.true_attachment(b);
                 for p in pa.iter() {
                     for q in pb.iter() {
                         let Some(k) = (0..p.len().min(q.len())).find(|&k| p[k] != q[k]) else {
@@ -1068,7 +1257,19 @@ impl<'m> Engine<'m> {
             };
             act.alt = u8::try_from(ai).unwrap();
             let id = self.it.fact(key);
-            let by_attachment = self.cfg.admission_identity == AdmissionIdentity::Attachment;
+            // A `LoopVisitKey` carries no attachment, so a loop entry is one
+            // per visit whatever its class.
+            let is_entry = self.m.nodes[x].entry_of.is_some();
+            let by_attachment = !is_entry
+                && match self.cfg.admission_identity {
+                    AdmissionIdentity::Attachment => true,
+                    AdmissionIdentity::Scope => false,
+                    AdmissionIdentity::ByClass => self.m.per_visit[x],
+                };
+            let by_attachment = by_attachment
+                || (is_entry
+                    && self.cfg.admission_identity == AdmissionIdentity::Attachment
+                    && self.cfg.attachment != AttachmentRule::Sets);
             let mine = self.attachment(id);
             let others: Vec<u32> = self
                 .facts_at(st, x, s_new)
@@ -1263,6 +1464,8 @@ impl<'m> Engine<'m> {
                 }
             }
         } else {
+            // One occurrence per common anchor (§4.8), so that a group whose
+            // members are per-visit has one occurrence per attachment.
             let ctx = self.m.ctx[coh.members[0]];
             for s in self.visit_scopes(st, ctx) {
                 let per: Vec<Vec<u32>> = coh
@@ -1273,9 +1476,16 @@ impl<'m> Engine<'m> {
                 if per.iter().any(Vec::is_empty) {
                     continue;
                 }
-                let members: Vec<u32> = per.iter().map(|v| v[0]).collect();
-                let anc = self.it.key(members[0]).anchor.clone();
-                out.push((s, anc, members, coh.members.len() as u64));
+                for &f0 in &per[0] {
+                    let anc = self.it.key(f0).anchor.clone();
+                    let members: Option<Vec<u32>> = per
+                        .iter()
+                        .map(|v| v.iter().copied().find(|&f| self.it.key(f).anchor == anc))
+                        .collect();
+                    if let Some(members) = members {
+                        out.push((s, anc, members, coh.members.len() as u64));
+                    }
+                }
             }
         }
         out
@@ -1293,19 +1503,29 @@ impl<'m> Engine<'m> {
                 continue;
             }
             let coh = self.m.nodes[g].cohort.clone().unwrap();
-            for (s, anc, members, n) in self.occurrences(st, g) {
-                if coh.site.is_none() {
-                    let anchors: BTreeSet<Vec<u32>> = members
+            if coh.site.is_none() {
+                let ctx = self.m.ctx[coh.members[0]];
+                for s in self.visit_scopes(st, ctx) {
+                    let anchors: Vec<BTreeSet<Vec<u32>>> = coh
+                        .members
                         .iter()
-                        .map(|&f| self.it.key(f).anchor.clone())
+                        .map(|&mm| {
+                            self.facts_at(st, mm, s)
+                                .iter()
+                                .map(|&f| self.it.key(f).anchor.clone())
+                                .collect()
+                        })
                         .collect();
-                    if anchors.len() > 1 {
+                    let all_in = anchors.iter().all(|a| !a.is_empty());
+                    if all_in && anchors.iter().any(|a| *a != anchors[0]) {
                         st.viol.insert(format!(
                             "group-members-not-co-admitted: {}",
                             self.m.nodes[g].name
                         ));
                     }
                 }
+            }
+            for (s, anc, members, n) in self.occurrences(st, g) {
                 let ck = FactKey {
                     kind: FKind::Cohort,
                     node: g,
@@ -1536,10 +1756,76 @@ impl<'m> Engine<'m> {
         st
     }
 
+    /// Whether fail-fast members launch by an explicit event.
+    fn explicit_launch(&self) -> bool {
+        self.cfg.member_final == MemberFinal::LaunchOrCancel || self.env.crashes > 0
+    }
+
     pub fn events(&mut self, st: &St) -> Vec<Ev> {
         let stopped = self.stopped_members(st);
+        let explicit = self.explicit_launch();
+        let lc = self.cfg.member_final == MemberFinal::LaunchOrCancel;
         let mut evs = vec![];
+        let mut crashable = false;
         for (&f, fs) in &st.facts {
+            if explicit && self.fail_fast_member(f) {
+                let stop = stopped.contains(&f);
+                let claim = st.claims.get(&f).copied();
+                match fs {
+                    FS::Pending(r) if *r != UNSET && !st.lost.contains(&f) => {
+                        crashable = true;
+                        match claim {
+                            None => {
+                                if lc {
+                                    // Without crashes, an unclaimed member that
+                                    // settles was launched. A stale
+                                    // coordinator's launch after the stop is
+                                    // explored only with concurrent claims;
+                                    // otherwise it is fact-equivalent to a
+                                    // launch before the stop.
+                                    if self.env.crashes > 0 || (stop && self.env.divergent) {
+                                        evs.push(Ev::Launch(f));
+                                    } else {
+                                        evs.push(Ev::Settle(f));
+                                    }
+                                } else if !stop {
+                                    // Revision 4: launch checks for a stop.
+                                    evs.push(Ev::Launch(f));
+                                }
+                                if stop {
+                                    evs.push(Ev::Cancel(f, false));
+                                }
+                            }
+                            Some(Claim::Launch) => {
+                                evs.push(Ev::Settle(f));
+                                if stop {
+                                    evs.push(Ev::Cancel(f, true));
+                                    if lc && self.env.divergent && !st.conflicts.contains(&f) {
+                                        evs.push(Ev::Diverge(f));
+                                    }
+                                }
+                                if st.held.contains(&f) {
+                                    evs.push(Ev::Lose(f));
+                                }
+                            }
+                            Some(Claim::Cancel) => {}
+                        }
+                    }
+                    FS::Cancelled { running, .. } => {
+                        if lc && !running && self.env.divergent && !st.conflicts.contains(&f) {
+                            evs.push(Ev::Diverge(f));
+                        }
+                        if st.recovered.contains(&f)
+                            && !st.lost.contains(&f)
+                            && st.writes.get(&f).copied().unwrap_or(0) < 2
+                        {
+                            evs.push(Ev::LateReport(f));
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
             match fs {
                 FS::Pending(r) if *r != UNSET => {
                     evs.push(Ev::Settle(f));
@@ -1564,21 +1850,161 @@ impl<'m> Engine<'m> {
                 _ => {}
             }
         }
+        if crashable && st.crashes < self.env.crashes {
+            evs.push(Ev::Crash);
+        }
         evs
+    }
+
+    /// Record one final-record write for member `f`, checking §4.8's
+    /// invariants: one writer, and no `cancelled` without a `GroupStop`.
+    fn write_final(&self, s: &mut St, f: u32, rec: FS, stopped: &BTreeSet<u32>, who: &str) {
+        let w = s.writes.entry(f).or_default();
+        *w += 1;
+        if *w > 1 {
+            s.viol.insert(format!(
+                "two-writers: {} final record written twice (second by {who})",
+                self.describe(f)
+            ));
+        }
+        if matches!(rec, FS::Cancelled { .. }) && !stopped.contains(&f) {
+            s.viol.insert(format!(
+                "cancel-without-stop: {} cancelled by {who} with no GroupStop",
+                self.describe(f)
+            ));
+        }
+        s.facts.insert(f, rec);
+    }
+
+    /// Register a claim on `f`'s launch-or-cancel key: the first one wins, and
+    /// a different second one is recorded as a divergent claim with no effect.
+    fn register(s: &mut St, f: u32, c: Claim) -> bool {
+        match s.claims.get(&f) {
+            None => {
+                s.claims.insert(f, c);
+                true
+            }
+            Some(&e) if e == c => true,
+            Some(_) => {
+                s.conflicts.insert(f);
+                false
+            }
+        }
     }
 
     /// Apply an event and run the step, without branching.
     pub fn apply_raw(&mut self, st: &St, ev: Ev) -> St {
         let mut s = st.clone();
+        let explicit = self.explicit_launch();
+        let lc = self.cfg.member_final == MemberFinal::LaunchOrCancel;
         match ev {
             Ev::Settle(f) => {
                 if let Some(FS::Pending(r)) = s.facts.get(&f).cloned() {
-                    s.facts.insert(f, FS::Settled(r));
+                    if explicit && self.fail_fast_member(f) {
+                        if lc && !Self::register(&mut s, f, Claim::Launch) {
+                            return s;
+                        }
+                        let stopped = self.stopped_members(&s);
+                        self.write_final(&mut s, f, FS::Settled(r), &stopped, "runner");
+                        if s.held.remove(&f) {
+                            s.unheld.insert(f);
+                        }
+                    } else {
+                        s.facts.insert(f, FS::Settled(r));
+                    }
                 }
             }
             Ev::Cancel(f, running) => {
                 if let Some(FS::Pending(r)) = s.facts.get(&f).cloned() {
-                    s.facts.insert(f, FS::Cancelled { running, res: r });
+                    if explicit && self.fail_fast_member(f) {
+                        if !running && lc && !Self::register(&mut s, f, Claim::Cancel) {
+                            return s;
+                        }
+                        let stopped = self.stopped_members(&s);
+                        let who = if running { "runner" } else { "coordinator" };
+                        self.write_final(
+                            &mut s,
+                            f,
+                            FS::Cancelled { running, res: r },
+                            &stopped,
+                            who,
+                        );
+                        if s.held.remove(&f) {
+                            s.unheld.insert(f);
+                        }
+                    } else {
+                        s.facts.insert(f, FS::Cancelled { running, res: r });
+                    }
+                }
+            }
+            Ev::Launch(f) => {
+                if lc {
+                    Self::register(&mut s, f, Claim::Launch);
+                } else {
+                    s.claims.insert(f, Claim::Launch);
+                }
+            }
+            Ev::Diverge(f) => {
+                // The other claim than the effective one, by a concurrent
+                // coordinator.
+                let other = match s.claims.get(&f) {
+                    Some(Claim::Launch) => Claim::Cancel,
+                    _ => Claim::Launch,
+                };
+                Self::register(&mut s, f, other);
+            }
+            Ev::Lose(f) => {
+                s.lost.insert(f);
+            }
+            Ev::LateReport(f) => {
+                let stopped = self.stopped_members(&s);
+                let keep = s.facts[&f].clone();
+                self.write_final(&mut s, f, keep, &stopped, "runner (provenance only)");
+            }
+            Ev::Crash => {
+                s.crashes += 1;
+                let stopped = self.stopped_members(&s);
+                let pending: Vec<(u32, u8)> = s
+                    .facts
+                    .iter()
+                    .filter_map(|(f, fs)| match fs {
+                        FS::Pending(r) if *r != UNSET && self.fail_fast_member(*f) => {
+                            Some((*f, *r))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                for (f, r) in pending {
+                    let launched = s.claims.get(&f) == Some(&Claim::Launch);
+                    let stop = stopped.contains(&f);
+                    match self.cfg.recovery {
+                        Recovery::Held => {
+                            if launched {
+                                s.held.insert(f);
+                            } else if stop && Self::register(&mut s, f, Claim::Cancel) {
+                                let rec = FS::Cancelled {
+                                    running: false,
+                                    res: r,
+                                };
+                                self.write_final(&mut s, f, rec, &stopped, "recovery");
+                            }
+                        }
+                        Recovery::AfterStopOnly | Recovery::Unconditional => {
+                            let cancel = stop || self.cfg.recovery == Recovery::Unconditional;
+                            if cancel {
+                                let rec = FS::Cancelled {
+                                    running: launched,
+                                    res: r,
+                                };
+                                self.write_final(&mut s, f, rec, &stopped, "recovery");
+                                if launched {
+                                    s.recovered.insert(f);
+                                }
+                            } else if launched {
+                                s.held.insert(f);
+                            }
+                        }
+                    }
                 }
             }
             Ev::Recover(f) => {

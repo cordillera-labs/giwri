@@ -736,3 +736,149 @@ pub fn final_join() -> Ritual {
         .ok(&[]);
     r
 }
+
+// ── Revision-5 cases ──────────────────────────────────────────────────────
+
+/// §7.2 rule 1, revision 5: an outer loop continued by the `Exhaustion` of a
+/// directly nested loop ("retry the round when the inner loop ran out").
+/// `ship` takes the inner loop's real exit.
+#[must_use]
+pub fn again_on_inner_exhaustion() -> Ritual {
+    let mut r = Ritual::new("again-on-inner-exhaustion");
+    r.summon("outer")
+        .max(3)
+        .again(exhausted("inner"))
+        .input("project.capture")
+        .ok(&["seed"]);
+    r.summon("inner")
+        .max(3)
+        .again(outcome("ic", "revise"))
+        .state("d", "outer.seed", "inner.d")
+        .input("inner.state.d")
+        .ok(&["d"]);
+    r.summon("ic")
+        .input("inner.d")
+        .out("ready", &["notes"])
+        .out("revise", &["notes"]);
+    r.summon("ship")
+        .when(outcome("ic", "ready"))
+        .input("ic.notes")
+        .ok(&[]);
+    r
+}
+
+/// §7.2 rule 1, revision 5: an outer `again` naming an inner gate outcome
+/// that excludes the inner `again` (`ic: restart`), so it holds at most once
+/// per outer visit. Revision 5 refuses it; the workaround is a direct member.
+#[must_use]
+pub fn again_on_inner_exit_gate() -> Ritual {
+    let mut r = Ritual::new("again-on-inner-exit-gate");
+    r.summon("outer")
+        .max(3)
+        .again(outcome("ic", "restart"))
+        .input("project.capture")
+        .ok(&["seed"]);
+    r.summon("inner")
+        .max(3)
+        .again(outcome("ic", "revise"))
+        .state("d", "outer.seed", "inner.d")
+        .input("inner.state.d")
+        .ok(&["d"]);
+    r.summon("ic")
+        .input("inner.d")
+        .out("ready", &["notes"])
+        .out("revise", &["notes"])
+        .out("restart", &["notes"]);
+    r.summon("ship")
+        .when(outcome("ic", "ready"))
+        .input("ic.notes")
+        .ok(&[]);
+    r
+}
+
+/// The same with the workaround §7.2 rule 1 names: an exit consumer of the
+/// inner loop that is a direct member of the outer one.
+#[must_use]
+pub fn again_on_direct_member() -> Ritual {
+    let mut r = again_on_inner_exit_gate();
+    r.name = "again-on-direct-member".into();
+    r.get("outer").again(outcome("og", "restart"));
+    r.summon("og")
+        .when(outcome("ic", "restart"))
+        .out("restart", &[]);
+    r
+}
+
+/// §5.2 per-scope proof for a nested exit: `esc` at the root takes the inner
+/// loop's `Exhaustion`, which is once per *outer* visit, and the outer loop
+/// can continue after it (`og` reads `any [ic: ready, exhausted inner]`).
+#[must_use]
+pub fn nested_exit() -> Ritual {
+    let mut r = nested_back_edge();
+    r.name = "nested-exit".into();
+    r.summon("esc")
+        .when(exhausted("inner"))
+        .input("ic.notes")
+        .ok(&["out"]);
+    r
+}
+
+/// Attachment through records: a static group and a Gather whose members are
+/// per-visit (they read every review visit's notes), each consumed downstream.
+#[must_use]
+pub fn per_visit_cohorts() -> Ritual {
+    let mut r = side_branch();
+    r.name = "per-visit-cohorts".into();
+    for s in ["s1", "s2"] {
+        r.summon(s).input("review.notes").out("ok", &["out"]);
+    }
+    r.group("g", &["s1", "s2"], None, vec![("ok", all("ok"))]);
+    r.summon("tally")
+        .when(outcome("g", "ok"))
+        .input("s1.out")
+        .ok(&[]);
+    r.site("fan", "w", "log.out", &[1]);
+    r.summon("w").input("expansion.item").out("ok", &["v"]);
+    r.gather("gw", "fan", vec![("ok", all("ok"))]);
+    r.summon("tally2").when(outcome("gw", "ok")).ok(&[]);
+    r
+}
+
+/// A loop whose entry is downstream of a per-visit fact: `relog` starts once
+/// per `review` visit, but `LoopVisitKey` and visit paths carry no attachment.
+#[must_use]
+pub fn per_visit_loop() -> Ritual {
+    let mut r = side_branch();
+    r.name = "per-visit-loop".into();
+    r.summon("relog")
+        .max(2)
+        .again(outcome("rg", "again"))
+        .input("log.out")
+        .ok(&["x"]);
+    r.summon("rg")
+        .input("relog.x")
+        .out("again", &[])
+        .out("done", &[]);
+    r
+}
+
+/// A per-visit fact entering a loop body: `m2`, a member of the later loop
+/// `q`, reads every review visit's `log.out`. `log` is not a member of
+/// `review`, so §7.2 rule 2 does not gate it, and `q`'s entry reads only the
+/// capture, so rule 5 has no common loop to check.
+#[must_use]
+pub fn per_visit_member() -> Ritual {
+    let mut r = side_branch();
+    r.name = "per-visit-member".into();
+    r.summon("q")
+        .max(2)
+        .again(outcome("gq", "again"))
+        .input("project.capture")
+        .ok(&["x"]);
+    r.summon("m2").input("q.x").input("log.out").ok(&["y"]);
+    r.summon("gq")
+        .input("m2.y")
+        .out("again", &[])
+        .out("done", &[]);
+    r
+}

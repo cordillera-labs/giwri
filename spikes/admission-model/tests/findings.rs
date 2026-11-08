@@ -1,6 +1,6 @@
-//! F1–F11 under revision 4. Each test asserts that the defect is gone under
-//! `Config::default()` (the literal revision-4 reading), and that it is still
-//! exhibited under the revision-3 setting that produced it.
+//! F1–F11. Each test asserts that the defect is gone under `Config::default()`
+//! (the literal revision-5 reading, which keeps every revision-4 fix), and that
+//! it is still exhibited under the revision-3 setting that produced it.
 
 mod common;
 

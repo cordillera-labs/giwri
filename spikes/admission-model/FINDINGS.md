@@ -3,14 +3,15 @@
 **Spike:** `agent-plans/2026-11-07-admission-reference-model-spike.md`, authorized 2026-11-07.
 **Specification modelled:** `agent-plans/2026-11-07-consumer-declared-admission.md`.
 - §§1–6 record the first run, against revision 3.
-- §7 records phase 0.2a, the re-run against revision 4. Read it first.
+- §7 records phase 0.2a, the re-run against revision 4.
+- §8 records phase 0.2c, the verification of revision 5. Read it first.
 
-**Model:** `spikes/admission-model/` is a throwaway, `std`-only crate with its own workspace. Run it with `CARGO_TARGET_DIR=$HOME/.cache/giwri-spike-target cargo test`, which takes about 70 seconds.
+**Model:** `spikes/admission-model/` is a throwaway, `std`-only crate with its own workspace. Run it with `CARGO_TARGET_DIR=$HOME/.cache/giwri-spike-target cargo test`, which takes about 110 seconds.
 
-Each finding has a test in `tests/findings.rs` (F1–F11), `tests/rev4_findings.rs` (N1–N5), `tests/rev4_cases.rs` (§11 cases 17–25) or `tests/mutations.rs`.
+Each finding has a test in `tests/findings.rs` (F1–F11), `tests/rev4_findings.rs` (N1–N5 under revision 4), `tests/rev5_findings.rs` (N1–N5 resolved, N2's crash model, R1–R5), `tests/rev4_cases.rs` (§11 cases 17–25) or `tests/mutations.rs`.
 - Every interpretation choice is a named field of `src/config.rs`.
-- `Config::default()` is now the literal revision-4 reading. `Config::rev3()` is the first run's revision-3 reading, and `Config::rev4_refined()` adds this run's proposed refinements.
-- `tests/survey.rs` compares the checker with exhaustive exploration on every case and prints the table in §7.4.
+- `Config::default()` is now the literal revision-5 reading. `Config::rev4()` is the second run's revision-4 reading, and `Config::rev3()` the first run's revision-3 reading. `Config::rev4_refined()` and `Config::rev5_refined()` add each run's proposed refinements.
+- `tests/survey.rs` compares the checker with exhaustive exploration on every case and prints the table in §8.5.
 
 ## 1. Summary (revision 3)
 
@@ -531,6 +532,242 @@ Rows marked "rev3:" use the revision-3 setting named in §7.1. N-rows use the de
 | N3 final join (any once fact) | [("review", 2)] | 29 | 3 | accept | clean | 0 | {} |
 | N5 overlapping pair, nested | [("la", 2), ("lb", 2)] | 590 | 73 | accept | at-most-once×1; other×1 | 0 | {} |
 | N5 (again exit-gated) | [("la", 2), ("lb", 2)] | 590 | 73 | AgainNotExitGated | at-most-once×1; other×1 | 0 | {} |
+| rev3: F2 side branch | [("review", 3)] | 128 | 4 | accept | at-most-once×2; ceiling×2 | 0 | {} |
+| rev3: F3 side-branch join | [("review", 2)] | 57 | 3 | accept | at-most-once×1; ceiling×1; other×2 | 0 | {} |
+| rev3: F3 join (rule 0, no check) | [("review", 2)] | 61 | 3 | accept | other×2 | 0 | {} |
+| rev3: F5 nested back-edge | [("outer", 2), ("inner", 2)] | 73 | 21 | accept | other×1 | 0 | {} |
+| rev3: F6 merge precedence | [] | 445 | 92 | accept | undecided×3 | 3 | {} |
+| rev3: F7 back-edge from fold | [("review", 3)] | 29 | 4 | UndecidedBackEdgeInput | clean | 0 | {} |
+| rev3: two outer rounds (F11 flag) | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {("escalate", 2), ("implement", 3)} |
+
+## 8. Revision 5 verification (phase 0.2c)
+
+**Specification.** Plan revision 5 at `eb76042e`. Line references below are to that commit.
+
+**Configuration.**
+- `Config::default()` is the literal revision-5 reading. `Config::rev4()` is the second run's default, unchanged, so each of N1–N5 is still shown under it. `Config::rev3()` is now built on `rev4()` and is otherwise unchanged.
+- `Config::rev5_refined()` is the default plus this run's proposed refinements for R1–R3 (`PerScopeRule::EveryLoop`, `records_inherit`, `per_visit_gated`).
+- Two revision-5 sentences have two readings, and the default is the literal one:
+  - **Which attached visits must come from a once fact** (`PerScopeRule`). §5.2 normalizes an attachment to the deepest visit on each nesting chain (line 852), and then asks that "every attached visit comes from a once-per-parent-visit fact" (line 855). After normalization only the deepest visits are left, so the literal check covers only the deepest loops (`DeepestVisit`). R1 shows that this is unsound.
+  - **Whether records pass attachments on** (`records_inherit`). Line 851 inherits from "the anchor *Activations*". A group result, a Gather result and an `Exhaustion` are not Activations. R2 shows the consequence.
+
+**Added to the model.**
+- **Attachment sets** (`AttachmentRule::Sets`, `Engine::attachment_sets`).
+  - An Activation adds each anchor's visit path. If the anchor is an Activation, it also adds that anchor's attachment. That includes a loop entry's lead-in and an expansion member's site, which revision 4's model exempted.
+  - Paths that name another visit of a loop enclosing the scope are dropped, such as an entry's anchor in visit n−1. The result is the antichain of deepest paths.
+- **Per-scope and per-visit classification** (`checker::per_visit_loops`, `Model::classify`).
+  - It is decided with the §7.1 analysis's once-per-parent-visit facts. An `Exhaustion` descends from its entry's lead-in, which `escalate` needs, because `implement`'s visit 1 attaches to a `plan` visit.
+  - **Identity** (`AdmissionIdentity::ByClass`). A per-scope Summon is admitted at most once per scope, so property 1 now also checks the classification. A per-visit Summon is admitted at most once per attachment. A loop entry is at most once per visit whatever its class, because a `LoopVisitKey` carries no attachment.
+  - **Rule 3 for a per-visit producer** filters its facts by the exiting visit of every loop its attachment names.
+  - **Ceiling.** A per-scope Summon counts its enclosing loops. A per-visit Summon also counts each loop its attachment names.
+- **Group occurrences.** There is one occurrence per common anchor (§4.8), so a group of per-visit members has one per attachment. Before, the model took the first member fact per scope.
+- **§7.2 rule 1** (`AgainRule::OwnLevel`).
+  - The checker refuses an `again` atom on a nested gate (`AgainNamesNestedGate`) and accepts a directly nested loop's `Exhaustion`.
+  - Exploration runs `again = { exhausted = "inner" }` through the same decision-point code: `again_on_inner_exhaustion` explores clean.
+- **N2: launch-or-cancel and crashes** (`MemberFinal::LaunchOrCancel`, `Recovery::Held`, `engine::Env`).
+  - The member's key holds the first registered claim (`St::claims`). A different second claim is recorded in `St::conflicts` and has no effect.
+  - Every final-record write is counted (`St::writes`).
+  - `Ev::Crash` keeps facts and loses everything else. Then:
+    - a launched member without a result is held;
+    - under a `GroupStop`, an unlaunched member is claimed `cancelled` through its key;
+    - without a `GroupStop`, nothing changes.
+  - A held member's runner outcome may arrive later (`Settle`, or `Cancel(running)`), or never (`Ev::Lose`).
+  - With `Env::divergent`, a stale coordinator may launch after the stop, and the other claim is attempted on every key.
+  - **New properties** (`Props::final_records`): `two-writers`, `cancel-without-stop`, `claim-effect` (a record that contradicts the effective claim), and `result-before-final`. `Props::held_terminals` counts runs left open by a lost runner.
+  - **Reduction.** Without `Env`, a stale launch is fact-equivalent to a launch before the stop, so it is not explored separately, and every specimen's state space is unchanged.
+
+### 8.1 N1–N5 and F1–F11 under revision 5
+
+`tests/rev5_findings.rs` shows each N-defect resolved under the defaults. `tests/rev4_findings.rs` shows each still exhibited under `Config::rev4()`.
+
+| # | Revision-5 rule | Under the defaults | Under `rev4()`, still exhibited |
+|---|---|---|---|
+| N1 | Inherited attachment sets; per-visit class | `log`, `log2` and `tally` are per-visit. The chain is accepted and clean, and `tally`'s non-frontier `log.out` shares `tally`'s attachment | `multi-admission: log2 admitted 2 times in scope root`, ceiling ×2 |
+| N2 | Launch-or-cancel key; held recovery | `fail_fast_group` with one crash and divergent claims: 11,155 states and 2,984 terminals, with every property holding (§8.2) | `AfterStopOnly`: `two-writers` (recovery's `cancelled`, then the runner). `Unconditional`: `cancel-without-stop`, and `suites` recorded differently ×8 |
+| N3 | Rule 5: *some* once fact for each | `final_join` is accepted and clean. F3's `sink` is still refused | `SingleAttachmentViolated` |
+| N4 | Ceiling by class | `report` 1, `escalate` 1, `deliver` 1. A side branch (`log`) still counts 10 | 10, 50, 5 |
+| N5 | Rule 1 at the loop's own level | `overlapping_loops` is refused (`AgainNamesNestedGate`), and exploration shows the `two-exhaustions: la#2` the rule is about | Accepted |
+
+F1–F11 are all still resolved under the defaults. Each is still exhibited under its revision-3 setting (`tests/findings.rs`, and the survey's `rev3:` rows, which are identical to §7.4).
+
+### 8.2 N2: crash and recovery results
+
+Specimen: `fail_fast_group` (three members, `stop-on` fail, tolerance 0), with at most one crash and every second claim (`n2_resolved_launch_or_cancel_and_held_recovery`).
+- **Exactly one final record per member.** Every member whose runner is not lost has exactly one write. A lost one has none, and it stays pending.
+- **No cancellation without a `GroupStop`.** There are no `cancel-without-stop` records, in crash runs or in crash-free runs.
+- **Launch and cancel claims.** 2,394 terminals record a divergent claim. In every one, the record matches the effective claim:
+  - a won cancel has `cancelled` written by the coordinator, and no runner record;
+  - a won launch has only its runner's record.
+- **Outcomes after recovery.** 2,138 terminals have a member held by the crash whose runner's outcome arrived afterwards. It became the one final record.
+- **The group result waits.** In every terminal, the `suites` result exists exactly when no member's runner is lost. `result-before-final` never fires.
+- **Liveness boundary (expected, not a defect).** 968 terminals stay open: a launched member's runner is lost in the crash, the member stays held, and the group result and everything downstream wait for an operator.
+  - This is §4.8's stated trade (line 771) and §6's `held` class. A run is finished only when nothing is held, so no plan claim is violated.
+  - Revision 4's recovery made progress here by writing `cancelled`. That was N2's second writer.
+- **Determinism.** Every terminal without a lost runner matches the canonical crash-free replay under the same oracle. This is true of admissions, cohort records and stops.
+
+### 8.3 New findings against revision 5
+
+| # | Severity | Rule | One line |
+|---|---|---|---|
+| R1 | Major | §5.2 per-scope; §4.4 ceiling; §5.4 rule 2 | After normalization, a nested exit's attachment is one deepest visit, so its once fact proves per-scope only for the inner loop. An exit consumer at the root of an inner `Exhaustion` runs once per *outer* visit. |
+| R2 | Moderate | §5.2 inheritance | Inheritance is from anchor Activations only. A consumer of a group result or a Gather result over per-visit members inherits nothing, so its admissions share one attachment. |
+| R3 | Moderate | §5.2 "members are per-scope"; §7.2 rule 2; §5.4 rule 5 | A per-visit fact that is not a loop member can enter a later loop's body ungated. The member is admitted once per visit inside one loop visit. |
+| R4 | Minor | §7.2 rule 1 (precision) | Rule 1 refuses an outer `again` on an inner gate outcome that excludes the inner `again`. Exploration finds nothing wrong with it. |
+| R5 | Moderate | §4.8 launch-or-cancel; "divergent claim, handled as today" | The launch/cancel race is routine for independent coordinators, but its loser is a divergent claim, and today that stops projection for reconciliation. |
+| R6 | Minor, editorial | §4.4 line 615; §4.8 line 764 | Two sentences contradict or blur the new rules. |
+
+#### R1 (Major): the per-scope proof for a nested exit
+
+**Rule.** §5.2 (lines 852, 855): normalization keeps "only the deeper" visit on a nesting chain. An exit consumer is per-scope when "every attached visit comes from a once-per-parent-visit fact". §4.4 (line 653) gives a per-scope Summon "the product of its *enclosing* loops' budgets".
+
+**Failure** (`specimens::nested_exit`, `r1_…`). Take F5's `nested_back_edge`, where `og` reads `any [ic: ready, exhausted inner]` and may say `again`, and add a root Summon `esc` with `when = { exhausted = "inner" }`.
+- `esc`'s attachment normalizes to `outer#k/inner#n`, one visit of `inner`, which comes from an `Exhaustion`. So it is per-scope, with a ceiling of 1.
+- That `Exhaustion` is once per *`outer`* visit, and `outer` continues after it. With budgets 2 and 2, `esc` is admitted twice at the root: `multi-admission: esc admitted 2 times in scope root`, and the ceiling of 1 is breached.
+- Rule 2's uniqueness premise is false for `esc`. The checker accepts.
+- The same holds for an inner gate outcome that excludes the inner `again`, such as `when = ic: ready`.
+
+**The other reading** (check every attached loop, with the plain once facts) is sound, but it makes §2.3's `escalate` per-visit, because `exhausted implement` is not a once fact *of `prep`*. Its ceiling is then 5 × 10 = 50, which is N4 again. Neither reading gives what line 653 says, "`escalate` counts once per parent visit".
+
+**Refinement** (`PerScopeRule::EveryLoop`).
+- Every loop the attachment names needs a once fact of *that* loop.
+- A once fact is any fact visible in the loop's §7.1 scope that no reachable state has settled on a continuing visit. A nested loop's `Exhaustion` and nested gate outcomes count.
+- The ceiling multiplies only by the loops that have none.
+- Results:
+  - `esc` is per-visit, with ceiling 3 (`outer`'s budget), and explores clean.
+  - `escalate` and `deliver` stay per-scope with ceiling 1, because §7.1 shows that `exhausted implement` never co-occurs with `review: revise`.
+  - The refinement refuses no specimen.
+
+#### R2 (Moderate): attachment stops at a record
+
+**Rule.** §5.2 (line 851): "It also adds every visit in the anchor *Activations'* own attachments."
+
+**Failure** (`specimens::per_visit_cohorts`, `r2_…`).
+- **Group.** Side branches `s1` and `s2` each read `review.notes`, and form the static group `g`. `tally` runs when `g` is `ok`.
+- **Gather.** A per-visit expansion site `fan` over `log.out` has Gather `gw`, and `tally2` runs when `gw` is `ok`.
+- There is one group occurrence per review visit. But `tally`'s only anchor is the group result, which is not an Activation, so `tally` inherits nothing: both admissions have attachment `root`.
+- `tally` is per-visit by §5.2's other sentence: "every consumer of a per-visit Summon's facts is per-visit". That gives two admissions under one attachment, `multi-admission: tally admitted 2 times`, and the same for `tally2`. The checker accepts.
+- An `Exhaustion` of a loop whose entry is per-visit would have the same gap (not separately modelled; see R3).
+- Expansion members are fine: they anchor on the site's Activation.
+
+**Refinement** (`records_inherit`). A group result, a Gather result and an `Exhaustion` pass on their anchors' attachments. The case is then clean. §4.8 should also say that a group occurrence of per-visit members is keyed per attachment. The common-anchor key already gives that.
+
+#### R3 (Moderate): a per-visit fact can enter a loop body ungated
+
+**Rule.**
+- §5.2 (line 855): "Members and root Summons are per-scope."
+- §7.2 rule 2 gates a Summon whose frontier includes a fact *of a member of `L`*.
+- Rule 5 checks joins whose frontier facts' attachments share a loop.
+
+**Failure** (`specimens::per_visit_member`, `r3_…`). After §2.2 plus the side branch `log`, add a later loop `q` whose entry reads only the capture, and a member `m2` reading `q.x` and `log.out`.
+- `log` is not a member of `review`, so rule 2 does not apply to `m2`.
+- `q`'s entry attaches to nothing, so rule 5 has no common loop to check.
+- `m2` is per-visit, but it is a member. It runs once per review visit inside `q#1`, so `gq` settles twice.
+- Exploration then shows the outcome N5 showed:
+  - `loopvisit-conflict: q#2:q minted again under a different anchor`;
+  - `two-exhaustions: q#2`;
+  - in `q#2`, `cross-attachment-join: m2 joins review#1 and review#2`. `q#2` inherits `review#1` through its back edge.
+- The checker accepts.
+
+The direct shape is refused correctly. A later sibling loop's entry reading `log` is a continuation, so rule 2 refuses `log` (`per_visit_loop`: `ExitNotGated`).
+
+**Refinement** (`per_visit_gated`, code `PerVisitReachesContinuation`). Refuse a per-visit Summon that can reach a continuation, which enforces line 855's claim. It refuses `m2` and `gq`, and no specimen.
+
+#### R4 (Minor): rule 1 refuses a once-per-visit inner outcome
+
+**Failure** (`specimens::again_on_inner_exit_gate`, `r4_…`). Set `outer.again = ic: restart`, where `ic` is the inner gate, and `restart` excludes the inner `again`.
+- It holds at most once per `outer` visit, and exploration is clean.
+- Rule 1 refuses it (`AgainNamesNestedGate`, the only refusal). Revision 4's refinement (`again_exit_gated`) accepted it.
+
+The plan chose this deliberately. Its workaround, a direct member `og` that runs when `ic` is `restart` (`again_on_direct_member`), is accepted and clean. This is a precision note with a workaround, not a wrongly refused specimen.
+
+#### R5 (Moderate): the launch-or-cancel race stops projection
+
+**Rule.**
+- §4.8 (lines 764–765): "The first one registered wins. A different second claim on the same key is a divergent claim, handled as today… coordinators still operate independently."
+- Today (`docs/bounded-recurrence-v1-contract.md:152`), a divergent claim "is a divergent claim, not a replacement; projection stops for explicit reconciliation".
+
+**Failure** (`r5_launch_cancel_race_without_crash`). With no crash at all, a coordinator that has not yet seen the `GroupStop` launches a member while another cancels it.
+- The model confirms that the loser has no effect: one record, consistent with the winning claim. Every property holds.
+- But in a fail-fast group this race is the expected result of independent coordinators, not an anomaly. "Handled as today" turns each occurrence into a stopped projection that waits for an operator.
+
+**Needed.** The losing launch-or-cancel claim should be recorded as a preserved divergence that does not stop projection, because it changes no fact. Or the plan should restore revision 4's "launch authorization checks for a `GroupStop`" inside the claim's transaction.
+
+#### R6 (Minor, editorial)
+
+- **§4.4 line 615** still says "An `again` atom … may name a producer `P` inside a loop nested in `E`'s loop". §7.2 rule 1 (line 1016) now refuses exactly that, except for a directly nested `Exhaustion`.
+- **§4.8 line 764** puts launch and cancel "on one key, that member's final-record key". Read literally, a launched member's runner record is then "a different second claim on the same key", which is divergent. The intent is that a won launch reserves the key for the runner's record. The model implements that intent.
+
+### 8.4 What holds
+
+**Specimens.** Every §2 specimen, lead-in, retry case and §11 case 17–25 is accepted and clean under the defaults.
+- **No plan specimen is wrongly refused.** That includes §2.3: `prep.again = review: revise`, and `review`'s context is `prep`. `again_on_inner_exhaustion` and `again_on_direct_member` are accepted too.
+- `Config::rev5_refined()` refuses no specimen either (`rev5_refuses_no_specimen`), and still refuses every mutation.
+
+**Soundness (property 7).** Under the defaults, every accepted case explores clean except R1, R2 and R3.
+
+**Precision.** The only spurious refusal is R4.
+
+**Property 3.** Flagged equals varying on every default row.
+
+**State space.** Every specimen row's explored states, terminals and abstract sizes equal §7.4. The maxima are still 1,988 states per scope and 492 per projection, against 233,872 explored states.
+
+**Run.** 83 tests in about 110 s of wall time, including the build. The survey alone takes 80 s, and the peak is about 400 MB.
+
+### 8.5 Survey under revision 5
+
+Rows marked "rev4:" or "rev3:" use the named earlier setting. R-rows use the default unless a refinement is named. "Held terminals" are §8.2's liveness boundary, and "conflict terminals" are recorded divergent claims. Neither is a violation.
+
+| case | budgets | states | terminals | checker | exploration | varying | flagged-not-varying |
+|---|---|---|---|---|---|---|---|
+| repair | [] | 14 | 5 | accept | clean | 0 | {} |
+| review-loop | [("review", 3)] | 41 | 7 | accept | clean | 0 | {} |
+| feature (expansion, all suites fail) | [("prep", 1), ("plan", 2), ("implement", 2)] | 24079 | 5799 | accept | clean | 6 | {} |
+| feature (two outer rounds) | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {} |
+| feature (static group) | [("prep", 1), ("plan", 2), ("implement", 2)] | 21784 | 5046 | accept | clean | 6 | {} |
+| feature (crashes, pop≤3) | [("prep", 1), ("plan", 1), ("implement", 2)] | 233872 | 55762 | accept | clean | 6 | {} |
+| feature (budgets 3) | [("prep", 1), ("plan", 3), ("implement", 3)] | 4730 | 996 | accept | clean | 4 | {} |
+| reviewers | [] | 244 | 27 | accept | clean | 0 | {} |
+| shards pop≤4 | [] | 13071 | 3157 | accept | clean | 0 | {} |
+| votes pop≤4 | [] | 1569 | 121 | accept | clean | 0 | {} |
+| fail-fast group | [] | 157 | 38 | accept | clean | 3 | {} |
+| lead-in chain | [("review", 3)] | 26 | 6 | accept | clean | 0 | {} |
+| two-branch lead-in | [("review", 3)] | 34 | 7 | accept | clean | 0 | {} |
+| gated lead-in | [("review", 2)] | 20 | 4 | accept | clean | 0 | {} |
+| stateless retry | [("job", 3)] | 13 | 4 | accept | clean | 0 | {} |
+| retry + reuse + iteration | [("job", 3)] | 13 | 4 | accept | clean | 0 | {} |
+| 17 nested review loop | [("round", 2), ("review", 2)] | 77 | 21 | accept | clean | 0 | {} |
+| 18 side branch | [("review", 3)] | 128 | 4 | accept | clean | 0 | {} |
+| 19 side-branch join | [("review", 2)] | 61 | 3 | SingleAttachmentViolated | other×2 | 0 | {} |
+| 20 deep consumer | [("outer", 2), ("inner", 2)] | 81 | 21 | accept | clean | 0 | {} |
+| 21 nested back-edge | [("outer", 2), ("inner", 2)] | 73 | 21 | accept | clean | 0 | {} |
+| 23 back-edge from fold | [("review", 3)] | 29 | 4 | accept | clean | 0 | {} |
+| 25 fold without when | [("review", 3)] | 29 | 4 | accept | clean | 0 | {} |
+| any over parallel | [] | 26 | 4 | NonExclusiveAlternatives | at-most-once×1; ceiling×1 | 0 | {} |
+| optional from running member | [("review", 2)] | 47 | 6 | UndecidedOptionalInput | undecided×2; unflagged-varying {("report", 2)} | 1 | {} |
+| optional from side branch | [("review", 2)] | 66 | 6 | UndecidedOptionalInput | undecided×2; unflagged-varying {("report", 2)} | 1 | {} |
+| non-optional back-edge | [("review", 2)] | 2 | 1 | NonOptionalBackEdgeInput | clean | 0 | {} |
+| split without when | [("prep", 1), ("plan", 1), ("implement", 2)] | 10491 | 290 | ExitNotExclusiveWithAgain,NonExclusiveAlternatives,UndecidedBackEdgeInput,UndecidedOptionalInput | undecided×2; other×1; unflagged-varying {("escalate", 5), ("implement", 6)} | 6 | {} |
+| review on implement.work | [("prep", 1), ("plan", 1), ("implement", 2)] | 2819 | 82 | ExitNotExclusiveWithAgain,ExitNotGated | other×1 | 4 | {} |
+| Mo3 retry exact reuse | [("job", 3)] | 7 | 2 | ExactReuseWithoutVaryingInput | clean | 0 | {} |
+| again on inner exhaustion | [("outer", 2), ("inner", 2)] | 23 | 5 | accept | clean | 0 | {} |
+| again on a direct member | [("outer", 2), ("inner", 2)] | 52 | 13 | accept | clean | 0 | {} |
+| N1 side-branch chain | [("review", 2)] | 182 | 3 | accept | clean | 0 | {} |
+| N2 fail-fast group, crash + divergent claims | [] | 11155 | 2984 | accept | (held terminals 968); (conflict terminals 2394) | 3 | {} |
+| N3 final join | [("review", 2)] | 29 | 3 | accept | clean | 0 | {} |
+| N5 overlapping pair (rule 1) | [("la", 2), ("lb", 2)] | 590 | 73 | AgainNamesNestedGate | at-most-once×1; other×1 | 0 | {} |
+| R1 nested exit | [("outer", 2), ("inner", 2)] | 111 | 21 | accept | at-most-once×1; ceiling×1 | 0 | {} |
+| R1 nested exit (every loop) | [("outer", 2), ("inner", 2)] | 111 | 21 | accept | clean | 0 | {} |
+| R2 per-visit cohorts | [("review", 2)] | 3782 | 3 | accept | at-most-once×2 | 0 | {} |
+| R2 (records inherit) | [("review", 2)] | 3782 | 3 | accept | clean | 0 | {} |
+| R3 per-visit member | [("review", 2), ("q", 2)] | 2830 | 37 | accept | at-most-once×1; admitted-nondet×7; other×3 | 0 | {} |
+| R3 (per-visit gated) | [("review", 2), ("q", 2)] | 2830 | 37 | PerVisitReachesContinuation | at-most-once×1; admitted-nondet×7; other×3 | 0 | {} |
+| R4 again on inner exit gate | [("outer", 2), ("inner", 2)] | 46 | 13 | AgainNamesNestedGate | clean | 0 | {} |
+| feature, refinements (rev5_refined) | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {} |
+| rev4: N1 side-branch chain | [("review", 2)] | 182 | 3 | accept | at-most-once×2; ceiling×2 | 0 | {} |
+| rev4: N2 crash (AfterStopOnly) | [] | 4081 | 962 | accept | final-records×3; (held terminals 296) | 3 | {} |
+| rev4: N2 crash (Unconditional) | [] | 1299 | 348 | accept | admitted-nondet×8; final-records×9 | 3 | {} |
+| rev4: N3 final join | [("review", 2)] | 29 | 3 | SingleAttachmentViolated | clean | 0 | {} |
+| rev4: N5 overlapping pair, nested | [("la", 2), ("lb", 2)] | 590 | 73 | accept | at-most-once×1; other×1 | 0 | {} |
 | rev3: F2 side branch | [("review", 3)] | 128 | 4 | accept | at-most-once×2; ceiling×2 | 0 | {} |
 | rev3: F3 side-branch join | [("review", 2)] | 57 | 3 | accept | at-most-once×1; ceiling×1; other×2 | 0 | {} |
 | rev3: F3 join (rule 0, no check) | [("review", 2)] | 61 | 3 | accept | other×2 | 0 | {} |

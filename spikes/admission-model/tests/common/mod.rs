@@ -31,3 +31,18 @@ pub fn classes(e: &Exploration, t: &admission_model::engine::St) -> Vec<LeafClas
     v.sort();
     v
 }
+
+pub fn run_env<'m>(
+    m: &'m Model,
+    budgets: &[(&str, u32)],
+    env: admission_model::engine::Env,
+) -> (CheckReport, Exploration<'m>, Props) {
+    let c = check(m);
+    let mut e = admission_model::explore::explore_env(m, budgets, env);
+    let p = e.properties(&c.flagged);
+    eprintln!(
+        "[{}] budgets {budgets:?} env {env:?}: {} states, {} terminals; held {}, conflicts {}, recovered {}",
+        m.name, p.states, p.terminals, p.held_terminals, p.conflict_terminals, p.recovered_after_crash
+    );
+    (c, e, p)
+}

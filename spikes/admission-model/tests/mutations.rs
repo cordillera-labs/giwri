@@ -1,6 +1,6 @@
 //! Spike plan §4: review-finding mutations (each refused statically, or
-//! exhibiting the defect under the revision-2 rule and fixed under revisions 3
-//! and 4; `Config::default()` is revision 4)
+//! exhibiting the defect under the revision-2 rule and fixed under revisions
+//! 3–5; `Config::default()` is revision 5)
 //! and guardrail mutations (each refused). Property 7 soundness is checked
 //! alongside: where the checker refuses for timing, exploration must show it.
 

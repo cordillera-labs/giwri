@@ -10,7 +10,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::cohort::{evaluate, stop_fires, validate, CohortForm, Eval};
-use crate::config::{BackEdgeDecided, CheckerMode, CoConjunct, SingleAttachment, TimingFlag};
+use crate::config::{
+    AgainRule, BackEdgeDecided, CheckerMode, CoConjunct, PerScopeRule, SingleAttachment, TimingFlag,
+};
 use crate::model::{AltC, AtomC, Kind, Model, Refusal, SrcC};
 use crate::ritual::{Disp, ResultSpec};
 
@@ -65,7 +67,11 @@ pub fn check(m: &Model) -> CheckReport {
     }
     match m.cfg.checker_mode {
         CheckerMode::JointSpace => joint_space(m, &mut rep),
-        CheckerMode::Reachable => Analyzer::new(m).run(&mut rep),
+        CheckerMode::Reachable => {
+            let mut an = Analyzer::new(m);
+            an.gen = m.cfg.per_scope == PerScopeRule::EveryLoop;
+            an.run(&mut rep);
+        }
     }
     rep.refusals.sort();
     rep.refusals.dedup();
@@ -229,10 +235,34 @@ fn structural(m: &Model, rep: &mut CheckReport) {
             for alt in &m.again_alts[x] {
                 for a in &alt.atoms {
                     let p = a.producer();
-                    let gated = matches!(a, AtomC::Outcome(..))
-                        && is_member_of(m, p, l)
-                        && (m.nodes[p].cohort.is_some()
-                            || m.nodes[p].alphabet.iter().any(|r| r.outcome.is_some()));
+                    let is_gate = m.nodes[p].cohort.is_some()
+                        || m.nodes[p].alphabet.iter().any(|r| r.outcome.is_some());
+                    if m.cfg.again_rule == AgainRule::OwnLevel {
+                        // §7.2 rule 1, revision 5: the loop's own level only.
+                        let own_gate =
+                            matches!(a, AtomC::Outcome(..)) && m.ctx[p] == Some(l) && is_gate;
+                        let nested_exh = matches!(a, AtomC::Exhausted(_))
+                            && m.nodes[p]
+                                .exh_of
+                                .is_some_and(|il| m.loops[il].parent == Some(l));
+                        if own_gate || nested_exh {
+                            continue;
+                        }
+                        let nested = is_member_of(m, p, l) && m.ctx[p] != Some(l);
+                        rep.refuse(
+                            if nested {
+                                "AgainNamesNestedGate"
+                            } else {
+                                "UngatedAgain"
+                            },
+                            format!(
+                                "{}'s again names {}, not a gate outcome at its own level or a directly nested loop's exhaustion",
+                                node.name, m.nodes[p].name
+                            ),
+                        );
+                        continue;
+                    }
+                    let gated = matches!(a, AtomC::Outcome(..)) && is_member_of(m, p, l) && is_gate;
                     if !gated {
                         rep.refuse(
                             "UngatedAgain",
@@ -363,6 +393,28 @@ fn structural(m: &Model, rep: &mut CheckReport) {
             }
         }
     }
+    // Revision-5 refinement: a per-visit Summon reaches no continuation.
+    if m.cfg.per_visit_gated {
+        for x in 0..n {
+            if m.per_visit[x]
+                && m.nodes[x].kind == Kind::Summon
+                && m.nodes[x].template_of.is_none()
+                && m.reaches_any_continuation(x)
+            {
+                rep.refuse(
+                    "PerVisitReachesContinuation",
+                    format!(
+                        "{} is admitted once per visit of {:?} but can reach a continuation",
+                        m.nodes[x].name,
+                        m.side_exits[x]
+                            .iter()
+                            .map(|&l| m.nodes[m.loops[l].entry].name.clone())
+                            .collect::<Vec<_>>()
+                    ),
+                );
+            }
+        }
+    }
     // §7.2 rule 2, structural part.
     for x in 0..n {
         let reads: BTreeMap<usize, Vec<&String>> = {
@@ -446,6 +498,64 @@ fn flag_timing(m: &Model, rep: &mut CheckReport) {
             }
         }
     }
+}
+
+/// §5.2 revision 5: for each node, the loops whose visits distinguish its
+/// admissions (empty for a per-scope node), decided with §7.1's
+/// once-per-parent-visit facts.
+///
+/// - `PerScopeRule::DeepestVisit` (literal): only the deepest attached loops
+///   are tested, with the plain once facts (an exit-gate outcome that excludes
+///   `again`, or the loop's `Exhaustion`). A per-visit node then names every
+///   attached loop, as the ceiling sentence reads.
+/// - `PerScopeRule::EveryLoop` (refinement): each attached loop is tested
+///   with the generalized once facts, and only the failing ones are named.
+#[must_use]
+pub fn per_visit_loops(m: &Model) -> Vec<BTreeSet<usize>> {
+    let n = m.nodes.len();
+    if !m.acyclic
+        || ["OverlappingLoops", "ParallelSiblingLoops"]
+            .iter()
+            .any(|c| m.has_refusal(c))
+    {
+        return vec![BTreeSet::new(); n];
+    }
+    let mut an = Analyzer::new(m);
+    let mut rep = CheckReport::default();
+    let mut order: Vec<usize> = (0..m.loops.len()).collect();
+    order.sort_by_key(|&l| std::cmp::Reverse(m.loops[l].depth));
+    for l in order {
+        an.analyze(Some(l), &mut rep);
+    }
+    let every = m.cfg.per_scope == PerScopeRule::EveryLoop;
+    an.gen = every;
+    (0..n)
+        .map(|x| {
+            // A record or template is classified with what it summarizes.
+            let x = match m.nodes[x].exh_of {
+                Some(l) => m.loops[l].entry,
+                None => x,
+            };
+            let loops = m.attached_loops(x);
+            if every {
+                loops
+                    .iter()
+                    .copied()
+                    .filter(|&l| !an.node_some(x, l))
+                    .collect()
+            } else {
+                let deepest = loops
+                    .iter()
+                    .copied()
+                    .filter(|&l| !loops.iter().any(|&o| o != l && m.loop_encloses(l, o)));
+                if deepest.into_iter().all(|l| an.node_some(x, l)) {
+                    BTreeSet::new()
+                } else {
+                    loops
+                }
+            }
+        })
+        .collect()
 }
 
 // ── revision 2: joint outcome space (finding M4) ─────────────────────────
@@ -543,6 +653,13 @@ struct Analyzer<'m> {
     /// per parent visit: no reachable state has the outcome and a continuing
     /// decision point (§5.4 rule 5's "exit-gate outcome that excludes again").
     once: HashMap<usize, BTreeSet<(usize, u16)>>,
+    /// Revision-5 refinement (`PerScopeRule::EveryLoop`): every fact visible
+    /// in the loop's scope, a nested loop's `Exhaustion` (as `u16::MAX`) and
+    /// nested gate outcomes included, that no reachable state has settled on
+    /// a continuing visit.
+    once_gen: HashMap<usize, BTreeSet<(usize, u16)>>,
+    /// Use `once_gen` for once-fact queries.
+    gen: bool,
 }
 
 /// A once-per-parent-visit fact of a loop: a gate outcome, or (`u16::MAX`)
@@ -581,17 +698,36 @@ impl<'m> Analyzer<'m> {
             res,
             scopes: HashMap::new(),
             once: HashMap::new(),
+            once_gen: HashMap::new(),
+            gen: false,
         }
+    }
+
+    fn once_of(&self, l: usize) -> Option<&BTreeSet<Once>> {
+        if self.gen {
+            self.once_gen.get(&l)
+        } else {
+            self.once.get(&l)
+        }
+    }
+
+    /// `f` is `l`'s `Exhaustion`, or (generalized) a nested loop's exhaustion
+    /// that occurs at most once per visit of `l`'s parent.
+    fn is_once_exh(&self, f: usize, l: usize) -> bool {
+        self.m.loops[l].exh == f
+            || (self.gen
+                && self.m.nodes[f].exh_of.is_some()
+                && self.once_of(l).is_some_and(|s| s.contains(&(f, u16::MAX))))
     }
 
     /// Once-facts of `l` that alternative `alt` contributes for frontier fact
     /// `f`: an atom naming a once outcome of `f`, or `f` being `l`'s exhaustion.
     fn atoms_once(&self, alt: &AltC, f: usize, l: usize) -> BTreeSet<Once> {
         let mut out = BTreeSet::new();
-        if self.m.loops[l].exh == f {
+        if self.is_once_exh(f, l) {
             out.insert((f, u16::MAX));
         }
-        let once = self.once.get(&l);
+        let once = self.once_of(l);
         for a in &alt.atoms {
             if let AtomC::Outcome(g, o) = a {
                 if *g != f {
@@ -613,6 +749,16 @@ impl<'m> Analyzer<'m> {
 
     /// The once-facts of `l` that every admission of `f` descends from
     /// (literal "one fact": intersected over `f`'s alternatives).
+    /// Revision 5 (`AttachmentRule::Sets`): the loop of an `Exhaustion` node,
+    /// whose admission history is its entry's.
+    fn exh_through(&self, f: usize) -> Option<usize> {
+        if self.m.cfg.attachment == crate::config::AttachmentRule::Sets {
+            self.m.nodes[f].exh_of
+        } else {
+            None
+        }
+    }
+
     fn node_once(&self, f: usize, l: usize) -> BTreeSet<Once> {
         if self.m.loops[l].exh == f {
             return BTreeSet::from([(f, u16::MAX)]);
@@ -635,8 +781,13 @@ impl<'m> Analyzer<'m> {
 
     /// Whether every admission of `f` descends from SOME once-fact of `l`.
     fn node_some(&self, f: usize, l: usize) -> bool {
-        if self.m.loops[l].exh == f {
+        if self.is_once_exh(f, l) {
             return true;
+        }
+        if let Some(fl) = self.exh_through(f) {
+            // An `Exhaustion` descends, through its loop's visits, from the
+            // entry's lead-in.
+            return self.node_some(self.m.loops[fl].entry, l);
         }
         let alts = skeleton_alts(self.m, f);
         !alts.is_empty()
@@ -1133,7 +1284,33 @@ impl<'m> Analyzer<'m> {
                     }
                 }
             }
+            let mut gen = once.clone();
+            for &c in &children {
+                let child = &self.scopes[&Some(c)];
+                for &y in &child.visible {
+                    let rs: Vec<u16> = if m.nodes[y].kind == Kind::Exhaustion {
+                        vec![0]
+                    } else {
+                        (0..u16::try_from(self.res[y].len()).unwrap()).collect()
+                    };
+                    for r in rs {
+                        let repeats = states.iter().any(|s| {
+                            self.status(&sc, s, y, None) == AS::Settled(r)
+                                && self.continuing(&sc, s)
+                        });
+                        if !repeats {
+                            let key = if m.nodes[y].kind == Kind::Exhaustion {
+                                u16::MAX
+                            } else {
+                                r
+                            };
+                            gen.insert((y, key));
+                        }
+                    }
+                }
+            }
             self.once.insert(l, once);
+            self.once_gen.insert(l, gen);
         }
         // Projections for the parent.
         if lp.is_some() {

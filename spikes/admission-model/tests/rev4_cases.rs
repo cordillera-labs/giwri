@@ -1,4 +1,4 @@
-//! The plan's §11 cases 17–25 (revision 4), each under `Config::default()`.
+//! The plan's §11 cases 17–25, each under `Config::default()` (revision 5).
 
 mod common;
 
@@ -204,7 +204,7 @@ fn case25_fold_without_when() {
     }
 }
 
-/// The §2.3 feature loop still holds with every revision-4 rule on.
+/// The §2.3 feature loop still holds with every revision-5 rule on.
 #[test]
 fn feature_loop_under_revision_4() {
     let o = FeatureOpts {

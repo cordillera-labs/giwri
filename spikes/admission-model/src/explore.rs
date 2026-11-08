@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 use crate::config::{ClaimScope, EntryDecisionScope, LeafRule};
-use crate::engine::{Engine, Ev, FKind, St, Val, FS, UNMATCHED, V};
+use crate::engine::{Claim, Engine, Env, Ev, FKind, St, Val, FS, UNMATCHED, V};
 use crate::model::{AtomC, Kind, Model, SrcC};
 use crate::ritual::Disp;
 
@@ -67,6 +67,17 @@ pub struct Props {
     pub undecided: BTreeSet<String>,
     /// Any other recorded violation (rule-3 uniqueness, joins, ambiguity …).
     pub other: BTreeSet<String>,
+    /// §4.8 final records (N2): two writers, `cancelled` without a
+    /// `GroupStop`, a record inconsistent with the effective claim, or a
+    /// group result recorded before every member's final record.
+    pub final_records: BTreeSet<String>,
+    /// Terminals left open by a held member whose runner's outcome is never
+    /// recovered: the expected liveness boundary (operator action needed).
+    pub held_terminals: usize,
+    /// Terminals with a recorded divergent claim (allowed, as a conflict).
+    pub conflict_terminals: usize,
+    /// Terminals in which a member was held and its outcome then recovered.
+    pub recovered_after_crash: usize,
 }
 
 impl Props {
@@ -80,13 +91,21 @@ impl Props {
             && self.ceiling.is_empty()
             && self.undecided.is_empty()
             && self.other.is_empty()
+            && self.final_records.is_empty()
     }
 }
 
 /// Explore every interleaving and result choice.
 #[must_use]
 pub fn explore<'m>(m: &'m Model, budgets: &[(&str, u32)]) -> Exploration<'m> {
+    explore_env(m, budgets, Env::default())
+}
+
+/// Explore under an environment (coordinator crashes, concurrent claims).
+#[must_use]
+pub fn explore_env<'m>(m: &'m Model, budgets: &[(&str, u32)], env: Env) -> Exploration<'m> {
     let mut eng = Engine::new(m, budgets);
+    eng.env = env;
     let mut st = St::default();
     eng.step(&mut st);
     let mut visited: HashSet<u128> = HashSet::new();
@@ -145,6 +164,10 @@ impl Exploration<'_> {
         let mut cache: HashMap<u128, St> = HashMap::new();
         for t in &terminals {
             for v in &t.viol {
+                if v.starts_with("two-writers") || v.starts_with("cancel-without-stop") {
+                    p.final_records.insert(v.clone());
+                    continue;
+                }
                 if v.starts_with("multi-admission")
                     || v.starts_with("loopvisit-conflict")
                     || v.starts_with("divergent")
@@ -155,6 +178,24 @@ impl Exploration<'_> {
                 } else {
                     p.other.insert(v.clone());
                 }
+            }
+            self.final_record_checks(t, &mut p);
+            if !t.conflicts.is_empty() {
+                p.conflict_terminals += 1;
+            }
+            if !t.lost.is_empty() {
+                // The expected liveness boundary: the group result waits for a
+                // held member whose outcome never comes. Nothing downstream of
+                // it can be compared with a canonical run.
+                p.held_terminals += 1;
+                let open = t
+                    .facts
+                    .iter()
+                    .any(|(f, fs)| matches!(fs, FS::Pending(_)) && !t.lost.contains(f));
+                if open {
+                    p.not_quiescent.insert(format!("{:?}", self.render(t)));
+                }
+                continue;
             }
             if t.facts.values().any(|fs| matches!(fs, FS::Pending(_))) {
                 p.not_quiescent.insert(format!("{:?}", self.render(t)));
@@ -195,6 +236,49 @@ impl Exploration<'_> {
         p
     }
 
+    /// §4.8 final-record invariants on one terminal (N2).
+    fn final_record_checks(&self, t: &St, p: &mut Props) {
+        for (&f, &c) in &t.claims {
+            let ok = match (c, &t.facts[&f]) {
+                (Claim::Cancel, FS::Cancelled { running: false, .. }) => true,
+                (Claim::Cancel, _) => false,
+                (Claim::Launch, FS::Cancelled { running: false, .. }) => {
+                    // Revision 4's recovery may cancel a launched member.
+                    t.recovered.contains(&f)
+                }
+                (Claim::Launch, _) => true,
+            };
+            if !ok && self.eng.cfg.member_final == crate::config::MemberFinal::LaunchOrCancel {
+                p.final_records.insert(format!(
+                    "claim-effect: {} has claim {c:?} but record {:?}",
+                    self.eng.describe(f),
+                    t.facts[&f]
+                ));
+            }
+        }
+        for (&c, fs) in &t.facts {
+            if self.eng.it.key(c).kind != FKind::Cohort || matches!(fs, FS::Pending(_)) {
+                continue;
+            }
+            for f in self.cohort_claims(t, c) {
+                if self.eng.it.key(f).kind == FKind::Act
+                    && self.eng.m.nodes[self.eng.it.key(f).node].group_of
+                        == Some(self.eng.it.key(c).node)
+                    && matches!(t.facts.get(&f), Some(FS::Pending(_)))
+                {
+                    p.final_records.insert(format!(
+                        "result-before-final: {} recorded while {} has no final record",
+                        self.eng.describe(c),
+                        self.eng.describe(f)
+                    ));
+                }
+            }
+        }
+        if !t.unheld.is_empty() {
+            p.recovered_after_crash += 1;
+        }
+    }
+
     fn replay(&mut self, oracle: &BTreeMap<u32, FS>, missing: &mut Vec<String>) -> St {
         let mut st = St::default();
         self.eng.step(&mut st);
@@ -206,6 +290,7 @@ impl Exploration<'_> {
                 .filter(|e| matches!(e, Ev::Cancel(_, false)))
                 .min()
                 .or_else(|| evs.iter().filter(|e| matches!(e, Ev::Settle(_))).min())
+                .or_else(|| evs.iter().filter(|e| matches!(e, Ev::Launch(_))).min())
                 .copied();
             let Some(ev) = ev else { break };
             let s = self.eng.apply_raw(&st, ev);

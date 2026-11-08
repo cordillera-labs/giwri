@@ -3,11 +3,13 @@
 //! Every place where the plan is ambiguous or where a finding contrasts an
 //! older rule with a newer one is a field here.
 //!
-//! - `Config::default()` is the literal reading of revision 4 (phase 0.2a).
+//! - `Config::default()` is the literal reading of revision 5 (phase 0.2c).
+//! - `Config::rev4()` is the literal revision-4 reading of the second run
+//!   (phase 0.2a), so each of N1–N5 can still be exhibited.
 //! - `Config::rev3()` is the revision-3 reading the first spike run modelled,
 //!   so each of F1–F11 can still be exhibited.
-//! - Refinements for the revision-4 findings (N1–N5 in FINDINGS.md) are named
-//!   non-default settings.
+//! - `Config::rev4_refined()` and `Config::rev5_refined()` add each run's
+//!   proposed refinements.
 
 /// §5.4: how requirements outside the consumer's context are resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -124,6 +126,12 @@ pub enum MemberFinal {
     /// Revision 3 merge precedence: a member that was running when cancelled
     /// may later have its own settlement merged in, and it stands.
     MergePrecedence,
+    /// Revision 5 (N2): launch and cancel are two claims on the member's
+    /// final-record key, and the first registered wins. A launched member's
+    /// final record is its runner's one terminal outcome; a coordinator
+    /// writes one only for a member whose cancel claim won. Launch is
+    /// explicit, and a stale coordinator may launch after `GroupStop`.
+    LaunchOrCancel,
 }
 
 /// §4.8 "Restrictions": what resume does with a fail-fast member Activation
@@ -132,15 +140,21 @@ pub enum MemberFinal {
 pub enum Recovery {
     /// "Resume consults `GroupStop` before replaying any member": recovery
     /// writes `cancelled` only for a member of a group occurrence that already
-    /// has a `GroupStop`. Fact-identical to an ordinary cancel, so it adds no
-    /// event. The default, because it is the reading under which revision 4's
-    /// determinism claim holds.
+    /// has a `GroupStop`. Without a modelled crash it is fact-identical to an
+    /// ordinary cancel. With crashes (`Env::crashes`), recovery also writes
+    /// `cancelled` for a launched member with no result, so its runner's late
+    /// report is a second writer (N2). Revision 4's default.
     AfterStopOnly,
     /// The other reading of the same paragraph: "A member Activation with no
     /// Waking gets the final record `cancelled`. So does a launched Waking
     /// with no result", with no condition on a `GroupStop`. Modelled as a
     /// crash-and-resume event that may cancel any pending fail-fast member.
     Unconditional,
+    /// Revision 5: recovery cancels (through the launch-or-cancel key) only
+    /// an unlaunched member of an occurrence with a `GroupStop`. A launched
+    /// member with an unknown result is held, and recovery never writes its
+    /// final record. Without a `GroupStop` a crash changes nothing.
+    Held,
 }
 
 /// §4.3/§5.2/§5.5: what "at most once" is counted over, and the §4.4 work
@@ -152,6 +166,10 @@ pub enum AdmissionIdentity {
     Attachment,
     /// Revision 3: at most once per scope; the ceiling is the enclosing loops.
     Scope,
+    /// Revision 5: a per-scope Summon at most once per scope, counted over
+    /// its enclosing loops; a per-visit Summon at most once per attachment,
+    /// counted over its enclosing loops and the loops its attachment names.
+    ByClass,
 }
 
 /// §5.2 "an admission's attachment is the deepest visit path among its anchor
@@ -165,6 +183,37 @@ pub enum AttachmentRule {
     /// Refinement: an anchor contributes its own attachment, and a consumer
     /// whose frontier holds a side-branch fact is itself a side branch.
     Inherited,
+    /// Revision 5 §5.2: a set of visit paths, inherited from the anchor
+    /// Activations (loop entries and expansion members included), normalized
+    /// to the deepest visit on each nesting chain. Per-scope versus per-visit
+    /// classification replaces "side branch" (`PerScopeRule`).
+    Sets,
+}
+
+/// §5.2 revision 5: when an exit consumer is per-scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PerScopeRule {
+    /// Literal revision 5: "every attached visit comes from a once-per-parent-
+    /// visit fact". After normalization an attachment keeps only the deepest
+    /// visit on each nesting chain, so only the deepest loops are checked.
+    DeepestVisit,
+    /// Refinement: every loop the attachment names, outer ones included, needs
+    /// a once-per-parent-visit fact of *that* loop, where such a fact is any
+    /// fact visible in the loop's scope that §7.1 never finds settled on a
+    /// continuing visit (a nested loop's exit counts). The ceiling then
+    /// multiplies only by the loops without one.
+    EveryLoop,
+}
+
+/// §7.2 rule 1: what a loop's `again` may name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AgainRule {
+    /// Revisions 3 and 4: outcomes of gates that are members of the loop
+    /// (nested members included), or cohort gates over members.
+    MemberGate,
+    /// Revision 5: outcomes of gates whose context is the loop itself, cohort
+    /// gates over them, or the `Exhaustion` of a directly nested loop.
+    OwnLevel,
 }
 
 /// §5.4 rule 5's single-attachment check (F3c, finding N3).
@@ -243,11 +292,41 @@ pub struct Config {
     /// atom must name a once-per-parent-visit outcome of the nested loop, or
     /// its exhaustion.
     pub again_exit_gated: bool,
+    /// §7.2 rule 1 (N5, revision 5).
+    pub again_rule: AgainRule,
+    /// §5.2 per-scope classification (revision 5, `AttachmentRule::Sets`).
+    pub per_scope: PerScopeRule,
+    /// Refinement of revision 5's §5.2: a group result, a Gather result and an
+    /// `Exhaustion` pass their anchors' attachments on, like an Activation.
+    /// Literal (`false`): "the anchor Activations' own attachments" only.
+    pub records_inherit: bool,
+    /// Refinement of revision 5's §5.2 claim "Members and root Summons are
+    /// per-scope": refuse a per-visit Summon that can reach a continuation
+    /// (a loop member or entry), whatever its frontier exits.
+    pub per_visit_gated: bool,
 }
 
-/// The literal revision-4 reading.
+/// The literal revision-5 reading.
 impl Default for Config {
     fn default() -> Self {
+        Self {
+            member_final: MemberFinal::LaunchOrCancel,
+            recovery: Recovery::Held,
+            admission_identity: AdmissionIdentity::ByClass,
+            attachment: AttachmentRule::Sets,
+            single_attachment: SingleAttachment::AnyOnceFact,
+            again_rule: AgainRule::OwnLevel,
+            per_scope: PerScopeRule::DeepestVisit,
+            records_inherit: false,
+            ..Self::rev4()
+        }
+    }
+}
+
+impl Config {
+    /// The literal revision-4 reading (the second run's default).
+    #[must_use]
+    pub fn rev4() -> Self {
         Self {
             history: HistoryRule::Rev3Scoped,
             leave: LeaveDirection::ForwardExit,
@@ -272,11 +351,13 @@ impl Default for Config {
             co_conjunct: CoConjunct::ContinuationFollows,
             timing_flag: TimingFlag::Reachable,
             again_exit_gated: false,
+            again_rule: AgainRule::MemberGate,
+            per_scope: PerScopeRule::DeepestVisit,
+            records_inherit: false,
+            per_visit_gated: false,
         }
     }
-}
 
-impl Config {
     /// The revision-3 reading of the first spike run, with each of F1–F11's
     /// defects in place. (The first run's default kept two refinements of
     /// revision 3: the parent-scoped entry decision and the forward exit.)
@@ -297,7 +378,7 @@ impl Config {
             single_attachment: SingleAttachment::Off,
             co_conjunct: CoConjunct::NotExhausted,
             timing_flag: TimingFlag::Syntactic,
-            ..Self::default()
+            ..Self::rev4()
         }
     }
 
@@ -308,6 +389,17 @@ impl Config {
             attachment: AttachmentRule::Inherited,
             single_attachment: SingleAttachment::AnyOnceFact,
             again_exit_gated: true,
+            ..Self::rev4()
+        }
+    }
+
+    /// Revision 5 with every refinement this run proposes (FINDINGS.md §8).
+    #[must_use]
+    pub fn rev5_refined() -> Self {
+        Self {
+            per_scope: PerScopeRule::EveryLoop,
+            records_inherit: true,
+            per_visit_gated: true,
             ..Self::default()
         }
     }
