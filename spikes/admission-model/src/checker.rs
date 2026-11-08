@@ -156,7 +156,14 @@ fn exact_reuse(m: &Model, conditional: &BTreeSet<(usize, usize)>, rep: &mut Chec
                 feeders.extend(more);
             }
         }
-        let feeds_again = feeders.contains(&x);
+        let mut feeds_again = feeders.contains(&x);
+        if m.cfg.reuse_feeds_data {
+            // Finding X1: any required path within the loop to a producer
+            // `again` names (data reads included).
+            feeds_again |= feeders
+                .iter()
+                .any(|&f| m.loops[l].members.contains(&f) && m.req_anc[x][f]);
+        }
         let varying = node.inputs.iter().enumerate().any(|(i, inp)| {
             (inp.back_edge && !(m.cfg.reuse_previous_every_again && conditional.contains(&(x, i))))
                 || matches!(inp.src, SrcC::IterNumber(q) | SrcC::State(q, _) if q == e)
@@ -1760,7 +1767,7 @@ impl<'m> Analyzer<'m> {
                         let here = match m.cfg.decided_current {
                             DecidedCurrent::Skip => false,
                             DecidedCurrent::Literal => !visit1,
-                            DecidedCurrent::Ancestors => !visit1 && m.anc[p][x],
+                            DecidedCurrent::Ancestors => !visit1 && m.upstream_in_visit(p, x),
                         };
                         if !here {
                             continue;
@@ -1961,14 +1968,7 @@ impl<'m> Analyzer<'m> {
             && m.nodes[x].kind == Kind::Summon
             && m.nodes[x].template_of.is_none()
             && p != x
-            && m.anc[p][x]
-            && (0..m.loops.len()).any(|l| {
-                let lp = &m.loops[l];
-                lp.members.contains(&p)
-                    && (lp.members.contains(&x)
-                        || (m.cfg.bypass_scope
-                            && m.scope[x].is_some_and(|sl| m.loop_encloses(l, sl))))
-            })
+            && m.upstream_in_visit(p, x)
     }
 
     /// The optional source's producer is settled, or can never be admitted

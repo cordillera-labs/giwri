@@ -3,7 +3,7 @@
 //! earlier visit is refused (V1, step 4), exact reuse counts only a
 //! previous-visit input whose producer is admitted under every `again`
 //! alternative (V2), and the required-cycle refusal names the reads a loop
-//! would close (V4). `Config::default()` is revision 8.2; `Config::rev8_1()`
+//! would close (V4). `Config::rev8_2()` is revision 8.2; `Config::rev8_1()`
 //! the previous default.
 //!
 //! Property 4 under 8.2 (`Config::most_recent_current`): a previous-visit
@@ -111,7 +111,7 @@ fn refused_specimens() -> Vec<Ritual> {
 
 #[test]
 fn presets() {
-    let d = Config::default();
+    let d = Config::rev8_2();
     assert_eq!(d, Config::rev8_2());
     assert_eq!(d.prev_visit, PrevVisitRule::RequiredSkeletonBypass);
     assert_eq!(d.bypass_quantifier, BypassQuantifier::SomeState);
@@ -145,7 +145,7 @@ fn presets() {
 #[test]
 fn every_specimen_holds_under_8_2() {
     for (r, b) in accepted_specimens() {
-        let m = model(&r, Config::default());
+        let m = model(&r, Config::rev8_2());
         assert!(m.bypassed.is_empty(), "{}: {:?}", r.name, m.bypassed);
         let m81 = model(&r, Config::rev8_1());
         assert_eq!(m.prev_fixpoints, m81.prev_fixpoints, "{}", r.name);
@@ -160,7 +160,7 @@ fn every_specimen_holds_under_8_2() {
 #[test]
 fn verdicts_unchanged_under_8_2() {
     for r in refused_specimens() {
-        let c82 = check(&model(&r, Config::default()));
+        let c82 = check(&model(&r, Config::rev8_2()));
         let c81 = check(&model(&r, Config::rev8_1()));
         assert_eq!(codes(&c82), codes(&c81), "{}", r.name);
     }
@@ -174,7 +174,7 @@ fn verdicts_unchanged_under_8_2() {
 /// classification is stable when computed again on the classified model.
 #[test]
 fn v3_bypass_is_a_previous_visit_input() {
-    let m = model(&s::same_visit_bypass(), Config::default());
+    let m = model(&s::same_visit_bypass(), Config::rev8_2());
     let x = m.id("m");
     assert_eq!(m.bypassed.iter().copied().collect::<Vec<_>>(), vec![(x, 0)]);
     assert!(m.nodes[x].inputs[0].back_edge);
@@ -203,7 +203,7 @@ fn v3_bypass_is_a_previous_visit_input() {
     // visit), this visit's `p` after `g: pass` is a violation.
     let old = Config {
         most_recent_current: false,
-        ..Config::default()
+        ..Config::rev8_2()
     };
     let (_c, _e, p) = run(&model(&s::same_visit_bypass(), old), &[("e", 2)]);
     assert!(
@@ -223,19 +223,19 @@ fn v3_bypass_is_a_previous_visit_input() {
 /// is not bypassed at all, and stays a same-visit timing refusal.
 #[test]
 fn v3_decided_in_the_current_visit() {
-    let m = model(&s::bypass_mixed(), Config::default());
+    let m = model(&s::bypass_mixed(), Config::rev8_2());
     assert!(m.bypassed.contains(&(m.id("m"), 0)));
     let c = check(&m);
     assert!(c.has("UndecidedOptionalInput"), "{:?}", c.refusals);
     let skip = Config {
         decided_current: DecidedCurrent::Skip,
-        ..Config::default()
+        ..Config::rev8_2()
     };
     let m = model(&s::bypass_mixed(), skip);
     let (c, _e, p) = run(&m, &[("e", 2)]);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
-    let m = model(&s::bypass_racing(), Config::default());
+    let m = model(&s::bypass_racing(), Config::rev8_2());
     assert!(m.bypassed.is_empty());
     let c = check(&m);
     assert!(c.has("UndecidedOptionalInput"), "{:?}", c.refusals);
@@ -248,7 +248,7 @@ fn v3_decided_in_the_current_visit() {
 /// undeliverable, and clean.
 #[test]
 fn v3_bypass_side_branch_is_clean() {
-    let m = model(&s::bypass_side_branch(), Config::default());
+    let m = model(&s::bypass_side_branch(), Config::rev8_2());
     let (c, e, p) = run(&m, &[("e", 3)]);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
@@ -281,11 +281,7 @@ fn w1_literal_decided_rule_refuses_downstream_reads() {
             r.name,
             c.refusals
         );
-        assert!(
-            check(&model(&r, Config::default())).accepted(),
-            "{}",
-            r.name
-        );
+        assert!(check(&model(&r, Config::rev8_2())).accepted(), "{}", r.name);
     }
     let c = check(&model(&s::coding_agent(), Config::rev8_2_literal()));
     assert!(c
@@ -304,7 +300,7 @@ fn w1_literal_decided_rule_refuses_downstream_reads() {
 #[test]
 fn w2_bypass_by_a_non_member() {
     let b = [("e", 3)];
-    let m = model(&s::bypass_side_reader(), Config::default());
+    let m = model(&s::bypass_side_reader(), Config::rev8_2());
     assert!(m.bypassed.is_empty());
     assert!(!m.loops[m.loop_of("e")].members.contains(&m.id("m")));
     let (c, e, p) = run(&m, &b);
@@ -341,14 +337,14 @@ fn w2_bypass_by_a_non_member() {
 #[test]
 fn w3_quantifier_of_the_bypass_clause() {
     let b = [("e", 3)];
-    let m = model(&s::transitive_bypass(), Config::default());
+    let m = model(&s::transitive_bypass(), Config::rev8_2());
     assert!(m.bypassed.contains(&(m.id("m"), 1)));
     let (c, _e, p) = run(&m, &b);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
     let every = Config {
         bypass_quantifier: BypassQuantifier::EveryState,
-        ..Config::default()
+        ..Config::rev8_2()
     };
     let m = model(&s::transitive_bypass(), every);
     assert!(m.bypassed.is_empty());
@@ -367,12 +363,12 @@ fn w3_quantifier_of_the_bypass_clause() {
 /// previous outer visit (the initial value on visit 1).
 #[test]
 fn v1_outer_previous_visit_is_refused() {
-    let m = model(&s::nested_outer_previous(), Config::default());
+    let m = model(&s::nested_outer_previous(), Config::rev8_2());
     let c = check(&m);
     assert_eq!(codes(&c), vec!["OuterVisitUnreachable"], "{:?}", c.refusals);
     assert!(c.refusals[0].msg.contains("which encloses ic's loop ie"));
     assert!(c.refusals[0].msg.contains("Declare oe.state"));
-    let m = model(&s::nested_outer_state(), Config::default());
+    let m = model(&s::nested_outer_state(), Config::rev8_2());
     let (c, e, p) = run(&m, &[("oe", 2), ("ie", 2)]);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
@@ -416,7 +412,7 @@ fn outcomes(e: &Exploration, t: &St) -> Vec<String> {
 /// directly) the rule never applied to this case at all.
 #[test]
 fn v2_exact_reuse_eligibility() {
-    let c = check(&model(&s::reuse_conditional_previous(), Config::default()));
+    let c = check(&model(&s::reuse_conditional_previous(), Config::rev8_2()));
     assert_eq!(
         codes(&c),
         vec!["ExactReuseWithoutVaryingInput"],
@@ -431,10 +427,10 @@ fn v2_exact_reuse_eligibility() {
     assert!(check(&model(&s::reuse_conditional_previous(), Config::rev8_1())).accepted());
     let no_prev = Config {
         reuse_previous_every_again: false,
-        ..Config::default()
+        ..Config::rev8_2()
     };
     assert!(check(&model(&s::reuse_conditional_previous(), no_prev)).accepted());
-    let m = model(&s::reuse_always_previous(), Config::default());
+    let m = model(&s::reuse_always_previous(), Config::rev8_2());
     let (c, e, p) = run(&m, &[("job", 4)]);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
@@ -444,10 +440,10 @@ fn v2_exact_reuse_eligibility() {
     // The stateless retry without a varying input is still refused, and
     // with `iteration.number` still accepted.
     assert!(
-        check(&model(&s::stateless_retry(true, false), Config::default()))
+        check(&model(&s::stateless_retry(true, false), Config::rev8_2()))
             .has("ExactReuseWithoutVaryingInput")
     );
-    assert!(check(&model(&s::stateless_retry(true, true), Config::default())).accepted());
+    assert!(check(&model(&s::stateless_retry(true, true), Config::rev8_2())).accepted());
 }
 
 // ── V4: the cycle refusal recognizes the closable read ───────────────────
@@ -459,7 +455,7 @@ fn v2_exact_reuse_eligibility() {
 /// nothing.
 #[test]
 fn v4_cycle_refusal_names_the_closable_read() {
-    let m = model(&s::non_optional_back_edge(), Config::default());
+    let m = model(&s::non_optional_back_edge(), Config::rev8_2());
     assert_eq!(
         m.closable_reads,
         vec!["decide→review[2] in review".to_string()]
@@ -475,18 +471,18 @@ fn v4_cycle_refusal_names_the_closable_read() {
         .position(|i| i.source == admission_model::ritual::src("review.notes"))
         .unwrap();
     code.inputs[k].optional = false;
-    let m = model(&r, Config::default());
+    let m = model(&r, Config::rev8_2());
     assert!(m.has_refusal("UnboundedCycle"));
     assert_eq!(
         m.closable_reads,
         vec![format!("review→code[{k}] in attempt")]
     );
-    let m = model(&s::mutual_required_readers(), Config::default());
+    let m = model(&s::mutual_required_readers(), Config::rev8_2());
     assert_eq!(
         m.closable_reads,
         vec!["a→b[1] in e".to_string(), "b→a[1] in e".to_string()]
     );
-    let m = model(&s::loopless_required_readers(), Config::default());
+    let m = model(&s::loopless_required_readers(), Config::rev8_2());
     assert!(m.has_refusal("UnboundedCycle"));
     assert!(m.closable_reads.is_empty());
     // 8.1's refusal says nothing.

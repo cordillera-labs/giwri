@@ -9,13 +9,14 @@
 - §10 records phase 0.2g, the verification of revision 7.
 - §11 records phase 0.5, the verification of revision 8, with a convergence summary across all runs.
 - §12 records phase 0.5b, the verification of revision 8.1.
-- §13 records phase 0.5d, the verification of revision 8.2. Read it first.
+- §13 records phase 0.5d, the verification of revision 8.2.
+- §14 records phase 0.5f, the verification of revision 8.3. Read it first.
 
 **Model:** `spikes/admission-model/` is a throwaway, `std`-only crate with its own workspace. Run it with `CARGO_TARGET_DIR=$HOME/.cache/giwri-spike-target cargo test`, which takes about four minutes.
 
-Each finding has a test in `tests/findings.rs` (F1–F11), `tests/rev4_findings.rs` (N1–N5 under revision 4), `tests/rev5_findings.rs` (N1–N5 resolved, N2's crash model, R1–R5, all under `Config::rev5()`), `tests/rev6_findings.rs` (the revision-6 test set and S1–S5, under `Config::rev6()`), `tests/rev7_findings.rs` (S1–S5 resolved, T1–T4, under `Config::rev7()`), `tests/rev8_findings.rs` (cases 26–29, Mo6, U1–U5), `tests/rev81_findings.rs` (U1–U5 resolved, V1–V4, under `Config::rev8_1()`), `tests/rev82_findings.rs` (V1–V4 resolved, fixtures 31–33, W1–W5), `tests/rev4_cases.rs` (§11 cases 17–25) or `tests/mutations.rs`.
+Each finding has a test in `tests/findings.rs` (F1–F11), `tests/rev4_findings.rs` (N1–N5 under revision 4), `tests/rev5_findings.rs` (N1–N5 resolved, N2's crash model, R1–R5, all under `Config::rev5()`), `tests/rev6_findings.rs` (the revision-6 test set and S1–S5, under `Config::rev6()`), `tests/rev7_findings.rs` (S1–S5 resolved, T1–T4, under `Config::rev7()`), `tests/rev8_findings.rs` (cases 26–29, Mo6, U1–U5), `tests/rev81_findings.rs` (U1–U5 resolved, V1–V4, under `Config::rev8_1()`), `tests/rev82_findings.rs` (V1–V4 resolved, fixtures 31–33, W1–W5, under `Config::rev8_2()`), `tests/rev83_findings.rs` (W1–W5 resolved, fixtures 34–36, X1), `tests/rev4_cases.rs` (§11 cases 17–25) or `tests/mutations.rs`.
 - Every interpretation choice is a named field of `src/config.rs`.
-- `Config::default()` is now the revision-8.2 reading (`Config::rev8_2()`, §13); `Config::rev8_1()` is the revision-8.1 reading and `Config::rev8()` the revision-8 reading. Before §12, `Config::default()` was the revision-8 reading, and `Config::rev7()` the fifth run's revision-7 reading. `Config::rev8_literal()` and `Config::rev8_refined()` are this run's literal and refined variants (§11). `Config::rev6()` is the fourth run's revision-6 reading, `Config::rev5()` the third run's revision-5 reading, `Config::rev4()` the second run's revision-4 reading, and `Config::rev3()` the first run's revision-3 reading. `Config::rev4_refined()`, `Config::rev5_refined()` and `Config::rev7_refined()` add those runs' proposed refinements; the 0.2e refinements are single switches (§9, §10).
+- `Config::default()` is now the revision-8.3 wording (`Config::rev8_3()`, §14), and `Config::rev8_2()` the revision-8.2 reading (§13); `Config::rev8_1()` is the revision-8.1 reading and `Config::rev8()` the revision-8 reading. Before §12, `Config::default()` was the revision-8 reading, and `Config::rev7()` the fifth run's revision-7 reading. `Config::rev8_literal()` and `Config::rev8_refined()` are this run's literal and refined variants (§11). `Config::rev6()` is the fourth run's revision-6 reading, `Config::rev5()` the third run's revision-5 reading, `Config::rev4()` the second run's revision-4 reading, and `Config::rev3()` the first run's revision-3 reading. `Config::rev4_refined()`, `Config::rev5_refined()` and `Config::rev7_refined()` add those runs' proposed refinements; the 0.2e refinements are single switches (§9, §10).
 - `tests/survey.rs` compares the checker with exhaustive exploration on every case and prints the table in §11.5.
 
 ## 1. Summary (revision 3)
@@ -1920,3 +1921,112 @@ The `rev8.1:` rows reproduce §12.4's V1, V2, V3, H2 and H4 rows exactly. The fu
 - Round 4 should review §4.1 "Decided at the anchor" and §4.4 step 3 together. Both now depend on "can `P` be upstream of `M` in this visit", and the plan could define that once.
 
 **Run.** 164 tests in 4 min 31 s of wall time, including the build. The survey takes 177 s. Peak RSS is 646 MB.
+
+## 14. Revision 8.3 verification (phase 0.5f)
+
+**Specification.** Plan revision 8.3 at `b8e38106`: §4.4 step 3's definitions ("holds", "upstream in `M`'s visit") and classification, §4.1 "Decided at the anchor", §4.4 "Feeds" for exact reuse, the V1 message, and §11 fixtures 34–36.
+
+**Configuration.**
+- `Config::default()` is `Config::rev8_3()`, the 8.3 wording taken literally. It is `rev8_2()` with `holds_rule` and `bypass_scope`:
+  - a loop visit **holds** `M` when `M` is a member, or `M`'s computed scope is inside the loop (`Model::holds`);
+  - `P` is **upstream in `M`'s visit** when `P` is in a loop whose visit holds `M` and is a required-skeleton ancestor of `M` (`Model::upstream_in_visit`, on the new `Model::req_anc`).
+  - Step 3 then ranges over loops whose visit holds `M`, for both clauses. The bypass clause and §4.1's current-visit check (`DecidedCurrent::Ancestors`) both use "upstream in `M`'s visit".
+  - A non-member's optional read of a member that is not upstream is now previous-visit too (`Model::held_not_upstream`). It is forced and stability-checked by the same two-pass compilation as the bypass reads.
+  - `reuse_feeds_transitive` (8.2's reading of "feeds") is unchanged, and it is 8.3's wording.
+- `Config::rev8_2()` is the previous default, unchanged. `tests/rev82_findings.rs` is pinned to it.
+- `Config::rev8_3_refined()` adds `reuse_feeds_data`, this run's proposal for X1.
+
+**Model-side fixes this run.**
+- The U5 test (`find_undeliverable`) and the V1 refusal (`outer_previous`) now run after the scopes are computed. A forced read by a non-member gets its loop only once its scope is known. Before the fix, `side_reads_gate`'s read was wrongly `UndeliverableInput`.
+- The U5 exemption for a forced read in its own visit now requires the producer to be upstream, so it no longer covers a first-clause read.
+- The V1 message names the `initial`.
+
+**New specimens.**
+- `side_reads_gate`: a side branch in `e`'s visit optionally reads the gate's `q.disposition`. This exercises 8.3's first clause for a non-member.
+- `reuse_data_gate` and `reuse_data_gate_varying` (X1).
+
+**Tests.** `tests/rev83_findings.rs` (9 tests). The survey has 6 new rows and one new `rev8.2:` comparison row.
+
+### 14.1 W1–W5 under revision 8.3
+
+| # | Status | Evidence |
+|---|---|---|
+| W1 | **Resolved.** | Fixture 36 holds. §2.5's `coding_agent`, its nested and review-context variants, `nested_downstream_reader` and `mutual_readers` are accepted and explore clean. The guard still refuses an upstream producer that may be running: `bypass_mixed` gives `UndecidedOptionalInput`. H2 is still refused at the visit's admission (`UndecidedBackEdgeInput`), the check §4.1 now cites. |
+| W2 | **Resolved.** | Fixture 34 holds. `bypass_side_reader` is classified `p→m[0]` in loop `e`, accepted and clean. `e#2:m` reads `e#1:p` or `e#2:p`. The `rev8.2:` row keeps `stale×3; other×3`. |
+| W3 | **Resolved.** | Fixture 35 holds. `transitive_bypass` is classified `p→m[1]`, accepted and clean. |
+| W4 | **Resolved as worded, but see X1.** | Fixture 33 holds. "Feeds" through `again` and `when` atoms is what the model already ran in 0.5d. |
+| W5 | **Resolved.** | The V1 refusal reads "`… Declare oe.state with an initial and previous = og, and read that`". §4.1 calls itself a guard, which matches `bypass_mixed`: refused, and clean with the check skipped. |
+
+**The literal reading against 0.5d's refinement.** `rev8_3()` equals `rev8_2_refined()` on 79 of the 80 specimens of every run, argument variants included: the same classification, the same forced reads and the same refusal codes (`literal_equals_the_0_5d_refinement`). The classification is stable everywhere. The one difference is `side_reads_gate`, built this run to exercise the part of 8.3 that 0.5d did not propose: step 3's first clause for non-members.
+- Under 8.3 that read is previous-visit. It is accepted and explores clean: `e#1:s` gets nothing, and `e#n:s` gets `e#(n−1):q`.
+- Under 8.2, and under `rev8_2_refined()`, the read is same-visit and refused (`UndecidedOptionalInput`). It exhibits the defect it was refused for: `stale×2; other×2`, where the walk reaches `q#(n−1)` through `e#n`.
+- So 8.3's extension is right. Without it, a side branch's read of its loop's gate would be refused when it is deliverable.
+
+### 14.2 New findings against revision 8.3
+
+| # | Severity | Side | One line |
+|---|---|---|---|
+| X1 | Minor | plan | "A data read does not count" is wrong for a deterministic gate. Replayed artifacts lock the loop in exactly as a replayed outcome would. |
+
+#### X1 (Minor): a data read feeds `again` too
+
+**The plan's claim.** §4.4: "A data read does not count: the reader runs afresh on the replayed artifacts, unless it declares `reuse = "exact"` itself."
+
+**Case:** `reuse_data_gate`, budget `job = 4`.
+- `job` has `reuse = "exact"` and reads only `project.capture`, with no varying input.
+- The gate `g` reads `job.out` and has outcomes `retry` and `done`. `again = g: retry`. Nothing names `job`'s outcome.
+
+**Result.**
+- 8.3 accepts it: `job` does not "feed" `again`, so the eligibility rule does not apply.
+- Every `job` Activation in every terminal has the same inputs (`[External]`), so the engine replays `job#1` on every later visit. `job` never runs again, and the loop's only fresh work is `g` re-judging an artifact identical to the one it judged on visit 1.
+- In the model, `g`'s outcome is free, so exploration still finds `done` and every property holds. The model cannot show the lock-in as a violation; it shows its cause, that `job`'s key never changes.
+- In GIWRI, a gate is typically deterministic on its inputs: a test runner, a checker, a contract check. On byte-identical artifacts it returns `retry` again, every visit, until exhaustion. That is the failure the rule exists to prevent ("visit 1's `retry` would be replayed until exhaustion"), moved one data read away. It is `stateless_retry(true, false)`, which 8.3 refuses, with the decision moved from `job` to a gate reading `job`'s output.
+
+**Answer to "can replayed artifacts lock a loop in when the reading gate has no reuse?"** Yes, whenever the gate is deterministic on its inputs. "Runs afresh" buys nothing in that case: a fresh run of a deterministic process on identical inputs is a replay. The argument holds only for a gate that is itself nondeterministic, such as an LLM reviewer, and the plan cannot assume that. The same argument already justifies the rule for a member that names itself in `again`: a deterministic `job` would also give the same result, yet that shape is refused.
+
+**Which side is wrong.** The plan's data-read exclusion.
+
+**Proposed.** "Feeds" means any dependency within the loop from the member to a producer named by `again`: `again` and `when` atoms, and data reads. The model runs this as `reuse_feeds_data` (`rev8_3_refined()`). It refuses `reuse_data_gate` and accepts it with `job.iteration.number`. On the other 79 specimens it changes no verdict.
+
+#### Hunted, no defect
+
+- **Non-member first clause** (`side_reads_gate`, above).
+- **Verdicts against 8.2.** Across all 80 specimens, two change:
+  - `side_reads_gate` goes from refused to accepted, correctly, as above;
+  - `review_on_implement_work`, a refused §7 guardrail, gains one code. `escalate`'s optional read of the review Gather is now a bypassed read by a non-member in the loop's visit, and it is refused as `UndecidedBackEdgeInput` as well. It was refused before and still is.
+- **Plan specimens and earlier §11 cases.** All 30 accepted cases, the 0.5d fixture forms included, stay accepted and explore clean under 8.3.
+
+### 14.3 Regressions and soundness
+
+- **Plan specimens.** None changes verdict.
+- **Earlier presets.** Every 8.2 pin passes under `rev8_2()`, every 8.1 pin under `rev8_1()`, and every older preset reproduces.
+- **Survey.** 156 rows. Of the 150 rows of the 0.5d run, 148 are identical in states, checker verdict and exploration result. Two changed: `W2 bypass by a non-member reader` went from `stale×3; other×3` to clean, which is 8.3's fix, and `review on implement.work` gained `UndecidedBackEdgeInput`, as above. 6 rows are new.
+- **Soundness.** Every accepted 8.3 row explores clean. X1's row is clean too, and is recorded `Documented` because the defect is the replayed key, which exploration does not count as a violation.
+
+### 14.4 Survey under revision 8.3 (new and changed rows)
+
+| case | budgets | states | checker | exploration |
+|---|---|---|---|---|
+| W2 bypass by a non-member reader | [("e", 3)] | 548 | accept | clean |
+| rev8.2: W2 bypass by a non-member reader | [("e", 3)] | 548 | accept | stale×3; other×3 |
+| 8.3 side branch reads the gate (non-upstream member) | [("e", 3)] | 695 | accept | clean |
+| rev8.2: side branch reads the gate | [("e", 3)] | 695 | UndecidedOptionalInput | stale×2; other×2 |
+| X1 exact reuse fed through a data read | [("job", 4)] | 22 | accept | clean |
+| X1 exact reuse fed through a data read (rev8_3_refined) | [("job", 4)] | 22 | ExactReuseWithoutVaryingInput | clean |
+| X1 with iteration.number (rev8_3_refined) | [("job", 4)] | 22 | accept | clean |
+
+### 14.5 Convergence
+
+| Run | Revision verified | Findings | Major | Moderate | Minor | Editorial | Tests at end |
+|---|---|---|---|---|---|---|---|
+| 0.5 | 8 | U1–U5: 5 | 2 | 2 | 1 | 0 | 136 |
+| 0.5b | 8.1 | V1–V4: 4 | 0 | 2 | 1 | 1 | 152 |
+| 0.5d | 8.2 | W1–W5: 5 | 0 | 2 | 2 | 1 | 164 |
+| 0.5f | 8.3 | X1: 1 | 0 | 0 | 1 | 0 | 173 |
+
+**Reading the trend.**
+- 8.3 resolves W1–W5. Its literal wording equals 0.5d's executable refinement on every earlier specimen. Its one extension beyond that refinement, the first clause for non-members, is verified correct on a new case.
+- The only new finding is in exact reuse, a guard, not the resolution or admission core. No Moderate or Major finding remains open against the walk, the classification or the decided check.
+- Round 4 should read §4.4 "Feeds" together with X1.
+
+**Run.** 173 tests in 5 min 46 s of wall time, including the build. The survey takes 208 s. Peak RSS is 1.9 GB, up from 646 MB because `rev83_findings`' 80-specimen sweeps run alongside the survey.

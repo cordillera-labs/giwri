@@ -272,6 +272,9 @@ pub struct Model {
     /// required cycle that a loop would close once optional, as
     /// `producer→reader[input] in loop`.
     pub closable_reads: Vec<String>,
+    /// `req_anc[a][b]`: `a` is a strict ancestor of `b` in the required
+    /// skeleton (every edge but optional inputs and `again`/`previous`).
+    pub req_anc: Vec<Vec<bool>>,
     pub refusals: Vec<Refusal>,
 }
 
@@ -322,12 +325,14 @@ impl Model {
             return Self::compile_with(r, cfg, &BTreeSet::new());
         }
         let m0 = Self::compile_with(r, cfg, &BTreeSet::new());
-        let set = crate::checker::bypassed(&m0);
+        let mut set = crate::checker::bypassed(&m0);
+        set.extend(m0.held_not_upstream());
         if set.is_empty() {
             return m0;
         }
         let mut m = Self::compile_with(r, cfg, &set);
-        let again = crate::checker::bypassed(&m);
+        let mut again = crate::checker::bypassed(&m);
+        again.extend(m.held_not_upstream());
         if again != set {
             let names = |v: &BTreeSet<(usize, usize)>| -> Vec<String> {
                 v.iter()
@@ -374,6 +379,7 @@ impl Model {
             undeliverable: BTreeSet::new(),
             bypassed: forced.clone(),
             closable_reads: vec![],
+            req_anc: vec![],
             refusals: vec![],
         };
         let blank = |name: &str, kind: Kind| NodeInfo {
@@ -566,6 +572,14 @@ impl Model {
         edges.sort_unstable_by_key(|e| (e.0, e.1, format!("{:?}", e.2)));
         edges.dedup();
         m.edges = edges;
+        {
+            let req = m.adjacency(|j| match m.edges[j].2 {
+                EdgeKind::Again | EdgeKind::Previous => false,
+                EdgeKind::Input(k) => !m.nodes[m.edges[j].1].inputs[k].optional,
+                _ => true,
+            });
+            m.req_anc = (0..m.nodes.len()).map(|i| reach(&req, i)).collect();
+        }
         // Back-edge inputs. Revisions 3–7 (spike decision 2): an entry's
         // input whose producer the entry reaches without that edge (and
         // without any again/previous edge), greedily to a fixpoint. Revision
@@ -879,12 +893,7 @@ impl Model {
                 }
             }
         }
-        if cfg.undeliverable_refused {
-            m.find_undeliverable();
-        }
-        if cfg.outer_previous_refused {
-            m.outer_previous();
-        }
+
         // Alternatives (§4.3, §5.3).
         m.alts = vec![vec![]; n];
         m.again_alts = vec![vec![]; n];
@@ -1013,7 +1022,79 @@ impl Model {
                 .min_by_key(|&l| m.loops[l].members.len());
             m.nodes[x].inputs[k].be_loop = bl;
         }
+        // After the scopes: a forced read by a non-member gets its loop only
+        // once its scope is known (revision 8.3).
+        if cfg.undeliverable_refused {
+            m.find_undeliverable();
+        }
+        if cfg.outer_previous_refused {
+            m.outer_previous();
+        }
         m
+    }
+
+    /// Whether a visit of loop `l` holds `x` (§4.4 step 3, revision 8.3):
+    /// `x` is a member, or (with `bypass_scope`) its computed scope is
+    /// inside `l`.
+    #[must_use]
+    pub fn holds(&self, l: usize, x: usize) -> bool {
+        self.loops[l].members.contains(&x)
+            || (self.cfg.bypass_scope
+                && self
+                    .scope
+                    .get(x)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|sl| self.loop_encloses(l, sl)))
+    }
+
+    /// §4.4 step 3 (revision 8.3): `p` is upstream in `x`'s visit.
+    #[must_use]
+    pub fn upstream_in_visit(&self, p: usize, x: usize) -> bool {
+        let anc = if self.cfg.holds_rule {
+            self.req_anc[p][x]
+        } else {
+            self.anc[p][x]
+        };
+        anc && (0..self.loops.len()).any(|l| self.loops[l].members.contains(&p) && self.holds(l, x))
+    }
+
+    /// Revision 8.3, step 3's first clause for readers the required-skeleton
+    /// construction does not see: an optional read by a non-member `x`
+    /// whose visit some loop of `p` holds, with `p` not upstream in it.
+    /// Already-forced reads are re-examined, for the stability check.
+    #[must_use]
+    pub fn held_not_upstream(&self) -> BTreeSet<(usize, usize)> {
+        let mut out = BTreeSet::new();
+        if !self.cfg.holds_rule || !self.acyclic {
+            return out;
+        }
+        for x in 0..self.nodes.len() {
+            if self.nodes[x].kind != Kind::Summon
+                || self.nodes[x].template_of.is_some()
+                || self.loops.iter().any(|l| l.members.contains(&x))
+            {
+                continue;
+            }
+            for (k, inp) in self.nodes[x].inputs.iter().enumerate() {
+                let Some(p) = inp.src.producer() else {
+                    continue;
+                };
+                if !inp.optional
+                    || p == x
+                    || (inp.back_edge && !self.bypassed.contains(&(x, k)))
+                    || !matches!(inp.src, SrcC::Slot(..) | SrcC::Evidence(..) | SrcC::Disp(_))
+                {
+                    continue;
+                }
+                let held = (0..self.loops.len())
+                    .any(|l| self.loops[l].members.contains(&p) && self.holds(l, x));
+                if held && !self.req_anc[p][x] {
+                    out.insert((x, k));
+                }
+            }
+        }
+        out
     }
 
     /// §4.4 revision 8: the input edges a previous-visit classification may
@@ -1169,7 +1250,7 @@ impl Model {
                 // Revision 8.2 (V3): a bypassed input's producer is a
                 // required-skeleton ancestor of the reader, so this visit's
                 // fact is in its history whenever it ran upstream.
-                let here = inp.back_edge && self.bypassed.contains(&(x, k));
+                let here = inp.back_edge && self.bypassed.contains(&(x, k)) && self.req_anc[p][x];
                 if !here && !targets.iter().any(|&q| q == p || r[q]) {
                     gone.insert(i);
                     grew = true;
@@ -1204,7 +1285,9 @@ impl Model {
     fn outer_previous(&mut self) {
         let mut found = vec![];
         for x in 0..self.nodes.len() {
-            let Some(cx) = self.ctx[x] else { continue };
+            let Some(cx) = self.ctx[x].or(self.scope[x]) else {
+                continue;
+            };
             for (k, inp) in self.nodes[x].inputs.iter().enumerate() {
                 let (true, Some(bl), Some(p)) = (inp.back_edge, inp.be_loop, inp.src.producer())
                 else {
@@ -1221,7 +1304,7 @@ impl Model {
                 self.nodes[self.loops[cx].entry].name.clone(),
             );
             let msg = format!(
-                "{} input {k}: {} is in loop {bn}, which encloses {}'s loop {cn}. {cn} starts afresh in each {bn} visit, so an earlier {bn} visit is never reachable. Declare {bn}.state with previous = {}, and read that",
+                "{} input {k}: {} is in loop {bn}, which encloses {}'s loop {cn}. {cn} starts afresh in each {bn} visit, so an earlier {bn} visit is never reachable. Declare {bn}.state with an initial and previous = {}, and read that",
                 self.nodes[x].name, self.nodes[p].name, self.nodes[x].name, self.nodes[p].name
             );
             self.undeliverable.insert((x, k));

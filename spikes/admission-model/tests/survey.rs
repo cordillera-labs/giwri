@@ -6,7 +6,7 @@
 //! case rules as a shadow, and the `walk≠cases` column counts the admissions
 //! whose pinned inputs differ (FINDINGS.md §11.1).
 //!
-//! Under `Config::default()` (revision 8.2) it asserts:
+//! Under `Config::default()` (revision 8.3) it asserts:
 //! - soundness: every accepted case explores clean, except documented defects;
 //! - precision: every refused case shows its defect in exploration, except
 //!   structural refusals and documented imprecisions (`Spurious`, which must
@@ -1056,6 +1056,14 @@ fn survey() {
             d(),
             vec![("e", 3)],
             no(),
+            Clean,
+        ),
+        (
+            "rev8.2: W2 bypass by a non-member reader",
+            s::bypass_side_reader(),
+            Config::rev8_2(),
+            vec![("e", 3)],
+            no(),
             Documented,
         ),
         (
@@ -1073,6 +1081,47 @@ fn survey() {
             vec![("attempt", 3)],
             no(),
             Documented,
+        ),
+        // ── Revision 8.3 (phase 0.5f) ──
+        (
+            "8.3 side branch reads the gate (non-upstream member)",
+            s::side_reads_gate(),
+            d(),
+            vec![("e", 3)],
+            no(),
+            Clean,
+        ),
+        (
+            "rev8.2: side branch reads the gate",
+            s::side_reads_gate(),
+            Config::rev8_2(),
+            vec![("e", 3)],
+            no(),
+            Exhibited,
+        ),
+        (
+            "X1 exact reuse fed through a data read",
+            s::reuse_data_gate(),
+            d(),
+            vec![("job", 4)],
+            no(),
+            Documented,
+        ),
+        (
+            "X1 exact reuse fed through a data read (rev8_3_refined)",
+            s::reuse_data_gate(),
+            Config::rev8_3_refined(),
+            vec![("job", 4)],
+            no(),
+            Structural,
+        ),
+        (
+            "X1 with iteration.number (rev8_3_refined)",
+            s::reuse_data_gate_varying(),
+            Config::rev8_3_refined(),
+            vec![("job", 4)],
+            no(),
+            Clean,
         ),
         (
             "V4 loopless required readers",

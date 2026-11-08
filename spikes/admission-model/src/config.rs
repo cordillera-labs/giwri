@@ -3,7 +3,9 @@
 //! Every place where the plan is ambiguous or where a finding contrasts an
 //! older rule with a newer one is a field here.
 //!
-//! - `Config::default()` is revision 8.2 (phase 0.5d, `Config::rev8_2()`);
+//! - `Config::default()` is revision 8.3 (phase 0.5f, `Config::rev8_3()`),
+//!   with `Config::rev8_3_refined()` this run's refinement (FINDINGS.md §14).
+//! - `Config::rev8_2()` is revision 8.2 (phase 0.5d);
 //!   `Config::rev8_1()` is revision 8.1 (phase 0.5b) and
 //!   `Config::rev8_2_literal()` 8.2's other readings (FINDINGS.md §13).
 //! - `Config::rev8()` is the reading of revision 8 (phase 0.5): the
@@ -615,21 +617,57 @@ pub struct Config {
     /// also covers a reader that is not a member but lives in a visit of
     /// the producer's loop (its computed scope is inside it).
     pub bypass_scope: bool,
+    /// Revision 8.3 (§4.4 step 3 definitions): a loop visit *holds* `M`
+    /// when `M` is a member or its computed scope is inside the loop; `P`
+    /// is *upstream in `M`'s visit* when it is in a loop whose visit holds
+    /// `M` and is a required-skeleton ancestor of `M`. Both clauses of step
+    /// 3 range over loops whose visit holds `M` (so a non-member's read of
+    /// a non-upstream member is previous-visit too), and §4.1's
+    /// current-visit check applies exactly to upstream producers.
+    pub holds_rule: bool,
+    /// Refinement of this run (finding X1): "feeds" for exact reuse also
+    /// follows data reads (any required-skeleton path within the loop to a
+    /// producer `again` names). Revision 8.3 (`false`): `again` and `when`
+    /// atoms only.
+    pub reuse_feeds_data: bool,
 }
 
-/// The revision-8.2 reading (phase 0.5d): revision 8.1 with V1–V4 folded:
+/// `Default` is revision 8.3 (`Config::rev8_3()`). `Config::rev8_2()` is
+/// the revision-8.2 reading (phase 0.5d): revision 8.1 with V1–V4 folded:
 /// bypassed producers classified previous-visit (V3), the outer-visit
 /// refusal (V1), exact-reuse eligibility (V2) and the closable-cycle
 /// message (V4). Where 8.2 has two readings, it is the one under which the
 /// plan's claims hold; `Config::rev8_2_literal()` is the other.
 impl Default for Config {
     fn default() -> Self {
-        Self::rev8_2()
+        Self::rev8_3()
     }
 }
 
 impl Config {
-    /// Revision 8.2 (phase 0.5d), as `Default`.
+    /// Revision 8.3 as worded (phase 0.5f), the default: 8.2 with the
+    /// "holds" and "upstream in `M`'s visit" definitions (W1–W3) and
+    /// "feeds" through `again` and `when` atoms (W4).
+    #[must_use]
+    pub fn rev8_3() -> Self {
+        Self {
+            holds_rule: true,
+            bypass_scope: true,
+            ..Self::rev8_2()
+        }
+    }
+
+    /// Revision 8.3 with this run's proposed refinement (FINDINGS.md §14):
+    /// data reads count for "feeds" (X1).
+    #[must_use]
+    pub fn rev8_3_refined() -> Self {
+        Self {
+            reuse_feeds_data: true,
+            ..Self::rev8_3()
+        }
+    }
+
+    /// Revision 8.2 (phase 0.5d), the previous default.
     #[must_use]
     pub fn rev8_2() -> Self {
         Self {
@@ -840,6 +878,8 @@ impl Config {
             cycle_suggests_optional: false,
             reuse_feeds_transitive: false,
             bypass_scope: false,
+            holds_rule: false,
+            reuse_feeds_data: false,
         }
     }
 

@@ -1694,3 +1694,55 @@ pub fn bypass_mixed() -> Ritual {
     r.get("q").when(any(vec![after("p"), outcome("h", "no")]));
     r
 }
+
+// ── Revision 8.3 (phase 0.5f) ────────────────────────────────────────────
+
+/// Hunt X1 ("feeds" through a data read): `job` declares `reuse = "exact"`
+/// and has no varying input, and nothing names its outcome: the gate `g`
+/// reads its artifact `job.out` and decides `again`. Under 8.3's "feeds"
+/// (`again` and `when` atoms only) the eligibility rule does not apply, so
+/// every visit after the first replays `job#1`, and `g` re-judges the same
+/// artifact. This is `stateless_retry(true, false)` with the decision moved
+/// one data read away.
+#[must_use]
+pub fn reuse_data_gate() -> Ritual {
+    let mut r = Ritual::new("reuse-data-gate");
+    r.summon("job")
+        .max(4)
+        .again(outcome("g", "retry"))
+        .input("project.capture")
+        .ok(&["out"])
+        .reuse();
+    r.summon("g")
+        .input("job.out")
+        .out("retry", &[])
+        .out("done", &[]);
+    r.summon("fin")
+        .when(any(vec![outcome("g", "done"), exhausted("job")]))
+        .input("job.out")
+        .ok(&[]);
+    r
+}
+
+/// X1 with the varying input the rule would demand: `job` also reads
+/// `job.iteration.number`.
+#[must_use]
+pub fn reuse_data_gate_varying() -> Ritual {
+    let mut r = reuse_data_gate();
+    r.name = "reuse-data-gate-varying".into();
+    r.get("job").input("job.iteration.number");
+    r
+}
+
+/// Hunt (8.3's first clause for a non-member): a side branch `s` in `e`'s
+/// visit optionally reads the gate's disposition `q.disposition`. `q` is a
+/// member and not upstream of `s`, so under 8.3 the read is previous-visit
+/// (`q#(n−1)`, absent on visit 1). Under 8.2 only members were classified,
+/// so it was a same-visit read of a producer that may still be running.
+#[must_use]
+pub fn side_reads_gate() -> Ritual {
+    let mut r = same_visit_bypass();
+    r.name = "side-reads-gate".into();
+    r.summon("s").input("e.w").opt("q.disposition").ok(&[]);
+    r
+}
