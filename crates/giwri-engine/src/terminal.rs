@@ -202,6 +202,9 @@ impl TerminalEvidence {
                     )))
                 }
             }
+            EvidenceShape::GroupStop => Err(RecordDecodeError::Malformed(
+                "group-stop evidence requires the group record schema".to_owned(),
+            )),
             EvidenceShape::ExitCode => BodyReader::item(member_name, value, |evidence| {
                 Ok(Self::ExitCode(narrow(evidence, "exit_code")?))
             }),
@@ -324,6 +327,15 @@ impl DispositionDetail {
         }
     }
 
+    /// An exit-selected gate declared no outcome for this exact exit code.
+    #[must_use]
+    pub const fn unclaimed_exit(code: i32) -> Self {
+        Self {
+            code: DetailCode::UnclaimedExit,
+            evidence: TerminalEvidence::ExitCode(code),
+        }
+    }
+
     /// The payload was terminated by `signal`.
     #[must_use]
     pub const fn signalled(signal: i32) -> Self {
@@ -435,6 +447,33 @@ impl DispositionDetail {
     pub const fn capture_unenforceable() -> Self {
         Self {
             code: DetailCode::CaptureUnenforceable,
+            evidence: TerminalEvidence::Absent,
+        }
+    }
+
+    /// A value gate settled without matching any declared outcome.
+    #[must_use]
+    pub const fn outcome_unmatched() -> Self {
+        Self {
+            code: DetailCode::OutcomeUnmatched,
+            evidence: TerminalEvidence::Absent,
+        }
+    }
+
+    /// A group settled without matching any declared count outcome.
+    #[must_use]
+    pub const fn group_outcome_unmatched() -> Self {
+        Self {
+            code: DetailCode::GroupOutcomeUnmatched,
+            evidence: TerminalEvidence::Absent,
+        }
+    }
+
+    /// A Gather settled without matching any declared count outcome.
+    #[must_use]
+    pub const fn gather_outcome_unmatched() -> Self {
+        Self {
+            code: DetailCode::GatherOutcomeUnmatched,
             evidence: TerminalEvidence::Absent,
         }
     }
@@ -774,6 +813,10 @@ impl RecordedAttempt {
         BodyReader::item("outcome", value, |outcome| {
             let kind = outcome.named("kind", AttemptKind::of_keyword)?;
             match kind {
+                AttemptKind::Cancelled => Err(BodyReader::wrong_shape(
+                    "kind",
+                    "a recorded attempt outcome supported by this schema",
+                )),
                 AttemptKind::Exited => Ok(Self::Exited(
                     i32::try_from(outcome.integral("detail")?)
                         .expect("validation above proved this is an encodable i32 exit code"),
@@ -857,6 +900,12 @@ impl AttemptOutcome {
                 // shape this runtime cannot construct and therefore cannot have
                 // written, so admitting it would be admitting a record from
                 // somewhere else as one of ours.
+                AttemptKind::Cancelled => {
+                    return Err(BodyReader::wrong_shape(
+                        "kind",
+                        "a recorded attempt outcome supported by this schema",
+                    ));
+                }
                 AttemptKind::Exited | AttemptKind::Signalled => {
                     if reason.is_some() {
                         return Err(BodyReader::wrong_shape(
@@ -1362,6 +1411,36 @@ mod tests {
                 "capture_unenforceable",
                 Disposition::ExecutionFailed,
                 EvidenceShape::Absent,
+            ),
+            (
+                DetailCode::GroupStop,
+                "group_stop",
+                Disposition::Cancelled,
+                EvidenceShape::GroupStop,
+            ),
+            (
+                DetailCode::OutcomeUnmatched,
+                "outcome_unmatched",
+                Disposition::ContractFailed,
+                EvidenceShape::Absent,
+            ),
+            (
+                DetailCode::GroupOutcomeUnmatched,
+                "group_outcome_unmatched",
+                Disposition::ContractFailed,
+                EvidenceShape::Absent,
+            ),
+            (
+                DetailCode::GatherOutcomeUnmatched,
+                "gather_outcome_unmatched",
+                Disposition::ContractFailed,
+                EvidenceShape::Absent,
+            ),
+            (
+                DetailCode::UnclaimedExit,
+                "unclaimed_exit",
+                Disposition::ExecutionFailed,
+                EvidenceShape::ExitCode,
             ),
         ];
 

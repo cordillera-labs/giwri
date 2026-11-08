@@ -5,9 +5,11 @@
 //! a separate Summon-level declaration) immutable-file standard input.
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
-use crate::reader::ValueReader;
+use crate::reader::{TableReader, ValueReader};
 use crate::vocabulary::ritual_document::{input, stdin};
-use crate::{AccessMode, EnvironmentVariableName, SlotRef, ValueSource, ViewPath};
+use crate::{
+    AccessMode, AdmissionValuePath, EnvironmentVariableName, SlotRef, ValueSource, ViewPath,
+};
 
 /// A successful semantic value or explicitly retained failure evidence.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,41 +70,49 @@ impl TypedInput {
                 )));
             }
         };
-        let target = reader.optional(input::TARGET);
-        let env = reader.optional(input::ENV);
-        let access = reader.optional(input::ACCESS);
-        let delivery = match (target, env) {
-            (Some(target), None) => {
-                let access = access.ok_or_else(|| {
-                    value.error(DefinitionErrorKind::InvalidTypedInput(
-                        "a materialized target requires access".to_owned(),
-                    ))
-                })?;
-                InputDelivery::Materialized {
-                    target: target.view_path()?,
-                    access: access.keyword()?,
-                }
-            }
-            (None, Some(env)) => {
-                if access.is_some() {
-                    return Err(value.error(DefinitionErrorKind::InvalidTypedInput(
-                        "environment delivery has no access mode".to_owned(),
-                    )));
-                }
-                let name = EnvironmentVariableName::new(env.string()?).map_err(|error| {
-                    env.error(DefinitionErrorKind::InvalidTypedInput(error.to_string()))
-                })?;
-                InputDelivery::Environment(name)
-            }
-            _ => {
-                return Err(value.error(DefinitionErrorKind::InvalidTypedInput(
-                    "exactly one of target or env is required".to_owned(),
-                )));
-            }
-        };
+        let delivery = parse_delivery(&mut reader, value)?;
         reader.finish()?;
         Ok(Self { source, delivery })
     }
+}
+
+fn parse_delivery(
+    reader: &mut TableReader<'_>,
+    value: &ValueReader<'_>,
+) -> std::result::Result<InputDelivery, DefinitionError> {
+    let target = reader.optional(input::TARGET);
+    let env = reader.optional(input::ENV);
+    let access = reader.optional(input::ACCESS);
+    let delivery = match (target, env) {
+        (Some(target), None) => {
+            let access = access.ok_or_else(|| {
+                value.error(DefinitionErrorKind::InvalidTypedInput(
+                    "a materialized target requires access".to_owned(),
+                ))
+            })?;
+            InputDelivery::Materialized {
+                target: target.view_path()?,
+                access: access.keyword()?,
+            }
+        }
+        (None, Some(env)) => {
+            if access.is_some() {
+                return Err(value.error(DefinitionErrorKind::InvalidTypedInput(
+                    "environment delivery has no access mode".to_owned(),
+                )));
+            }
+            let name = EnvironmentVariableName::new(env.string()?).map_err(|error| {
+                env.error(DefinitionErrorKind::InvalidTypedInput(error.to_string()))
+            })?;
+            InputDelivery::Environment(name)
+        }
+        _ => {
+            return Err(value.error(DefinitionErrorKind::InvalidTypedInput(
+                "exactly one of target or env is required".to_owned(),
+            )));
+        }
+    };
+    Ok(delivery)
 }
 
 impl TypedStdin {
@@ -178,5 +188,110 @@ mod tests {
         assert!(
             TypedStdin::from_authored(&table("evidence-from = 'review.plan'"), "stdin").is_err()
         );
+    }
+}
+
+/// An input source in the consumer-admission authored surface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConsumerInputSource {
+    Semantic(AdmissionValuePath),
+    Evidence(SlotRef),
+}
+
+/// An input with its authored optionality and delivery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsumerInput {
+    pub source: ConsumerInputSource,
+    pub delivery: InputDelivery,
+    /// `None` records that the author omitted the default `false`.
+    pub optional_declared: Option<bool>,
+}
+
+impl ConsumerInput {
+    /// Parse one consumer-side input declaration.
+    ///
+    /// # Errors
+    ///
+    /// Refuses malformed references, competing sources or deliveries, and
+    /// non-boolean optionality.
+    pub fn from_authored(
+        value: &toml::Value,
+        location: &str,
+    ) -> std::result::Result<Self, DefinitionError> {
+        Self::parse(&ValueReader::new(location, value))
+    }
+
+    pub(crate) fn parse(value: &ValueReader<'_>) -> std::result::Result<Self, DefinitionError> {
+        let mut reader = value.table()?;
+        let source = match (
+            reader.optional(input::FROM),
+            reader.optional(input::EVIDENCE_FROM),
+        ) {
+            (Some(from), None) => {
+                ConsumerInputSource::Semantic(AdmissionValuePath::parse(from.string()?).map_err(
+                    |error| from.error(DefinitionErrorKind::InvalidTypedInput(error.to_string())),
+                )?)
+            }
+            (None, Some(evidence)) => ConsumerInputSource::Evidence(evidence.slot_ref()?),
+            _ => {
+                return Err(value.error(DefinitionErrorKind::InvalidTypedInput(
+                    "exactly one of from or evidence-from is required".to_owned(),
+                )));
+            }
+        };
+        let optional_declared = reader
+            .optional("optional")
+            .map(|entry| {
+                entry.value().as_bool().ok_or_else(|| {
+                    entry.error(DefinitionErrorKind::UnexpectedType {
+                        expected: "a boolean",
+                        found: entry.value().type_str(),
+                    })
+                })
+            })
+            .transpose()?;
+        let delivery = parse_delivery(&mut reader, value)?;
+        reader.finish()?;
+        Ok(Self {
+            source,
+            delivery,
+            optional_declared,
+        })
+    }
+
+    /// Effective optionality; omitted declarations default to required.
+    #[must_use]
+    pub const fn optional(&self) -> bool {
+        matches!(self.optional_declared, Some(true))
+    }
+}
+
+/// A standard-input source in the consumer-admission authored surface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsumerStdin {
+    pub source: AdmissionValuePath,
+}
+
+impl ConsumerStdin {
+    /// Parse the standard-input declaration.
+    ///
+    /// # Errors
+    ///
+    /// Refuses retained evidence, malformed references, and unknown members.
+    pub fn from_authored(
+        value: &toml::Value,
+        location: &str,
+    ) -> std::result::Result<Self, DefinitionError> {
+        let value = ValueReader::new(location, value);
+        let mut reader = value.table()?;
+        if let Some(evidence) = reader.optional(stdin::EVIDENCE_FROM) {
+            return Err(evidence.error(DefinitionErrorKind::StdinEvidenceSource));
+        }
+        let from = reader.required(stdin::FROM)?;
+        let source = AdmissionValuePath::parse(from.string()?).map_err(|error| {
+            from.error(DefinitionErrorKind::InvalidTypedInput(error.to_string()))
+        })?;
+        reader.finish()?;
+        Ok(Self { source })
     }
 }

@@ -6,6 +6,10 @@
 
 The companion [typed-value-flow design](typed-value-flow-design.md) explains the value model. This document fixes the first-slice syntax and operational protocol where the earlier [bounded-recurrence design](bounded-recurrence-design.md) remained open. It specifies **one local coordinator** and a bounded pool of local executors; transport to remote workers is outside this slice.
 
+## Consumer-declared admission limits (0.6 contract)
+
+The consumer-declared admission design is specified by [the implementation plan](../agent-plans/2026-11-07-consumer-declared-admission.md); the 0.5.1 contract below remains the current implemented behavior until the schema cutover. For the new design, loop nesting is limited to **8** levels and a GraphInstance is limited to **100,000** worst-case Summon Activations. The worst case uses each enclosing loop's declared maximum budget and the computed scope of each admission. An Expansion template contributes its site's maximum population for every site using it; a template shared by sites contributes the sum of those sites' bounds. Analysis refuses missing bounds, arithmetic overflow, and totals above the ceiling. These limits are implementation constraints, not a claim that 0.6 execution is available.
+
 ## 1. Authoring surface
 
 The example below is owner-approved TOML accepted by the current working parser. Names use the existing producer namespace; `invocation` and `visit` are reserved source prefixes and cannot be Summon names. Invocation and slot names are unique in their respective scopes. Authoring order is not semantic.

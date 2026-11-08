@@ -473,7 +473,8 @@ impl TerminalDisposition {
     /// `input_conflicted` is decided while assembling immutable inputs, before
     /// a Waking is authorized, so it is never retryable physical execution.
     /// `skipped` never ran either. Retry applies to attempts, and these have
-    /// none.
+    /// none. `cancelled` can be either started or not, so a disposition
+    /// alone cannot establish a retryable Waking for it.
     #[must_use]
     pub const fn is_waking_backed(&self) -> bool {
         match self.disposition {
@@ -485,6 +486,7 @@ impl TerminalDisposition {
             Disposition::Resolved
             | Disposition::InputConflicted
             | Disposition::Skipped
+            | Disposition::Cancelled
             | Disposition::PublishAmbiguous => false,
         }
     }

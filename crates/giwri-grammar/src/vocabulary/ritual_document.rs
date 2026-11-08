@@ -182,7 +182,10 @@ pub mod input {
     /// How the view exposes it.
     pub const ACCESS: &str = "access";
 
-    /// Every key one input entry admits.
+    /// Optional delivery in the consumer-admission surface.
+    pub const OPTIONAL: &str = "optional";
+
+    /// The input keys admitted by the currently active 0.5.1 surface.
     pub const KEYS: &[&str] = &[FROM, EVIDENCE_FROM, TARGET, ENV, ACCESS];
 }
 

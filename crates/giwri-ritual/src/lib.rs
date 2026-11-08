@@ -15,10 +15,26 @@
 //! authored vocabulary, so an authored-key rename can never silently alter
 //! recorded bytes.
 
+mod admission_dnf;
+mod admission_frontier;
+mod admission_loops;
+mod cohort_validation;
+mod consumer_budget;
+mod consumer_cohort;
+mod consumer_cohort_model;
+mod consumer_dependencies;
+mod consumer_exact_reuse;
+mod consumer_graph;
+mod consumer_group_admission;
+mod consumer_input_validation;
+mod consumer_loop_validation;
+mod consumer_predicate_validation;
+mod consumer_state;
 mod declaration_normalization;
 mod document_identity;
 mod document_normalization;
 mod elaborated_graph;
+mod gate_validation;
 mod graph;
 mod graph_error;
 mod record_members;
@@ -27,6 +43,38 @@ mod route_normalization;
 mod runtime_identity;
 mod static_plan;
 
+pub use admission_dnf::{
+    AdmissionPredicate, AlternativeLimitExceeded, normalize_admission, normalize_authored_admission,
+};
+pub use admission_frontier::{AdmissionSkeleton, AgainFrontiers, SkeletonError};
+pub use admission_loops::{
+    AdmissionLoop, LoopDeclaration, LoopForestError, compute_loop_forest,
+    compute_loop_forest_from_skeletons,
+};
+pub use cohort_validation::{CohortAnalysis, CohortGap, CohortOverlap, analyze_cohort_outcomes};
+pub use consumer_budget::{
+    ConsumerWorkCeiling, ConsumerWorkError, LoopBudgetError, MAX_CONSUMER_ACTIVATIONS,
+    MAX_CONSUMER_LOOP_DEPTH, analyze_work_ceiling, validate_loop_budgets,
+};
+pub use consumer_cohort::{ConsumerCohortError, analyze_static_cohort};
+pub use consumer_cohort_model::{
+    ConsumerCohortMembers, ConsumerCohortModel, ConsumerCohortModelError, compile_consumer_cohorts,
+};
+pub use consumer_dependencies::{
+    ConsumerDependency, ConsumerDependencySource, ConsumerDependencyUse, consumer_dependencies,
+};
+pub use consumer_exact_reuse::{ExactReuseError, validate_exact_reuse};
+pub use consumer_graph::{
+    ConsumerGraph, ConsumerGraphError, ConsumerGraphNode, ConsumerGraphSite, ConsumerLoopAnalysis,
+};
+pub use consumer_group_admission::{
+    ConsumerAdmissionAlternative, ConsumerAdmissions, GroupAdmissionError,
+    compile_consumer_admissions, validate_group_admissions,
+};
+pub use consumer_input_validation::{ConsumerInputError, validate_consumer_inputs};
+pub use consumer_loop_validation::{ConsumerLoopValidationError, validate_consumer_loops};
+pub use consumer_predicate_validation::{ConsumerPredicateError, validate_consumer_predicates};
+pub use consumer_state::{StateContractError, StateSourceSide, validate_state_contracts};
 pub use declaration_normalization::{
     normalized_argument_definition_record, normalized_argument_definitions_record,
     normalized_carry_declaration_record, normalized_carry_declarations_record,
@@ -39,6 +87,9 @@ pub use document_normalization::{
     normalized_ritual_record, normalized_run_metadata_record,
 };
 pub use elaborated_graph::{elaborated_graph_digest, elaborated_graph_record};
+pub use gate_validation::{
+    ConsumerGateError, ExitGateError, validate_consumer_gate, validate_exit_gate,
+};
 pub use graph::{
     DerivedEdge, EdgeBinding, EffectivePolicy, ProducerKind, RelationKind, StructuralRelation,
     ValidatedRitual, ValueSource,

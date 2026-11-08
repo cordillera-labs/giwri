@@ -33,6 +33,8 @@ pub enum DefinitionErrorKind {
     EmptyList,
     InvalidName(NameError),
     ReservedProducerName,
+    ReservedConsumerName(Name),
+    ReservedConsumerSlot(Name),
     DuplicateProducerName,
     InvalidSlotReference(SlotRefError),
     InvalidViewPath(ViewPathError),
@@ -77,6 +79,10 @@ pub enum DefinitionErrorKind {
     InvalidRouteDetail(String),
     /// A route rule has an invalid local predicate or target shape.
     InvalidRouteRule(String),
+    /// An admission predicate has incompatible or missing members.
+    InvalidAdmissionPredicate(String),
+    /// A declared gate outcome has an invalid selector.
+    InvalidGateOutcome(String),
     /// A Summon used both the legacy output policy and authored route rules.
     ConflictingSummonRouting,
     /// A typed input has an invalid destination or conflicting source.
@@ -196,6 +202,8 @@ impl fmt::Display for DefinitionErrorKind {
             Self::ReservedProducerName => f.write_str(
                 "'project' is the reserved Captured-project producer and cannot be declared",
             ),
+            Self::ReservedConsumerName(name) => write!(f, "'{name}' is a reserved producer name"),
+            Self::ReservedConsumerSlot(name) => write!(f, "'{name}' is a reserved slot name"),
             Self::DuplicateProducerName => f.write_str(
                 "Summons, expansion sites, and gathers share one producer namespace and this name is already declared",
             ),
@@ -234,6 +242,8 @@ impl fmt::Display for DefinitionErrorKind {
                 write!(f, "invalid route detail predicate: {message}")
             }
             Self::InvalidRouteRule(message) => write!(f, "invalid route rule: {message}"),
+            Self::InvalidAdmissionPredicate(message) => write!(f, "invalid admission predicate: {message}"),
+            Self::InvalidGateOutcome(message) => write!(f, "invalid gate outcome: {message}"),
             Self::ConflictingSummonRouting => {
                 f.write_str("a Summon cannot declare both policy and route")
             }
@@ -521,6 +531,14 @@ mod tests {
             (
                 DefinitionErrorKind::InvalidRouteRule("missing target".to_owned()),
                 "invalid route rule: missing target",
+            ),
+            (
+                DefinitionErrorKind::InvalidAdmissionPredicate("bad form".to_owned()),
+                "invalid admission predicate: bad form",
+            ),
+            (
+                DefinitionErrorKind::InvalidGateOutcome("bad selector".to_owned()),
+                "invalid gate outcome: bad selector",
             ),
             (
                 DefinitionErrorKind::ConflictingSummonRouting,

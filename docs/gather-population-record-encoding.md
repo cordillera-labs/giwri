@@ -717,3 +717,47 @@ preserved as **S1**–**S8** so earlier references stay traceable.
   population-record-family constant at `1`, following `TREE_RECORD_SCHEMA`
   rather than sharing `CANONICAL_RECORD_SCHEMA`. Record families must be able
   to move layout versions independently.
+
+## Schema 2: consumer-admission migration in progress
+
+The accepted freeze above describes **schema 1 only**. Its bytes, six-member
+vocabulary, sort rule, and `giwri:v1:gather-population` derivation context remain
+unchanged and must remain readable. The owner-authorized consumer-admission
+plan (§4.9 and phase 2.3) requires a separately versioned schema 2 and a distinct
+digest derivation context. No schema-2 bytes or digest context are frozen by
+this draft yet.
+
+The schema-2 encoder and verifier must meet these requirements:
+
+- Enumerate the complete authoritative population after every member has its
+  final record, including a zero-member population. Each member has its mapped
+  key, terminal disposition, declared outcome when resolved as a gate,
+  cancellation detail where applicable, and selected `member-slot` value or an
+  explicit absence. The population also carries the Gather's cohort result.
+- Evaluate a Gather's count outcomes over complete results. The cohort result
+  is order-free; an unmatched outcome is `contract_failed` with
+  `gather_outcome_unmatched`. A Gather with no authored count outcomes still
+  materializes its population. A Gather whose expansion is a fail-fast group
+  member cannot declare count outcomes.
+- Preserve the established semantic/provenance boundary: content-identical
+  populations converge, while site, visit, Activation, Waking, timestamps, and
+  other observation identities remain in the manifest and its authoritative
+  record closure. The manifest-to-population association is atomic and the
+  population is reproducible from that closure. A group stop does not authorize
+  partial output into the CAS.
+- Use the workspace's single canonical JSON encoder, deterministic
+  order-independent membership, an independently versioned layout, and a new
+  digest context. Schema 1 must never acquire `cancelled`, a declared outcome,
+  or a changed detail shape under its existing context.
+
+### Encoding decision still required
+
+The new `group_stop` detail must identify the group, whether the member started,
+and the stop key (consumer-admission plan §4.8). That key includes a scope
+continuation and group occurrence, which are execution-specific. Embedding it
+in the semantic population would conflict with the established exclusion of
+observation identity and could change a content digest between semantically
+identical runs. The record layout must specify exactly which cancellation facts
+belong to semantic content and how the manifest retains the authoritative stop
+key, while still satisfying the plan's detail requirement. Until that is
+resolved and tested, schema-2 encoding and digest fixtures are not complete.

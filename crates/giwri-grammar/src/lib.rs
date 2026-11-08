@@ -21,14 +21,20 @@
 //!
 //! [`vocabulary`] is where every name an author may write is defined, once.
 
+mod admission_predicate;
+mod admission_value;
 mod argument;
 mod authored_duration;
 mod byte_limit;
 mod capture_disposition;
 mod capture_refinement;
+mod cohort_outcome;
+mod consumer_control;
+mod consumer_group;
 mod document;
 mod error;
 mod fault_overlay;
+mod gate_outcome;
 mod input_declaration;
 mod input_validation;
 mod json_shape;
@@ -50,18 +56,31 @@ mod value_source;
 pub mod vocabulary;
 mod worked_example;
 
+pub use admission_predicate::{AdmissionAtom, AdmissionPredicate};
+pub use admission_value::{
+    AdmissionValuePath, AdmissionValuePathError, AdmissionValueSource, IterationField,
+};
 pub use argument::ArgumentDefinition;
 pub use authored_duration::{AuthoredDuration, AuthoredDurationError, DurationUnit};
 pub use byte_limit::{ByteLimit, ByteLimitError, ByteUnit};
 pub use capture_disposition::{ExcludeIndex, NodeDisposition, disposition};
 pub use capture_refinement::{RefinementError, validate_refinement};
+pub use cohort_outcome::{CohortOutcome, CohortThreshold};
+pub use consumer_control::ConsumerControl;
+pub use consumer_group::{ConsumerGroup, FailFast};
 pub use document::{
     DomainSchemas, RitualDocument, SCHEMA_VERSION, SchemaVersion, SchemaVersionError,
 };
 pub use error::{DefinitionError, DefinitionErrorKind};
 pub use fault_overlay::{FaultOverlay, FaultRule};
-pub use input_declaration::{InputDelivery, InputValueSource, TypedInput, TypedStdin};
-pub use input_validation::{TypedInputDeliveryError, validate_typed_input_deliveries};
+pub use gate_outcome::{GateOutcome, GateSelector};
+pub use input_declaration::{
+    ConsumerInput, ConsumerInputSource, ConsumerStdin, InputDelivery, InputValueSource, TypedInput,
+    TypedStdin,
+};
+pub use input_validation::{
+    TypedInputDeliveryError, validate_consumer_input_deliveries, validate_typed_input_deliveries,
+};
 pub use json_shape::{JsonShape, JsonShapeViolation, JsonShapeViolationKind, MAX_JSON_SHAPE_DEPTH};
 pub use name::{
     Name, NameError, RESERVED_PRODUCER_NAME, RESERVED_PROJECT_SLOT, SlotRef, SlotRefError,
@@ -71,12 +90,13 @@ pub use project::{
     Capture, CaptureWarning, CaptureWarningKind, Project, ProjectConfig, RitualBinding,
     UnmappedPolicy,
 };
-pub use recurrence_annotation::{CarryDeclaration, MaxVisitsDeclaration};
+pub use recurrence_annotation::{CarryDeclaration, MaxVisitsDeclaration, StateDeclaration};
 pub use ritual::{
     AccessMode, Adapter, AmbiguousRetry, Binding, BindingKind, BoundarySummon, Capability,
-    CapabilityClass, CaptureSummon, DiagnosticCapture, Disposition, Expansion, Gather, GatherSlot,
-    InputEntry, InputSource, ItemBinding, OutputPolicy, PublishSummon, ReusePolicy, Ritual,
-    RuntimeDefinition, SlotKind, StreamName, StreamSlot, Summon, SummonSlot,
+    CapabilityClass, CaptureSummon, ConsumerExpansion, ConsumerGather, ConsumerRitual,
+    ConsumerSummon, DiagnosticCapture, Disposition, Expansion, Gather, GatherSlot, InputEntry,
+    InputSource, ItemBinding, OutputPolicy, PublishSummon, ReusePolicy, Ritual, RuntimeDefinition,
+    SlotKind, StreamName, StreamSlot, Summon, SummonSlot,
 };
 pub use route_attempt::{PreLaunchMatch, RouteAttempt};
 pub use route_comparison::RouteComparison;

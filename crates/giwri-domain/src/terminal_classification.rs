@@ -15,11 +15,12 @@ pub enum Disposition {
     Abandoned,
     Skipped,
     PublishAmbiguous,
+    Cancelled,
 }
 
 impl Disposition {
     /// All registered dispositions, in stable vocabulary order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Resolved,
         Self::ExecutionFailed,
         Self::ContractFailed,
@@ -27,6 +28,7 @@ impl Disposition {
         Self::Abandoned,
         Self::Skipped,
         Self::PublishAmbiguous,
+        Self::Cancelled,
     ];
 
     #[must_use]
@@ -39,6 +41,7 @@ impl Disposition {
             Self::Abandoned => "abandoned",
             Self::Skipped => "skipped",
             Self::PublishAmbiguous => "publish_ambiguous",
+            Self::Cancelled => "cancelled",
         }
     }
 
@@ -56,6 +59,7 @@ pub enum EvidenceShape {
     Signal,
     Slot,
     Bindings,
+    GroupStop,
 }
 
 /// Registered terminal detail codes, never arbitrary text.
@@ -75,11 +79,16 @@ pub enum DetailCode {
     SecretUnresolved,
     StdioCaptureLimitExceeded,
     CaptureUnenforceable,
+    GroupStop,
+    OutcomeUnmatched,
+    GroupOutcomeUnmatched,
+    GatherOutcomeUnmatched,
+    UnclaimedExit,
 }
 
 impl DetailCode {
     /// All registered codes in stable vocabulary order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 19] = [
         Self::NonzeroExit,
         Self::Signalled,
         Self::Timeout,
@@ -94,6 +103,11 @@ impl DetailCode {
         Self::SecretUnresolved,
         Self::StdioCaptureLimitExceeded,
         Self::CaptureUnenforceable,
+        Self::GroupStop,
+        Self::OutcomeUnmatched,
+        Self::GroupOutcomeUnmatched,
+        Self::GatherOutcomeUnmatched,
+        Self::UnclaimedExit,
     ];
 
     #[must_use]
@@ -113,6 +127,11 @@ impl DetailCode {
             Self::SecretUnresolved => "secret_unresolved",
             Self::StdioCaptureLimitExceeded => "stdio_capture_limit_exceeded",
             Self::CaptureUnenforceable => "capture_unenforceable",
+            Self::GroupStop => "group_stop",
+            Self::OutcomeUnmatched => "outcome_unmatched",
+            Self::GroupOutcomeUnmatched => "group_outcome_unmatched",
+            Self::GatherOutcomeUnmatched => "gather_outcome_unmatched",
+            Self::UnclaimedExit => "unclaimed_exit",
         }
     }
 
@@ -130,10 +149,15 @@ impl DetailCode {
             | Self::SpawnFailed
             | Self::SecretUnresolved
             | Self::StdioCaptureLimitExceeded
-            | Self::CaptureUnenforceable => Disposition::ExecutionFailed,
-            Self::SlotMissing | Self::SlotKindMismatch | Self::SlotAdapterFailed => {
-                Disposition::ContractFailed
-            }
+            | Self::CaptureUnenforceable
+            | Self::UnclaimedExit => Disposition::ExecutionFailed,
+            Self::SlotMissing
+            | Self::SlotKindMismatch
+            | Self::SlotAdapterFailed
+            | Self::OutcomeUnmatched
+            | Self::GroupOutcomeUnmatched
+            | Self::GatherOutcomeUnmatched => Disposition::ContractFailed,
+            Self::GroupStop => Disposition::Cancelled,
             Self::InputConflicted => Disposition::InputConflicted,
             Self::AmbiguousRetryUnsafe | Self::RetryLimitExhausted => Disposition::Abandoned,
             Self::UpstreamNotActivated => Disposition::Skipped,
@@ -143,12 +167,13 @@ impl DetailCode {
     #[must_use]
     pub const fn evidence_shape(self) -> EvidenceShape {
         match self {
-            Self::NonzeroExit => EvidenceShape::ExitCode,
+            Self::NonzeroExit | Self::UnclaimedExit => EvidenceShape::ExitCode,
             Self::Signalled => EvidenceShape::Signal,
             Self::SlotMissing | Self::SlotKindMismatch | Self::SlotAdapterFailed => {
                 EvidenceShape::Slot
             }
             Self::InputConflicted => EvidenceShape::Bindings,
+            Self::GroupStop => EvidenceShape::GroupStop,
             Self::Timeout
             | Self::SpawnFailed
             | Self::SecretUnresolved
@@ -156,7 +181,10 @@ impl DetailCode {
             | Self::CaptureUnenforceable
             | Self::AmbiguousRetryUnsafe
             | Self::RetryLimitExhausted
-            | Self::UpstreamNotActivated => EvidenceShape::Absent,
+            | Self::UpstreamNotActivated
+            | Self::OutcomeUnmatched
+            | Self::GroupOutcomeUnmatched
+            | Self::GatherOutcomeUnmatched => EvidenceShape::Absent,
         }
     }
 }
@@ -176,14 +204,16 @@ pub enum AttemptKind {
     Signalled,
     TimedOut,
     NeverLaunched,
+    Cancelled,
 }
 
 impl AttemptKind {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Exited,
         Self::Signalled,
         Self::TimedOut,
         Self::NeverLaunched,
+        Self::Cancelled,
     ];
 
     #[must_use]
@@ -193,6 +223,7 @@ impl AttemptKind {
             Self::Signalled => "signalled",
             Self::TimedOut => "timed_out",
             Self::NeverLaunched => "never_launched",
+            Self::Cancelled => "cancelled",
         }
     }
 
