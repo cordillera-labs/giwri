@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-07
 **Status:** Not Started
-**Revision:** 7.1. Revision 3 merged `agent-plans/2026-10-10-recurrence-input-dataflow-redesign.md` into this plan and folded in review round 2. Revisions 4–6 folded in the reference-model spike's findings F1–F11, N1–N6, and R1–R6; revision 6 replaced per-Activation *attachment* with a single computed scope (§5.2). Revision 7 folds in S1–S5, and 7.1 corrects its template rule (T1, T2, T4; §16). Revision 7.1 has not been reviewed. Implementation is **not authorized**. The spike (`agent-plans/2026-11-07-admission-reference-model-spike.md`, phase 0 of §10) is authorized.
+**Revision:** 8. Revision 3 merged `agent-plans/2026-10-10-recurrence-input-dataflow-redesign.md` into this plan and folded in review round 2. Revisions 4–6 folded in the reference-model spike's findings F1–F11, N1–N6, and R1–R6; revision 6 replaced per-Activation *attachment* with a single computed scope (§5.2). Revision 7 folded in S1–S5, and 7.1 corrected its template rule. Revision 8 folds in review round 3 and two owner decisions: inputs resolve by one bounded causal walk, with previous-visit reads from any loop member and no marker; and §3.1 states the execution model plainly (§16). Revision 8 has not been reviewed. Implementation is **not authorized**. The spike (`agent-plans/2026-11-07-admission-reference-model-spike.md`, phase 0 of §10) is authorized.
 **Scope:** Replace GIWRI's producer-routed (push) control model with consumer-declared admission (pull), and restate bounded recurrence on top of it.
 - A Summon declares its outputs, its inputs, and the conditions under which it runs. The scheduler computes the execution graph from those declarations.
 - Loops are declared at their entry. They carry engine-selected state and iteration inputs, nest, run in sequence, and exhaust into routable facts.
@@ -264,8 +264,8 @@ again = { producer = "plan_check", outcome = "revise" }
 state.draft = { kind = "tree", initial = "prep.brief", previous = "plan.draft" }
 input = [
   { from = "plan.state.draft", target = "/in/draft", access = "read" },
-  # Back-edge input (§4.4): the previous planning visit's notes, explaining why
-  # this visit revises. Absent on visit 1 of every feature round.
+  # `plan_check` runs after `plan`, so this is the previous planning visit's
+  # notes (§5.4): why this visit revises. Absent on visit 1 of every feature round.
   { from = "plan_check.notes", target = "/in/last-check.md", access = "read", optional = true },
   { from = "plan.iteration.number", env = "PLAN_ROUND" },
 ]
@@ -295,8 +295,9 @@ state.work = { kind = "tree", initial = "project.capture", previous = "implement
 input = [
   { from = "implement.state.work", target = "/in/work", access = "read" },
   { from = "plan.draft", target = "/in/plan", access = "read" },
-  # Back-edge inputs: why this visit is a retry. Each is the previous visit's
-  # fact, and is absent on visit 1 or when the previous visit did not produce it.
+  # Why this visit is a retry. These producers run after `implement`, so each
+  # resolves to the previous visit's fact (§5.4), and is absent on visit 1 or
+  # when the previous visit did not produce it.
   { from = "test_shards.disposition", target = "/in/last-tests.json", access = "read", optional = true },
   { from = "unit_tests.report", target = "/in/last-unit.txt", access = "read", optional = true },
   { from = "integration_tests.report", target = "/in/last-integration.txt", access = "read", optional = true },
@@ -468,6 +469,51 @@ outcomes.accept = { at-least = "75%", of = "yes" }
 outcomes.reject = { fewer-than = "75%", of = "yes" }    # complementary for every population size
 ```
 
+### 2.5 A coding agent that corrects its own work
+
+A member in the middle of a loop reads the previous attempt's code and the reviewer's note on it. Nothing marks those inputs: `code` runs before `review` in every visit, so "the most recent `review.notes` before me" is the previous attempt's (§5.4).
+
+```toml
+[ritual.summon.attempt]                # loop entry: one attempt per visit
+command = ["scripts/prepare-attempt"]
+max_visits = { from = "invocation.attempts" }
+when = { producer = "plan_check", outcome = "ready" }
+again = { producer = "review", outcome = "changes" }
+input = [{ from = "plan.draft", target = "/in/plan", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.context = { path = "/out/context", kind = "tree" }
+
+[ritual.summon.code]                   # coding agent, a non-entry member
+command = ["agents/code"]
+input = [
+  { from = "attempt.context", target = "/in/context", access = "read" },        # this attempt's
+  { from = "code.work", target = "/in/last-work", access = "read", optional = true },            # previous attempt's code
+  { from = "review.notes", target = "/in/last-review.md", access = "read", optional = true },    # and its review
+  { from = "attempt.iteration.number", env = "ATTEMPT" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.work = { path = "/out/work", kind = "tree" }
+
+[ritual.summon.review]                 # agent gate
+command = ["agents/review"]
+input = [{ from = "code.work", target = "/in/work", access = "read" }]   # this attempt's code
+binding = [{ kind = "create", path = "/out/" }]
+slots.verdict = { path = "/out/verdict.json", kind = "json", shape = { type = "object", fields = { ok = { type = "boolean" } } } }
+slots.notes = { path = "/out/notes.md", kind = "file" }
+outcomes.done = { value = "verdict.ok", eq = true }
+outcomes.changes = { value = "verdict.ok", eq = false }
+```
+
+`review` reading `code.work` gets this attempt's code, because `code#n` ran before it. `code` reading `code.work` gets attempt n−1's, because `code#n` has not happened before itself. Both previous-attempt inputs are absent on attempt 1, so they must be optional.
+
+**Memory across rounds goes in `state`.** If this loop is nested in an outer feature loop, attempt 1 of each feature round starts with nothing from the last round: the walk never leaves the current feature round. To keep the work across feature rounds, declare it on the outer entry:
+
+```toml
+[ritual.summon.prep]                   # outer entry
+state.work = { kind = "tree", initial = "project.capture", previous = "code.work" }   # survives feature rounds
+# … and `code` reads `prep.state.work` as its starting point.
+```
+
 ## 3. Facts
 
 A settled Activation records:
@@ -484,6 +530,26 @@ The scheduler records:
 
 Facts are immutable. A Summon writes nothing about successors.
 
+### 3.1 The execution model in brief
+
+This is the whole model in plain terms. The rest of the plan makes each sentence precise.
+
+1. **Summons record facts.** A Summon runs a process, and the engine records what it produced: artifacts in the CAS, one disposition, and, for a gate, one declared outcome. A Summon never names who uses its results.
+2. **Consumers declare what they need.** Each Summon lists its inputs, and optionally a `when` condition over other Summons' outcomes or dispositions. With no `when`, it runs as soon as its required inputs exist.
+3. **The scheduler admits whatever is ready.** It repeatedly asks, of every Summon: are its conditions now true on recorded facts? If so, it admits it, exactly once for that place in the run. Because this is a pure function of facts, any coordinator gets the same answer.
+4. **Loops are visits.** A loop entry declares a budget (`max_visits`) and when to go round again (`again`). Each time round is a **visit**, and a nested loop's visits live inside one visit of its parent, giving paths like `prep#2/plan#1`. An inner loop starts again at visit 1, with a fresh budget, in every visit of its parent.
+5. **Inputs are the most recent fact before you, within your round.** An input from Summon `P` resolves by walking back through what caused this Summon, and taking the first `P` met (§5.4). In practice:
+   - a Summon earlier in the same visit gives this visit's fact;
+   - a Summon later in the loop, or the reader itself, gives the previous visit's fact, and nothing on visit 1;
+   - a Summon before the loop gives the same fact on every visit;
+   - a Summon inside a loop that has finished gives the fact from the visit that finished it.
+
+   The walk never goes back past the start of the reader's own round, so nothing leaks from an earlier outer round.
+6. **`state` is declared memory.** A loop entry's `state` gives every visit a value, including visit 1 through `initial`. Declared on an outer loop, it carries a value across an inner loop's restarts. Anything that must survive a round is declared there, never inherited by accident.
+7. **Leaving a loop takes a decision.** A loop's `again` and its exits must be gates' answers, or its exhaustion, so a loop continues or ends exactly once per visit. Running out of budget records an `Exhaustion` fact that a Summon can handle.
+8. **Parallel results are judged together.** Concurrency groups and Gathers count their members' results with one shared vocabulary (`all`, `any`, `at-least`, `fewer-than`), and consumers see only the group's answer. A fail-fast group stops its remaining members once its tolerance is exceeded.
+9. **The run ends when nothing more can happen.** Every result that nothing consumed becomes a leaf: `success`, `failure`, `blocked` (stranded by a failure elsewhere), or `exhausted`. Nothing is waited for once it has become impossible.
+
 ## 4. Authored surface
 
 ### 4.1 Inputs
@@ -497,7 +563,7 @@ The landed spelling of `input` and `stdin` is unchanged. `from` names a source. 
   - **Decided at the anchor.** For each admission alternative, consider every reachable state that satisfies it (§7.1). In each, the optional source's producer must already have its final record (§4.8), or be impossible to admit in the visit the input resolves to. Validation refuses the input otherwise, because its presence would depend on timing.
     - The rule holds when the producer is an ancestor-or-self of a frontier fact.
     - It also holds when the alternative excludes the producer, as for an input from the review Gather under `test_shards: fail`.
-    - Back-edge inputs (§4.4) use this same rule. Revision 3 tested them at the decision point instead, which refused deterministic inputs (F7).
+    - Previous-visit inputs (§4.4) use this same rule, at the admission of the visit they are read in. Revision 3 tested them at the decision point instead, which refused deterministic inputs (F7).
   - **Timing-dependent inputs.** An input is timing-dependent when, in some reachable state that satisfies the alternative, its producer can be cancelled (§4.8). Such an input must be optional, and `giwri check` lists it. This test uses the reachable states rather than syntax, so it is exact for restricted result alphabets (F11).
 - **`<producer>.disposition`** is a reserved fact source. It is a json value `{ disposition, outcome, detail }` describing the producer's settled result, and it is not a slot the producer wrote. For a cohort gate it is the order-free cohort result (§4.7).
 - **`evidence-from`** keeps its landed meaning: the retained candidate of a slot after `execution_failed` or `contract_failed` (`docs/authored-surface-schema.md:369`). With `optional = true` it is easy to author, because it is absent when no candidate was retained.
@@ -527,7 +593,7 @@ A gate's selectors are all of one kind and pairwise disjoint, so they are exclus
 1. If an outcome claims the exit code, including exit 0, and that outcome's required slots validate, the result is `resolved` with that outcome.
    - This supersedes the contract's "a nonzero process has no successful JSON slot" for claimed exit codes only.
    - `classify` (`crates/giwri-engine/src/terminal.rs:1033-1046`) must read slots for a claimed nonzero exit.
-2. If no outcome claims the exit code, the result is `execution_failed`. That includes exit 0 when no outcome claims it. Retry (`attempt`) applies only here.
+2. If no outcome claims the exit code, the result is `execution_failed`. That includes exit 0 when no outcome claims it. A future automatic retry policy may apply only here: a declared outcome is an answer, not a failure. Today every attempt is final (`AttemptAuthority::Final`, `crates/giwri-engine/src/terminal.rs:918-935`). The `attempt` *atom* is unrelated: it reads the governing physical outcome (§4.3), and must learn that a claimed exit code is not `execution_failed` (`crates/giwri-grammar/src/route_attempt.rs:66-80`).
 3. A required slot that is missing or invalid gives `contract_failed`, with today's slot detail.
 
 **Classification of a value gate.**
@@ -553,6 +619,7 @@ A gate's selectors are all of one kind and pairwise disjoint, so they are exclus
 | `{ producer = "<p>", outcome = "<name>" }` | a gate's declared outcome. This is the normal way to consume a decision. |
 | `{ value = "<p>.<slot>.<field…>", <comparison> }` | a resolved json artifact. It implies that artifact is required. |
 | `{ producer = "<p>", disposition = "<d>", detail = {…} }` | a disposition and its detail, mainly failures. `detail` uses the landed `RouteDetail` form: `code`, plus that code's evidence field. |
+| `{ producer = "<p>", disposition = "<d>" }` | a settled disposition alone. Landed route grammar requires one of `source`, `detail`, or `attempt` beside a disposition (`route_rule.rs:177-183`); `when` allows it bare, which is what `after` (§4.6) needs. |
 | `{ producer = "<p>", disposition = "<d>", attempt = {…} }` | the governing physical outcome (exit code, signal, timeout), with today's restrictions (`crates/giwri-grammar/src/route_attempt.rs`). |
 | `{ exhausted = "<loop entry>" }` | an `Exhaustion` fact. |
 | `{ all = [...] }` | conjunction. |
@@ -581,8 +648,8 @@ state.<name> = { kind = "…", shape = …, initial = "<source>", previous = "<m
 - **Back-edge dependencies.** The entry's back-edge dependencies are:
   - its `again` atoms;
   - its `state.*.previous` sources;
-  - its **back-edge inputs**. An input of entry `E` from producer `P` is a back-edge input when `P` is reachable from `E` without that input's edge. The test is iterated to a fixpoint, which breaks the circularity between back-edge inputs, membership, and the skeleton (spike decision 2).
-- **The acyclic skeleton.** Removing every entry's back-edge dependencies from the dependency graph (§5.1) must leave a DAG. That DAG is the acyclic skeleton. A cycle that is not closed by declared back-edge dependencies is refused, whatever its other edges are. So a non-entry member cannot read a later member, and no Summon can read a later sibling loop.
+  - the loop's **previous-visit inputs**: inputs, of *any* member, that the walk (§5.4) resolves to the previous visit. They are classified statically, with no marker: an input of member `M` from producer `P` is a previous-visit input when both are members of a common loop and `P` is reachable from `M` without that input's edge, so the edge closes a cycle. It belongs to the innermost such loop. The test is iterated to a fixpoint, which breaks the circularity between these inputs, membership, and the skeleton (spike decision 2, extended from entries to all members).
+- **The acyclic skeleton.** Removing every entry's back-edge dependencies from the dependency graph (§5.1) must leave a DAG. That DAG is the acyclic skeleton. A cycle that is not closed by a loop's back-edge dependencies is refused, whatever its other edges are. So two Summons that read each other outside any common loop are refused, and no Summon can read a later sibling loop.
 - **Members.** A loop's **members** are the entry and every node on a skeleton path from the entry to one of its back-edge dependencies. When a nested loop's entry is a member, all of that loop's members are members too (§5.2).
 - **A `max_visits` without back-edge dependencies** is refused. So are back-edge dependencies on a Summon without `max_visits`.
 
@@ -598,7 +665,9 @@ These come from the merged recurrence plan, §3 and §6.3 rules 5–10.
 - **`<entry>.iteration.number`** and **`<entry>.iteration.max_visits`** are engine-produced `json(integer)` values.
   - `max_visits` has the shape of the budget argument.
   - `number` is `integer { min = 1, max = M }`, where `M` is that argument's declared maximum. Today `visit.number` is hard-coded as `1..=100` (`crates/giwri-ritual/src/typed_control.rs:827-830`).
-- **The relationship.** `state` is a back-edge input with an initial value, delivered under a stable name and readable beyond the entry. A plain back-edge input is entry-only, must be `optional = true`, and is absent on visit 1.
+- **What `state` is for.** A previous-visit read needs nothing declared (§5.4). `state` is for two things the walk deliberately does not give you:
+  - a value on *every* visit, including visit 1, through `initial`;
+  - memory that survives an inner loop's restart. The walk never leaves the reader's own round, so a value that must carry from one round of an outer loop to the next is declared as state on that outer loop's entry, for example `prep.state.work` in §2.5.
 - **Who may read them.** `<L>.state.*` and `<L>.iteration.*` may be read by `L`'s members, by Summons in loops nested in `L`, and by Summons that resolve `L` through history (§5.4). Each read resolves to one visit of `L` by the rules of §5.4.
 
 #### Admission by visit
@@ -606,13 +675,13 @@ These come from the merged recurrence plan, §3 and §6.3 rules 5–10.
 - **Visit 1** within one parent visit `A` (or the root) is admitted like any Summon: by its `when` and its non-optional inputs. These form its **lead-in**.
   - A lead-in may be a chain, such as `fetch → normalize → prepare → review`, or several branches. Several lead-in requirements AND-join (owner decision 2026-11-07).
   - The entry need not be a Ritual entry.
-  - Back-edge inputs are absent on visit 1, and `again` is not consulted.
+  - Previous-visit inputs are absent on visit 1, and `again` is not consulted.
 - **Visit n+1** within `A` is admitted when an `again` alternative held on visit n, at its decision point, and visit n was not final. It also needs visit n's `previous` sources to have resolved.
   - Lead-in facts are not re-consulted. Lead-in inputs read by later visits resolve to the same facts (§5.4).
 - **The decision point** of an `again` alternative is the settlement of its *atoms'* frontier in visit n. That is `decide`'s settlement in §2.2, not `fold`'s.
   - **On a final visit,** if an `again` alternative holds there, the scheduler records `Exhaustion(L, visit)` instead of a continuation.
   - **Exclusivity.** `again`'s alternatives are pairwise exclusive (§7.1), so at most one decision point fires per visit.
-  - **Producers inside nested loops.** A `previous` source or a back-edge input may name a producer `P` inside a loop nested in `E`'s loop. Visit n then holds one `P` per inner visit, and the lookup descends through each inner loop by its exiting visit, which is rule 3 of §5.4 applied inside visit n (F5). An `again` atom may name such a producer only when its fact lifts to `E`'s loop (§5.2, §7.2 rule 1).
+  - **Producers inside nested loops.** A `previous` source or a previous-visit input may name a producer `P` inside a loop nested in `E`'s loop. Visit n then holds one `P` per inner visit, and the lookup descends through each inner loop by its exiting visit, which is the walk of §5.4 applied inside visit n (F5). An `again` atom may name such a producer only when its fact lifts to `E`'s loop (§5.2, §7.2 rule 1).
 - **A lead-in that never completes** leaves visit 1 unadmitted. No `LoopVisit` is minted, and no loop member is visited.
   - The lead-in facts that did resolve are `blocked` leaves (§6).
   - `report` shows them, and `why` names the failed requirement.
@@ -629,22 +698,23 @@ These come from the merged recurrence plan, §3 and §6.3 rules 5–10.
     - The conjunct is a function of facts, so there is no ordering race. Within a scheduler step, `Exhaustion` facts are recorded before admissions are evaluated (§5.3).
   - If its anchor precedes the decision point, it runs on the final visit too, and `giwri check` reports the wasted Waking.
 
-#### Back-edge inputs
+#### Previous-visit inputs
 
-A non-`state` input of an entry whose producer `P` is a member of the entry's loop.
-- It resolves to `P`'s fact in visit n−1 within the same parent visit. It is absent on visit 1, including after a nested restart.
-- It must be `optional = true`. A value needed on every visit is a `state` with an `initial`.
-- It is decided at visit n's anchor, the rule of §4.1. At that point `P` in visit n−1 has its final record, or can never be admitted there.
-  - Example: under `test_shards: fail`, the Gather is never admitted, because `split` requires `test_shards: pass`.
-  - A `fold` output settles after the decision point but before visit n's anchor (`fold.plan`), so it is accepted (F7).
-  - A back-edge input whose producer can still be running then, such as a side branch, is refused.
-- If `P` is inside a loop nested in `E`'s loop, the lookup descends by exiting visits (F5).
+An input of any loop member that the walk resolves to the previous visit (§5.4), as classified above. §2.5's coding agent is the motivating case: `code` reads the previous attempt's `code.work` and `review.notes`.
+- It resolves to the producer's fact in visit n−1 of the innermost loop containing both reader and producer, within the same parent visit. It is absent on visit 1, including after a nested restart. It never reaches an earlier visit of an *enclosing* loop.
+- It must be `optional = true`, because visit 1 has nothing to find. A value needed on every visit is a `state` with an `initial`.
+- It is decided when visit n is admitted (the rule of §4.1): by then the producer has its final record in visit n−1, or can never be admitted there. Every member of visit n is downstream of that admission, so the read never depends on timing.
+  - Under `test_shards: fail`, the Gather is never admitted, because `split` requires `test_shards: pass`.
+  - A `fold` output settles after the decision point but before visit n's admission (`fold.plan`), so it is accepted (F7).
+  - A producer that can still be running then, such as a side branch, is refused.
+- If the producer is inside a loop nested in that loop, the lookup descends by exiting visits (F5).
+- **Located messages.** Validation names the input and the reason, for example: *"`ritual.summon.code.input[3]`: `audit` may still be running in attempt n−1 when attempt n starts, because it is not upstream of `review`'s decision; its presence would depend on timing."* and *"`ritual.summon.code.input[2]`: `review.notes` resolves to the previous attempt and is absent on attempt 1; add `optional = true`, or use `state` with an `initial`."* `giwri graph` and the topology document (§7.4) mark every previous-visit input.
 
 #### Forest, nesting, budgets
 
 - **Loops form a proper forest.** Any two loops are disjoint, or one is strictly inside the other. A Summon heads at most one loop.
 - **Siblings must be sequential.** Two loops with the same parent must be ordered in the skeleton. Parallel sibling loops are a non-goal (§13).
-- **Nesting.** Inner loops restart at visit 1, with a fresh budget and absent back-edge inputs, in each visit of their parent.
+- **Nesting.** Inner loops restart at visit 1, with a fresh budget and absent previous-visit inputs, in each visit of their parent.
   - Identity is a path: `prep#2/implement#1` (§5.5).
   - `initial` is re-selected in each parent visit. `plan.state.draft` takes the current `prep` visit's brief.
 - **Budgets and the work ceiling.**
@@ -658,7 +728,7 @@ A non-`state` input of an entry whose producer `P` is a member of the entry's lo
 
 `outcomes = { ok = { exit = 0 }, retry = { exit = 75 } }` plus `again = { producer = "<self>", outcome = "retry" }` needs no `state`.
 
-**Exact reuse.** A member whose outcome feeds its own loop's `again` may declare `reuse = "exact"` only if some input varies by visit: `<entry>.iteration.number`, a `state` slot, or a back-edge input.
+**Exact reuse.** A member whose outcome feeds its own loop's `again` may declare `reuse = "exact"` only if some input varies by visit: `<entry>.iteration.number`, a `state` slot, or a previous-visit input.
 - Otherwise every visit has the same reuse key (`crates/giwri-engine/src/reuse_key.rs:1-10`). Visit 1's `retry` would be replayed until exhaustion.
 - With a varying input, identical reuse means the inputs really were identical. Replaying the outcome is then correct, and the budget bounds it.
 
@@ -704,7 +774,7 @@ Concurrency groups (§4.8) and Gathers (§4.9) are **cohort gates**. Both decide
 | Extra outcome forms | `"stopped"` (only with `fail-fast`) | none |
 | Result record | `GroupResult` | the Gather's resolution (schema 2) |
 
-**Member results.** Each member is counted once, by its settled result after its own retries. That result is its declared outcome name if it resolved as a gate. Otherwise it is its disposition: `resolved` for a non-gate member, `execution_failed`, `contract_failed`, `input_conflicted`, `abandoned`, or `cancelled`.
+**Member results.** Each member is counted once, by its settled result after its own retries. That result is its declared outcome name if it resolved as a gate. Otherwise it is its disposition: `resolved` for a non-gate member, `execution_failed`, `contract_failed`, `input_conflicted`, `publish_ambiguous` (a Publish member of a group without fail-fast), or `cancelled`. `abandoned` is listed in the domain but produced by no landed path; it stays countable and is reported if named.
 
 **Outcome forms.**
 
@@ -759,18 +829,19 @@ outcomes.fail = "stopped"
 **Fail-fast.** It is opt-in, and the default is to run everything to completion. `stop-on` lists member results (§4.7). It has no implicit default.
 - **Tolerance.** `tolerate = <N or "P%">` (default 0). The group stops when the count of `stop-on` results is **more than** N, or more than P·n/100.
   - At n = 100 and `"2%"`, the third stops it. At n = 50, the second does. At n = 10, the first does.
-- **The stop.** The scheduler records `GroupStop` for the group occurrence. Its key is `(continuation, group, group occurrence)`, and its body is only that key. Any coordinator that observes the count exceeding the tolerance writes an identical record.
+- **The stop.** The scheduler records `GroupStop` for the group occurrence. Its key is `(scope continuation, group, group occurrence)`, using the lineage's scope continuation (§5.5), and its body is only that key. Any coordinator that observes the count exceeding the tolerance writes a record with the same causal key; record identities stay UUIDv7.
 - **Members not started** get the final record `cancelled` without a Waking.
-  - **Launch or cancel.** For a member that has not launched, "launch" (Waking authorization) and "cancel" are competing claims on that member's final-record key. A won launch claim reserves the key for the runner's terminal record, which is then the member's final record, not a second claim (R6). A won cancel claim is itself the final record.
-  - **Where the claim registers.** Both claims register through the per-continuation admission serialization the coordinator already has (contract `:152`): one local writer per continuation, not a group-wide or global lock. So in normal operation the claims never race, and no divergent claim arises (R5).
+  - **Launch or cancel.** For a member that has not launched, "launch" and "cancel" are competing claims on that member's final-record key. A won launch claim reserves the key for the runner's terminal record, which is then the member's final record, not a second claim (R6). A won cancel claim is itself the final record.
+  - **The launch claim is recorded at dispatch.** With parallel dispatch, the landed coordinator hands a member to a worker and returns; the worker realizes the Runtime and only then records the Waking (`crates/giwri-cli/src/awaken_command.rs:3716-3735`, `crates/giwri-engine/src/waking.rs:620-660`), outside the coordinator's lock. So the launch claim is a coordinator-recorded fact written *at dispatch*, inside the per-continuation serialization (contract `:152`). The worker checks a coordinator-owned stop flag for its group occurrence immediately before recording the Waking; if a stop has been recorded, it records nothing and reports a pre-launch cancellation, which the coordinator turns into the `cancelled` final record. Revision 7 assumed launch was already serialized (round 3, M2).
+  - **Where the claims register.** Both claims register through that per-continuation serialization, one local writer per continuation, not a group-wide or global lock. So in normal operation they never race, and no divergent claim arises (R5).
   - **Merging independent coordinators.** Only when records written by separate coordinators for the same continuation are merged can both claims exist. That is the landed divergent-claim case, handled as today, which stops projection for reconciliation. Revision 4 said no ordering was needed at all, and revision 5 treated the race as routine; both were too strong (N2, R5). Automatic reconciliation of this specific conflict is §12 Q7.
 - **Running members** are stopped through a new helper-protocol stop request: termination, a grace period (§12 Q4), then a forced kill.
   - Today the only stop is the SIGKILL deadline armed inside the sandbox (`crates/giwri-sandbox/src/linux_namespaces.rs:11-18`, `crates/giwri-threshold/src/process.rs:653`).
-  - The Waking's final record is the one terminal outcome its runner reports. If the process finished before the stop took effect, the record is its own result. Otherwise it is `cancelled`, with no artifacts, and partial output never reaches the CAS.
+  - **Defined by engine-side order.** The engine records when it sends the stop. A process that ends after that point is `cancelled`, with no artifacts, even if it caught the signal and exited 0 with valid slots; partial output never reaches the CAS. Only a process that ended before the stop was sent keeps its own result. The `--unsandboxed` path, which has no helper, is stopped by the same engine-side signal sequence on the process group.
 - **One final record per member, and no merge precedence.** Revision 3 let a member's late settlement override `cancelled`. Then an input a consumer had already pinned as absent could appear later, so the pinned value went stale (F6).
-  - **Who writes a final record.** A launched member's runner writes it. A coordinator writes one only for a member whose cancel claim won. Recovery never writes a launched member's final record.
-  - **A launched member with an unknown result** is **held**, an ambiguous Waking (§6), until its runner's terminal outcome is recovered or an operator resolves it. The group result waits for it.
-  - Revision 4 let recovery settle such a member `cancelled`. Then recovery and the runner could both write a final record. Read literally, recovery also cancelled members when no stop had fired (N2).
+  - **Who writes a final record.** A launched member's runner writes it. A coordinator writes one for a member whose cancel claim won, and recovery writes one in exactly the fenced case below.
+  - **A launched member with an unknown result, after a `GroupStop`.** Its runner can never report: the sandbox helper dies with its coordinator (`PR_SET_PDEATHSIG`, `crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs:211, 342`), and the Waking result is written in the coordinator's process (`waking.rs:1286`). So recovery closes it `cancelled { started: true, outcome: unknown }`, with no artifacts. That is the fencing fact the landed `safe` ambiguity path already permits: the old runner cannot write after its coordinator has died. The group outcome is already `"stopped"` by precedence (§4.7), so nothing waits on it. Revision 7 held such members until an operator resolved them, which no landed record supports and which could leave a run stuck forever (round 3, M1).
+  - **Fail-fast members must be fenceable.** A member declaring `ambiguous_retry = "unsafe"` cannot be in a fail-fast group. Effect-capable members are already refused (below), so every fail-fast member is `safe`.
 - **Determinism.** The stop count only grows, and cancellation happens only after the count exceeds the tolerance. So `"stopped"` holds in exactly those runs where running every member to completion would also exceed it.
   - **What is admitted next** is independent of completion order, because the cohort result body is order-free (§4.7).
   - **What is cancelled is not.** Which members were cancelled, and therefore which member artifacts exist, depends on timing.
@@ -779,7 +850,8 @@ outcomes.fail = "stopped"
   - A member with external-effect authority, meaning a Publish boundary or a Runtime granting network access, cannot be in a fail-fast group. Its cancellation would leave an effect ambiguous.
   - **Resume, only when a `GroupStop` exists** for the member's group occurrence:
     - A member with no Waking is claimed `cancelled`, through the launch-or-cancel key.
-    - A launched Waking with no result stays held, and is not replayed under `ambiguous_retry` (`crates/giwri-engine/src/instance_recovery.rs:33-45`).
+    - A launched Waking with no result is closed `cancelled { started: true, outcome: unknown }`, not replayed. This supersedes landed `safe` replay (AR-03; `crates/giwri-engine/src/instance_recovery.rs:316-325`, `crates/giwri-cli/src/awaken_command/resume.rs:1610-1622`) for fail-fast members after a stop only (§8).
+    - A member between attempts, should a retry policy ever exist, is authorized no further attempt and closes `cancelled { started: true }`.
   - **Resume with no `GroupStop`** treats members exactly like any other Activation, under the landed recovery rules. A crash never cancels anything by itself.
 - **Counting.** `cancelled` is never a leaf. The group result is.
 - **Supersedes** the contract's "a successful terminal branch does not cancel a failed sibling", for fail-fast groups only.
@@ -804,7 +876,7 @@ Runtime Expansion/Gather does not exist yet (`crates/giwri-engine/src/scheduler.
 2. **Admission.** Templates are admitted only by their site.
    - The site is an ordinary consumer. Its `collection` is a requirement, so its anchor is that collection's producer.
    - Each member's Activation is anchored on the site's anchor plus its key.
-   - A template's other inputs resolve through the member's anchor history (§5.4), and never give the template an admission of its own. This relaxes the landed refusal of template inputs (`docs/authored-surface-schema.md:440`), which pull resolution makes unambiguous.
+   - A template's other inputs resolve through the member's anchor history (§5.4), and never give the template an admission of its own: members are admitted when the site's anchor settles, as landed. So each such input's producer must be a skeleton ancestor of the site, or impossible in that visit (§5.2 "Templates"). This relaxes the landed refusal of template inputs (`docs/authored-surface-schema.md:440`), which pull resolution makes unambiguous.
 3. **Members are unordered siblings.** A requirement on a template's slot from outside its expansion is refused, because there is no "nearest" among concurrent members. Gathers and groups are the only consumers of a population.
 4. **Gather outcomes.** A Gather may declare count outcomes (§4.7). It is then a cohort gate whose outcome is evaluated once every member has settled.
    - This supersedes "not privileged Gather modes" (`docs/authored-surface-schema.md:375, 447-448`), for count outcomes only. Richer population logic stays in a gate Summon over the Gather.
@@ -851,7 +923,7 @@ Back edges are declared, so loop structure is computed rather than inferred.
   - **Alphabet-independent.** Once-fact status is decided as if every producer could settle with every failure disposition, not only those in its derived result alphabet. So a node's scope, identity, and ceiling never change because a Summon's failure modes were derived differently. This is conservative, and changes no specimen (S3). Its accepted cost: it can refuse a sound outer `again` when a failure handler that can never fire could continue the nested loop (T3).
   - **Lifting.** A frontier fact's **lifted scope** starts at its producer's scope and moves to the enclosing loop for as long as the fact is a once fact of the current one. `decide: done` lifts from `review` to the root; `Exhaustion(inner)` lifts from `inner` to `outer`, and no further if `outer` can still continue after it (R1).
   - **Non-members.** A non-member's scope is the deepest lifted scope among its frontier facts, over all its alternatives. The lifted scopes must lie on one nesting chain, across all alternatives, or the node is refused, located. When alternatives lift to different scopes on one chain, the deepest is the node's scope: §2.2 `report` with `done` and `exhausted` both lifting is unaffected, and a `report` whose alternatives lift to `round` and to the root takes `round`. Revision 6 refused that case although it is sound (S1). A **side branch** is simply a non-member whose scope is a loop: `log` reading `review.notes` lives in each `review` visit, admitted once per visit, without being a member and without recurring by back edges (F2). Its consumers inherit that scope through the same rule (N1), including through cohort results, Gathers, and `Exhaustion` nodes, which are nodes like any other (R2).
-  - **Templates.** An expansion template has its site's scope, and each member's Activation lives in that visit. A template's own inputs, other than `expansion.item` and other than producers that are skeleton ancestors of the site, count as frontier facts for scope consistency, for the uniform-lifting rule (§5.4 rule 5), and for the decided-at-the-anchor and timing checks (§4.1). That includes optional inputs. A member has no admission of its own that could anchor them. Revision 6 let a lifted template input escape every check, so a member in `review#1` could read `review#2`'s `report` (S2). Revision 7 counted them for scope consistency only: that still let the cross-visit read through (T1), let optional template inputs cross visits (T4), and refused a sound read of a site ancestor such as §2.3 `code_review` reading `plan.draft` (T2).
+  - **Templates.** An expansion template has its site's scope, and each member's Activation lives in that visit. A template's own inputs, other than `expansion.item`, must each come from a skeleton ancestor of the site, or from a producer that cannot be admitted in that visit. That holds for optional inputs too. A member has no admission of its own, so an input from anywhere else would be read with nothing ordering it: revision 7.1 counted such inputs as frontier facts, which made the decided-at-the-anchor check pass vacuously (round 3, Mo6). Inputs from site ancestors resolve through the site's history like any non-frontier input. Revision 6 let a lifted template input escape every check, so a member in `review#1` could read `review#2`'s `report` (S2). Revision 7 counted them for scope consistency only: that still let the cross-visit read through (T1), let optional template inputs cross visits (T4), and refused a sound read of a site ancestor such as §2.3 `code_review` reading `plan.draft` (T2).
   - **Scope consistency.** Every frontier fact's lifted scope must be the node's own scope or an ancestor of it. For a member of `L` this forbids anchoring on a fact local to another loop's visit: `m2` in loop `q` anchored on `log`, which is local to `review`, is refused with "anchor it on a once fact of `review`" (R3). Non-frontier requirements are unaffected; they resolve through history (§5.4).
   - **One admission per scope.** Exclusivity (§7.1) is per scope, and every node is admitted at most once per visit of its scope. There is no second identity component. Per-Activation identity, `why`, `report`, the topology documents (§7.4), and the work ceiling all use the scope path.
 
@@ -860,7 +932,7 @@ Back edges are declared, so loop structure is computed rather than inferred.
 For a Summon `C`, take each alternative `A` of its `when`, or the single implicit alternative "inputs resolved". For a loop entry's visit n+1, take each alternative of `again`.
 - **Requirements of `A`.** These are:
   - the producers named by `A`'s atoms;
-  - `C`'s non-optional, non-back-edge inputs;
+  - `C`'s non-optional inputs that are not previous-visit inputs;
   - for a loop entry's visit 1, the slot `initial` sources;
   - for visit n+1, the `previous` sources.
 - **Frontier of `A`.** The requirements whose nodes are not strict skeleton ancestors of another requirement's node.
@@ -884,51 +956,58 @@ For a Summon `C`, take each alternative `A` of its `when`, or the single implici
 
 `review`'s `implement.work` and `plan.draft` are skeleton ancestors of the Gather, so they resolve through history (§5.4).
 
-### 5.4 Input resolution through history
+### 5.4 Input resolution: the bounded causal walk
 
-The **anchor history** is the recorded chain of `AdmissionDecision` anchors behind the anchor facts. Let `C` be admitted in visit path `S`, and let a requirement name producer `P`. The rules, applied in order:
+**The rule.** An input from producer `P`, read by `C`, resolves to the **first Activation of `P` found by walking back through `C`'s causal history from its anchor, without leaving `C`'s enclosing visit.** If none is found, the input is absent if optional, and unsatisfied otherwise. This is "the most recent `P` before me, within my round", and it is the only resolution rule. The cases below are consequences of it, not separate rules.
 
-0. **A frontier producer** resolves to the anchor fact itself. Revision 3 sent it through rules 1–3, which was ambiguous for side-branch producers (F3a).
-1. **Back-edge input** (`C` is entry `E`, and `P` is a member of `E`'s loop). It resolves to `P`'s fact in `E`'s visit n−1 within the same parent visit, descending into nested loops by their exiting visits (F5). It is absent on visit 1.
-2. **`P`'s scope encloses `C`'s** (`P`'s computed scope is `C`'s scope, an enclosing loop, or the root; §5.2). It resolves to `P`'s Activation in the visit of `P`'s scope on `S`, and only there. That Activation is unique, because every node is admitted at most once per visit of its scope. It never falls back to an earlier visit. Earlier visits are reached only through `previous` and back-edge inputs.
-   - So `implement#3`'s `plan.draft` is the planning output of the current feature round.
-   - And `escalate`'s shard reports come from the final attempt.
-3. **`P`'s scope is a loop `L_P` that does not enclose `C`'s scope** (an inner loop, an earlier sibling loop, or a side branch local to one).
-   - Let `V` be the deepest visit on `S` whose loop encloses `L_P`, or the root.
-   - `P` resolves to its Activation in the **exiting visit** of `L_P`. That is the visit whose fact the anchor history consumes outside `L_P`, within `V`. "Exiting" is meant in the direction of execution. The backward walk first meets `L_P` at visit 1, which would be wrong (F8). Each intermediate loop is resolved the same way.
-   - The walk never leaves `V`: it does not follow history into an earlier visit of `V`'s loop.
-   - **Uniqueness.** Siblings are sequential, continuation exits are exclusive (§7.2), and rule 5 refuses cross-visit joins. So the history exits `L_P` at most once within `V`. Revision 3's argument ignored side-branch exits (F3b).
-   - **No crossing.** If the history does not pass through `L_P` within `V`, the requirement is unsatisfied, or absent if optional.
-   - Example: `review`'s `plan.draft` is the draft of the `plan` visit that said `ready`, or the final visit on exhaustion.
-   - Example: in `prep#2`, nothing resolves into `prep#1`'s inner loops.
-4. **Reads of later sibling loops** are cycles that are not back-edge dependencies, and the skeleton check (§4.4) refuses them.
-5. **Joins.** Where the anchor spans several producers, each anchor fact's history is resolved separately, and every requirement must resolve to the same Activation in all of them. Validation refuses a join where that cannot be proven, and that replaces the landed structured-cohort rule. The **uniform-lifting rule** is the check that proves it:
-   - For each loop `L`, a consumer's frontier facts from inside `L` must either all lift out of `L` or all stay local to `L`.
-   - So joining a side-branch fact, local to every visit, with the loop's real exit, which lifted out of its exiting visit, is refused. In revision 3 that pairing silently stranded (F3c, §7.1).
-   - Joining two consumers that both lifted out, such as two anchored on `{ any = [done, exhausted] }`, the §2.2 pattern, is accepted (N3).
-6. **State and iteration** references resolve to the visit of their loop chosen by rules 2–3. On rule 3, that is the exiting visit's selected state and number.
+**Causal, not temporal.** The history is the recorded graph of admission anchors and resolved inputs behind `C`'s anchor. It is never wall-clock order or completion order. A Summon running in parallel in the same visit is not an ancestor, so it is never found, however early it finished.
 
-The selected facts, and explicit absences, are pinned in `ResolvedInputSet` at authorization. No value is carried on an edge record.
+**Bounded by the enclosing visit.** The walk stops at the start of the visit of `C`'s enclosing loop: for a member of `L`, the walk may go back through earlier visits of `L` and through inner loops, but never into an earlier visit of a loop *enclosing* `L`. Without the bound, `prep#2/plan#1` reading `plan_check.notes` would walk back through round 1's `review`, `implement`, and planning, and receive round 1's "ready" notes as its reason to revise (round 2, M2). Values that must cross a round are declared as `state` (§4.4).
+
+**Consequences.**
+
+| Reader and input | Walk | First hit |
+| --- | --- | --- |
+| `review` reads `code.work` (same visit, upstream) | `review#n` ← `code#n` | `code#n` |
+| `code` reads `review.notes` (same loop, downstream) | `code#n` ← `attempt#n` ← `review#(n−1): changes` | `review#(n−1)`; absent on attempt 1 |
+| `code` reads its own `code.work` | … ← `review#(n−1)` ← `code#(n−1)` | `code#(n−1)`; absent on attempt 1 |
+| `implement` reads `plan.draft` (an inner loop that has exited) | `implement#1` ← `plan_check: ready` in `plan#2` ← `plan#2` | the exiting visit, `plan#2` (this settles F8's direction) |
+| `escalate` reads a test report | `escalate` ← `Exhaustion` ← the final visit | the final attempt |
+| a member reads a lead-in fact on visit 5 | back past visits 4…1 to the lead-in | the same fact on every visit |
+| `prep#2/plan#1` reads `plan_check.notes` | stops at the start of `prep#2` | absent |
+| a frontier producer | the anchor fact itself | the anchor (F3a) |
+
+**Checks that keep the walk deterministic.** Validation proves, using the reachable-state analysis (§7.1):
+- **Unique.** Every path of the walk finds the same Activation. At a join, each anchor fact's history is walked separately, and they must agree. The **uniform-lifting rule** proves it: for each loop `L`, a consumer's frontier facts from inside `L` must either all lift out of `L` or all stay local to `L` (§5.2). That refuses joining a side-branch fact, local to every visit, with the loop's real exit (F3c), and accepts joining two consumers that both lifted out, such as two anchored on `{ any = [done, exhausted] }` (N3).
+- **No parallel ambiguity.** If several concurrent Activations of `P` can be on the walk, such as expansion members, there is no first hit, and a read from outside the expansion is refused (§4.9).
+- **Decided.** An optional input's hit cannot depend on timing (§4.1). For a previous-visit input, that is checked at the admission of the visit it is read in (§4.4).
+- **No cycle without a loop.** A read that would need the walk to find a later sibling loop's fact is a cycle with no loop to close it, refused by the skeleton check (§4.4).
+
+**State and iteration** references are walked the same way, to the visit of their loop: the current visit for a member, and the exiting visit for a reader after the loop.
+
+**Recorded.** The selected facts, and explicit absences, are pinned in `ResolvedInputSet` at authorization, each with its **resolution kind**: same visit, previous visit, lead-in, exited loop, enclosing scope, or absent. `why` and the topology overlay (§7.4) show the kind; it is recorded rather than recomputed, so a view never re-derives it. No value is carried on an edge record.
 
 ### 5.5 Records and identity
 
 - **`AdmissionDecision`** (new) replaces producer-owned `RouteDecision`.
-  - **Key:** `(continuation, consumer, scope path, unordered anchor fact IDs)`.
+  - **Key:** `(scope continuation, consumer, scope path, unordered anchor fact IDs)`. The **scope continuation** is the first continuation of the lineage, retained across resume, as the landed `LoopVisitKey` already uses (`loop_visit_record.rs:166-177`). `resume` mints a new continuation on every call (`instance_recovery.rs:447-450`), so a key on the plain continuation would re-admit `split` after a crash, or miss a `GroupStop` recorded before it (round 3, Mo5). The same applies to `LoopVisitKey` and `GroupStop`.
   - **A loop entry's decision** is scoped to the **parent** visit path. The decision mints the child `LoopVisit`, and the entry's Activation lives in that child visit. Revision 3 left this unspecified (F4).
   - **An `Exhaustion` fact** belongs to the final visit, and its context is the loop (spike decision 4).
-  - **Body:** the matched alternative.
+  - **Body:** the matched alternative, plus the **evaluated facts** it read: for each atom, the fact and selector it was evaluated on, and for an `attempt` atom the governing `WakingResult` (contract `:150`), as `RouteDecision` records today (`route_decision_record.rs:248-262`). Invocation, state, and iteration selectors read by `value` atoms are included.
   - **Transaction:** it is admitted once per key, in the same transaction that creates the Activation and, for a loop entry, the `LoopVisit`. A same-key claim with a different body is a divergent claim, handled as today.
-- **`LoopVisitKey`** becomes `(continuation, loop entry, parent LoopVisit or root, ordinal)`. Today it has no parent (`crates/giwri-engine/src/loop_visit_record.rs:161-170`). Two admissions of the same visit under different anchors would conflict on this key, and §7.1 exclusivity prevents them statically.
+- **`LoopVisitKey`** becomes `(scope continuation, loop entry, parent LoopVisit or root, ordinal)`. Today it has no parent (`crates/giwri-engine/src/loop_visit_record.rs:161-170`). Two admissions of the same visit under different anchors would conflict on this key, and §7.1 exclusivity prevents them statically.
 - **`LoopVisit`** origins on ordinal 1 may be lead-in resolutions or Capture observations. Today ordinal 1 refuses an `ActivationResolution` origin (`loop_visit_record.rs:69-77`, `:713-725`). An explicit Capture Summon yields `ValueSource::Capture` with no resolution (`awaken_command.rs:2626-2652`).
 - **Re-keyed on `AdmissionDecision`:**
   - `LoopVisit.back_edge_decision` (`loop_visit_record.rs:161, 398`);
-  - an Activation's origin (`provenance.rs:1057-1107`, `scheduler.rs:1995` `activation_origin`);
+  - an Activation's origin (`ActivationOrigin::IncomingEdges`, `scheduler.rs:424-434`; `provenance.rs:1943-1951`; `activation_origin`, `scheduler.rs:1995`), and `ActivationRecord.obligations` (`provenance.rs:1949, 2233-2252`), which becomes the `AdmissionDecision` reference;
+  - `LoopVisit` carries, which today require `previous`'s origin to be exactly the previous `LoopVisit` (`loop_visit_record.rs:713-723`). They must accept a `previous` source resolved through a nested loop's exiting visit (F5);
   - input-resolution projections (`input_resolution.rs:267`);
-  - `TerminalOccurrence` path tokens (`terminal_occurrence_record.rs:55-77`).
+  - `TerminalOccurrence`. It **stays a recorded family**: `report`'s dedup across sibling lineages (contract `:164`) and verification need recorded leaves. It is written when quiescence decides a fact is final-unclaimed (§6). Its path tokens (`terminal_occurrence_record.rs:55-77`), its `cohort` field, and its cause variants `ExhaustedRoute`, `ClosedRoute`, and `BlockedJoin` (`:82-101, 308, 334, 405-488`) are replaced by causes naming an `Exhaustion`, a closed claimant, or a stranded co-requirement. Only the live frontier is derived.
 - **Removed:** `EdgeObligation`, whose live frontier is now derived (§6); `RouteDecision`; and `JoinDecision`, which becomes an `AdmissionDecision` whose anchor spans several producers.
 - **New fact records:** `GroupResult`, `GroupStop`, `Exhaustion`, and the schema-2 Gather resolution.
 - **`skipped`.** No admission path produces it. A never-admitted Summon has no Activation, and a continuation-only Summon on an exhausted visit is simply not admitted. `upstream_not_activated` is retired. Phase 1 inventories every other use of `skipped` and decides whether the variant stays.
-- **Schemas.** One record schema bump covers all of these.
+- **Registration of new families.** `AdmissionDecision`, `GroupResult`, `GroupStop`, `Exhaustion`, and the schema-2 Gather each need: a `DigestDomain` entry; verification; `why` rendering (contract `:148`); membership in `is_execution_segment_family` where applicable (`provenance.rs:2180-2201`); and support in CAS reclamation's record-reference walk, which fails closed with `UnsupportedRecordFamily` (`local_cas_reclamation/record_references.rs:52-120`). Without the last, reclamation would refuse every project that ran a loop or group.
+- **Schemas.** Each changed family bumps its own `SCHEMA` constant. `CANONICAL_RECORD_SCHEMA` is **not** bumped: it versions content identities too, and bumping it would re-identify every `DocumentIdentity`.
 
 ## 6. Quiescence and terminal outcomes
 
@@ -946,13 +1025,13 @@ Revision 3 limited claims to the fact's own scope and enclosing ones. That misse
 - a requirement is final-absent;
 - or no unsettled or admissible Activation in `S`, or a scope nested in it, could still supply a missing frontier fact.
 
-That is computable over the finite unrolled graph. Ambiguous Wakings keep the question open.
+That is computable over the finite unrolled graph. Held claimants (below) keep the question open.
 
 **The live frontier is derived, not stored.** `report` computes it from facts, with the same computation the scheduler runs at every step. It classifies each potential claimant as one of:
 - **active:** admitted, and queued or running;
 - **admissible:** all conditions hold, but not yet admitted. This is transient within a scheduler step, and visible after a crash;
 - **waiting:** not impossible, and not yet admissible, including when none of its frontier has settled;
-- **held:** only an ambiguous Waking keeps it open;
+- **held:** kept open by a blocked ambiguity that only reconciliation can settle: an `unsafe` ambiguous Waking, or an unresolved boundary Activation such as a Publish with no recorded outcome (`resume.rs:465-479`). It keeps the landed whole-branch resume refusal. A fenced `safe` member after a `GroupStop` is never held (§4.8);
 - **closed:** impossible.
 
 A run is finished when no claimant is active, admissible, waiting, or held. A derived frontier cannot drift from the facts. If it ever proves slow, a cache may be added as an explicitly non-authoritative projection that can always be rebuilt (owner decision 2026-11-07).
@@ -983,7 +1062,7 @@ Validation explores an abstract model of one scope at a time.
 - **Results.** An admitted producer settles nondeterministically with any result in its alphabet: its declared outcomes, plus each failure disposition it can produce.
 - **Cohort outcomes.** A static group's outcome is computed from its members' abstract results. An expansion's cohort outcome is a nondeterministic choice among its declared outcomes and "unmatched". Count exclusivity is validated separately (§4.7).
 - **Visits** are abstracted by two booleans: first or later, and final or not. The facts of visit n−1 are available only on a later visit.
-  - On a later visit, back-edge inputs are present or absent according to the abstract state of visit n−1.
+  - On a later visit, previous-visit inputs are present or absent according to the abstract state of visit n−1.
   - On a final visit, an `again` that holds becomes `Exhaustion`, never a continuation.
 - **Loop exits.** An inner loop is summarized by projecting *all* of its reachable states, not only its exit states, onto the nodes visible outside it. Each projected node keeps a "may still be admitted / never" flag, for the decided-at-the-anchor check.
 - **Conservative default.** An outer fact that is not a skeleton ancestor of the scope's entry counts as undecided.
@@ -996,11 +1075,11 @@ Validation explores an abstract model of one scope at a time.
 - every optional input is decided at its anchor (§4.1);
 - every timing-dependent input is optional, and is listed (§4.1);
 - every node's computed scope is well defined: once facts and lifting, one nesting chain, agreeing alternatives, and scope consistency (§5.2);
-- every join satisfies the uniform-lifting rule (§5.4 rule 5).
+- every join satisfies the uniform-lifting rule (§5.4).
 
 **Limits.** The documented limit is 10⁵ abstract states per scope, and a larger space is refused. The spike measured at most 1,988 states per scope, and 492 per projection, for §2.3 with crashes. Abstract size does not grow with budgets, because a visit is two booleans. It grows with result alphabets and the number of parallel members.
 
-**Soundness evidence.** The spike checked this analysis against exhaustive exploration of every specimen and mutation. Under revision 3 it was sound except for F2, F3, F5, and F6, which revision 4 fixes. Its one imprecision, F7, is fixed too. Phase 0.2a re-runs it under revision 4.
+**Soundness evidence.** The spike checked this analysis against exhaustive exploration of every specimen and mutation, through revision 7.1 (§16). **Result alphabets.** The analysis needs each Summon's possible results. From landed code: every command Summon can produce `execution_failed`; `contract_failed` needs at least one slot or a value gate (`terminal.rs:1019-1029`); `input_conflicted` needs overlapping deliveries; Capture produces only `resolved` or `execution_failed`; Publish adds `publish_ambiguous`; `cancelled` only in a fail-fast group; `abandoned` nowhere. Phase 5 derives this table; an under-approximation would make exclusivity unsound, so derivation must be complete, and lifting stays alphabet-independent (§5.2).
 
 **What it accepts in the specimens.**
 - `decide: revise` versus `exhausted review`: on a final visit `again` becomes `Exhaustion`, so they never hold together.
@@ -1030,7 +1109,8 @@ These are located refusals.
 - **Refused:**
   - a non-optional requirement that is unsatisfiable on every reachable path;
   - a `when` that no reachable state satisfies;
-  - an `evidence-from` outside the failure dispositions that carry evidence (`docs/authored-surface-schema.md:369`).
+  - an `evidence-from` outside the failure dispositions that carry evidence (`docs/authored-surface-schema.md:369`);
+  - **an automatic re-Publish.** A Publish Summon any of whose alternatives can be satisfied by an upstream `publish_ambiguous`, directly, through `.disposition`, or through a cohort outcome that counts it. This replaces the landed producer-side guard (`crates/giwri-ritual/src/graph_structural.rs:693-760`: `PublishAmbiguousOnNonPublishSummon`, `AutomaticPublishRecovery`), which pull removes. `publish_ambiguous` may still drive diagnosis, notification, or review Summons, and `<publish>.disposition` delivers it to them as a fact, not a value of the Publish (amending `authored-surface-schema.md:367`) (round 3, Mo3).
 - **Reported by `giwri check`, not refused:**
   - every declared outcome that no claimant handles, which ends as a default terminal outcome;
   - every failure disposition with no handler, with its terminal outcome and annotation. For example: "`unit_tests` exit 2 is `execution_failed`, which stops `test_shards`, which then answers `fail`. A crash and an answer take the same continuation." The author can then decide whether `stop-on` should include crashes;
@@ -1043,21 +1123,21 @@ These are located refusals.
 
 The scheduler and validator compute the whole control structure: loops, roles, claimants, cohorts, and the visit tree. That structure is published as **one versioned machine-readable contract**. Every view renders from it: the terminal, the desktop IDE, docs, or a web page. No renderer re-derives semantics from the authored TOML, so every view shows exactly the structure the engine executes.
 
-There are two documents. Both are `giwri-protocol` types with their own version, emitted as canonical JSON with deterministically sorted members, so that equal inputs give byte-identical output and diffs stay stable.
+There are two documents. Both are `giwri-protocol` types inside the crate's existing `PROTOCOL_VERSION` envelope (`crates/giwri-protocol/src/lib.rs:5-62`), each with its own document schema number. They are encoded with `giwri-domain`'s `CanonicalJson`, with deterministically sorted members, so that equal inputs give byte-identical output and diffs stay stable. The CLI emits them through the global `--json` flag (`crates/giwri-cli/src/cli.rs:34`).
 
 #### The static topology document
 
-A pure function of one validated Ritual definition, identified by its definition digest. It is emitted by `giwri graph --format json`, and by `giwri check --format json` alongside diagnostics. It contains:
+A pure function of one validated Ritual definition, identified by its definition digest. It is emitted by `giwri graph --json`, and by a new `giwri check --json` alongside diagnostics (there is no `check` command today; phase 7 adds it). It contains:
 
 - **Nodes.** Every Summon, group, Gather, expansion site, template, and the virtual cohort-result and `Exhaustion` nodes. Each node carries:
   - its stable id: the authored name, and for a virtual node its owner;
-  - its kind, and its context loop;
+  - its kind, and its computed scope (§5.2);
   - its **role**: Ritual entry, lead-in, loop entry, member, continuation-only, exit consumer, side branch, template, or cohort gate;
   - its declared outcomes;
-  - its source location (file, line, column), so a view can jump to the definition.
+  - its source location (file, line, column), so a view can jump to the definition. Today the grammar reads `toml::Value` and keeps only key-path locations (`crates/giwri-grammar/src/reader.rs:20-35`). Phase 4 adds a span-preserving parse that records spans in a **location side table** keyed by node and edge ids. Locations are outside definition identity (contract `:168`), so the document is the digest-identified topology plus that side table, and editing whitespace changes the table but not the digest.
 - **Edges.** One per §5.1 dependency, each carrying:
   - its source and target;
-  - its kind: input, optional input, back-edge input, `when` atom, `again` atom, `initial`, `previous`, collection, template, Gather, or cohort member;
+  - its kind: input, optional input, previous-visit input, `when` atom, `again` atom, `initial`, `previous`, collection, template, Gather, or cohort member;
   - the outcome or disposition it is conditioned on, and the DNF alternative it belongs to;
   - whether it is a back-edge dependency, which is what separates the acyclic skeleton from the full graph.
 - **Loops.** For each loop:
@@ -1074,23 +1154,24 @@ A pure function of one validated Ritual definition, identified by its definition
 
 #### The runtime overlay document
 
-A function of one GraphInstance at one verified registry snapshot. It uses the same computation as `report` and the derived live frontier (§6), so it is never a second source of truth. It is emitted by `giwri graph <graph-instance-id> --format json`, and it refers to the static document by its definition digest and node ids. It contains:
+A function of one GraphInstance at one verified registry snapshot. It uses the same computation as `report` and the derived live frontier (§6), so it is never a second source of truth. It is emitted by `giwri graph <graph-instance-id> --json`, and it refers to the static document by its definition digest and node ids. It contains:
 
 - **The visit tree.** Every `LoopVisit`, with its path (`prep#2/plan#1`), ordinal, and budget, and its status: running, continued, exited (by which claimant), or exhausted (and whether that was handled).
+- **Claimants,** each with its live class: active, admissible, waiting, held, or closed (§6). Live classes belong to claimants, not Activations: an admitted Activation is active or settled.
 - **Activations.** Each with:
   - its node id and scope path;
-  - its `AdmissionDecision`: the alternative and anchor fact ids;
-  - its live class (active, admissible, waiting, held, or closed) or its settled result;
-  - its resolved inputs, each with the §5.4 rule that selected it, explicit absences, and timing-dependence flags.
+  - its `AdmissionDecision`: the alternative, anchor fact ids, and evaluated facts;
+  - its state (active) or its settled result;
+  - its resolved inputs, each with its recorded resolution kind (§5.4), explicit absences, and timing-dependence flags.
 - **Cohort results** with their order-free bodies. Also `GroupStop` facts, and the final record of each member.
 - **Leaves,** with their class and any unsatisfied-input annotation.
-- **Snapshot identity.** The snapshot id, so that a view can say what it is showing and when it is stale.
+- **Snapshot identity.** No registry snapshot id exists today (only the internal `RegistrySnapshot`, `instance_recovery.rs:807`). Phase 6 defines one: the digest of the verified set of record identities the overlay was computed from, so a view can say what it is showing and when it is stale.
 
 #### Renderers
 
 - **`giwri graph`** prints a text view from the static document, overlaid with the runtime document when a GraphInstance is given. `why` and `report` use the same ids and visit paths.
 - **The desktop IDE**, and any other view, consumes the same two documents. A view owns its layout, styling, and interaction. The contract carries no coordinates.
-- **Contract tests** (phase 1.5) pin golden documents for every §2 specimen. They also check that the documents are deterministic across runs and across completion orders. The only expected difference is the set of cancelled members.
+- **Contract tests** (phase 1.5) pin golden documents for every §2 specimen. Static documents are byte-identical across runs. Overlays contain UUIDv7 record identities, so their goldens normalize ids to stable placeholders before comparison; after normalization they must be identical across runs and completion orders, apart from the set of cancelled members.
 
 **Not in this plan:** streaming or incremental overlay updates (a view re-reads a snapshot), any layout algorithm, and the IDE view itself (`DEFERRED.md`).
 
@@ -1117,10 +1198,22 @@ These landed rules are superseded deliberately. Each is amended in phase 2.
 | The site's `item` key, and refused template inputs | `authored-surface-schema.md:439-440` | §4.9 |
 | "Not privileged Gather modes" | `authored-surface-schema.md:375, 447-448` | §4.9, for count outcomes only |
 | Frozen GatherPopulation schema 1 | `gather-population-record-encoding.md:25-31` | §4.9 schema 2. Schema 1 stays readable. |
+| `safe` ambiguous Wakings are replayed (AR-03) | `instance_recovery.rs:316-325`; `resume.rs:1610-1622` | §4.8: a fenced fail-fast member after a `GroupStop` closes `cancelled`, not replayed |
+| The provisional S/F/A tally | contract `:162` | §6 leaf classes |
+| `resume`, `report`, and `why` over routes, obligations, and joins | contract `:164`; `why static edge` and `why skipped-if` (`crates/giwri-cli/src/cli.rs:418-424`) | §5.5, §6, §7.4; `why` renders admissions, alternatives, evaluated facts, and resolution kinds |
+| `evidence-from` names "the triggering failed Waking… that activated the edge" | `authored-surface-schema.md:397` | the failed Activation whose fact the consumer's alternative names (§4.1) |
+| Producer-side Publish guards | `graph_structural.rs:693-760`; `authored-surface-schema.md:367` | §7.3 consumer-side automatic re-Publish refusal |
 
 ## 9. Comprehension notes
 
-Rounds 1 and 2 gave the specimens, with no plan, to a newcomer. Revision 3 changes the syntax, or the specimens' comments, wherever the newcomer misread them.
+Rounds 1–3 gave the specimens, with no plan, to a newcomer. Revision 3 changed the syntax, or the specimens' comments, wherever the newcomer misread them.
+
+**Round 3 (revision 7.1), and what revision 8 does about it.** The reader traced both loops correctly, including exhaustion, skipped `fold`, and nested restart. Its top confusions were about visibility:
+- *Previous-visit inputs look like current-visit inputs.* The owner chose not to mark them: the execution model is stated once (§3.1, "the most recent fact before you, within your round"), §2.5 shows it on a coding agent, and `giwri graph` marks such inputs. Round 4's comprehension reader receives §3.1 with the samples, to test whether the stated model is enough.
+- *Loop bodies and nesting are never declared*, and *inner-loop resets are invisible.* §3.1 points 4–6 state them; `giwri graph` renders them.
+- *`fold`'s hidden rules.* Stated in §3.1 point 7 and the §2.2 comments.
+- *A zero-review Gather counts as approved,* and *percentages and the denominator are undefined.* Both are defined (§4.7) but surprising; `giwri check` reports vacuous n = 0 outcomes.
+- *A `fold` crash looks like a stall.* It ends in a `failure` leaf (§6, §3.1 point 9).
 
 **Changed in the syntax.**
 - `again` is top-level.
@@ -1147,7 +1240,7 @@ Rounds 1 and 2 gave the specimens, with no plan, to a newcomer. Revision 3 chang
 
 ## 10. Implementation checklist
 
-Phase 0 is authorized. Phases 1–9 are **not authorized**: each needs the owner's explicit go-ahead after review round 3 and the spike's findings have been folded in.
+Phase 0 is authorized. Phases 1–9 are **not authorized**: each needs the owner's explicit go-ahead once phase 0 is complete.
 
 ### Phase 0 — Reference-model spike (authorized 2026-11-07)
 
@@ -1161,7 +1254,10 @@ Phase 0 is authorized. Phases 1–9 are **not authorized**: each needs the owner
 - [x] 0.2f Fold S1–S5 into revision 7.
 - [x] 0.2g Verify revision 7 in the spike, with the S1–S5 refinements as defaults. Done 2026-11-07: `spike/admission-reference-model` at `652a4872` (FINDINGS.md §10). S1, S3, S4 and S5 are resolved under the defaults and reproduce under `rev6()`. S2 is not resolved as worded (T1), and no plan specimen is refused. New findings T1–T4 are in FINDINGS.md §10.4; two are Moderate, both in §5.2's template sentence.
 - [x] 0.2h Fold T1–T4 into revision 7.1. The spike's `rev7_refined()` preset already implements 7.1's template rule (spike `652a4872`) and changes no specimen.
-- [ ] 0.3 Run review round 3 (§14) on revision 7.1. The comprehension half ran on 2026-11-07 against the unchanged §2 samples.
+- [x] 0.3 Run review round 3 (§14) on revision 7.1. Done 2026-11-07: comprehension (18 notes) and a blind code-grounded review (2 Major, 5 Moderate, 5 Minor).
+- [x] 0.4 Fold review round 3, and the owner's decisions on the walk and previous-visit reads, into revision 8.
+- [ ] 0.5 Verify revision 8 in the spike: the walk as the resolution rule, equal to the earlier case rules on every specimen; previous-visit reads from non-entry members (§2.5); launch at dispatch with a pre-launch stop check; fenced cancellation on recovery; scope-continuation keys across resume; the template rule.
+- [ ] 0.6 Run review round 4 on revision 8, per the fold rule: comprehension on the §2 samples with §3.1, and a blind code-grounded review of the folded sections.
 
 ### Phase 1 — Tests first (red)
 
@@ -1209,7 +1305,7 @@ Phase 0 is authorized. Phases 1–9 are **not authorized**: each needs the owner
 
 - [ ] 5.1 Replace `derive_edges` and `effective_policies` (`graph_structural.rs:785-896`) with the §5.1 dependency graph and the acyclic skeleton.
 - [ ] 5.2 Implement loop-forest computation (§5.2), the budgets, the work ceiling, and the nesting limit (§4.4). Choose and document the two constants.
-- [ ] 5.3 Implement DNF normalization, frontiers, decision points, continuation-only classification, and back-edge inputs.
+- [ ] 5.3 Implement DNF normalization, frontiers, decision points, continuation-only classification, and previous-visit input classification.
 - [ ] 5.4 Implement the reachable-state analysis (§7.1), the gate-anchored loop rules (§7.2), and the satisfiability checks and coverage reports (§7.3).
 - [ ] 5.5 Implement group and Gather validation (§4.7–§4.9), and the template rules.
 - [ ] 5.6 Implement the exact-reuse restriction on stateless retry (§4.4).
@@ -1244,7 +1340,7 @@ Phase 0 is authorized. Phases 1–9 are **not authorized**: each needs the owner
 
 For every fixture, assert:
 - `AdmissionDecision` anchors and alternatives;
-- `ResolvedInputSet` identities and absences, with the §5.4 rule that selected each;
+- `ResolvedInputSet` identities and absences, with the resolution kind (§5.4) of each;
 - `LoopVisit` paths;
 - cohort results;
 - terminal leaves.
@@ -1266,7 +1362,7 @@ Vary the completion order, and assert identical admissions and inputs, apart fro
    - removing `report`'s `when`, which is *legal*: `report` becomes a per-visit side branch, and `giwri check` reports it.
 6. **Feature loop** (§2.3), with the fan-out replaced by a static group until Expansion lands. Cover:
    - the scripted round;
-   - nested restart with fresh budgets and absent back-edge inputs on `prep#2/plan#1` and `prep#2/implement#1`;
+   - nested restart with fresh budgets and absent previous-visit inputs on `prep#2/plan#1` and `prep#2/implement#1`;
    - `initial` re-selected from `prep#2`'s brief;
    - same-visit resolution, with no stale reports;
    - `escalate` on implementation exhaustion;
@@ -1287,7 +1383,7 @@ Vary the completion order, and assert identical admissions and inputs, apart fro
     - removing `split`'s `when`, which makes `implement`'s `again` alternatives non-exclusive;
     - a predicate naming a cohort member;
     - an `any` over independent parallel producers;
-    - a non-optional back-edge input;
+    - a non-optional previous-visit input;
     - a timing-dependent optional input;
     - an oversized state space.
 11. **Declared outcomes.** Cover:
@@ -1334,15 +1430,20 @@ Cases 17–25 come from the spike. Each has a minimal specimen in `spikes/admiss
 20. **Deep consumer (F4).** An outer fact read only inside an inner loop is claimed, not a `success` leaf.
 21. **Nested back-edge lookup (F5).** An outer entry reading an inner gate's notes resolves through the inner loop's exiting visit.
 22. **Late member result (F6).** A member that finishes while being stopped has one final record, and no pinned absence contradicts the final facts.
-23. **Back-edge input from `fold` (F7).** It is accepted.
+23. **Previous-visit input from `fold` (F7).** It is accepted.
 24. **Gated lead-in (F9).** A lead-in stranded by `gate: stop` is a `success` leaf. A lead-in stranded by a crashed co-requirement is `blocked`.
 25. **`fold` without `when` (F10).** It is not admitted on a `done` visit or on the final visit.
+26. **Coding agent (§2.5).** `code#n` receives `code#(n−1)`'s work and `review#(n−1)`'s notes, and nothing on attempt 1; `review#n` receives `code#n`'s work; nested in an outer loop, attempt 1 of every outer round receives nothing from the last round, and `prep.state.work` carries work across rounds.
+27. **Launch at dispatch (round 3, M2).** A member dispatched to a worker that is still realizing its Runtime when `GroupStop` is recorded never records a Waking, and gets the final record `cancelled`.
+28. **Fenced cancellation (round 3, M1).** A coordinator crash while stopping a fail-fast member: on resume the launched member closes `cancelled { started: true, outcome: unknown }`, the group result is recorded, and the run continues. An `unsafe` fail-fast member is refused at validation.
+29. **Resume keys (round 3, Mo5).** A crash after an `AdmissionDecision` and before any Waking; resume under a new continuation does not re-admit, and sees a `GroupStop` recorded before the crash.
+30. **Automatic re-Publish refused (round 3, Mo3).** A Publish anchored on a cohort outcome that counts `publish_ambiguous` is refused; a notification Summon on the same outcome is accepted.
 
 ## 12. Open questions
 
 1. **Coverage strictness.** Should an unclaimed declared outcome of a loop's gate be refused rather than reported?
 2. **Continuation-only marker.** Should continuation-only Summons be marked in syntax, rather than only rendered by `giwri graph`? The comprehension reader expected `fold` to run on the final round.
-3. **Publish under pull.** Confirm that effect attempts and `publish_ambiguous` need nothing from producer routing.
+3. ~~**Publish under pull.**~~ Answered by review round 3: it needed the re-Publish guard, now consumer-side (§7.3), and held boundary Activations (§6). Effect attempts are otherwise unchanged.
 4. **Grace period.** What is the stop-request grace period, and is it set per Runtime or per group?
 5. **Literal budgets.** Should `max_visits` accept a literal integer?
 6. **Early cohort decisions.** A monotone threshold such as `at-least 2` is final before every member settles. Should a cohort decide early? The outcome is the same, but latency is lower. Deferred for now: cohorts decide over complete results.
@@ -1518,3 +1619,18 @@ Resolved in earlier revisions: the live frontier is derived on demand (rev 2), a
 | T2 (Minor): a template reading a site ancestor (`plan.draft`) was refused | Skeleton ancestors of the site are excluded (§5.2) |
 | T3 (Minor): conservative lifting can refuse a sound outer `again` | Accepted cost of S3, stated (§5.2) |
 | T4 (Moderate): optional template inputs crossed visits | They count too, including for the decided-at-the-anchor and timing checks (§5.2) |
+
+- **2026-11-07, review round 3** on revision 7.1. Comprehension: 18 notes, the top four about visibility (§9). Blind code-grounded review, aimed at what the spike did not model: 2 Major, 5 Moderate, 5 Minor, almost all where the design meets landed process lifetime, dispatch, Publish rules, and record families. Folded into revision 8 with two owner decisions:
+  - **Owner: one resolution rule.** Inputs resolve by the bounded causal walk, "the most recent `P` before me, within my round" (§5.4). The earlier case rules are its consequences. Any loop member may read the previous visit's facts, which a coding agent needs (§2.5). No marker: the model is stated once (§3.1).
+  - **Owner: `state` is declared cross-round memory** (§4.4, §2.5).
+
+| Finding | Resolution in revision 8 |
+| --- | --- |
+| M1 (Major): `held` could never resolve, since the helper dies with its coordinator | After a `GroupStop`, recovery closes a fenced `safe` member `cancelled { started: true, outcome: unknown }`; `unsafe` fail-fast members are refused; `held` narrowed to blocked ambiguities; AR-03 in §8 (§4.8, §6) |
+| M2 (Major): launch was authorized by the worker, outside the coordinator lock | The launch claim is recorded at dispatch; the worker checks a stop flag before recording the Waking (§4.8) |
+| Mo3: Publish lost its re-Publish guard | Consumer-side refusal; `publish_ambiguous` in the cohort vocabulary; unresolved boundary Activations are held (§4.7, §6, §7.3) |
+| Mo4: the re-keying list was incomplete | Evaluated facts and governing `WakingResult` in `AdmissionDecision`; `TerminalOccurrence` stays recorded with new causes; obligations, origins, carries, reclamation, and registration listed; per-family schema bumps, not `CANONICAL_RECORD_SCHEMA` (§5.5) |
+| Mo5: keys on a plain continuation broke across resume | Scope-continuation keys (§5.5, §4.8) |
+| Mo6: 7.1's template rule was circular | Template inputs come from site ancestors or impossible producers; members are admitted with the site (§4.9, §5.2) |
+| Mo7: §7.4 did not fit the protocol and CLI | `PROTOCOL_VERSION` envelope with a document schema number; `CanonicalJson`; `--json`; a span side table outside identity; normalized goldens; a defined snapshot identity; live classes on claimants; recorded resolution kinds (§5.4, §7.4) |
+| Minors: retries, alphabets, stop semantics, §8 rows, citations | Today every attempt is final, and a member between attempts closes `cancelled` after a stop; a result-alphabet table; the stop defined by engine-side order, including `--unsandboxed`; five §8 rows; three citations and the bare disposition atom fixed |
