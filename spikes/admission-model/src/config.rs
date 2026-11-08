@@ -3,7 +3,10 @@
 //! Every place where the plan is ambiguous or where a finding contrasts an
 //! older rule with a newer one is a field here.
 //!
-//! - `Config::default()` is the reading of revision 8 (phase 0.5): the
+//! - `Config::default()` is revision 8.2 (phase 0.5d, `Config::rev8_2()`);
+//!   `Config::rev8_1()` is revision 8.1 (phase 0.5b) and
+//!   `Config::rev8_2_literal()` 8.2's other readings (FINDINGS.md §13).
+//! - `Config::rev8()` is the reading of revision 8 (phase 0.5): the
 //!   bounded causal walk, previous-visit inputs of any member, launch at
 //!   dispatch, fenced recovery, scope-continuation keys, the ancestor rule
 //!   for template inputs. `Config::rev8_literal()` takes the other reading
@@ -321,6 +324,45 @@ pub enum PrevVisitRule {
     /// of `M` from `P` is previous-visit when `M` and `P` share a loop and
     /// `P` is not a required-skeleton ancestor of `M`.
     RequiredSkeleton,
+    /// Revision 8.2 (§4.4 steps 3–4, V3): as `RequiredSkeleton`, and an
+    /// optional in-loop input is previous-visit also when some admission
+    /// alternative of `M` makes `P` impossible in `M`'s visit (§7.1, with
+    /// `Config::bypass_quantifier` saying over which states). Computed on
+    /// the 8.1 model by the reachable-state analysis, then the model is
+    /// compiled again with those inputs classified, and the analysis is
+    /// re-run to check the answer is stable (`PreviousVisitUnstable`).
+    RequiredSkeletonBypass,
+}
+
+/// §4.4 step 3 (revision 8.2): "some admission alternative of `M` makes `P`
+/// impossible in `M`'s visit". Over which reachable states.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BypassQuantifier {
+    /// In SOME reachable state satisfying the alternative, `P` can never be
+    /// admitted in the visit. Exactly the states in which the walk passes
+    /// the visit without meeting `P`.
+    SomeState,
+    /// The alternative excludes `P` in EVERY reachable state satisfying it
+    /// (the alternative "makes `P` impossible").
+    EveryState,
+}
+
+/// §4.1 "Decided at the anchor" (revision 8.2): which previous-visit
+/// inputs are also checked in the reader's current visit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DecidedCurrent {
+    /// Revisions 3–8.1: a previous-visit input is checked only when its
+    /// visit is admitted (§4.4), never at the reader's anchor.
+    Skip,
+    /// Revision 8.2 as worded: every optional input, previous-visit ones
+    /// included, needs its producer final or impossible in the reader's
+    /// current visit at the anchor.
+    Literal,
+    /// The reading under which 8.2's claims hold: the current-visit check
+    /// applies to a previous-visit input only when its producer is a
+    /// required-skeleton ancestor of the reader (it can be upstream in
+    /// this visit); a downstream producer is never in this visit's history.
+    Ancestors,
 }
 
 /// §4.8: where a fail-fast member's launch claim is registered (round 3, M2).
@@ -543,14 +585,95 @@ pub struct Config {
     /// latest earlier fact in the round". Revision 8 (`false`): the
     /// revision-7 property, under which reaching past visit n−1 is stale.
     pub most_recent_semantics: bool,
+    /// §4.4 step 3 quantifier (revision 8.2, V3).
+    pub bypass_quantifier: BypassQuantifier,
+    /// §4.1 decided rule for previous-visit inputs (revision 8.2, V3).
+    pub decided_current: DecidedCurrent,
+    /// Revision 8.2 property 4 (§4.4 "Previous-visit inputs"): a
+    /// previous-visit read returns this visit's `P` when it is in the
+    /// reader's causal history, and otherwise the latest earlier one.
+    /// Revision 8.1 (`false`): always an earlier visit's.
+    pub most_recent_current: bool,
+    /// Revision 8.2 §4.4 step 4 (V1): a previous-visit input whose loop
+    /// encloses the reader's innermost loop is refused
+    /// (`OuterVisitUnreachable`).
+    pub outer_previous_refused: bool,
+    /// Revision 8.2 §4.4 exact reuse (V2): a previous-visit input counts as
+    /// varying only when its producer is admitted under every `again`
+    /// alternative. Revision 8.1 (`false`): any previous-visit input.
+    pub reuse_previous_every_again: bool,
+    /// Revision 8.2 §4.4 step 1 (V4): the required-skeleton cycle refusal
+    /// names the non-optional reads that, made optional, a loop closes.
+    pub cycle_suggests_optional: bool,
+    /// §4.4 exact reuse, "a member whose outcome feeds its own loop's
+    /// `again`": `true` reads "feeds" through the `when` atoms of the
+    /// Summons whose outcomes `again` names (the reading §11 fixture 33
+    /// needs); `false` (revisions 3–8.1 in the model) only an outcome
+    /// `again` names directly.
+    pub reuse_feeds_transitive: bool,
+    /// Refinement of this run (finding W2): §4.4 step 3's bypass clause
+    /// also covers a reader that is not a member but lives in a visit of
+    /// the producer's loop (its computed scope is inside it).
+    pub bypass_scope: bool,
 }
 
-/// The revision-8.1 reading (phase 0.5b): the causally latest `P` (U2),
-/// most-recent previous-visit reads (U1, owner decision), the
-/// required-skeleton classification (U3), dispatch fencing (U4) and
-/// undeliverable reads refused as such (U5).
+/// The revision-8.2 reading (phase 0.5d): revision 8.1 with V1–V4 folded:
+/// bypassed producers classified previous-visit (V3), the outer-visit
+/// refusal (V1), exact-reuse eligibility (V2) and the closable-cycle
+/// message (V4). Where 8.2 has two readings, it is the one under which the
+/// plan's claims hold; `Config::rev8_2_literal()` is the other.
 impl Default for Config {
     fn default() -> Self {
+        Self::rev8_2()
+    }
+}
+
+impl Config {
+    /// Revision 8.2 (phase 0.5d), as `Default`.
+    #[must_use]
+    pub fn rev8_2() -> Self {
+        Self {
+            prev_visit: PrevVisitRule::RequiredSkeletonBypass,
+            bypass_quantifier: BypassQuantifier::SomeState,
+            decided_current: DecidedCurrent::Ancestors,
+            most_recent_current: true,
+            outer_previous_refused: true,
+            reuse_previous_every_again: true,
+            cycle_suggests_optional: true,
+            reuse_feeds_transitive: true,
+            ..Self::rev8_1()
+        }
+    }
+
+    /// Revision 8.2 with the other reading of its two-reading sentences:
+    /// §4.1's decided rule applied to every previous-visit input in the
+    /// reader's current visit, and "makes `P` impossible" read over every
+    /// state satisfying the alternative (FINDINGS.md §13).
+    #[must_use]
+    pub fn rev8_2_literal() -> Self {
+        Self {
+            bypass_quantifier: BypassQuantifier::EveryState,
+            decided_current: DecidedCurrent::Literal,
+            ..Self::rev8_2()
+        }
+    }
+
+    /// Revision 8.2 with this run's proposed refinements (FINDINGS.md §13):
+    /// the bypass clause for non-member readers in the loop's visit (W2).
+    #[must_use]
+    pub fn rev8_2_refined() -> Self {
+        Self {
+            bypass_scope: true,
+            ..Self::rev8_2()
+        }
+    }
+
+    /// The revision-8.1 reading (phase 0.5b, the seventh run's default): the
+    /// causally latest `P` (U2), most-recent previous-visit reads (U1, owner
+    /// decision), the required-skeleton classification (U3), dispatch
+    /// fencing (U4) and undeliverable reads refused as such (U5).
+    #[must_use]
+    pub fn rev8_1() -> Self {
         Self {
             walk_first: WalkFirst::Latest,
             prev_visit: PrevVisitRule::RequiredSkeleton,
@@ -559,9 +682,7 @@ impl Default for Config {
             ..Self::rev8()
         }
     }
-}
 
-impl Config {
     /// The revision-8 reading (phase 0.5, the sixth run's default). Where a
     /// revision-8 sentence has two readings, it is the one under which the
     /// plan's own claims hold, and the literal other reading is a named
@@ -711,6 +832,14 @@ impl Config {
             walk_previous_bound: false,
             undeliverable_refused: false,
             most_recent_semantics: false,
+            bypass_quantifier: BypassQuantifier::SomeState,
+            decided_current: DecidedCurrent::Skip,
+            most_recent_current: false,
+            outer_previous_refused: false,
+            reuse_previous_every_again: false,
+            cycle_suggests_optional: false,
+            reuse_feeds_transitive: false,
+            bypass_scope: false,
         }
     }
 

@@ -1,7 +1,7 @@
 //! Revision 8.1 (FINDINGS.md §12, phase 0.5b): the causally latest `P` (U2),
 //! most-recent previous-visit reads as owner-chosen semantics (U1), the
 //! required-skeleton classification (U3), dispatch fencing (U4), and
-//! undeliverable reads refused as such (U5). `Config::default()` is
+//! undeliverable reads refused as such (U5). `Config::rev8_1()` is
 //! revision 8.1; `Config::rev8()` the previous default.
 //!
 //! Property 4 under 8.1 (`Config::most_recent_semantics`): no input crosses
@@ -81,7 +81,7 @@ fn accepted_specimens() -> Vec<(Ritual, Vec<(&'static str, u32)>)> {
 
 #[test]
 fn presets() {
-    let d = Config::default();
+    let d = Config::rev8_1();
     assert_eq!(d.resolution, ResolutionRule::Walk);
     assert_eq!(d.walk_first, WalkFirst::Latest);
     assert_eq!(d.prev_visit, PrevVisitRule::RequiredSkeleton);
@@ -112,7 +112,7 @@ fn presets() {
 #[test]
 fn latest_equals_maximal_first_hits() {
     for (r, b) in accepted_specimens() {
-        let m = model(&r, Config::default());
+        let m = model(&r, Config::rev8_1());
         let c = check(&m);
         let mut e = explore_shadow_first(&m, &b, Env::default(), WalkFirst::Maximal);
         let p = e.properties(&c.flagged);
@@ -131,7 +131,7 @@ fn latest_equals_maximal_first_hits() {
 #[test]
 fn every_specimen_holds_under_8_1() {
     for (r, b) in accepted_specimens() {
-        let m = model(&r, Config::default());
+        let m = model(&r, Config::rev8_1());
         let (c, _e, p) = run(&m, &b);
         assert!(c.accepted(), "{}: {:?}", r.name, c.refusals);
         assert_holds(&p);
@@ -143,7 +143,7 @@ fn every_specimen_holds_under_8_1() {
 #[test]
 fn u1_most_recent_previous_visit_read() {
     let b = [("e", 3)];
-    let m = model(&s::conditional_previous(), Config::default());
+    let m = model(&s::conditional_previous(), Config::rev8_1());
     let (_c, e, p) = run(&m, &b);
     assert_holds(&p);
     let r = reads(&e, "e", 1);
@@ -157,7 +157,7 @@ fn u1_most_recent_previous_visit_read() {
     // bound, which gives `e#3` nothing, violates it.
     let bounded = Config {
         walk_previous_bound: true,
-        ..Config::default()
+        ..Config::rev8_1()
     };
     let (_c, _e, pb) = run(&model(&s::conditional_previous(), bounded), &b);
     assert!(
@@ -173,7 +173,7 @@ fn u1_most_recent_previous_visit_read() {
 #[test]
 fn u1_feature_loop_at_budgets_three() {
     let o = feature_small();
-    let m = model(&s::feature_loop(&o), Config::default());
+    let m = model(&s::feature_loop(&o), Config::rev8_1());
     let (c, e, p) = run(&m, &[("prep", 1), ("plan", 1), ("implement", 2)]);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
@@ -185,7 +185,7 @@ fn u1_feature_loop_at_budgets_three() {
         populations: vec![1],
         ..o
     };
-    let m = model(&s::feature_loop(&o), Config::default());
+    let m = model(&s::feature_loop(&o), Config::rev8_1());
     let (_c, _e, p) = run(&m, &[("prep", 1), ("plan", 3), ("implement", 3)]);
     assert_holds(&p);
 }
@@ -194,7 +194,7 @@ fn u1_feature_loop_at_budgets_three() {
 /// `decide#2` with `summarize#2`.
 #[test]
 fn u2_latest_admits_the_second_decision() {
-    let m = model(&s::review_loop(false), Config::default());
+    let m = model(&s::review_loop(false), Config::rev8_1());
     let (_c, e, p) = run(&m, &[("review", 2)]);
     assert_holds(&p);
     let r = reads(&e, "decide", 0);
@@ -217,7 +217,7 @@ fn rev8_unique(r: &Ritual) -> Option<Vec<String>> {
 #[test]
 fn u3_one_classification_everywhere() {
     for (r, _b) in accepted_specimens() {
-        let m = model(&r, Config::default());
+        let m = model(&r, Config::rev8_1());
         assert_eq!(m.prev_fixpoints.len(), 1, "{}", r.name);
         assert!(!m.has_refusal("AmbiguousPreviousVisit"), "{}", r.name);
         if let Some(f8) = rev8_unique(&r) {
@@ -235,7 +235,7 @@ fn u3_one_classification_everywhere() {
         s::template_cross_visit(),
         s::per_visit_member(),
     ] {
-        let m = model(&r, Config::default());
+        let m = model(&r, Config::rev8_1());
         assert_eq!(m.prev_fixpoints.len(), 1, "{}", r.name);
         assert!(!m.has_refusal("AmbiguousPreviousVisit"), "{}", r.name);
     }
@@ -247,12 +247,12 @@ fn u3_one_classification_everywhere() {
 /// optional readers. All three are accepted and explore clean.
 #[test]
 fn u3_two_solution_cases_have_one_answer() {
-    let m = model(&s::coding_agent_review_context(), Config::default());
+    let m = model(&s::coding_agent_review_context(), Config::rev8_1());
     assert_eq!(m.prev_fixpoints, vec![vec!["review→code[2]".to_string()]]);
-    let m = model(&s::nested_downstream_reader(), Config::default());
+    let m = model(&s::nested_downstream_reader(), Config::rev8_1());
     assert_eq!(m.prev_fixpoints, vec![vec!["ic→m[1]".to_string()]]);
     assert_eq!(m.nodes[m.id("m")].inputs[1].be_loop, Some(m.loop_of("oe")));
-    let m = model(&s::mutual_readers(), Config::default());
+    let m = model(&s::mutual_readers(), Config::rev8_1());
     assert_eq!(
         m.prev_fixpoints,
         vec![vec!["a→b[1]".to_string(), "b→a[1]".to_string()]]
@@ -273,7 +273,7 @@ fn u3_two_solution_cases_have_one_answer() {
 /// Mutual REQUIRED readers are a required-skeleton cycle: refused.
 #[test]
 fn u3_mutual_required_readers_are_refused() {
-    let m = model(&s::mutual_required_readers(), Config::default());
+    let m = model(&s::mutual_required_readers(), Config::rev8_1());
     assert!(m.has_refusal("UnboundedCycle"), "{:?}", m.refusals);
     let c = check(&m);
     assert!(!c.accepted());
@@ -286,20 +286,17 @@ fn u3_mutual_required_readers_are_refused() {
 /// earlier visit, so it stays a timing refusal.
 #[test]
 fn u5_undeliverable_reads() {
-    let c = check(&model(&s::optional_from_side_branch(), Config::default()));
+    let c = check(&model(&s::optional_from_side_branch(), Config::rev8_1()));
     assert!(c.has("UndeliverableInput"), "{:?}", c.refusals);
     assert!(!c.has("UndecidedOptionalInput"), "{:?}", c.refusals);
-    let c = check(&model(
-        &s::optional_from_running_member(),
-        Config::default(),
-    ));
+    let c = check(&model(&s::optional_from_running_member(), Config::rev8_1()));
     assert!(c.has("UndecidedOptionalInput"), "{:?}", c.refusals);
     assert!(!c.has("UndeliverableInput"), "{:?}", c.refusals);
     // §4.4's located message: `code` reading the side branch `audit`.
     let mut r = s::coding_agent();
     r.summon("audit").input("code.work").ok(&["report"]);
     r.get("code").opt("audit.report");
-    let c = check(&model(&r, Config::default()));
+    let c = check(&model(&r, Config::rev8_1()));
     assert!(c.has("UndeliverableInput"), "{:?}", c.refusals);
     assert!(!c.has("UndecidedBackEdgeInput"), "{:?}", c.refusals);
 }
@@ -335,7 +332,7 @@ fn u4_fence_terminates_every_crash_case() {
         (s::coding_agent(), vec![("attempt", 2)], anywhere(1)),
     ];
     for (r, b, env) in cases {
-        let m = model(&r, Config::default());
+        let m = model(&r, Config::rev8_1());
         let (_c, e, p) = run_env(&m, &b, env);
         assert_holds(&p);
         assert_eq!(p.held_terminals, 0, "{}", r.name);
@@ -370,7 +367,7 @@ fn props<'m>(m: &'m Model, b: &[(&str, u32)]) -> (Exploration<'m>, Props) {
 #[test]
 fn v1_inner_member_reads_outer_previous_visit() {
     let b = [("oe", 2), ("ie", 2)];
-    let m = model(&s::nested_outer_previous(), Config::default());
+    let m = model(&s::nested_outer_previous(), Config::rev8_1());
     let ic = m.id("ic");
     assert!(m.nodes[ic].inputs[1].back_edge);
     assert_eq!(m.nodes[ic].inputs[1].be_loop, Some(m.loop_of("oe")));
@@ -398,7 +395,7 @@ fn v1_inner_member_reads_outer_previous_visit() {
 /// checker refuses the read, as undecided at the decision point.
 #[test]
 fn h2_parallel_producer_is_refused() {
-    let m = model(&s::parallel_previous(), Config::default());
+    let m = model(&s::parallel_previous(), Config::rev8_1());
     let c = check(&m);
     assert!(c.has("UndecidedBackEdgeInput"), "{:?}", c.refusals);
     let (_e, p) = props(&m, &[("e", 3)]);
@@ -419,7 +416,7 @@ fn h2_parallel_producer_is_refused() {
 #[test]
 fn v2_previous_visit_input_need_not_vary() {
     let b = [("job", 4)];
-    let m = model(&s::reuse_conditional_previous(), Config::default());
+    let m = model(&s::reuse_conditional_previous(), Config::rev8_1());
     let (c, e, p) = run(&m, &b);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
@@ -463,7 +460,7 @@ fn v2_previous_visit_input_need_not_vary() {
 #[test]
 fn h4_nested_conditional_previous_is_clean() {
     let b = [("oe", 2), ("e", 3)];
-    let m = model(&s::conditional_previous_nested(), Config::default());
+    let m = model(&s::conditional_previous_nested(), Config::rev8_1());
     let (c, e, p) = run(&m, &b);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
@@ -487,7 +484,7 @@ fn h4_nested_conditional_previous_is_clean() {
 #[test]
 fn v3_same_visit_read_reaches_an_earlier_visit() {
     let b = [("e", 2)];
-    let m = model(&s::same_visit_bypass(), Config::default());
+    let m = model(&s::same_visit_bypass(), Config::rev8_1());
     assert!(!m.nodes[m.id("m")].inputs[0].back_edge);
     let c = check(&m);
     assert!(c.accepted(), "{:?}", c.refusals);

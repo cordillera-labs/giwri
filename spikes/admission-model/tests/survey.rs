@@ -6,7 +6,7 @@
 //! case rules as a shadow, and the `walk≠cases` column counts the admissions
 //! whose pinned inputs differ (FINDINGS.md §11.1).
 //!
-//! Under `Config::default()` (revision 8.1) it asserts:
+//! Under `Config::default()` (revision 8.2) it asserts:
 //! - soundness: every accepted case explores clean, except documented defects;
 //! - precision: every refused case shows its defect in exploration, except
 //!   structural refusals and documented imprecisions (`Spurious`, which must
@@ -912,14 +912,63 @@ fn survey() {
             no(),
             Clean,
         ),
-        // ── Revision 8.1 (phase 0.5b): the hunt ──
+        // ── Revision 8.1 (phase 0.5b): the hunt, under 8.1 ──
+        (
+            "rev8.1: V1 inner member reads outer previous visit",
+            s::nested_outer_previous(),
+            Config::rev8_1(),
+            vec![("oe", 2), ("ie", 2)],
+            no(),
+            Documented,
+        ),
+        (
+            "rev8.1: H2 parallel producer, latest two visits back",
+            s::parallel_previous(),
+            Config::rev8_1(),
+            vec![("e", 3)],
+            no(),
+            Exhibited,
+        ),
+        (
+            "rev8.1: V2 exact reuse, conditional previous producer",
+            s::reuse_conditional_previous(),
+            Config::rev8_1(),
+            vec![("job", 4)],
+            no(),
+            Clean,
+        ),
+        (
+            "rev8.1: H4 nested conditional previous",
+            s::conditional_previous_nested(),
+            Config::rev8_1(),
+            vec![("oe", 2), ("e", 3)],
+            no(),
+            Clean,
+        ),
+        (
+            "rev8.1: V3 same-visit read, producer bypassed",
+            s::same_visit_bypass(),
+            Config::rev8_1(),
+            vec![("e", 3)],
+            no(),
+            Documented,
+        ),
+        // ── Revision 8.2 (phase 0.5d) ──
         (
             "V1 inner member reads outer previous visit",
             s::nested_outer_previous(),
             d(),
             vec![("oe", 2), ("ie", 2)],
             no(),
-            Documented,
+            Exhibited,
+        ),
+        (
+            "V1 the same read through oe.state.notes",
+            s::nested_outer_state(),
+            d(),
+            vec![("oe", 2), ("ie", 2)],
+            no(),
+            Clean,
         ),
         (
             "H2 parallel producer, latest two visits back",
@@ -932,6 +981,14 @@ fn survey() {
         (
             "V2 exact reuse, conditional previous producer",
             s::reuse_conditional_previous(),
+            d(),
+            vec![("job", 4)],
+            no(),
+            Structural,
+        ),
+        (
+            "V2 exact reuse, producer on every visit",
+            s::reuse_always_previous(),
             d(),
             vec![("job", 4)],
             no(),
@@ -951,7 +1008,79 @@ fn survey() {
             d(),
             vec![("e", 3)],
             no(),
+            Clean,
+        ),
+        (
+            "W3 bypass one step removed",
+            s::transitive_bypass(),
+            d(),
+            vec![("e", 3)],
+            no(),
+            Clean,
+        ),
+        (
+            "rev8.2 literal: W3 bypass one step removed",
+            s::transitive_bypass(),
+            Config::rev8_2_literal(),
+            vec![("e", 3)],
+            no(),
             Documented,
+        ),
+        (
+            "V3 bypass racing a parallel producer",
+            s::bypass_racing(),
+            d(),
+            vec![("e", 2)],
+            no(),
+            Exhibited,
+        ),
+        (
+            "V3 bypass, producer sometimes running",
+            s::bypass_mixed(),
+            d(),
+            vec![("e", 2)],
+            no(),
+            Spurious,
+        ),
+        (
+            "V3 bypass by a side branch (never upstream of the gate)",
+            s::bypass_side_branch(),
+            d(),
+            vec![("e", 3)],
+            no(),
+            Clean,
+        ),
+        (
+            "W2 bypass by a non-member reader",
+            s::bypass_side_reader(),
+            d(),
+            vec![("e", 3)],
+            no(),
+            Documented,
+        ),
+        (
+            "W2 bypass by a non-member reader (rev8_2_refined)",
+            s::bypass_side_reader(),
+            Config::rev8_2_refined(),
+            vec![("e", 3)],
+            no(),
+            Clean,
+        ),
+        (
+            "rev8.2 literal: §2.5 coding agent",
+            s::coding_agent(),
+            Config::rev8_2_literal(),
+            vec![("attempt", 3)],
+            no(),
+            Documented,
+        ),
+        (
+            "V4 loopless required readers",
+            s::loopless_required_readers(),
+            d(),
+            vec![],
+            no(),
+            Structural,
         ),
         (
             "rev8: feature (two outer rounds)",

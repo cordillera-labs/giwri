@@ -7,13 +7,15 @@
 - §8 records phase 0.2c, the verification of revision 5.
 - §9 records phase 0.2e, the verification of revision 6.
 - §10 records phase 0.2g, the verification of revision 7.
-- §11 records phase 0.5, the verification of revision 8, with a convergence summary across all runs. Read it first.
+- §11 records phase 0.5, the verification of revision 8, with a convergence summary across all runs.
+- §12 records phase 0.5b, the verification of revision 8.1.
+- §13 records phase 0.5d, the verification of revision 8.2. Read it first.
 
 **Model:** `spikes/admission-model/` is a throwaway, `std`-only crate with its own workspace. Run it with `CARGO_TARGET_DIR=$HOME/.cache/giwri-spike-target cargo test`, which takes about four minutes.
 
-Each finding has a test in `tests/findings.rs` (F1–F11), `tests/rev4_findings.rs` (N1–N5 under revision 4), `tests/rev5_findings.rs` (N1–N5 resolved, N2's crash model, R1–R5, all under `Config::rev5()`), `tests/rev6_findings.rs` (the revision-6 test set and S1–S5, under `Config::rev6()`), `tests/rev7_findings.rs` (S1–S5 resolved, T1–T4, under `Config::rev7()`), `tests/rev8_findings.rs` (cases 26–29, Mo6, U1–U5), `tests/rev4_cases.rs` (§11 cases 17–25) or `tests/mutations.rs`.
+Each finding has a test in `tests/findings.rs` (F1–F11), `tests/rev4_findings.rs` (N1–N5 under revision 4), `tests/rev5_findings.rs` (N1–N5 resolved, N2's crash model, R1–R5, all under `Config::rev5()`), `tests/rev6_findings.rs` (the revision-6 test set and S1–S5, under `Config::rev6()`), `tests/rev7_findings.rs` (S1–S5 resolved, T1–T4, under `Config::rev7()`), `tests/rev8_findings.rs` (cases 26–29, Mo6, U1–U5), `tests/rev81_findings.rs` (U1–U5 resolved, V1–V4, under `Config::rev8_1()`), `tests/rev82_findings.rs` (V1–V4 resolved, fixtures 31–33, W1–W5), `tests/rev4_cases.rs` (§11 cases 17–25) or `tests/mutations.rs`.
 - Every interpretation choice is a named field of `src/config.rs`.
-- `Config::default()` is now the revision-8 reading, and `Config::rev7()` the fifth run's revision-7 reading. `Config::rev8_literal()` and `Config::rev8_refined()` are this run's literal and refined variants (§11). `Config::rev6()` is the fourth run's revision-6 reading, `Config::rev5()` the third run's revision-5 reading, `Config::rev4()` the second run's revision-4 reading, and `Config::rev3()` the first run's revision-3 reading. `Config::rev4_refined()`, `Config::rev5_refined()` and `Config::rev7_refined()` add those runs' proposed refinements; the 0.2e refinements are single switches (§9, §10).
+- `Config::default()` is now the revision-8.2 reading (`Config::rev8_2()`, §13); `Config::rev8_1()` is the revision-8.1 reading and `Config::rev8()` the revision-8 reading. Before §12, `Config::default()` was the revision-8 reading, and `Config::rev7()` the fifth run's revision-7 reading. `Config::rev8_literal()` and `Config::rev8_refined()` are this run's literal and refined variants (§11). `Config::rev6()` is the fourth run's revision-6 reading, `Config::rev5()` the third run's revision-5 reading, `Config::rev4()` the second run's revision-4 reading, and `Config::rev3()` the first run's revision-3 reading. `Config::rev4_refined()`, `Config::rev5_refined()` and `Config::rev7_refined()` add those runs' proposed refinements; the 0.2e refinements are single switches (§9, §10).
 - `tests/survey.rs` compares the checker with exhaustive exploration on every case and prints the table in §11.5.
 
 ## 1. Summary (revision 3)
@@ -1752,3 +1754,169 @@ The full table (135 rows) is printed by `cargo test --test survey -- --nocapture
 - Round 4 should review §3.1 bullet 5, §4.1's "the visit the input resolves to", and §4.4's resolution sentence together.
 
 **Run.** 152 tests in 4 min 20 s of wall time, including the build. The survey takes 178 s. Peak RSS is 620 MB, and the target directory is 1.2 GB.
+
+## 13. Revision 8.2 verification (phase 0.5d)
+
+**Specification.** Plan revision 8.2 at `a4a56579`: §3.1 bullet 5, §4.1 "Decided at the anchor", §4.4 steps 1–4, "Previous-visit inputs" and "Stateless retry and exact reuse", the §5.4 table, §11 fixtures 31–33, and the §16 V-table.
+
+**Configuration.**
+- `Config::default()` is `Config::rev8_2()`: revision 8.1 plus
+  - `prev_visit = RequiredSkeletonBypass` (§4.4 step 3's second clause, V3);
+  - `bypass_quantifier = SomeState` and `decided_current = Ancestors`, the readings under which 8.2's claims hold (W1, W3);
+  - `most_recent_current` (property 4's 8.2 form);
+  - `outer_previous_refused` (step 4, V1);
+  - `reuse_previous_every_again` and `reuse_feeds_transitive` (V2, W4);
+  - `cycle_suggests_optional` (V4).
+- `Config::rev8_1()` is the previous default, unchanged. Every 8.1 pin in `tests/rev81_findings.rs` now runs under it, and the survey keeps its 8.1 hunt rows as `rev8.1:` rows.
+- `Config::rev8_2_literal()` takes the other reading of 8.2's two-reading sentences: §4.1 applied to every previous-visit input in the reader's current visit, and "makes `P` impossible" over every state satisfying the alternative.
+- `Config::rev8_2_refined()` adds this run's proposal for W2 (`bypass_scope`).
+
+**Added to the model.**
+- **Step 3's bypass clause.** It is computed, not syntactic. `Model::compile` compiles the 8.1 model, and the §7.1 analysis records, per reader, input and admission alternative, whether some reachable state satisfying the alternative has the producer `Unadm { may: false }` in the visit (`checker::bypassed`). The model is then compiled again with those inputs classified previous-visit, and the analysis is re-run on it. A different answer would be refused as `PreviousVisitUnstable`.
+  - This never fired: reclassifying a bypassed read leaves the skeleton ancestry, the loops, the members and the scopes unchanged, because the producer stays a required ancestor through the alternative that names it.
+  - Candidates are optional reads of a Summon from a producer that is a required-skeleton ancestor of it, with the two sharing a loop by membership. Under `bypass_scope`, a non-member whose computed scope is inside the producer's loop is a candidate too.
+- **§4.1 in the reader's current visit (`DecidedCurrent`).**
+  - `Skip`: 8.1, where a previous-visit input is checked only at its visit's admission.
+  - `Literal`: every optional input, previous-visit ones included, at the anchor.
+  - `Ancestors`: a previous-visit input is checked at the anchor only when its producer is a required-skeleton ancestor of the reader, which in practice means only bypassed reads.
+- **Step 4 (`OuterVisitUnreachable`).** A previous-visit input whose loop strictly encloses the reader's innermost loop is refused, with the §4.4 message, and is then exempt from the timing refusals.
+- **Exact reuse.** The check now runs after the analysis. A previous-visit input counts as varying only when no continuing state of its loop has the producer `Unadm { may: false }`.
+- **V4.** On an `UnboundedCycle`, each non-optional read on the residual cycle is made optional in a probe compilation. Where the probe is acyclic and classifies the read previous-visit, the read is named in `Model::closable_reads` and in the refusal message.
+- **Property 4, 8.2 form.** A previous-visit read of loop `L` must return the latest `P` in the reader's current visit of `L` that is in the causal closure of its anchors (`Engine::causal_closure`). If there is none, it must return the latest earlier `P` in the round, as in 8.1. The form is not vacuous: with 8.1's form, `same_visit_bypass` reports `e#2:m received e#2:p but the latest earlier p in the round is e#1:p`.
+- **New specimens:**
+  - fixture forms: `nested_outer_state` (31, accepted) and `reuse_always_previous` (33, accepted);
+  - hunt cases: `transitive_bypass` (W3), `bypass_racing`, `bypass_mixed`, `bypass_side_branch`, `bypass_side_reader` (W2) and `loopless_required_readers`.
+- **Tests.** `tests/rev82_findings.rs` (12 tests). The survey has 17 new 8.2 rows.
+
+### 13.1 V1–V4 under revision 8.2
+
+| # | Status | Evidence |
+|---|---|---|
+| V1 | **Resolved.** | `nested_outer_previous` is refused with exactly one refusal, `OuterVisitUnreachable`: "`ic input 1: og is in loop oe, which encloses ic's loop ie. ie starts afresh in each oe visit, so an earlier oe visit is never reachable. Declare oe.state …`". `nested_outer_state` (`oe.state.notes`, `previous = og.notes`) is accepted and explores clean. `oe#2/ie#1:ic` and `oe#2/ie#2:ic` read `oe#1:og`, and visit 1 reads the `initial`. §11 fixture 31 holds. |
+| V2 | **Resolved, with W4.** | `reuse_conditional_previous` is refused (`ExactReuseWithoutVaryingInput` only). `reuse_always_previous` (`p` after `job`, `g` after `p`) is accepted and clean, and a `b` visit can be followed by an `a` visit. The stateless retry without a varying input is still refused, and with `iteration.number` it is still accepted. §11 fixture 33 holds only under the transitive reading of "feeds" (W4). |
+| V3 | **Resolved as worded, with W2 and W3.** | `same_visit_bypass` is classified `p→m[0]` (previous-visit, loop `e`), accepted, and explores clean at budget 3: no stale read, no cross-visit join, and no undecided or late-appearance report. `e#2:m` reads `e#1:p` after `g: fail` and `e#2:p` after `g: pass`, and `e#1:m` reads nothing. §11 fixture 32 holds. The decided check stays a check in the current visit: `bypass_mixed` (where `p` may still be running under `g: fail`) is classified but refused, `UndecidedOptionalInput`. `bypass_racing` (where `p` is never impossible) is not classified and stays refused. `bypass_side_branch` is clean. The classification is stable on every case. |
+| V4 | **Resolved.** | The required-cycle refusal names the closable read. `non_optional_back_edge` gives `decide→review[2] in review`. §2.5 with `review.notes` made required gives `review→code[2] in attempt`. Mutual required readers give both reads. Two root Summons reading each other give nothing, since no loop closes that cycle. |
+
+### 13.2 New findings against revision 8.2
+
+| # | Severity | Side | One line |
+|---|---|---|---|
+| W1 | Moderate | plan | §4.1's decided rule, applied as worded to previous-visit inputs in the reader's current visit, refuses §2.5 and every read of a downstream producer. |
+| W2 | Moderate | plan | Step 3 requires `M` and `P` to share a loop, so V3 survives for a non-member reader that lives in the loop's visit. |
+| W3 | Minor | plan | "Some admission alternative of `M` makes `P` impossible" must mean "in some reachable state satisfying it", or V3 survives one step removed. |
+| W4 | Minor | plan wording; spike miss in 0.5b | "A member whose outcome feeds its own loop's `again`" is direct in the model up to 8.1, so V2's case never reached the eligibility rule. Fixture 33 needs the transitive reading. |
+| W5 | Editorial | plan | §4.1's "because its presence would depend on timing" is not why such reads are refused under the walk. §4.4's V1 message omits the required `initial`. |
+
+#### W1 (Moderate): §4.1 as worded refuses downstream previous-visit reads
+
+**Case:** `coding_agent` (§2.5) under `Config::rev8_2_literal()`. Also `coding_agent_nested`, `coding_agent_review_context`, `nested_downstream_reader` and `mutual_readers`.
+
+**Result.**
+- §4.1 says the producer "must already have its final record … in the reader's current visit, or be impossible to admit there".
+- `code#n` reads `review.notes` and its own `code.work`. At `code#n`'s anchor, `review#n` and `code#n` have not run and will run in this attempt, so they are neither final nor impossible. The literal rule refuses both reads (`code input 2: review may still be running at the anchor`), so the §2.5 plan specimen is refused.
+- The sub-bullet "Previous-visit inputs use this same rule, at the admission of the visit they are read in" does not rescue it: at visit n's admission `review#n` is not impossible either.
+
+**Which side is wrong.** The plan. The rule is right for a producer that can be upstream of the reader in this visit (V3's bypass). For a producer downstream of the reader, this visit's fact is never in its history, so there is nothing to decide in the current visit.
+
+**Proposed.** "In the reader's current visit, a producer that is a required-skeleton ancestor of the reader must already have its final record, or be impossible to admit there. A producer that is not one is never in this visit's history. Either way the walk then continues into earlier visits, decided when the reader's visit was admitted (§4.4)." That is `DecidedCurrent::Ancestors`, the model's default, under which all five cases are accepted and explore clean.
+
+Separately, "earlier visits, which are all final" is true of accepted Rituals only because §4.4's check at the visit's admission refuses the rest. In H2's `parallel_previous`, `p#(n−1)` can still be running when visit n is admitted, and it stays refused (`UndecidedBackEdgeInput`). The sentence should cite that check, not state finality as a fact.
+
+#### W2 (Moderate): bypass by a non-member reader
+
+**Case:** `bypass_side_reader`, budget `e = 3`.
+- `same_visit_bypass`, except that the gate `q` runs after `p` or on `g: fail` (`when = any[p resolved, g: fail]`) and does not read `m`.
+- So `m` is a side branch: a non-member whose computed scope is `e`'s visit. `p` is upstream of the next visit.
+
+**Result.**
+- Step 3 requires "`M` and `P` share a loop". Membership is the §5.2 path from the entry to a back-edge dependency, so `m` shares no loop with `p`, and the read stays same-visit.
+- On a `g: fail` visit, the walk from `m#n` runs `g#n ← e#n ← q#(n−1) ← p#(n−1)`, because `m`'s bound is the start of `e`'s parent visit, not of `e#n`.
+- It is accepted, and explores with `stale×3` (`e#2:m received e#1:p`) and `other×3` (`cross-visit-join: m in e#2 consumes e#1:p from e#1`). That is V3 exactly.
+
+**Which side is wrong.** The plan. The classification must cover every reader whose walk can enter an earlier visit of `P`'s loop. That is any reader whose scope (§5.2) lies inside that loop, not only its members. Revision 8.1's first clause has the same gap in principle, but a non-member reading a non-ancestor member is already refused as undeliverable or undecided, so only the bypass clause exposes it.
+
+**Proposed.** Step 3: "An optional input of `M` from producer `P` is a previous-visit input when `P` is in a loop whose visit holds `M` (`M` is a member, or `M`'s scope (§5.2) is inside the loop) and either …". It belongs to the innermost such loop. Under `Config::rev8_2_refined()` the read is classified `p→m[0]` in loop `e`, is accepted, and explores clean. On the 26 accepted specimens the switch classifies nothing new, and they stay accepted.
+
+#### W3 (Minor): the bypass clause's quantifier
+
+**Case:** `transitive_bypass`, budget `e = 3`.
+- `m` has one alternative: its required read of `k.r`. `k` has `when = any[p resolved, g: fail]`, and `m` optionally reads `p.out`.
+
+**Result.**
+- In the states satisfying `m`'s only alternative, `p` has either run (`g: pass`) or is impossible (`g: fail`).
+- Read as "the alternative makes `P` impossible", that is, in every state satisfying it, nothing is classified (`BypassQuantifier::EveryState`, in `rev8_2_literal()`). On `g: fail` visits `m` then receives the previous visit's `p`: `stale×3; other×3`, which is V3 again, one step removed.
+- Read as "in some state satisfying it" (`SomeState`, the default), the read is classified `p→m[1]`, and the case is accepted and clean. On the direct `same_visit_bypass` the two readings agree.
+
+**Which side is wrong.** The plan's wording, which admits the universal reading.
+
+**Proposed.** "… or some reachable state satisfying an admission alternative of `M` (§7.1) has `P` impossible in `M`'s visit."
+
+#### W4 (Minor): "feeds its own loop's `again`"
+
+**Case:** `reuse_conditional_previous`, §11 fixture 33.
+
+**Result.**
+- `job`'s outcome is named by `g`'s `when` (`any[p resolved, job: b]`), and `g`'s outcome is the `again`. Nothing names `job` in `again` itself.
+- Up to 8.1 the model read "a member whose outcome feeds its own loop's `again`" as named directly in `again`. So in 0.5b, V2's case was accepted because the eligibility rule never applied to it, not because a previous-visit input satisfied it. FINDINGS §12.2 (V2) did not notice this. Its conclusion that the key repeats still stands, but its account of the checker's reason was wrong. Under `rev8_1()` with only `reuse_feeds_transitive` added, the case is accepted. Under 8.2 with only `reuse_previous_every_again` removed, it is accepted too. Both switches are needed for fixture 33.
+
+**Which side is wrong.** The plan's wording is ambiguous, and the spike misread its own V2 result.
+
+**Proposed.** Say what "feeds" means. The model's reading, which fixture 33 needs, is "named in `again`, or in the `when` of a loop member whose outcome feeds `again`". Whether a data dependency (an output slot read by the gate) also counts is for the plan to decide. A replayed output is replayed into a gate that re-runs, so it is the weaker case.
+
+#### W5 (Editorial)
+
+- **§4.1's rationale.** "Validation refuses the input otherwise, because its presence would depend on timing." Under the walk it would not. In `bypass_mixed` the read is refused at the anchor (`p` may still be running under `g: fail`). With the current-visit check skipped, it is accepted and explores clean: the walk never meets `p#n` under `g: fail`, however early it finished, and returns `p#(n−1)` deterministically. The refusal is a guard against a read whose author likely expects this visit's fact, as U5 found for optional reads generally. It is not a determinism requirement. The rule is fine, and the reason should say so.
+- **§4.4's V1 message.** "Declare `oe.state.notes` with `previous = og.notes`" omits the `initial` that every `state` needs (§4.4 "State and iteration"). It should say "with an `initial` and `previous = og.notes`". Fixture 31's accepted form needs one: `nested_outer_state` uses `initial = project.capture`.
+
+#### Hunted, no defect
+
+- **Stability of the bypass classification.** It is computed on the 8.1 model and re-checked on the classified model. It is stable on every specimen and survey row, and `PreviousVisitUnstable` never fires. Reclassifying a bypassed read changes no ancestry, so continuation-only status, scopes and members are unchanged.
+- **A bypassed side branch whose producer never reaches the next visit** (`bypass_side_branch`). It is not undeliverable, because this visit's `p` is delivered after `g: pass`. It is absent after `g: fail`, and clean. The model's U5 test had to learn that a bypassed read is deliverable in its own visit. That was a model-side fix, and the plan's wording ("can never be in the history") already covers it.
+- **H2 under 8.2.** It is still refused (`UndecidedBackEdgeInput`), with the same `stale×3` exhibited.
+
+### 13.3 Regressions and soundness
+
+- **Plan specimens.** None changes verdict.
+  - The 26 accepted specimens and §11 cases of earlier runs stay accepted and explore clean under 8.2, with the same classification as 8.1 and no bypassed read (`every_specimen_holds_under_8_2`).
+  - The 17 other specimens keep their refusal codes exactly (`verdicts_unchanged_under_8_2`).
+  - The survey carries over 133 rows from §11.5/§12.4. 130 are identical in states, checker verdict and exploration result. The three that changed are the V1, V2 and V3 rows, which now follow 8.2.
+- **Earlier presets.** Every revision-8.1 pin passes under `rev8_1()`, every revision-8 pin under `rev8()`, and every older preset reproduces.
+- **Soundness.** Every accepted 8.2 row explores clean, except W2's `bypass_side_reader`, which is recorded as `Documented`. The one refused-but-clean row is `bypass_mixed`, recorded as `Spurious` (W5).
+
+### 13.4 Survey under revision 8.2 (new and changed rows)
+
+| case | budgets | states | checker | exploration |
+|---|---|---|---|---|
+| V1 inner member reads outer previous visit | [("oe", 2), ("ie", 2)] | 73 | OuterVisitUnreachable | stale×2 |
+| V1 the same read through oe.state.notes | [("oe", 2), ("ie", 2)] | 73 | accept | clean |
+| V2 exact reuse, conditional previous producer | [("job", 4)] | 84 | ExactReuseWithoutVaryingInput | clean |
+| V2 exact reuse, producer on every visit | [("job", 4)] | 212 | accept | clean |
+| V3 same-visit read, producer bypassed | [("e", 3)] | 114 | accept | clean |
+| W3 bypass one step removed | [("e", 3)] | 128 | accept | clean |
+| rev8.2 literal: W3 bypass one step removed | [("e", 3)] | 128 | accept | stale×3; other×3 |
+| V3 bypass racing a parallel producer | [("e", 2)] | 162 | UndecidedOptionalInput | stale×1; other×1 |
+| V3 bypass, producer sometimes running | [("e", 2)] | 93 | UndecidedOptionalInput | clean |
+| V3 bypass by a side branch (never upstream of the gate) | [("e", 3)] | 963 | accept | clean |
+| W2 bypass by a non-member reader | [("e", 3)] | 548 | accept | stale×3; other×3 |
+| W2 bypass by a non-member reader (rev8_2_refined) | [("e", 3)] | 548 | accept | clean |
+| rev8.2 literal: §2.5 coding agent | [("attempt", 3)] | 24 | UndecidedOptionalInput | clean |
+| V4 loopless required readers | [] | 1 | UnboundedCycle | clean |
+
+The `rev8.1:` rows reproduce §12.4's V1, V2, V3, H2 and H4 rows exactly. The full table (150 rows) is printed by `cargo test --test survey -- --nocapture`.
+
+### 13.5 Convergence
+
+| Run | Revision verified | Findings | Major | Moderate | Minor | Editorial | Tests at end |
+|---|---|---|---|---|---|---|---|
+| 0.5 | 8 | U1–U5: 5 | 2 | 2 | 1 | 0 | 136 |
+| 0.5b | 8.1 | V1–V4: 4 | 0 | 2 | 1 | 1 | 152 |
+| 0.5d | 8.2 | W1–W5: 5 | 0 | 2 | 2 | 1 | 164 |
+
+**Reading the trend.**
+- 8.2 resolves V1–V4. Every fixture (31–33) holds under the readings above.
+- No Major finding.
+- Both Moderates are again a sentence written for one shape meeting U1's reach. §4.1's current-visit rule was written for the bypass and catches every downstream read (W1). Step 3's "share a loop" was written for members and misses side branches in the visit (W2).
+- W1 and W2 have one-sentence fixes, which the model runs as `DecidedCurrent::Ancestors` (the default) and `bypass_scope` (`rev8_2_refined()`).
+- Round 4 should review §4.1 "Decided at the anchor" and §4.4 step 3 together. Both now depend on "can `P` be upstream of `M` in this visit", and the plan could define that once.
+
+**Run.** 164 tests in 4 min 31 s of wall time, including the build. The survey takes 177 s. Peak RSS is 646 MB.

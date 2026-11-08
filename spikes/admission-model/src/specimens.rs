@@ -1551,3 +1551,146 @@ pub fn same_visit_bypass() -> Ritual {
         .ok(&[]);
     r
 }
+
+// ── Revision 8.2 (phase 0.5d) ────────────────────────────────────────────
+
+/// §11 case 31's accepted form (V1): `nested_outer_previous` with the outer
+/// gate's notes carried as outer `state` (`oe.state.notes`, `previous =
+/// og.notes`), which `ic` reads in place of `og.notes`.
+#[must_use]
+pub fn nested_outer_state() -> Ritual {
+    let mut r = nested_outer_previous();
+    r.name = "nested-outer-state".into();
+    r.get("oe").state("notes", "project.capture", "og.notes");
+    let ic = r.get("ic");
+    ic.inputs
+        .retain(|i| i.source != crate::ritual::src("og.notes"));
+    ic.input("oe.state.notes");
+    r
+}
+
+/// §11 case 33's accepted form (V2): `reuse_conditional_previous` with `p`
+/// admitted on every visit (after `job`, whatever it said) and `g` after
+/// `p`, so every continuing visit reads a fresh `p`.
+#[must_use]
+pub fn reuse_always_previous() -> Ritual {
+    let mut r = reuse_conditional_previous();
+    r.name = "reuse-always-previous".into();
+    r.get("p").when(after("job"));
+    r.get("g").when(after("p"));
+    r
+}
+
+/// Hunt (V3's quantifier): the bypass one step removed. `m` has ONE
+/// alternative (its required read of `k`), and `k` runs after `p` or on
+/// `g: fail`. In a state where `m` is admissible, `p` has run or is
+/// impossible, so no alternative of `m` excludes `p` in every state, but
+/// the walk passes visit n without `p` on every `g: fail` visit.
+#[must_use]
+pub fn transitive_bypass() -> Ritual {
+    let mut r = Ritual::new("transitive-bypass");
+    r.summon("e")
+        .max(10)
+        .again(outcome("q", "changes"))
+        .input("project.capture")
+        .ok(&["w"]);
+    r.summon("g").input("e.w").out("pass", &[]).out("fail", &[]);
+    r.summon("p")
+        .when(outcome("g", "pass"))
+        .input("e.w")
+        .ok(&["out"]);
+    r.summon("k")
+        .when(any(vec![after("p"), outcome("g", "fail")]))
+        .ok(&["r"]);
+    r.summon("m").input("k.r").opt("p.out").ok(&["r"]);
+    r.summon("q")
+        .input("m.r")
+        .out("approve", &[])
+        .out("changes", &[]);
+    r.summon("done")
+        .when(any(vec![outcome("q", "approve"), exhausted("e")]))
+        .input("e.w")
+        .ok(&[]);
+    r
+}
+
+/// Hunt (V3, the decided check): `same_visit_bypass` with `p` running on
+/// every visit, in parallel with `g`. Under `g: fail`, `p` may still be
+/// running at `m`'s anchor, so the read is timing-dependent as authored and
+/// must stay refused.
+#[must_use]
+pub fn bypass_racing() -> Ritual {
+    let mut r = same_visit_bypass();
+    r.name = "bypass-racing".into();
+    r.get("p").when = None;
+    r.get("m").when(any(vec![
+        crate::ritual::all(vec![after("p"), outcome("g", "pass")]),
+        outcome("g", "fail"),
+    ]));
+    r
+}
+
+/// Hunt (V3 meets U5): `same_visit_bypass` with `m` a side branch: `q`
+/// reads `g`'s disposition, not `m`. This visit's `p` reaches `m` after
+/// `g: pass`; no earlier visit's `p` is ever in `m`'s history.
+#[must_use]
+pub fn bypass_side_branch() -> Ritual {
+    let mut r = same_visit_bypass();
+    r.name = "bypass-side-branch".into();
+    let q = r.get("q");
+    q.inputs.clear();
+    q.input("g.disposition");
+    r
+}
+
+/// V4's negative case: two root Summons reading each other non-optionally.
+/// No loop closes the cycle, so the refusal suggests nothing.
+#[must_use]
+pub fn loopless_required_readers() -> Ritual {
+    let mut r = Ritual::new("loopless-required-readers");
+    r.summon("a")
+        .input("project.capture")
+        .input("b.out")
+        .ok(&["out"]);
+    r.summon("b")
+        .input("project.capture")
+        .input("a.out")
+        .ok(&["out"]);
+    r
+}
+
+/// Hunt (V3 for a non-member): `same_visit_bypass`'s read made by a side
+/// branch `m` of the loop (nothing in the loop reads it), while `q`, the
+/// loop's gate, runs after `p` or on `g: fail`, so `p` is upstream of the
+/// next visit. `m` and `p` share no loop by membership (§5.2), so §4.4 step
+/// 3 does not classify the read, but `m` lives in `e`'s visit and its walk
+/// reaches `e#(n−1)` on a `g: fail` visit.
+#[must_use]
+pub fn bypass_side_reader() -> Ritual {
+    let mut r = same_visit_bypass();
+    r.name = "bypass-side-reader".into();
+    let q = r.get("q");
+    q.inputs.clear();
+    q.when(any(vec![after("p"), outcome("g", "fail")]));
+    r
+}
+
+/// Hunt (V3, the decided check in the current visit): under `g: fail`, `p`
+/// is impossible when `h` said `no` but may still be running when `h` said
+/// `yes`. The read is bypassed (some state excludes `p`), and §4.1's rule
+/// in the reader's current visit must still refuse it. The gate `q` runs
+/// after `p` (or on `h: no`), so the check at the next visit's admission
+/// passes: only the current-visit check refuses it.
+#[must_use]
+pub fn bypass_mixed() -> Ritual {
+    let mut r = same_visit_bypass();
+    r.name = "bypass-mixed".into();
+    r.summon("h").input("e.w").out("yes", &[]).out("no", &[]);
+    r.get("p").when(outcome("h", "yes"));
+    r.get("m").when(any(vec![
+        crate::ritual::all(vec![after("p"), outcome("g", "pass")]),
+        outcome("g", "fail"),
+    ]));
+    r.get("q").when(any(vec![after("p"), outcome("h", "no")]));
+    r
+}

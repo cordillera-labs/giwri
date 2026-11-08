@@ -7,12 +7,13 @@
 //! the explorer; it has its own state representation, its own admission rule
 //! and its own result evaluation.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::cohort::{evaluate, stop_fires, validate, CohortForm, Eval};
 use crate::config::{
-    AgainRule, AlternativeScopes, BackEdgeDecided, CheckerMode, CoConjunct, PerScopeRule,
-    SingleAttachment, TemplateInputs, TimingFlag,
+    AgainRule, AlternativeScopes, BackEdgeDecided, BypassQuantifier, CheckerMode, CoConjunct,
+    DecidedCurrent, PerScopeRule, SingleAttachment, TemplateInputs, TimingFlag,
 };
 use crate::model::{
     AgainAtom, AltC, AtomC, FactScope, Kind, Model, Refusal, ScopeAltKind, ScopeInfo, SrcC,
@@ -69,19 +70,112 @@ pub fn check(m: &Model) -> CheckReport {
     if m.cfg.timing_flag == TimingFlag::Syntactic {
         flag_timing(m, &mut rep);
     }
+    let mut conditional = BTreeSet::new();
     match m.cfg.checker_mode {
         CheckerMode::JointSpace => joint_space(m, &mut rep),
         CheckerMode::Reachable => {
             let mut an = Analyzer::new(m);
             an.gen = m.cfg.per_scope == PerScopeRule::EveryLoop;
             an.run(&mut rep);
+            conditional = an.conditional_prev.take();
         }
     }
+    exact_reuse(m, &conditional, &mut rep);
     rep.refusals.sort();
     rep.refusals.dedup();
     rep.notes.sort();
     rep.notes.dedup();
     rep
+}
+
+/// Revision 8.2 (§4.4 step 3's second clause, V3): the optional in-loop
+/// inputs, as (reader, input index), whose producer is a required-skeleton
+/// ancestor of the reader and is impossible in the reader's visit under
+/// some admission alternative (`Config::bypass_quantifier` saying in which
+/// states). Inputs already in `m.bypassed` are re-examined, so the answer on
+/// a model compiled with them can be compared.
+#[must_use]
+pub fn bypassed(m: &Model) -> BTreeSet<(usize, usize)> {
+    let mut rep = CheckReport::default();
+    if !m.acyclic
+        || ["OverlappingLoops", "ParallelSiblingLoops"]
+            .iter()
+            .any(|c| m.has_refusal(c))
+        || m.cfg.checker_mode != CheckerMode::Reachable
+    {
+        return BTreeSet::new();
+    }
+    let mut an = Analyzer::new(m);
+    an.gen = m.cfg.per_scope == PerScopeRule::EveryLoop;
+    an.run(&mut rep);
+    let q = m.cfg.bypass_quantifier;
+    an.bypass
+        .take()
+        .into_iter()
+        .filter(|(_, (imp, pos))| match q {
+            BypassQuantifier::SomeState => *imp,
+            BypassQuantifier::EveryState => *imp && !*pos,
+        })
+        .map(|((x, i, _), _)| (x, i))
+        .collect()
+}
+
+/// §4.4 exact reuse. Revision 8.2 (V2): a previous-visit input counts as
+/// varying only when its producer is admitted under every `again`
+/// alternative (`conditional` lists those that are not).
+fn exact_reuse(m: &Model, conditional: &BTreeSet<(usize, usize)>, rep: &mut CheckReport) {
+    if !m.acyclic {
+        return;
+    }
+    for (x, node) in m.nodes.iter().enumerate() {
+        if !node.reuse_exact {
+            continue;
+        }
+        let Some(l) = m.ctx[x] else { continue };
+        let e = m.loops[l].entry;
+        let mut feeders: BTreeSet<usize> = m.again_alts[e]
+            .iter()
+            .flat_map(|a| a.atoms.iter().map(AtomC::producer))
+            .collect();
+        if m.cfg.reuse_feeds_transitive {
+            // Revision 8.2 reading (fixture 33): an outcome feeds `again`
+            // through the predicates of the Summons whose outcomes do.
+            loop {
+                let more: BTreeSet<usize> = feeders
+                    .iter()
+                    .flat_map(|&y| {
+                        m.alts[y]
+                            .iter()
+                            .flat_map(|a| a.atoms.iter().map(AtomC::producer))
+                    })
+                    .filter(|&z| m.loops[l].members.contains(&z))
+                    .collect();
+                if more.is_subset(&feeders) {
+                    break;
+                }
+                feeders.extend(more);
+            }
+        }
+        let feeds_again = feeders.contains(&x);
+        let varying = node.inputs.iter().enumerate().any(|(i, inp)| {
+            (inp.back_edge && !(m.cfg.reuse_previous_every_again && conditional.contains(&(x, i))))
+                || matches!(inp.src, SrcC::IterNumber(q) | SrcC::State(q, _) if q == e)
+        });
+        if feeds_again && !varying {
+            let why = if node.inputs.iter().any(|i| i.back_edge) {
+                " (its previous-visit inputs' producers are not admitted under every again alternative)"
+            } else {
+                ""
+            };
+            rep.refuse(
+                "ExactReuseWithoutVaryingInput",
+                format!(
+                    "{} feeds its loop's again with reuse = exact and no varying input{why}",
+                    node.name
+                ),
+            );
+        }
+    }
 }
 
 // ── result tables ────────────────────────────────────────────────────────
@@ -348,28 +442,7 @@ fn structural(m: &Model, rep: &mut CheckReport) {
                 }
             }
         }
-        // Exact reuse (§4.4).
-        if node.reuse_exact {
-            if let Some(l) = m.ctx[x] {
-                let e = m.loops[l].entry;
-                let feeds_again = m.again_alts[e]
-                    .iter()
-                    .any(|a| a.atoms.iter().any(|at| at.producer() == x));
-                let varying = node.inputs.iter().any(|i| {
-                    i.back_edge
-                        || matches!(i.src, SrcC::IterNumber(q) | SrcC::State(q, _) if q == e)
-                });
-                if feeds_again && !varying {
-                    rep.refuse(
-                        "ExactReuseWithoutVaryingInput",
-                        format!(
-                            "{} feeds its loop's again with reuse = exact and no varying input",
-                            node.name
-                        ),
-                    );
-                }
-            }
-        }
+        // Exact reuse (§4.4) is checked after the analysis (`exact_reuse`).
         // Cohorts (§4.7–§4.9).
         if let Some(c) = &node.cohort {
             let template = c.site.map(|s| m.nodes[s].site.as_ref().unwrap().template);
@@ -756,7 +829,18 @@ struct Analyzer<'m> {
     once_gen: HashMap<usize, BTreeSet<(usize, u16)>>,
     /// Use `once_gen` for once-fact queries.
     gen: bool,
+    /// Revision 8.2 (V3): per (reader, input, alternative), whether some
+    /// reachable state satisfying the alternative has the producer
+    /// impossible in the visit, and whether some has it possible.
+    bypass: RefCell<BypassStats>,
+    /// Revision 8.2 (V2): previous-visit inputs, as (reader, input), whose
+    /// producer is impossible in some continuing visit.
+    conditional_prev: RefCell<BTreeSet<(usize, usize)>>,
 }
+
+/// Revision 8.2 (V3): per (reader, input, alternative), (some state has the
+/// producer impossible, some state has it possible).
+type BypassStats = BTreeMap<(usize, usize, usize), (bool, bool)>;
 
 /// A once-per-parent-visit fact of a loop: a gate outcome, or (`u16::MAX`)
 /// the loop's `Exhaustion`.
@@ -806,6 +890,8 @@ impl<'m> Analyzer<'m> {
             once: HashMap::new(),
             once_gen: HashMap::new(),
             gen: false,
+            bypass: RefCell::new(BTreeMap::new()),
+            conditional_prev: RefCell::new(BTreeSet::new()),
         }
     }
 
@@ -1015,7 +1101,7 @@ impl<'m> Analyzer<'m> {
         r
     }
 
-    fn run(mut self, rep: &mut CheckReport) {
+    fn run(&mut self, rep: &mut CheckReport) {
         // Bottom-up over the loop forest.
         let mut order: Vec<usize> = (0..self.m.loops.len()).collect();
         order.sort_by_key(|&l| std::cmp::Reverse(self.m.loops[l].depth));
@@ -1648,14 +1734,38 @@ impl<'m> Analyzer<'m> {
                 continue;
             }
             for &ai in &holding {
-                let _ = ai;
                 for (i, inp) in m.nodes[x].inputs.iter().enumerate() {
-                    if !inp.optional || inp.back_edge || m.undeliverable.contains(&(x, i)) {
+                    if !inp.optional || m.undeliverable.contains(&(x, i)) {
                         continue;
                     }
                     let Some(p) = inp.src.producer() else {
                         continue;
                     };
+                    if !visit1 && self.bypass_candidate(x, i, p) {
+                        // Revision 8.2 (V3): is `p` impossible in this visit
+                        // in this state satisfying alternative `ai`?
+                        let imp =
+                            matches!(self.status(sc, s, p, Some(fa)), AS::Unadm { may: false });
+                        let mut b = self.bypass.borrow_mut();
+                        let e = b.entry((x, i, ai)).or_insert((false, false));
+                        if imp {
+                            e.0 = true;
+                        } else {
+                            e.1 = true;
+                        }
+                    }
+                    if inp.back_edge {
+                        // §4.1 revision 8.2: the decided rule in the reader's
+                        // current visit, for previous-visit inputs too.
+                        let here = match m.cfg.decided_current {
+                            DecidedCurrent::Skip => false,
+                            DecidedCurrent::Literal => !visit1,
+                            DecidedCurrent::Ancestors => !visit1 && m.anc[p][x],
+                        };
+                        if !here {
+                            continue;
+                        }
+                    }
                     self.flag_if_cancelled(sc, s, x, i, p, rep);
                     if !self.decided(sc, s, p, fa) {
                         rep.refuse(
@@ -1714,6 +1824,26 @@ impl<'m> Analyzer<'m> {
                         m.nodes[e].name
                     ),
                 );
+            }
+            // Revision 8.2 (V2): a previous-visit input of an exact-reuse
+            // member whose producer can never be admitted in some
+            // continuing visit does not vary.
+            if !s.last && !dp_alts.is_empty() {
+                for x in 0..m.nodes.len() {
+                    if !m.nodes[x].reuse_exact {
+                        continue;
+                    }
+                    for (i, inp) in m.nodes[x].inputs.iter().enumerate() {
+                        let (true, Some(p)) = (inp.back_edge, inp.src.producer()) else {
+                            continue;
+                        };
+                        if inp.be_loop == sc.lp
+                            && matches!(self.status(sc, s, p, Some(fa)), AS::Unadm { may: false })
+                        {
+                            self.conditional_prev.borrow_mut().insert((x, i));
+                        }
+                    }
+                }
             }
             // Back-edge inputs decided (§4.4 / §4.1).
             if !s.last && !dp_alts.is_empty() {
@@ -1816,6 +1946,29 @@ impl<'m> Analyzer<'m> {
                 m.nodes[x].name, m.nodes[p].name
             ));
         }
+    }
+
+    /// Revision 8.2 (§4.4 step 3, V3): an optional in-loop input that the
+    /// required-skeleton construction left same-visit (or that an earlier
+    /// pass classified as bypassed): its producer is a required-skeleton
+    /// ancestor of the reader, and they share a loop.
+    fn bypass_candidate(&self, x: usize, i: usize, p: usize) -> bool {
+        let m = self.m;
+        let inp = &m.nodes[x].inputs[i];
+        m.cfg.prev_visit == crate::config::PrevVisitRule::RequiredSkeletonBypass
+            && (!inp.back_edge || m.bypassed.contains(&(x, i)))
+            && matches!(inp.src, SrcC::Slot(..) | SrcC::Evidence(..) | SrcC::Disp(_))
+            && m.nodes[x].kind == Kind::Summon
+            && m.nodes[x].template_of.is_none()
+            && p != x
+            && m.anc[p][x]
+            && (0..m.loops.len()).any(|l| {
+                let lp = &m.loops[l];
+                lp.members.contains(&p)
+                    && (lp.members.contains(&x)
+                        || (m.cfg.bypass_scope
+                            && m.scope[x].is_some_and(|sl| m.loop_encloses(l, sl))))
+            })
     }
 
     /// The optional source's producer is settled, or can never be admitted

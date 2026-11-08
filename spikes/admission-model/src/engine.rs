@@ -927,6 +927,21 @@ impl<'m> Engine<'m> {
         v
     }
 
+    /// Every fact behind `anchors` in the recorded causal graph (anchors,
+    /// resolved inputs and state, counted members), with no bound. Used by
+    /// revision 8.2's property 4 as "ran upstream of the reader".
+    #[must_use]
+    pub fn causal_closure(&self, st: &St, anchors: &[u32]) -> BTreeSet<u32> {
+        let mut seen = BTreeSet::new();
+        let mut stack: Vec<u32> = anchors.to_vec();
+        while let Some(g) = stack.pop() {
+            if seen.insert(g) {
+                stack.extend(self.preds(st, g));
+            }
+        }
+        seen
+    }
+
     /// §5.4 revision 8, the bounded causal walk: the first Activation of `p`
     /// found walking back from `anchors` through `preds`, never entering an
     /// earlier visit of a loop that encloses the reader's own loop (the

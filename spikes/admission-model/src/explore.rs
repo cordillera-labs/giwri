@@ -534,7 +534,28 @@ impl Exploration<'_> {
             ));
         };
         let n = rp[pos].1;
-        let latest = t
+        // Revision 8.2 (§4.4, V3): this visit's `P` when it ran upstream of
+        // the reader (is behind its anchor), the latest such by visit path.
+        let current = if self.eng.cfg.most_recent_current {
+            let anchors = self.eng.it.key(a).anchor.clone();
+            let behind = self.eng.causal_closure(t, &anchors);
+            behind
+                .iter()
+                .copied()
+                .filter(|&g| {
+                    let gp = self.path(g);
+                    let gk = self.eng.it.key(g);
+                    gk.node == q
+                        && matches!(gk.kind, FKind::Act | FKind::Cohort)
+                        && t.facts.contains_key(&g)
+                        && gp.len() > pos
+                        && gp[..=pos] == rp[..=pos]
+                })
+                .max_by(|x, y| self.path(*x).cmp(self.path(*y)))
+        } else {
+            None
+        };
+        let earlier = t
             .facts
             .keys()
             .copied()
@@ -549,6 +570,7 @@ impl Exploration<'_> {
                     && gp[pos].1 < n
             })
             .max_by(|x, y| self.path(*x).cmp(self.path(*y)));
+        let latest = current.or(earlier);
         let expect_present = latest.filter(|&g| match (src, t.facts.get(&g)) {
             (SrcC::Disp(_), Some(fs)) => !matches!(fs, FS::Pending(_)),
             (SrcC::Slot(_, slot), Some(fs)) => self
@@ -567,9 +589,10 @@ impl Exploration<'_> {
         };
         (got != expect_present).then(|| {
             format!(
-                "{} received {} but the latest earlier {} in the round is {}",
+                "{} received {} but the latest {}{} in the round is {}",
                 self.eng.describe(a),
                 got.map_or("nothing".into(), |f| self.eng.describe(f)),
+                if current.is_some() { "" } else { "earlier " },
                 self.eng.m.nodes[q].name,
                 latest.map_or("none".into(), |g| self.eng.describe(g)),
             )

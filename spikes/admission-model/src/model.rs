@@ -264,6 +264,14 @@ pub struct Model {
     /// Revision 8.1 (U5): optional inputs, as (reader, input index), whose
     /// producer can never be in the reader's causal history.
     pub undeliverable: BTreeSet<(usize, usize)>,
+    /// Revision 8.2 (§4.4 step 3, V3): optional in-loop inputs, as (reader,
+    /// input index), classified previous-visit because some admission
+    /// alternative of the reader makes the producer impossible in its visit.
+    pub bypassed: BTreeSet<(usize, usize)>,
+    /// Revision 8.2 (§4.4 step 1, V4): non-optional reads on a refused
+    /// required cycle that a loop would close once optional, as
+    /// `producer→reader[input] in loop`.
+    pub closable_reads: Vec<String>,
     pub refusals: Vec<Refusal>,
 }
 
@@ -303,8 +311,42 @@ fn reach(adj: &[Vec<usize>], from: usize) -> Vec<bool> {
 }
 
 impl Model {
+    /// Compile a Ritual under `cfg`. Under revision 8.2's
+    /// `RequiredSkeletonBypass`, the 8.1 model is compiled first, the §7.1
+    /// analysis finds the bypassed inputs (§4.4 step 3's second clause), the
+    /// model is compiled again with them classified, and the analysis is
+    /// repeated on that model: a different answer is `PreviousVisitUnstable`.
     #[must_use]
     pub fn compile(r: &Ritual, cfg: &Config) -> Model {
+        if cfg.prev_visit != PrevVisitRule::RequiredSkeletonBypass {
+            return Self::compile_with(r, cfg, &BTreeSet::new());
+        }
+        let m0 = Self::compile_with(r, cfg, &BTreeSet::new());
+        let set = crate::checker::bypassed(&m0);
+        if set.is_empty() {
+            return m0;
+        }
+        let mut m = Self::compile_with(r, cfg, &set);
+        let again = crate::checker::bypassed(&m);
+        if again != set {
+            let names = |v: &BTreeSet<(usize, usize)>| -> Vec<String> {
+                v.iter()
+                    .map(|&(x, k)| format!("{}[{k}]", m.nodes[x].name))
+                    .collect()
+            };
+            let msg = format!(
+                "the bypass classification is not stable: {:?} on the 8.1 model, {:?} once classified",
+                names(&set),
+                names(&again)
+            );
+            m.refuse("PreviousVisitUnstable", msg);
+        }
+        m
+    }
+
+    /// One compilation, with `forced` (reader, input index) classified as
+    /// previous-visit inputs on top of the required-skeleton construction.
+    fn compile_with(r: &Ritual, cfg: &Config, forced: &BTreeSet<(usize, usize)>) -> Model {
         let mut m = Model {
             name: r.name.clone(),
             cfg: *cfg,
@@ -330,6 +372,8 @@ impl Model {
             per_visit: vec![],
             prev_fixpoints: vec![],
             undeliverable: BTreeSet::new(),
+            bypassed: forced.clone(),
+            closable_reads: vec![],
             refusals: vec![],
         };
         let blank = |name: &str, kind: Kind| NodeInfo {
@@ -534,8 +578,19 @@ impl Model {
             .map(|(i, _)| i)
             .collect();
         let mut required_members: Option<Vec<BTreeSet<usize>>> = None;
-        let be_inputs: BTreeSet<usize> = if cfg.prev_visit == PrevVisitRule::RequiredSkeleton {
-            let (set, members) = m.required_skeleton_classification(&entries, &be);
+        let be_inputs: BTreeSet<usize> = if matches!(
+            cfg.prev_visit,
+            PrevVisitRule::RequiredSkeleton | PrevVisitRule::RequiredSkeletonBypass
+        ) {
+            let (mut set, members) = m.required_skeleton_classification(&entries, &be);
+            // Revision 8.2 (V3): the bypassed inputs found on the 8.1 model.
+            for (i, &(_, x, k)) in m.edges.iter().enumerate() {
+                if let EdgeKind::Input(k) = k {
+                    if forced.contains(&(x, k)) {
+                        set.insert(i);
+                    }
+                }
+            }
             m.prev_fixpoints = vec![m.edge_names(&set)];
             required_members = Some(members);
             set
@@ -614,10 +669,17 @@ impl Model {
                 .filter(|&i| indeg[i] > 0)
                 .map(|i| m.nodes[i].name.clone())
                 .collect();
-            m.refuse(
-                "UnboundedCycle",
-                format!("cycle not closed by declared back-edge dependencies: {cyc:?}"),
-            );
+            let mut msg = format!("cycle not closed by declared back-edge dependencies: {cyc:?}");
+            if cfg.cycle_suggests_optional {
+                m.closable_reads = Self::closable_reads(r, cfg, &m, &adj, &indeg);
+                if !m.closable_reads.is_empty() {
+                    msg.push_str(&format!(
+                        "; make one of {:?} optional = true to read the most recent earlier visit's (absent on visit 1), or use state with an initial",
+                        m.closable_reads
+                    ));
+                }
+            }
+            m.refuse("UnboundedCycle", msg);
         }
         m.anc = (0..n).map(|i| reach(&adj, i)).collect();
         if !m.acyclic {
@@ -820,6 +882,9 @@ impl Model {
         if cfg.undeliverable_refused {
             m.find_undeliverable();
         }
+        if cfg.outer_previous_refused {
+            m.outer_previous();
+        }
         // Alternatives (§4.3, §5.3).
         m.alts = vec![vec![]; n];
         m.again_alts = vec![vec![]; n];
@@ -929,6 +994,24 @@ impl Model {
             if cfg.attachment == AttachmentRule::Sets {
                 m.classify();
             }
+        }
+        // Revision 8.2 refined (W2): a bypassed read by a non-member belongs
+        // to the innermost loop containing the producer whose visit holds
+        // the reader's scope.
+        for &(x, k) in forced {
+            if m.nodes[x].inputs[k].be_loop.is_some() {
+                continue;
+            }
+            let Some(p) = m.nodes[x].inputs[k].src.producer() else {
+                continue;
+            };
+            let bl = (0..m.loops.len())
+                .filter(|&l| {
+                    m.loops[l].members.contains(&p)
+                        && m.scope[x].is_some_and(|sl| m.loop_encloses(l, sl))
+                })
+                .min_by_key(|&l| m.loops[l].members.len());
+            m.nodes[x].inputs[k].be_loop = bl;
         }
         m
     }
@@ -1083,7 +1166,11 @@ impl Model {
                         .map(|ed| ed.0)
                         .collect()
                 };
-                if !targets.iter().any(|&q| q == p || r[q]) {
+                // Revision 8.2 (V3): a bypassed input's producer is a
+                // required-skeleton ancestor of the reader, so this visit's
+                // fact is in its history whenever it ran upstream.
+                let here = inp.back_edge && self.bypassed.contains(&(x, k));
+                if !here && !targets.iter().any(|&q| q == p || r[q]) {
                     gone.insert(i);
                     grew = true;
                 }
@@ -1108,6 +1195,78 @@ impl Model {
             self.refuse("UndeliverableInput", msg);
         }
         self.undeliverable = out;
+    }
+
+    /// §4.4 step 4 (revision 8.2, V1): a previous-visit input belongs to the
+    /// innermost loop containing reader and producer. When that loop
+    /// encloses the reader's innermost loop, every earlier visit of it lies
+    /// outside the reader's round, which the walk never leaves: refused.
+    fn outer_previous(&mut self) {
+        let mut found = vec![];
+        for x in 0..self.nodes.len() {
+            let Some(cx) = self.ctx[x] else { continue };
+            for (k, inp) in self.nodes[x].inputs.iter().enumerate() {
+                let (true, Some(bl), Some(p)) = (inp.back_edge, inp.be_loop, inp.src.producer())
+                else {
+                    continue;
+                };
+                if bl != cx && self.loop_encloses(bl, cx) {
+                    found.push((x, k, p, bl, cx));
+                }
+            }
+        }
+        for (x, k, p, bl, cx) in found {
+            let (bn, cn) = (
+                self.nodes[self.loops[bl].entry].name.clone(),
+                self.nodes[self.loops[cx].entry].name.clone(),
+            );
+            let msg = format!(
+                "{} input {k}: {} is in loop {bn}, which encloses {}'s loop {cn}. {cn} starts afresh in each {bn} visit, so an earlier {bn} visit is never reachable. Declare {bn}.state with previous = {}, and read that",
+                self.nodes[x].name, self.nodes[p].name, self.nodes[x].name, self.nodes[p].name
+            );
+            self.undeliverable.insert((x, k));
+            self.refuse("OuterVisitUnreachable", msg);
+        }
+    }
+
+    /// §4.4 step 1 (revision 8.2, V4): the non-optional input edges among the
+    /// nodes left on a refused cycle that, made optional, leave an acyclic
+    /// skeleton in which the read is a previous-visit input of some loop.
+    fn closable_reads(
+        r: &Ritual,
+        cfg: &Config,
+        m: &Model,
+        _adj: &[Vec<usize>],
+        indeg: &[usize],
+    ) -> Vec<String> {
+        let probe = Config {
+            prev_visit: PrevVisitRule::RequiredSkeleton,
+            cycle_suggests_optional: false,
+            ..*cfg
+        };
+        let mut out = vec![];
+        for &(p, x, k) in &m.edges {
+            let EdgeKind::Input(k) = k else { continue };
+            if indeg[p] == 0 || indeg[x] == 0 || m.nodes[x].inputs[k].optional {
+                continue;
+            }
+            let Some(s) = r.summons.iter().position(|s| s.name == m.nodes[x].name) else {
+                continue;
+            };
+            let mut r2 = r.clone();
+            r2.summons[s].inputs[k].optional = true;
+            let m2 = Self::compile_with(&r2, &probe, &BTreeSet::new());
+            let inp = &m2.nodes[x].inputs[k];
+            if m2.acyclic && inp.back_edge {
+                out.push(format!(
+                    "{}→{}[{k}] in {}",
+                    m.nodes[p].name,
+                    m.nodes[x].name,
+                    m2.loop_name(inp.be_loop)
+                ));
+            }
+        }
+        out
     }
 
     /// Loop membership (§5.2, with closure when configured) for one set of
