@@ -1,7 +1,7 @@
 # Plan: executable reference model for consumer-declared admission (spike)
 
 **Date:** 2026-11-07
-**Status:** Not Started
+**Status:** Complete
 **Scope:** A throwaway, fact-level executable model of the control semantics in `agent-plans/2026-11-07-consumer-declared-admission.md` (revision 3, §§4–7). It runs the plan's specimen Rituals and explores every completion order, result assignment, and cancellation within small bounds. It checks the properties the plan claims, as code rather than prose. Its findings feed revision 4 of that plan. **Authorized by the owner on 2026-11-07.**
 **Consumes:** the admission plan, revision 3, as its specification. The specimens are §2, the rules §4.4–§4.8 and §5.3–§5.4, the leaves §6, and the analysis §7.1–§7.2. The round-2 review findings are in its §16.
 **Does not implement:** anything in the GIWRI workspace; TOML parsing; processes, the CAS, the sandbox, or durable records; the runtime Expansion/Gather design beyond the §4.9 control contract.
@@ -107,27 +107,27 @@ Each is a test that runs the full exploration for each specimen and its variants
 
 ### Phase 1 — Tests first (red)
 
-- [ ] 1.1 Scaffold the crate, the builder, and the fact types. Write the §3 property harness and the §4 case list as failing tests.
-- [ ] 1.2 Write the cohort-arithmetic unit tests (property 8) and the DNF and frontier unit tests.
+- [x] 1.1 Scaffold the crate, the builder, and the fact types. Write the §3 property harness and the §4 case list as failing tests.
+- [x] 1.2 Write the cohort-arithmetic unit tests (property 8) and the DNF and frontier unit tests.
 
 ### Phase 2 — Model
 
-- [ ] 2.1 Implement the dependency graph, the acyclic skeleton, the loop forest, and membership.
-- [ ] 2.2 Implement admission: alternatives, frontiers, decision points, `Exhaustion`, continuation-only skipping, and admission by visit with path identity.
-- [ ] 2.3 Implement history resolution, rules 1–6 of §5.4, with explicit absences.
-- [ ] 2.4 Implement groups: fail-fast, `GroupStop`, cancellation, merge precedence, and order-free bodies. Implement Gathers with count outcomes.
-- [ ] 2.5 Implement quiescence, the derived frontier classes, and leaf classification.
+- [x] 2.1 Implement the dependency graph, the acyclic skeleton, the loop forest, and membership.
+- [x] 2.2 Implement admission: alternatives, frontiers, decision points, `Exhaustion`, continuation-only skipping, and admission by visit with path identity.
+- [x] 2.3 Implement history resolution, rules 1–6 of §5.4, with explicit absences.
+- [x] 2.4 Implement groups: fail-fast, `GroupStop`, cancellation, merge precedence, and order-free bodies. Implement Gathers with count outcomes.
+- [x] 2.5 Implement quiescence, the derived frontier classes, and leaf classification.
 
 ### Phase 3 — Exploration and analysis
 
-- [ ] 3.1 Implement the explorer, memoization, and the result oracle. Make the specimen tests pass.
-- [ ] 3.2 Implement the §7.1 abstract reachable-state checker independently of the explorer, then compare the two (property 7).
-- [ ] 3.3 Implement the mutation cases.
+- [x] 3.1 Implement the explorer, memoization, and the result oracle. Make the specimen tests pass.
+- [x] 3.2 Implement the §7.1 abstract reachable-state checker independently of the explorer, then compare the two (property 7).
+- [x] 3.3 Implement the mutation cases.
 
 ### Phase 4 — Findings
 
-- [ ] 4.1 Write `spikes/admission-model/FINDINGS.md`. For each plan rule the model exercised, say whether it held, how it was refined, or where it failed, with the failing case. Record the state-space sizes for the §7.1 limit, and any rule the plan leaves underdetermined.
-- [ ] 4.2 Run `cargo fmt`, `cargo clippy -- -D warnings`, and `cargo test` in the spike crate. Commit on the spike branch.
+- [x] 4.1 Write `spikes/admission-model/FINDINGS.md`. For each plan rule the model exercised, say whether it held, how it was refined, or where it failed, with the failing case. Record the state-space sizes for the §7.1 limit, and any rule the plan leaves underdetermined.
+- [x] 4.2 Run `cargo fmt`, `cargo clippy -- -D warnings`, and `cargo test` in the spike crate. Commit on the spike branch.
 
 ## 6. Non-goals
 

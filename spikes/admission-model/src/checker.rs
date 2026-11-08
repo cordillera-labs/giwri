@@ -1,0 +1,1275 @@
+//! §7 guardrails, implemented independently of the explorer: structural rules
+//! (§4.3, §4.4, §4.7–§4.9, §7.2) and the §7.1 abstract reachable-state checker
+//! (one scope at a time, visits abstracted by first/later × final/not, inner
+//! loops summarized by projected exit snapshots).
+//!
+//! It shares only the compiled `Model` (graph, alternatives, frontiers) with
+//! the explorer; it has its own state representation, its own admission rule
+//! and its own result evaluation.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use crate::cohort::{evaluate, stop_fires, validate, CohortForm, Eval};
+use crate::config::{BackEdgeDecided, CheckerMode};
+use crate::model::{AltC, AtomC, Kind, Model, Refusal, SrcC};
+use crate::ritual::{Disp, ResultSpec};
+
+#[derive(Clone, Debug, Default)]
+pub struct CheckReport {
+    pub refusals: Vec<Refusal>,
+    /// §4.8/§7.3 timing-dependent inputs: (consumer, input index).
+    pub flagged: BTreeSet<(String, usize)>,
+    /// `giwri check` reports (not refusals).
+    pub notes: Vec<String>,
+    /// Abstract state-space size per scope.
+    pub sizes: Vec<(String, usize)>,
+}
+
+impl CheckReport {
+    #[must_use]
+    pub fn accepted(&self) -> bool {
+        self.refusals.is_empty()
+    }
+    #[must_use]
+    pub fn has(&self, code: &str) -> bool {
+        self.refusals.iter().any(|r| r.code == code)
+    }
+    #[must_use]
+    pub fn noted(&self, needle: &str) -> bool {
+        self.notes.iter().any(|n| n.contains(needle))
+    }
+    fn refuse(&mut self, code: &'static str, msg: String) {
+        self.refusals.push(Refusal { code, msg });
+    }
+}
+
+/// The abstract scope-state limit (§7.1 "Limits"); a larger space is refused.
+pub const ABSTRACT_LIMIT: usize = 2_000_000;
+
+#[must_use]
+pub fn check(m: &Model) -> CheckReport {
+    let mut rep = CheckReport {
+        refusals: m.refusals.clone(),
+        ..CheckReport::default()
+    };
+    if !m.acyclic
+        || ["OverlappingLoops", "ParallelSiblingLoops"]
+            .iter()
+            .any(|c| m.has_refusal(c))
+    {
+        return rep;
+    }
+    structural(m, &mut rep);
+    flag_timing(m, &mut rep);
+    match m.cfg.checker_mode {
+        CheckerMode::JointSpace => joint_space(m, &mut rep),
+        CheckerMode::Reachable => Analyzer::new(m).run(&mut rep),
+    }
+    rep.refusals.sort();
+    rep.refusals.dedup();
+    rep.notes.sort();
+    rep.notes.dedup();
+    rep
+}
+
+// ── result tables ────────────────────────────────────────────────────────
+
+const CANCEL: u16 = 250;
+
+/// The abstract result alphabet of a node.
+fn results(m: &Model, x: usize) -> Vec<ResultSpec> {
+    let n = &m.nodes[x];
+    let plain = |slots: &[&str]| ResultSpec {
+        disp: Disp::Resolved,
+        outcome: None,
+        detail: None,
+        slots: slots.iter().map(|s| (*s).to_string()).collect(),
+        evidence: vec![],
+    };
+    match n.kind {
+        Kind::Summon => n.alphabet.clone(),
+        Kind::Site | Kind::Exhaustion => vec![plain(&[])],
+        Kind::Group | Kind::Gather => {
+            let c = n.cohort.as_ref().unwrap();
+            let slots: &[&str] = if n.kind == Kind::Gather {
+                &["population"]
+            } else {
+                &[]
+            };
+            if c.outcomes.is_empty() {
+                return vec![plain(slots)];
+            }
+            let mut v: Vec<ResultSpec> = c
+                .outcomes
+                .iter()
+                .map(|(o, _)| ResultSpec {
+                    outcome: Some(o.clone()),
+                    ..plain(slots)
+                })
+                .collect();
+            v.push(ResultSpec {
+                disp: Disp::ContractFailed,
+                outcome: None,
+                detail: Some("outcome_unmatched".into()),
+                slots: vec![],
+                evidence: vec![],
+            });
+            v
+        }
+    }
+}
+
+fn atom_ok(a: &AtomC, sp: &ResultSpec) -> bool {
+    match a {
+        AtomC::Outcome(_, o) => sp.disp == Disp::Resolved && sp.outcome.as_deref() == Some(o),
+        AtomC::Disp(_, d, det) => {
+            sp.disp == *d && det.as_ref().is_none_or(|x| sp.detail.as_ref() == Some(x))
+        }
+        AtomC::Resolved(_) => sp.disp == Disp::Resolved,
+        AtomC::Exhausted(_) => true,
+    }
+}
+
+// ── structural rules ─────────────────────────────────────────────────────
+
+fn is_member_of(m: &Model, x: usize, l: usize) -> bool {
+    m.loops[l].members.contains(&x) || m.nodes[x].exh_of.is_some_and(|el| m.loop_encloses(l, el))
+}
+
+/// §7.2: X can reach a continuation (a back-edge dependency of an enclosing
+/// loop, or a later sibling loop's entry of `l`).
+fn reaches_continuation(m: &Model, x: usize, l: usize) -> bool {
+    if m.ctx[x].is_some() {
+        return true;
+    }
+    m.loops.iter().enumerate().any(|(j, lj)| {
+        j != l && lj.parent == m.loops[l].parent && (lj.entry == x || m.anc[x][lj.entry])
+    })
+}
+
+fn structural(m: &Model, rep: &mut CheckReport) {
+    let n = m.nodes.len();
+    for x in 0..n {
+        let node = &m.nodes[x];
+        for (i, inp) in node.inputs.iter().enumerate() {
+            if inp.back_edge && !inp.optional {
+                rep.refuse(
+                    "NonOptionalBackEdgeInput",
+                    format!(
+                        "{} input {i} is a back-edge input and must be optional",
+                        node.name
+                    ),
+                );
+            }
+            if let SrcC::Slot(p, _) | SrcC::Evidence(p, _) = &inp.src {
+                if m.nodes[*p].template_of.is_some() && node.kind == Kind::Summon {
+                    rep.refuse(
+                        "TemplateSlotReadOutside",
+                        format!(
+                            "{} reads a template slot of {}",
+                            node.name, m.nodes[*p].name
+                        ),
+                    );
+                }
+                if let Some(g) = m.nodes[*p].group_of {
+                    if !inp.optional && m.nodes[*p].template_of.is_none() {
+                        let under_all = !m.alts[x].is_empty()
+                            && m.alts[x].iter().all(|a| {
+                                a.atoms.iter().any(|at| match at {
+                                    AtomC::Outcome(q, o) if *q == g => {
+                                        m.nodes[g].cohort.as_ref().unwrap().outcomes.iter().any(
+                                            |(on, f)| {
+                                                on == o
+                                                    && matches!(
+                                                        f,
+                                                        CohortForm::AtLeast(
+                                                            crate::cohort::Threshold::Percent {
+                                                                num: 100,
+                                                                den: 1
+                                                            },
+                                                            _
+                                                        )
+                                                    )
+                                            },
+                                        )
+                                    }
+                                    _ => false,
+                                })
+                            });
+                        if !under_all {
+                            rep.refuse(
+                                "MemberReadNotUnderAll",
+                                format!(
+                                    "{} reads member {} non-optionally outside an `all` outcome",
+                                    node.name, m.nodes[*p].name
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        for alt in m.alts[x].iter().chain(&m.again_alts[x]) {
+            for a in &alt.atoms {
+                let p = a.producer();
+                if m.nodes[p].group_of.is_some() || m.nodes[p].template_of.is_some() {
+                    rep.refuse(
+                        "PredicateNamesCohortMember",
+                        format!(
+                            "{} predicates on cohort member {}",
+                            node.name, m.nodes[p].name
+                        ),
+                    );
+                }
+            }
+        }
+        if let Some(l) = node.entry_of {
+            for alt in &m.again_alts[x] {
+                for a in &alt.atoms {
+                    let p = a.producer();
+                    let gated = matches!(a, AtomC::Outcome(..))
+                        && is_member_of(m, p, l)
+                        && (m.nodes[p].cohort.is_some()
+                            || m.nodes[p].alphabet.iter().any(|r| r.outcome.is_some()));
+                    if !gated {
+                        rep.refuse(
+                            "UngatedAgain",
+                            format!(
+                                "{}'s again names {}, not a member gate outcome",
+                                node.name, m.nodes[p].name
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+        // Exact reuse (§4.4).
+        if node.reuse_exact {
+            if let Some(l) = m.ctx[x] {
+                let e = m.loops[l].entry;
+                let feeds_again = m.again_alts[e]
+                    .iter()
+                    .any(|a| a.atoms.iter().any(|at| at.producer() == x));
+                let varying = node.inputs.iter().any(|i| {
+                    i.back_edge
+                        || matches!(i.src, SrcC::IterNumber(q) | SrcC::State(q, _) if q == e)
+                });
+                if feeds_again && !varying {
+                    rep.refuse(
+                        "ExactReuseWithoutVaryingInput",
+                        format!(
+                            "{} feeds its loop's again with reuse = exact and no varying input",
+                            node.name
+                        ),
+                    );
+                }
+            }
+        }
+        // Cohorts (§4.7–§4.9).
+        if let Some(c) = &node.cohort {
+            let template = c.site.map(|s| m.nodes[s].site.as_ref().unwrap().template);
+            let ns: Vec<u64> = match c.site {
+                Some(s) => (0..=u64::from(m.nodes[s].site.as_ref().unwrap().ceiling)).collect(),
+                None => vec![c.members.len() as u64],
+            };
+            let mut alphabet: BTreeSet<String> = BTreeSet::new();
+            for &mm in c.members.iter().chain(template.iter()) {
+                for r in &m.nodes[mm].alphabet {
+                    alphabet.insert(r.member_result());
+                }
+            }
+            let alphabet: Vec<String> = alphabet.into_iter().collect();
+            let v = validate(
+                &c.outcomes,
+                &ns,
+                &alphabet,
+                c.fail_fast.as_ref(),
+                m.cfg.allow_rev2_forms,
+            );
+            for (k, a, b) in &v.overlaps {
+                rep.refuse(
+                    "CohortOutcomesOverlap",
+                    format!("{}: {a} and {b} overlap at n = {k}", node.name),
+                );
+            }
+            for r in &v.removed {
+                rep.refuse(
+                    "RemovedCountForm",
+                    format!("{}: outcome {r} uses a removed form", node.name),
+                );
+            }
+            for r in &v.vacuous_at_zero {
+                rep.notes
+                    .push(format!("{}: {r} holds vacuously at n = 0", node.name));
+            }
+            for r in &v.uncounted {
+                rep.notes.push(format!(
+                    "{}: member result {r} is counted by no outcome and stops nothing",
+                    node.name
+                ));
+            }
+            if !v.gaps.is_empty() {
+                rep.notes.push(format!(
+                    "{}: {} unmatched result combinations, e.g. {:?}",
+                    node.name,
+                    v.gaps.len(),
+                    v.gaps[0]
+                ));
+            }
+            if node.kind == Kind::Group && c.site.is_some() && c.fail_fast.is_none() {
+                rep.refuse("GroupOverExpansionWithoutFailFast", node.name.clone());
+            }
+            if c.is_gather && !c.outcomes.is_empty() {
+                let site = c.site.unwrap();
+                let under_ff = (0..n).any(|g| {
+                    m.nodes[g].cohort.as_ref().is_some_and(|gc| {
+                        !gc.is_gather && gc.site == Some(site) && gc.fail_fast.is_some()
+                    })
+                });
+                if under_ff {
+                    rep.refuse("GatherOutcomesUnderFailFast", node.name.clone());
+                }
+            }
+            if c.fail_fast.is_some() {
+                for &mm in c.members.iter().chain(template.iter()) {
+                    if m.nodes[mm].effects {
+                        rep.refuse("EffectfulFailFastMember", m.nodes[mm].name.clone());
+                    }
+                }
+            }
+            if !c.is_gather && c.site.is_none() {
+                let first = &m.alts[c.members[0]];
+                for &mm in &c.members {
+                    if m.alts[mm] != *first {
+                        rep.refuse(
+                            "GroupMembersNotCoAdmitted",
+                            format!("{}: {} differs", node.name, m.nodes[mm].name),
+                        );
+                    }
+                    for &o in &c.members {
+                        if m.anc[mm][o] {
+                            rep.refuse(
+                                "GroupMemberAncestor",
+                                format!(
+                                    "{}: {} precedes {}",
+                                    node.name, m.nodes[mm].name, m.nodes[o].name
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // §7.2 rule 2, structural part.
+    for x in 0..n {
+        let reads: BTreeMap<usize, Vec<&String>> = {
+            let mut r: BTreeMap<usize, Vec<&String>> = BTreeMap::new();
+            for inp in &m.nodes[x].inputs {
+                if let SrcC::Slot(p, s) = &inp.src {
+                    r.entry(*p).or_default().push(s);
+                }
+            }
+            r
+        };
+        for alt in &m.alts[x] {
+            for &f in &alt.frontier {
+                for l in 0..m.loops.len() {
+                    if !is_member_of(m, f, l) || is_member_of(m, x, l) || x == m.loops[l].entry {
+                        continue;
+                    }
+                    if !reaches_continuation(m, x, l) {
+                        continue;
+                    }
+                    let gated_atom = alt
+                        .atoms
+                        .iter()
+                        .any(|a| matches!(a, AtomC::Outcome(p, _) if *p == f));
+                    let is_exh = m.nodes[f].exh_of == Some(l);
+                    let specific = reads.get(&f).is_some_and(|slots| {
+                        slots.iter().any(|s| {
+                            let rs: Vec<&ResultSpec> = m.nodes[f]
+                                .alphabet
+                                .iter()
+                                .filter(|r| r.disp == Disp::Resolved)
+                                .collect();
+                            rs.iter().any(|r| r.slots.contains(s))
+                                && rs.iter().any(|r| !r.slots.contains(s))
+                        })
+                    });
+                    if !(gated_atom || is_exh || specific) {
+                        rep.refuse(
+                            "ExitNotGated",
+                            format!(
+                                "{} exits {} and can reach a continuation, but its frontier {} is not a gate outcome, outcome-specific slot, or exhaustion",
+                                m.nodes[x].name,
+                                m.nodes[m.loops[l].entry].name,
+                                m.nodes[f].name
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    for x in 0..n {
+        if m.co[x] && !m.co_skip[x] {
+            rep.notes.push(format!(
+                "{}: continuation-only Summon runs on the final visit (wasted Waking)",
+                m.nodes[x].name
+            ));
+        }
+    }
+}
+
+fn flag_timing(m: &Model, rep: &mut CheckReport) {
+    for x in 0..m.nodes.len() {
+        for (i, inp) in m.nodes[x].inputs.iter().enumerate() {
+            if !inp.optional {
+                continue;
+            }
+            let p = match &inp.src {
+                SrcC::Slot(p, _) | SrcC::Evidence(p, _) | SrcC::Disp(p) => *p,
+                _ => continue,
+            };
+            let ff = m.nodes[p]
+                .group_of
+                .is_some_and(|g| m.nodes[g].cohort.as_ref().unwrap().fail_fast.is_some());
+            if ff {
+                rep.flagged.insert((m.nodes[x].name.clone(), i));
+                rep.notes.push(format!(
+                    "{} input {i}: timing-dependent member read of {}",
+                    m.nodes[x].name, m.nodes[p].name
+                ));
+            }
+        }
+    }
+}
+
+// ── revision 2: joint outcome space (finding M4) ─────────────────────────
+
+fn joint_space(m: &Model, rep: &mut CheckReport) {
+    for x in 0..m.nodes.len() {
+        for alts in [&m.alts[x], &m.again_alts[x]] {
+            if alts.len() < 2 {
+                continue;
+            }
+            let prods: Vec<usize> = alts
+                .iter()
+                .flat_map(|a| a.atoms.iter().map(AtomC::producer))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let dims: Vec<Vec<Option<ResultSpec>>> = prods
+                .iter()
+                .map(|&p| {
+                    std::iter::once(None)
+                        .chain(results(m, p).into_iter().map(Some))
+                        .collect()
+                })
+                .collect();
+            let mut idx = vec![0usize; prods.len()];
+            'outer: loop {
+                let holds = alts
+                    .iter()
+                    .filter(|a| {
+                        a.atoms.iter().all(|at| {
+                            let i = prods.iter().position(|&p| p == at.producer()).unwrap();
+                            dims[i][idx[i]].as_ref().is_some_and(|sp| atom_ok(at, sp))
+                        })
+                    })
+                    .count();
+                if holds >= 2 {
+                    rep.refuse(
+                        "NonExclusiveAlternatives",
+                        format!(
+                            "{}: alternatives co-hold in the joint outcome space",
+                            m.nodes[x].name
+                        ),
+                    );
+                    break;
+                }
+                for d in 0..idx.len() {
+                    idx[d] += 1;
+                    if idx[d] < dims[d].len() {
+                        continue 'outer;
+                    }
+                    idx[d] = 0;
+                }
+                break;
+            }
+        }
+    }
+}
+
+// ── §7.1 abstract reachable-state analysis ───────────────────────────────
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum AS {
+    /// Not admitted; `may` = could still be admitted in some extension.
+    Unadm {
+        may: bool,
+    },
+    Pending,
+    Settled(u16),
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct AState {
+    first: bool,
+    last: bool,
+    v: Vec<u16>,
+}
+
+struct ScopeAn {
+    lp: Option<usize>,
+    locals: Vec<usize>,
+    children: Vec<usize>,
+    outer: Vec<usize>,
+    /// Visible set for the parent, and its projections.
+    visible: Vec<usize>,
+    projs: Vec<Vec<AS>>,
+    proj_succ: Vec<BTreeSet<usize>>,
+}
+
+struct Analyzer<'m> {
+    m: &'m Model,
+    res: Vec<Vec<ResultSpec>>,
+    scopes: HashMap<Option<usize>, ScopeAn>,
+}
+
+impl<'m> Analyzer<'m> {
+    fn new(m: &'m Model) -> Self {
+        let res = (0..m.nodes.len()).map(|x| results(m, x)).collect();
+        Self {
+            m,
+            res,
+            scopes: HashMap::new(),
+        }
+    }
+
+    fn in_subtree(&self, x: usize, lp: Option<usize>) -> bool {
+        match lp {
+            None => true,
+            Some(l) => self.m.ctx[x].is_some_and(|c| self.m.loop_encloses(l, c)),
+        }
+    }
+
+    /// Producers a node refers to (requirements, atoms, optional inputs, states).
+    fn refs(&self, x: usize) -> BTreeSet<usize> {
+        let m = self.m;
+        let mut r = BTreeSet::new();
+        for alt in m.alts[x].iter().chain(&m.again_alts[x]) {
+            r.extend(alt.reqs.iter().copied());
+            r.extend(alt.atoms.iter().map(AtomC::producer));
+        }
+        for i in &m.nodes[x].inputs {
+            r.extend(i.src.producer());
+        }
+        for s in &m.nodes[x].states {
+            r.extend(s.initial.producer());
+            r.extend(s.previous.producer());
+        }
+        if let Some(c) = &m.nodes[x].cohort {
+            r.extend(c.members.iter().copied());
+            r.extend(c.site);
+        }
+        if let Some(sc) = &m.nodes[x].site {
+            r.extend(sc.collection.producer());
+        }
+        r.remove(&x);
+        r
+    }
+
+    fn run(mut self, rep: &mut CheckReport) {
+        // Bottom-up over the loop forest.
+        let mut order: Vec<usize> = (0..self.m.loops.len()).collect();
+        order.sort_by_key(|&l| std::cmp::Reverse(self.m.loops[l].depth));
+        for l in order {
+            self.analyze(Some(l), rep);
+        }
+        self.analyze(None, rep);
+    }
+
+    fn slot(sc: &ScopeAn, x: usize) -> Option<usize> {
+        if let Some(i) = sc.locals.iter().position(|&y| y == x) {
+            return Some(i);
+        }
+        if let Some(i) = sc.outer.iter().position(|&y| y == x) {
+            return Some(sc.locals.len() + sc.children.len() + i);
+        }
+        None
+    }
+
+    /// Status of node `y` in scope state `s`.
+    fn status(&self, sc: &ScopeAn, s: &AState, y: usize, fa: Option<&BTreeSet<usize>>) -> AS {
+        let m = self.m;
+        if let Some(l) = sc.lp {
+            if m.nodes[y].exh_of == Some(l) {
+                return if self.exhausted(sc, s) {
+                    AS::Settled(0)
+                } else {
+                    AS::Unadm { may: true }
+                };
+            }
+        }
+        if let Some(i) = Self::slot(sc, y) {
+            let v = s.v[i];
+            return match v {
+                0 => AS::Unadm {
+                    may: fa.is_none_or(|f| f.contains(&y)),
+                },
+                1 => AS::Pending,
+                r => AS::Settled(r - 2),
+            };
+        }
+        for (ci, &c) in sc.children.iter().enumerate() {
+            if self.in_subtree(y, Some(c))
+                || m.nodes[y].exh_of.is_some_and(|el| m.loop_encloses(c, el))
+            {
+                let v = s.v[sc.locals.len() + ci];
+                if v < 2 {
+                    return if v == 0 && fa.is_some_and(|f| !f.contains(&(usize::MAX - ci))) {
+                        AS::Unadm { may: false }
+                    } else {
+                        AS::Unknown
+                    };
+                }
+                let child = &self.scopes[&Some(c)];
+                return match child.visible.iter().position(|&z| z == y) {
+                    Some(k) => child.projs[(v - 2) as usize][k],
+                    None => AS::Unknown,
+                };
+            }
+        }
+        AS::Unknown
+    }
+
+    fn spec_of(&self, y: usize, r: u16) -> Option<&ResultSpec> {
+        if r == CANCEL {
+            None
+        } else {
+            self.res[y].get(r as usize)
+        }
+    }
+
+    fn atom_true(&self, sc: &ScopeAn, s: &AState, a: &AtomC) -> bool {
+        match self.status(sc, s, a.producer(), None) {
+            AS::Settled(r) => self
+                .spec_of(a.producer(), r)
+                .is_some_and(|sp| atom_ok(a, sp)),
+            _ => false,
+        }
+    }
+
+    fn settled(&self, sc: &ScopeAn, s: &AState, y: usize) -> bool {
+        matches!(self.status(sc, s, y, None), AS::Settled(_))
+    }
+
+    /// Whether an alternative of `x` holds in `s` (frontier settled, atoms
+    /// true, non-optional requirements present).
+    fn holds(&self, sc: &ScopeAn, s: &AState, x: usize, alt: &AltC, visit1: bool) -> bool {
+        let m = self.m;
+        if !alt.frontier.iter().all(|&f| self.settled(sc, s, f)) {
+            return false;
+        }
+        if !alt.atoms.iter().all(|a| self.atom_true(sc, s, a)) {
+            return false;
+        }
+        let present = |src: &SrcC| -> bool {
+            match src {
+                SrcC::Slot(p, slot) => match self.status(sc, s, *p, None) {
+                    AS::Settled(r) => self
+                        .spec_of(*p, r)
+                        .is_some_and(|sp| sp.slots.contains(slot)),
+                    _ => false,
+                },
+                SrcC::Disp(p) | SrcC::State(p, _) | SrcC::IterNumber(p) => {
+                    *p == x || matches!(self.status(sc, s, *p, None), AS::Settled(_))
+                }
+                _ => true,
+            }
+        };
+        for inp in &m.nodes[x].inputs {
+            if inp.optional || inp.back_edge {
+                continue;
+            }
+            if let SrcC::State(p, _) | SrcC::IterNumber(p) = &inp.src {
+                if *p == x || sc.lp.is_some_and(|l| m.loops[l].entry == *p) {
+                    continue;
+                }
+            }
+            if !present(&inp.src) {
+                return false;
+            }
+        }
+        if visit1 {
+            for st in &m.nodes[x].states {
+                if !present(&st.initial) {
+                    return false;
+                }
+            }
+        }
+        if m.co_skip[x] && self.exhausted(sc, s) {
+            return false;
+        }
+        true
+    }
+
+    fn dp_holds(&self, sc: &ScopeAn, s: &AState, alt: &AltC) -> bool {
+        alt.dp.iter().all(|&f| self.settled(sc, s, f))
+            && alt.atoms.iter().all(|a| self.atom_true(sc, s, a))
+    }
+
+    fn exhausted(&self, sc: &ScopeAn, s: &AState) -> bool {
+        let Some(l) = sc.lp else { return false };
+        s.last
+            && self.m.again_alts[self.m.loops[l].entry]
+                .iter()
+                .any(|a| self.dp_holds(sc, s, a))
+    }
+
+    fn continuing(&self, sc: &ScopeAn, s: &AState) -> bool {
+        let Some(l) = sc.lp else { return false };
+        !s.last
+            && self.m.again_alts[self.m.loops[l].entry]
+                .iter()
+                .any(|a| self.dp_holds(sc, s, a))
+    }
+
+    fn analyze(&mut self, lp: Option<usize>, rep: &mut CheckReport) {
+        let m = self.m;
+        let n = m.nodes.len();
+        let locals: Vec<usize> = (0..n)
+            .filter(|&x| {
+                m.ctx[x] == lp
+                    && matches!(
+                        m.nodes[x].kind,
+                        Kind::Summon | Kind::Site | Kind::Group | Kind::Gather
+                    )
+                    && m.nodes[x].template_of.is_none()
+            })
+            .collect();
+        let children: Vec<usize> = (0..m.loops.len())
+            .filter(|&l| m.loops[l].parent == lp)
+            .collect();
+        let mut outer: BTreeSet<usize> = BTreeSet::new();
+        let mut users: Vec<usize> = locals.clone();
+        users.extend(children.iter().map(|&c| m.loops[c].entry));
+        for &u in &users {
+            for r in self.refs(u) {
+                if !self.in_subtree(r, lp)
+                    && m.nodes[r]
+                        .exh_of
+                        .is_none_or(|el| !lp.is_some_and(|l| m.loop_encloses(l, el)))
+                {
+                    outer.insert(r);
+                }
+            }
+        }
+        // Inner members also read outer facts; include those.
+        for x in 0..n {
+            if lp.is_some() && self.in_subtree(x, lp) {
+                for r in self.refs(x) {
+                    if !self.in_subtree(r, lp) {
+                        outer.insert(r);
+                    }
+                }
+            }
+        }
+        let outer: Vec<usize> = outer.into_iter().collect();
+        let mut visible: BTreeSet<usize> = BTreeSet::new();
+        if let Some(l) = lp {
+            for x in 0..n {
+                if self.in_subtree(x, lp) {
+                    continue;
+                }
+                for r in self.refs(x) {
+                    if self.in_subtree(r, lp)
+                        || m.nodes[r].exh_of.is_some_and(|el| m.loop_encloses(l, el))
+                    {
+                        visible.insert(r);
+                    }
+                }
+            }
+            visible.insert(m.loops[l].exh);
+            for &c in &children {
+                visible.insert(m.loops[c].exh);
+            }
+        }
+        let mut sc = ScopeAn {
+            lp,
+            locals: locals.clone(),
+            children: children.clone(),
+            outer: outer.clone(),
+            visible: visible.into_iter().collect(),
+            projs: vec![],
+            proj_succ: vec![],
+        };
+        let width = locals.len() + children.len() + outer.len();
+        // Initial states.
+        let mut inits: Vec<AState> = vec![];
+        let flags: Vec<(bool, bool)> = match lp {
+            None => vec![(true, true)],
+            Some(l) => {
+                if m.nodes[m.loops[l].entry].max_visits == Some(1) {
+                    vec![(true, true)]
+                } else {
+                    vec![(true, true), (true, false), (false, true), (false, false)]
+                }
+            }
+        };
+        let outer_dims: Vec<Vec<u16>> = outer
+            .iter()
+            .map(|&o| {
+                let k = u16::try_from(self.res[o].len()).unwrap();
+                (0..k).map(|r| r + 2).collect()
+            })
+            .collect();
+        for (first, last) in flags {
+            let mut base = vec![0u16; width];
+            if let Some(l) = lp {
+                let e = m.loops[l].entry;
+                base[locals.iter().position(|&y| y == e).unwrap()] = 1;
+            }
+            let mut combos: Vec<Vec<u16>> = vec![base];
+            for (i, d) in outer_dims.iter().enumerate() {
+                let mut next = vec![];
+                for c in &combos {
+                    for &r in d {
+                        let mut c2 = c.clone();
+                        c2[locals.len() + children.len() + i] = r;
+                        next.push(c2);
+                    }
+                }
+                combos = next;
+            }
+            for v in combos {
+                let mut s = AState { first, last, v };
+                self.closure(&sc, &mut s);
+                inits.push(s);
+            }
+        }
+        // BFS.
+        let mut idx: HashMap<AState, usize> = HashMap::new();
+        let mut states: Vec<AState> = vec![];
+        let mut succ: Vec<Vec<usize>> = vec![];
+        let mut queue = std::collections::VecDeque::new();
+        for s in inits {
+            if !idx.contains_key(&s) {
+                idx.insert(s.clone(), states.len());
+                states.push(s);
+                succ.push(vec![]);
+                queue.push_back(states.len() - 1);
+            }
+        }
+        while let Some(i) = queue.pop_front() {
+            let s = states[i].clone();
+            for mut t in self.transitions(&sc, &s) {
+                self.closure(&sc, &mut t);
+                let j = if let Some(&j) = idx.get(&t) {
+                    j
+                } else {
+                    idx.insert(t.clone(), states.len());
+                    states.push(t);
+                    succ.push(vec![]);
+                    queue.push_back(states.len() - 1);
+                    states.len() - 1
+                };
+                if j != i {
+                    succ[i].push(j);
+                }
+            }
+            if states.len() > ABSTRACT_LIMIT {
+                rep.refuse(
+                    "StateSpaceTooLarge",
+                    format!("scope {} exceeds {ABSTRACT_LIMIT}", self.scope_name(lp)),
+                );
+                return;
+            }
+        }
+        rep.sizes.push((self.scope_name(lp), states.len()));
+        // Future-admissible sets (fixpoint over the monotone state graph).
+        let admitted = |s: &AState| -> BTreeSet<usize> {
+            let mut a = BTreeSet::new();
+            for (k, &x) in locals.iter().enumerate() {
+                if s.v[k] != 0 {
+                    a.insert(x);
+                }
+            }
+            for ci in 0..children.len() {
+                if s.v[locals.len() + ci] != 0 {
+                    a.insert(usize::MAX - ci);
+                }
+            }
+            a
+        };
+        let adm: Vec<BTreeSet<usize>> = states.iter().map(admitted).collect();
+        let mut fa: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); states.len()];
+        loop {
+            let mut changed = false;
+            for i in (0..states.len()).rev() {
+                let mut acc = fa[i].clone();
+                for &j in &succ[i] {
+                    acc.extend(adm[j].difference(&adm[i]).copied());
+                    acc.extend(fa[j].iter().copied());
+                }
+                if acc.len() != fa[i].len() {
+                    fa[i] = acc;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        // Checks.
+        for (i, s) in states.iter().enumerate() {
+            self.check_state(&sc, s, &fa[i], rep);
+        }
+        // Projections for the parent.
+        if lp.is_some() {
+            let mut pidx: HashMap<Vec<AS>, usize> = HashMap::new();
+            let mut of_state = vec![0usize; states.len()];
+            for (i, s) in states.iter().enumerate() {
+                let p: Vec<AS> = sc
+                    .visible
+                    .iter()
+                    .map(|&y| self.status(&sc, s, y, Some(&fa[i])))
+                    .collect();
+                let id = *pidx.entry(p.clone()).or_insert_with(|| {
+                    sc.projs.push(p);
+                    sc.proj_succ.push(BTreeSet::new());
+                    sc.projs.len() - 1
+                });
+                of_state[i] = id;
+            }
+            for (i, ss) in succ.iter().enumerate() {
+                for &j in ss {
+                    if of_state[i] != of_state[j] {
+                        sc.proj_succ[of_state[i]].insert(of_state[j]);
+                    }
+                }
+            }
+            rep.sizes.push((
+                format!("{} (projected)", self.scope_name(lp)),
+                sc.projs.len(),
+            ));
+        }
+        self.scopes.insert(lp, sc);
+    }
+
+    fn scope_name(&self, lp: Option<usize>) -> String {
+        lp.map_or("root".into(), |l| {
+            self.m.nodes[self.m.loops[l].entry].name.clone()
+        })
+    }
+
+    /// Deterministic cohort results (static groups) applied eagerly.
+    fn closure(&self, sc: &ScopeAn, s: &mut AState) {
+        let m = self.m;
+        loop {
+            let mut changed = false;
+            for (k, &g) in sc.locals.iter().enumerate() {
+                if s.v[k] != 0 {
+                    continue;
+                }
+                let Some(c) = &m.nodes[g].cohort else {
+                    continue;
+                };
+                if c.site.is_some() {
+                    continue;
+                }
+                let sts: Vec<AS> = c
+                    .members
+                    .iter()
+                    .map(|&mm| self.status(sc, s, mm, None))
+                    .collect();
+                if !sts.iter().all(|x| matches!(x, AS::Settled(_))) {
+                    continue;
+                }
+                let names: Vec<String> = c
+                    .members
+                    .iter()
+                    .zip(&sts)
+                    .map(|(&mm, st)| match st {
+                        AS::Settled(r) => self
+                            .spec_of(mm, *r)
+                            .map_or("cancelled".into(), ResultSpec::member_result),
+                        _ => unreachable!(),
+                    })
+                    .collect();
+                let settled_names: Vec<String> = names
+                    .iter()
+                    .filter(|r| *r != "cancelled")
+                    .cloned()
+                    .collect();
+                let stopped = c
+                    .fail_fast
+                    .as_ref()
+                    .is_some_and(|ff| stop_fires(ff, &settled_names, c.members.len() as u64));
+                let r = match evaluate(&c.outcomes, &names, stopped) {
+                    Eval::Outcome(i) => u16::try_from(i).unwrap(),
+                    Eval::Unmatched | Eval::Overlap(_) => u16::try_from(c.outcomes.len()).unwrap(),
+                };
+                let r = if c.outcomes.is_empty() { 0 } else { r };
+                s.v[k] = r + 2;
+                changed = true;
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    fn transitions(&self, sc: &ScopeAn, s: &AState) -> Vec<AState> {
+        let m = self.m;
+        let mut out = vec![];
+        for (k, &x) in sc.locals.iter().enumerate() {
+            let node = &m.nodes[x];
+            match s.v[k] {
+                0 => {
+                    let is_entry = sc.lp.is_some_and(|l| m.loops[l].entry == x);
+                    if is_entry {
+                        continue;
+                    }
+                    match node.kind {
+                        Kind::Summon | Kind::Site => {
+                            if m.alts[x].iter().any(|a| self.holds(sc, s, x, a, false)) {
+                                let mut t = s.clone();
+                                t.v[k] = if node.kind == Kind::Site { 2 } else { 1 };
+                                out.push(t);
+                            }
+                        }
+                        Kind::Gather | Kind::Group => {
+                            let c = node.cohort.as_ref().unwrap();
+                            if let Some(site) = c.site {
+                                if self.settled(sc, s, site) {
+                                    let mut rs: Vec<u16> =
+                                        (0..u16::try_from(self.res[x].len()).unwrap()).collect();
+                                    if node.kind == Kind::Group && c.fail_fast.is_some() {
+                                        rs = (0..u16::try_from(self.res[x].len()).unwrap())
+                                            .collect();
+                                    }
+                                    for r in rs {
+                                        let mut t = s.clone();
+                                        t.v[k] = r + 2;
+                                        out.push(t);
+                                    }
+                                }
+                            }
+                        }
+                        Kind::Exhaustion => {}
+                    }
+                }
+                1 => {
+                    for r in 0..u16::try_from(self.res[x].len()).unwrap() {
+                        let mut t = s.clone();
+                        t.v[k] = r + 2;
+                        out.push(t);
+                    }
+                    // Fail-fast cancellation of a pending member.
+                    if let Some(g) = node.group_of {
+                        let c = m.nodes[g].cohort.as_ref().unwrap();
+                        if let Some(ff) = &c.fail_fast {
+                            let names: Vec<String> = c
+                                .members
+                                .iter()
+                                .filter_map(|&mm| match self.status(sc, s, mm, None) {
+                                    AS::Settled(r) => {
+                                        self.spec_of(mm, r).map(ResultSpec::member_result)
+                                    }
+                                    _ => None,
+                                })
+                                .collect();
+                            if stop_fires(ff, &names, c.members.len() as u64) {
+                                let mut t = s.clone();
+                                t.v[k] = CANCEL + 2;
+                                out.push(t);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (ci, &c) in sc.children.iter().enumerate() {
+            let k = sc.locals.len() + ci;
+            let child = &self.scopes[&Some(c)];
+            match s.v[k] {
+                0 => {
+                    let e = m.loops[c].entry;
+                    if m.alts[e].iter().any(|a| self.holds(sc, s, e, a, true)) {
+                        let mut t = s.clone();
+                        t.v[k] = 1;
+                        out.push(t);
+                    }
+                }
+                1 => {
+                    for pid in 0..child.projs.len() {
+                        let mut t = s.clone();
+                        t.v[k] = u16::try_from(pid).unwrap() + 2;
+                        out.push(t);
+                    }
+                }
+                v => {
+                    for &pid in &child.proj_succ[(v - 2) as usize] {
+                        let mut t = s.clone();
+                        t.v[k] = u16::try_from(pid).unwrap() + 2;
+                        out.push(t);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn check_state(&self, sc: &ScopeAn, s: &AState, fa: &BTreeSet<usize>, rep: &mut CheckReport) {
+        let m = self.m;
+        let entry = sc.lp.map(|l| m.loops[l].entry);
+        // Consumers evaluated in this scope: local non-entry nodes, and the
+        // visit-1 alternatives of child loop entries.
+        let mut consumers: Vec<(usize, bool, bool)> = vec![];
+        for (k, &x) in sc.locals.iter().enumerate() {
+            if Some(x) != entry && matches!(m.nodes[x].kind, Kind::Summon | Kind::Site) {
+                consumers.push((x, false, s.v[k] == 0));
+            }
+        }
+        for (ci, &c) in sc.children.iter().enumerate() {
+            consumers.push((m.loops[c].entry, true, s.v[sc.locals.len() + ci] == 0));
+        }
+        for &(x, visit1, unadmitted) in &consumers {
+            let holding: Vec<usize> = (0..m.alts[x].len())
+                .filter(|&i| self.holds(sc, s, x, &m.alts[x][i], visit1))
+                .collect();
+            if holding.len() >= 2 {
+                rep.refuse(
+                    "NonExclusiveAlternatives",
+                    format!(
+                        "{}: alternatives {holding:?} co-hold in a reachable state",
+                        m.nodes[x].name
+                    ),
+                );
+            }
+            if !unadmitted {
+                continue;
+            }
+            for &ai in &holding {
+                let _ = ai;
+                for (i, inp) in m.nodes[x].inputs.iter().enumerate() {
+                    if !inp.optional || inp.back_edge {
+                        continue;
+                    }
+                    let Some(p) = inp.src.producer() else {
+                        continue;
+                    };
+                    if !self.decided(sc, s, p, fa) {
+                        rep.refuse(
+                            "UndecidedOptionalInput",
+                            format!(
+                                "{} input {i}: {} may still be running at the anchor",
+                                m.nodes[x].name, m.nodes[p].name
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(e) = entry {
+            let dp_alts: Vec<usize> = (0..m.again_alts[e].len())
+                .filter(|&i| self.dp_holds(sc, s, &m.again_alts[e][i]))
+                .collect();
+            if dp_alts.len() >= 2 {
+                rep.refuse(
+                    "NonExclusiveAlternatives",
+                    format!(
+                        "{}: again alternatives {dp_alts:?} co-hold",
+                        m.nodes[e].name
+                    ),
+                );
+            }
+            // Back-edge inputs decided (§4.4 / §4.1).
+            if !s.last && !dp_alts.is_empty() {
+                let at_anchor = m.cfg.back_edge_decided == BackEdgeDecided::Anchor;
+                let prev_ok = m.nodes[e].states.iter().all(|stc| match &stc.previous {
+                    SrcC::Slot(p, slot) => match self.status(sc, s, *p, None) {
+                        AS::Settled(r) => self
+                            .spec_of(*p, r)
+                            .is_some_and(|sp| sp.slots.contains(slot)),
+                        _ => false,
+                    },
+                    _ => true,
+                });
+                if !at_anchor || prev_ok {
+                    for (i, inp) in m.nodes[e].inputs.iter().enumerate() {
+                        if !inp.back_edge {
+                            continue;
+                        }
+                        let Some(p) = inp.src.producer() else {
+                            continue;
+                        };
+                        if !self.decided(sc, s, p, fa) {
+                            rep.refuse(
+                                "UndecidedBackEdgeInput",
+                                format!(
+                                    "{} input {i}: {} may still be running at the decision point",
+                                    m.nodes[e].name, m.nodes[p].name
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+            // §7.1/§7.2: again alternatives exclude continuation-reaching exits.
+            if self.continuing(sc, s) {
+                let l = sc.lp.unwrap();
+                for x in 0..m.nodes.len() {
+                    if self.in_subtree(x, sc.lp) || !reaches_continuation(m, x, l) {
+                        continue;
+                    }
+                    for alt in &m.alts[x] {
+                        let inner: Vec<usize> = alt
+                            .frontier
+                            .iter()
+                            .copied()
+                            .filter(|&f| self.in_subtree(f, sc.lp))
+                            .collect();
+                        if inner.is_empty() {
+                            continue;
+                        }
+                        let ok = inner.iter().all(|&f| self.settled(sc, s, f))
+                            && alt
+                                .atoms
+                                .iter()
+                                .filter(|a| self.in_subtree(a.producer(), sc.lp))
+                                .all(|a| self.atom_true(sc, s, a));
+                        if ok {
+                            rep.refuse(
+                                "ExitNotExclusiveWithAgain",
+                                format!(
+                                    "{} can exit {} on a continuing visit",
+                                    m.nodes[x].name, m.nodes[e].name
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The optional source's producer is settled, or can never be admitted
+    /// in this visit (§4.1 "decided at the anchor").
+    fn decided(&self, sc: &ScopeAn, s: &AState, p: usize, fa: &BTreeSet<usize>) -> bool {
+        let m = self.m;
+        if Self::slot(sc, p).is_some_and(|i| i >= sc.locals.len()) {
+            // Outer: decided only if it precedes this scope's visit.
+            return sc.lp.is_some_and(|l| m.anc[p][m.loops[l].entry]);
+        }
+        match self.status(sc, s, p, Some(fa)) {
+            AS::Settled(_) | AS::Unadm { may: false } => true,
+            AS::Pending | AS::Unknown | AS::Unadm { may: true } => false,
+        }
+    }
+}

@@ -1,0 +1,916 @@
+//! §5.1–§5.3: the dependency graph, the acyclic skeleton, the loop forest,
+//! membership, contexts, alternatives (DNF), frontiers, decision points and
+//! continuation-only classification. Structural refusals of §4.4/§5.2.
+
+use std::collections::{BTreeSet, HashMap};
+
+use crate::cohort::CohortForm;
+use crate::config::Config;
+use crate::ritual::{Atom, Disp, FailFast, Pred, ResultSpec, Ritual};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Summon,
+    Group,
+    Site,
+    Gather,
+    Exhaustion,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SrcC {
+    Slot(usize, String),
+    Disp(usize),
+    Evidence(usize, String),
+    State(usize, usize),
+    IterNumber(usize),
+    IterMax(usize),
+    External,
+    Item,
+}
+
+impl SrcC {
+    #[must_use]
+    pub fn producer(&self) -> Option<usize> {
+        match self {
+            SrcC::Slot(p, _) | SrcC::Disp(p) | SrcC::Evidence(p, _) | SrcC::State(p, _) => Some(*p),
+            SrcC::IterNumber(p) | SrcC::IterMax(p) => Some(*p),
+            SrcC::External | SrcC::Item => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InputC {
+    pub src: SrcC,
+    pub optional: bool,
+    /// §4.4: an input of an entry whose producer is a member of its own loop.
+    pub back_edge: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StateC {
+    pub name: String,
+    pub initial: SrcC,
+    pub previous: SrcC,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AtomC {
+    Outcome(usize, String),
+    Disp(usize, Disp, Option<String>),
+    Resolved(usize),
+    Exhausted(usize),
+}
+
+impl AtomC {
+    #[must_use]
+    pub fn producer(&self) -> usize {
+        match self {
+            AtomC::Outcome(p, _)
+            | AtomC::Disp(p, _, _)
+            | AtomC::Resolved(p)
+            | AtomC::Exhausted(p) => *p,
+        }
+    }
+}
+
+/// One DNF alternative with its requirements, frontier and decision point.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AltC {
+    pub atoms: Vec<AtomC>,
+    pub reqs: Vec<usize>,
+    pub frontier: Vec<usize>,
+    /// Decision point (for `again` alternatives only).
+    pub dp: Vec<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CohortC {
+    pub members: Vec<usize>,
+    pub site: Option<usize>,
+    pub fail_fast: Option<FailFast>,
+    pub outcomes: Vec<(String, CohortForm)>,
+    pub is_gather: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SiteC {
+    pub template: usize,
+    pub collection: SrcC,
+    pub populations: Vec<u32>,
+    pub ceiling: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeInfo {
+    pub name: String,
+    pub kind: Kind,
+    pub inputs: Vec<InputC>,
+    pub states: Vec<StateC>,
+    pub alphabet: Vec<ResultSpec>,
+    pub entry_of: Option<usize>,
+    pub max_visits: Option<u32>,
+    pub reuse_exact: bool,
+    pub effects: bool,
+    pub cohort: Option<CohortC>,
+    pub site: Option<SiteC>,
+    /// For a template: its site.
+    pub template_of: Option<usize>,
+    /// For an Exhaustion node: its loop.
+    pub exh_of: Option<usize>,
+    pub group_of: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EdgeKind {
+    Input(usize),
+    Atom,
+    Again,
+    Initial,
+    Previous,
+    Collection,
+    Template,
+    Expansion,
+    Member,
+    Exh,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoopInfo {
+    pub entry: usize,
+    pub members: BTreeSet<usize>,
+    pub parent: Option<usize>,
+    pub depth: usize,
+    pub exh: usize,
+    pub back_producers: BTreeSet<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AltKind {
+    When,
+    Visit1,
+    Again,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Refusal {
+    pub code: &'static str,
+    pub msg: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Model {
+    pub name: String,
+    pub cfg: Config,
+    pub nodes: Vec<NodeInfo>,
+    pub idx: HashMap<String, usize>,
+    pub edges: Vec<(usize, usize, EdgeKind)>,
+    /// Indices into `edges` that are back-edge dependencies.
+    pub back_edges: BTreeSet<usize>,
+    pub acyclic: bool,
+    /// `anc[a][b]`: a is a strict skeleton ancestor of b.
+    pub anc: Vec<Vec<bool>>,
+    pub loops: Vec<LoopInfo>,
+    pub ctx: Vec<Option<usize>>,
+    /// `when` alternatives (visit-1 alternatives for an entry; the collection
+    /// requirement for a site).
+    pub alts: Vec<Vec<AltC>>,
+    pub again_alts: Vec<Vec<AltC>>,
+    pub co: Vec<bool>,
+    pub co_skip: Vec<bool>,
+    pub refusals: Vec<Refusal>,
+}
+
+/// Disjunctive normal form (§4.3).
+#[must_use]
+pub fn dnf(p: &Pred) -> Vec<Vec<Atom>> {
+    match p {
+        Pred::Atom(a) => vec![vec![a.clone()]],
+        Pred::Any(v) => v.iter().flat_map(dnf).collect(),
+        Pred::All(v) => v.iter().fold(vec![vec![]], |acc, q| {
+            let d = dnf(q);
+            let mut out = vec![];
+            for a in &acc {
+                for b in &d {
+                    let mut c = a.clone();
+                    c.extend(b.iter().cloned());
+                    out.push(c);
+                }
+            }
+            out
+        }),
+    }
+}
+
+fn reach(adj: &[Vec<usize>], from: usize) -> Vec<bool> {
+    let mut seen = vec![false; adj.len()];
+    let mut stack = vec![from];
+    while let Some(n) = stack.pop() {
+        for &m in &adj[n] {
+            if !seen[m] {
+                seen[m] = true;
+                stack.push(m);
+            }
+        }
+    }
+    seen
+}
+
+impl Model {
+    #[must_use]
+    pub fn compile(r: &Ritual, cfg: &Config) -> Model {
+        let mut m = Model {
+            name: r.name.clone(),
+            cfg: *cfg,
+            nodes: vec![],
+            idx: HashMap::new(),
+            edges: vec![],
+            back_edges: BTreeSet::new(),
+            acyclic: true,
+            anc: vec![],
+            loops: vec![],
+            ctx: vec![],
+            alts: vec![],
+            again_alts: vec![],
+            co: vec![],
+            co_skip: vec![],
+            refusals: vec![],
+        };
+        let blank = |name: &str, kind: Kind| NodeInfo {
+            name: name.into(),
+            kind,
+            inputs: vec![],
+            states: vec![],
+            alphabet: vec![],
+            entry_of: None,
+            max_visits: None,
+            reuse_exact: false,
+            effects: false,
+            cohort: None,
+            site: None,
+            template_of: None,
+            exh_of: None,
+            group_of: None,
+        };
+        for s in &r.summons {
+            let mut n = blank(&s.name, Kind::Summon);
+            n.alphabet.clone_from(&s.alphabet);
+            n.max_visits = s.max_visits;
+            n.reuse_exact = s.reuse_exact;
+            n.effects = s.effects;
+            m.push(n);
+        }
+        for g in &r.groups {
+            m.push(blank(&g.name, Kind::Group));
+        }
+        for s in &r.sites {
+            m.push(blank(&s.name, Kind::Site));
+        }
+        for g in &r.gathers {
+            m.push(blank(&g.name, Kind::Gather));
+        }
+        let entries: Vec<usize> = r
+            .summons
+            .iter()
+            .filter(|s| s.again.is_some() || s.max_visits.is_some())
+            .map(|s| m.idx[&s.name])
+            .collect();
+        for &e in &entries {
+            let name = format!("exhausted:{}", m.nodes[e].name);
+            m.push(blank(&name, Kind::Exhaustion));
+        }
+        let n = m.nodes.len();
+        // Compile sources, atoms, cohorts, sites.
+        for s in &r.summons {
+            let x = m.idx[&s.name];
+            for st in &s.states {
+                let initial = m.src(&st.initial, x);
+                let previous = m.src(&st.previous, x);
+                m.nodes[x].states.push(StateC {
+                    name: st.name.clone(),
+                    initial,
+                    previous,
+                });
+            }
+        }
+        for s in &r.summons {
+            let x = m.idx[&s.name];
+            for i in &s.inputs {
+                let src = m.src(&i.source, x);
+                m.nodes[x].inputs.push(InputC {
+                    src,
+                    optional: i.optional,
+                    back_edge: false,
+                });
+            }
+        }
+        for s in &r.sites {
+            let x = m.idx[&s.name];
+            let t = m.lookup(&s.template, &s.name);
+            let collection = m.src(&s.collection, x);
+            m.nodes[x].site = Some(SiteC {
+                template: t,
+                collection,
+                populations: s.populations.clone(),
+                ceiling: s.ceiling,
+            });
+            m.nodes[t].template_of = Some(x);
+        }
+        for g in &r.groups {
+            let x = m.idx[&g.name];
+            let mut members = vec![];
+            let mut site = None;
+            for mem in &g.members {
+                let y = m.lookup(mem, &g.name);
+                if m.nodes[y].kind == Kind::Site {
+                    site = Some(y);
+                    let t = m.nodes[y].site.as_ref().unwrap().template;
+                    m.nodes[t].group_of = Some(x);
+                } else {
+                    members.push(y);
+                    m.nodes[y].group_of = Some(x);
+                }
+            }
+            m.nodes[x].cohort = Some(CohortC {
+                members,
+                site,
+                fail_fast: g.fail_fast.clone(),
+                outcomes: g.outcomes.clone(),
+                is_gather: false,
+            });
+        }
+        for g in &r.gathers {
+            let x = m.idx[&g.name];
+            let site = m.lookup(&g.site, &g.name);
+            m.nodes[x].cohort = Some(CohortC {
+                members: vec![],
+                site: Some(site),
+                fail_fast: None,
+                outcomes: g.outcomes.clone(),
+                is_gather: true,
+            });
+        }
+        // §5.1 edges.
+        let mut edges = vec![];
+        for s in &r.summons {
+            let x = m.idx[&s.name];
+            for (i, inp) in m.nodes[x].inputs.iter().enumerate() {
+                if let Some(p) = inp.src.producer() {
+                    if p != x {
+                        edges.push((p, x, EdgeKind::Input(i)));
+                    }
+                }
+            }
+            if let Some(w) = &s.when {
+                for alt in dnf(w) {
+                    for a in alt {
+                        let p = m.atom(&a, &s.name).producer();
+                        edges.push((p, x, EdgeKind::Atom));
+                    }
+                }
+            }
+            if let Some(a) = &s.again {
+                for alt in dnf(a) {
+                    for at in alt {
+                        let p = m.atom(&at, &s.name).producer();
+                        edges.push((p, x, EdgeKind::Again));
+                    }
+                }
+            }
+            for st in &m.nodes[x].states {
+                if let Some(p) = st.initial.producer() {
+                    edges.push((p, x, EdgeKind::Initial));
+                }
+                if let Some(p) = st.previous.producer() {
+                    edges.push((p, x, EdgeKind::Previous));
+                }
+            }
+        }
+        for x in 0..n {
+            if let Some(sc) = &m.nodes[x].site {
+                if let Some(p) = sc.collection.producer() {
+                    edges.push((p, x, EdgeKind::Collection));
+                }
+                edges.push((x, sc.template, EdgeKind::Template));
+            }
+            if let Some(c) = &m.nodes[x].cohort {
+                for &y in &c.members {
+                    edges.push((y, x, EdgeKind::Member));
+                }
+                if let Some(s) = c.site {
+                    edges.push((s, x, EdgeKind::Expansion));
+                    let t = m.nodes[s].site.as_ref().unwrap().template;
+                    edges.push((t, x, EdgeKind::Member));
+                }
+            }
+        }
+        for (k, &e) in entries.iter().enumerate() {
+            let exh = n - entries.len() + k;
+            let s = &r
+                .summons
+                .iter()
+                .find(|s| s.name == m.nodes[e].name)
+                .unwrap();
+            if let Some(a) = &s.again {
+                for alt in dnf(a) {
+                    for at in alt {
+                        let p = m.atom(&at, &s.name).producer();
+                        edges.push((p, exh, EdgeKind::Exh));
+                    }
+                }
+            }
+        }
+        edges.sort_unstable_by_key(|e| (e.0, e.1, format!("{:?}", e.2)));
+        edges.dedup();
+        m.edges = edges;
+        // Back-edge inputs: an entry's input whose producer the entry reaches
+        // without that edge (and without any again/previous edge). Iterated to
+        // a fixpoint, because removing one may expose no new one but the
+        // definition (§4.4) is circular through membership.
+        let mut be: BTreeSet<usize> = m
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| matches!(e.2, EdgeKind::Again | EdgeKind::Previous))
+            .map(|(i, _)| i)
+            .collect();
+        let mut be_inputs: BTreeSet<usize> = BTreeSet::new();
+        loop {
+            let mut grew = false;
+            for (i, &(p, x, k)) in m.edges.iter().enumerate() {
+                if !matches!(k, EdgeKind::Input(_))
+                    || !entries.contains(&x)
+                    || be_inputs.contains(&i)
+                {
+                    continue;
+                }
+                let adj = m.adjacency(|j| j != i && !be.contains(&j) && !be_inputs.contains(&j));
+                if reach(&adj, x)[p] {
+                    be_inputs.insert(i);
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        for &i in &be_inputs {
+            if let (_, x, EdgeKind::Input(k)) = m.edges[i] {
+                m.nodes[x].inputs[k].back_edge = true;
+            }
+        }
+        if !cfg.back_edge_inputs_in_skeleton {
+            be.extend(be_inputs.iter().copied());
+        }
+        m.back_edges = be;
+        let adj = m.adjacency(|j| !m.back_edges.contains(&j));
+        // Acyclicity (Kahn).
+        let mut indeg = vec![0usize; n];
+        for v in &adj {
+            for &w in v {
+                indeg[w] += 1;
+            }
+        }
+        let mut q: Vec<usize> = (0..n).filter(|&i| indeg[i] == 0).collect();
+        let mut done = 0;
+        while let Some(v) = q.pop() {
+            done += 1;
+            for &w in &adj[v] {
+                indeg[w] -= 1;
+                if indeg[w] == 0 {
+                    q.push(w);
+                }
+            }
+        }
+        if done < n {
+            m.acyclic = false;
+            let cyc: Vec<String> = (0..n)
+                .filter(|&i| indeg[i] > 0)
+                .map(|i| m.nodes[i].name.clone())
+                .collect();
+            m.refuse(
+                "UnboundedCycle",
+                format!("cycle not closed by declared back-edge dependencies: {cyc:?}"),
+            );
+        }
+        m.anc = (0..n).map(|i| reach(&adj, i)).collect();
+        if !m.acyclic {
+            for i in 0..n {
+                m.anc[i][i] = false;
+            }
+        }
+        // Loops (§5.2).
+        for (k, &e) in entries.iter().enumerate() {
+            let exh = n - entries.len() + k;
+            let s = r
+                .summons
+                .iter()
+                .find(|s| s.name == m.nodes[e].name)
+                .unwrap();
+            let bps: BTreeSet<usize> = m
+                .edges
+                .iter()
+                .enumerate()
+                .filter(|(i, ed)| ed.1 == e && m.back_edges_all(*i, &be_inputs))
+                .map(|(_, ed)| ed.0)
+                .collect();
+            if s.max_visits.is_some() && bps.is_empty() {
+                m.refuse(
+                    "MaxVisitsWithoutBackEdge",
+                    format!("{} declares max_visits but no back-edge dependency", s.name),
+                );
+            }
+            if s.max_visits.is_none() && !bps.is_empty() {
+                m.refuse(
+                    "BackEdgeWithoutMaxVisits",
+                    format!("{} has back-edge dependencies but no max_visits", s.name),
+                );
+            }
+            let mut members = BTreeSet::from([e]);
+            for y in 0..n {
+                let from_e = y == e || m.anc[e][y];
+                let to_bp = bps.iter().any(|&b| b == y || m.anc[y][b]);
+                if from_e && to_bp && m.nodes[y].kind != Kind::Exhaustion {
+                    members.insert(y);
+                }
+            }
+            for &b in &bps {
+                if b != e && !m.anc[e][b] {
+                    m.refuse(
+                        "BackEdgeOnNonMember",
+                        format!(
+                            "{}: back-edge dependency on non-member {}",
+                            s.name, m.nodes[b].name
+                        ),
+                    );
+                }
+            }
+            m.nodes[e].entry_of = Some(k);
+            m.nodes[exh].exh_of = Some(k);
+            m.loops.push(LoopInfo {
+                entry: e,
+                members,
+                parent: None,
+                depth: 0,
+                exh,
+                back_producers: bps,
+            });
+        }
+        let nl = m.loops.len();
+        if cfg.membership_closed {
+            loop {
+                let mut grew = false;
+                for i in 0..nl {
+                    for j in 0..nl {
+                        if i != j
+                            && m.loops[i].members.contains(&m.loops[j].entry)
+                            && !m.loops[i].members.is_superset(&m.loops[j].members)
+                        {
+                            let add = m.loops[j].members.clone();
+                            m.loops[i].members.extend(add);
+                            grew = true;
+                        }
+                    }
+                }
+                if !grew {
+                    break;
+                }
+            }
+        }
+        for i in 0..nl {
+            for j in i + 1..nl {
+                let a = &m.loops[i].members;
+                let b = &m.loops[j].members;
+                if a.intersection(b).next().is_some() && !a.is_subset(b) && !b.is_subset(a) {
+                    let msg = format!(
+                        "{} and {} overlap without nesting",
+                        m.nodes[m.loops[i].entry].name, m.nodes[m.loops[j].entry].name
+                    );
+                    m.refuse("OverlappingLoops", msg);
+                }
+            }
+        }
+        for i in 0..nl {
+            let mut best: Option<usize> = None;
+            for j in 0..nl {
+                if i != j
+                    && m.loops[i].members.is_subset(&m.loops[j].members)
+                    && m.loops[i].members.len() < m.loops[j].members.len()
+                    && best.is_none_or(|b| m.loops[j].members.len() < m.loops[b].members.len())
+                {
+                    best = Some(j);
+                }
+            }
+            m.loops[i].parent = best;
+        }
+        for i in 0..nl {
+            let mut d = 0;
+            let mut c = m.loops[i].parent;
+            while let Some(p) = c {
+                d += 1;
+                c = m.loops[p].parent;
+            }
+            m.loops[i].depth = d;
+        }
+        for i in 0..nl {
+            for j in i + 1..nl {
+                if m.loops[i].parent != m.loops[j].parent {
+                    continue;
+                }
+                let ordered = |a: usize, b: usize| {
+                    m.loops[a]
+                        .members
+                        .iter()
+                        .any(|&x| m.loops[b].members.iter().any(|&y| m.anc[x][y]))
+                };
+                if !ordered(i, j) && !ordered(j, i) {
+                    let msg = format!(
+                        "{} and {} are parallel siblings",
+                        m.nodes[m.loops[i].entry].name, m.nodes[m.loops[j].entry].name
+                    );
+                    m.refuse("ParallelSiblingLoops", msg);
+                }
+            }
+        }
+        m.ctx = (0..n)
+            .map(|x| {
+                if let Some(l) = m.nodes[x].exh_of {
+                    return Some(l);
+                }
+                (0..nl)
+                    .filter(|&l| m.loops[l].members.contains(&x))
+                    .min_by_key(|&l| m.loops[l].members.len())
+            })
+            .collect();
+        // Alternatives (§4.3, §5.3).
+        m.alts = vec![vec![]; n];
+        m.again_alts = vec![vec![]; n];
+        for s in &r.summons {
+            let x = m.idx[&s.name];
+            if m.nodes[x].template_of.is_some() {
+                continue;
+            }
+            let is_entry = m.nodes[x].entry_of.is_some();
+            let when_alts: Vec<Vec<Atom>> = s.when.as_ref().map_or(vec![vec![]], dnf);
+            for atoms in when_alts {
+                let atoms: Vec<AtomC> = atoms.iter().map(|a| m.atom(a, &s.name)).collect();
+                let alt = m.alt(
+                    x,
+                    atoms,
+                    if is_entry {
+                        AltKind::Visit1
+                    } else {
+                        AltKind::When
+                    },
+                );
+                m.alts[x].push(alt);
+            }
+            if let Some(a) = &s.again {
+                for atoms in dnf(a) {
+                    let atoms: Vec<AtomC> = atoms.iter().map(|a| m.atom(a, &s.name)).collect();
+                    let alt = m.alt(x, atoms, AltKind::Again);
+                    m.again_alts[x].push(alt);
+                }
+            }
+        }
+        for x in 0..n {
+            if let Some(sc) = &m.nodes[x].site {
+                let reqs: Vec<usize> = sc.collection.producer().into_iter().collect();
+                m.alts[x].push(AltC {
+                    atoms: vec![],
+                    frontier: reqs.clone(),
+                    reqs,
+                    dp: vec![],
+                });
+            }
+        }
+        // Continuation-only (§4.4): greatest fixpoint.
+        m.co = vec![false; n];
+        for l in 0..nl {
+            let e = m.loops[l].entry;
+            let mut set: BTreeSet<usize> = m.loops[l]
+                .members
+                .iter()
+                .copied()
+                .filter(|&y| {
+                    y != e
+                        && m.ctx[y] == Some(l)
+                        && m.nodes[y].kind == Kind::Summon
+                        && m.nodes[y].template_of.is_none()
+                })
+                .collect();
+            loop {
+                let before = set.len();
+                let snapshot = set.clone();
+                set.retain(|&y| {
+                    let outs: Vec<(usize, usize)> = m
+                        .edges
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, ed)| ed.0 == y)
+                        .map(|(i, ed)| (i, ed.1))
+                        .collect();
+                    !outs.is_empty()
+                        && outs.iter().all(|&(i, z)| {
+                            (z == e && m.back_edges_all(i, &be_inputs)) || snapshot.contains(&z)
+                        })
+                });
+                if set.len() == before {
+                    break;
+                }
+            }
+            for y in set {
+                m.co[y] = true;
+            }
+        }
+        m.co_skip = (0..n)
+            .map(|y| {
+                if !m.co[y] {
+                    return false;
+                }
+                let l = m.ctx[y].unwrap();
+                let e = m.loops[l].entry;
+                let dps: Vec<usize> = m.again_alts[e].iter().flat_map(|a| a.dp.clone()).collect();
+                m.alts[y].iter().all(|a| {
+                    a.frontier
+                        .iter()
+                        .all(|&f| dps.iter().any(|&d| d == f || m.anc[d][f]))
+                })
+            })
+            .collect();
+        m
+    }
+
+    fn push(&mut self, n: NodeInfo) {
+        self.idx.insert(n.name.clone(), self.nodes.len());
+        self.nodes.push(n);
+    }
+
+    fn refuse(&mut self, code: &'static str, msg: String) {
+        self.refusals.push(Refusal { code, msg });
+    }
+
+    fn lookup(&mut self, name: &str, at: &str) -> usize {
+        if let Some(&i) = self.idx.get(name) {
+            i
+        } else {
+            panic!("{at}: unknown producer {name}")
+        }
+    }
+
+    fn back_edges_all(&self, i: usize, be_inputs: &BTreeSet<usize>) -> bool {
+        matches!(self.edges[i].2, EdgeKind::Again | EdgeKind::Previous) || be_inputs.contains(&i)
+    }
+
+    fn adjacency(&self, keep: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
+        let mut adj = vec![vec![]; self.nodes.len()];
+        for (i, &(a, b, _)) in self.edges.iter().enumerate() {
+            if keep(i) {
+                adj[a].push(b);
+            }
+        }
+        adj
+    }
+
+    fn src(&mut self, s: &crate::ritual::Source, at: usize) -> SrcC {
+        use crate::ritual::Source as S;
+        let at_name = self.nodes[at].name.clone();
+        match s {
+            S::Slot(p, slot) => SrcC::Slot(self.lookup(p, &at_name), slot.clone()),
+            S::Disposition(p) => SrcC::Disp(self.lookup(p, &at_name)),
+            S::Evidence(p, slot) => SrcC::Evidence(self.lookup(p, &at_name), slot.clone()),
+            S::State(e, name) => {
+                let ei = self.lookup(e, &at_name);
+                let k = self.nodes[ei].states.iter().position(|st| &st.name == name);
+                SrcC::State(
+                    ei,
+                    k.unwrap_or_else(|| panic!("{at_name}: {e} has no state {name}")),
+                )
+            }
+            S::IterNumber(e) => SrcC::IterNumber(self.lookup(e, &at_name)),
+            S::IterMax(e) => SrcC::IterMax(self.lookup(e, &at_name)),
+            S::Invocation(_) | S::Capture => SrcC::External,
+            S::Item => SrcC::Item,
+        }
+    }
+
+    fn atom(&mut self, a: &Atom, at: &str) -> AtomC {
+        match a {
+            Atom::Outcome(p, o) => AtomC::Outcome(self.lookup(p, at), o.clone()),
+            Atom::Disp(p, d, det) => AtomC::Disp(self.lookup(p, at), *d, det.clone()),
+            Atom::Resolved(p) => AtomC::Resolved(self.lookup(p, at)),
+            Atom::Exhausted(l) => AtomC::Exhausted(self.lookup(&format!("exhausted:{l}"), at)),
+        }
+    }
+
+    /// The requirement producers of an alternative (§5.3).
+    fn alt(&self, x: usize, atoms: Vec<AtomC>, kind: AltKind) -> AltC {
+        let mut reqs: Vec<usize> = atoms.iter().map(AtomC::producer).collect();
+        for inp in &self.nodes[x].inputs {
+            if inp.optional || inp.back_edge {
+                continue;
+            }
+            if let Some(p) = inp.src.producer() {
+                if p != x {
+                    reqs.push(p);
+                }
+            }
+        }
+        for st in &self.nodes[x].states {
+            let s = match kind {
+                AltKind::Visit1 => &st.initial,
+                AltKind::Again => &st.previous,
+                AltKind::When => continue,
+            };
+            if let Some(p) = s.producer() {
+                reqs.push(p);
+            }
+        }
+        reqs.sort_unstable();
+        reqs.dedup();
+        let frontier = self.frontier(&reqs);
+        let dp = if kind == AltKind::Again {
+            let mut d: Vec<usize> = atoms.iter().map(AtomC::producer).collect();
+            if self.cfg.decision_point == crate::config::DecisionPointRule::FullFrontier {
+                for st in &self.nodes[x].states {
+                    d.extend(st.previous.producer());
+                }
+            }
+            d.sort_unstable();
+            d.dedup();
+            self.frontier(&d)
+        } else {
+            vec![]
+        };
+        AltC {
+            atoms,
+            reqs,
+            frontier,
+            dp,
+        }
+    }
+
+    /// Requirements that are not strict skeleton ancestors of another requirement.
+    #[must_use]
+    pub fn frontier(&self, reqs: &[usize]) -> Vec<usize> {
+        reqs.iter()
+            .copied()
+            .filter(|&r| !reqs.iter().any(|&o| o != r && self.anc[r][o]))
+            .collect()
+    }
+
+    #[must_use]
+    pub fn id(&self, name: &str) -> usize {
+        *self
+            .idx
+            .get(name)
+            .unwrap_or_else(|| panic!("no node {name}"))
+    }
+
+    #[must_use]
+    pub fn loop_of(&self, entry: &str) -> usize {
+        let e = self.id(entry);
+        self.nodes[e]
+            .entry_of
+            .unwrap_or_else(|| panic!("{entry} is not a loop entry"))
+    }
+
+    #[must_use]
+    pub fn names(&self, v: &[usize]) -> Vec<String> {
+        v.iter().map(|&i| self.nodes[i].name.clone()).collect()
+    }
+
+    /// The entry name of a node's context loop, or `None` for the root.
+    #[must_use]
+    pub fn ctx_name(&self, node: &str) -> Option<String> {
+        self.ctx[self.id(node)].map(|l| self.nodes[self.loops[l].entry].name.clone())
+    }
+
+    #[must_use]
+    pub fn member_names(&self, entry: &str) -> BTreeSet<String> {
+        self.loops[self.loop_of(entry)]
+            .members
+            .iter()
+            .map(|&i| self.nodes[i].name.clone())
+            .collect()
+    }
+
+    /// Whether loop `a` is `b` or encloses it.
+    #[must_use]
+    pub fn loop_encloses(&self, a: usize, b: usize) -> bool {
+        let mut cur = Some(b);
+        while let Some(c) = cur {
+            if c == a {
+                return true;
+            }
+            cur = self.loops[c].parent;
+        }
+        false
+    }
+
+    #[must_use]
+    pub fn has_refusal(&self, code: &str) -> bool {
+        self.refusals.iter().any(|r| r.code == code)
+    }
+}

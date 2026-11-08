@@ -1,0 +1,329 @@
+# Admission reference model: findings
+
+**Spike:** `agent-plans/2026-11-07-admission-reference-model-spike.md`, authorized 2026-11-07.
+**Specification modelled:** `agent-plans/2026-11-07-consumer-declared-admission.md`, revision 3.
+**Model:** `spikes/admission-model/` is a throwaway, `std`-only crate with its own workspace. Run it with `CARGO_TARGET_DIR=$HOME/.cache/giwri-spike-target cargo test`, which takes about one minute.
+
+Each finding below has a test in `tests/findings.rs` or `tests/mutations.rs`.
+- The test pins the behaviour under the literal revision-3 reading.
+- Where a refinement removes the defect, the test also pins that refinement.
+- Every interpretation choice is a named field of `src/config.rs`, and `Config::default()` is the literal reading.
+- `tests/survey.rs` compares the checker with exhaustive exploration on every case and prints the table in §6.
+
+## 1. Summary
+
+| # | Severity | Rule | One line |
+|---|---|---|---|
+| F1 | Major | §5.2 membership | Membership is not closed under nesting. A nested loop with a continuation-only member, such as §2.2's `fold`, is refused as `OverlappingLoops`. |
+| F2 | Major | §4.3, the §4.4 ceiling, §5.2, §7.2 | An iteration-spanning side branch has root context. It is admitted once per visit in one scope, which breaks "at most once per scope" and the work ceiling. |
+| F3 | Major | §5.4 rules 2, 3 and 5; §7.2 | Consumers of a side branch. Rule 2 is ambiguous. Even with that repaired, rule 3's uniqueness argument fails and the rule-5 join has no answer. The checker accepts. |
+| F4 | Moderate | §6 claims; §5.5 entry decision scope | "Own or enclosing scope" misses consumers in deeper scopes, so facts become spurious `success` leaves. The scope of an entry's decision is unspecified. |
+| F5 | Moderate | §4.4 rule 1, `previous`, `again` | "P's fact in visit n−1" is undefined when P is nested in an inner loop of the entry's loop. |
+| F6 | Moderate | §4.8 merge precedence vs §4.1 | `cancelled` can be overridden by a later member result, so a pinned absence becomes stale. The checker accepts. |
+| F7 | Minor | §4.4 vs §4.1 | The back-edge rule "decided by the decision point" refuses a deterministic input that §4.1 accepts. |
+| F8 | Minor | §5.4 rule 3 wording | The direction of "leaves `L_P`" is ambiguous. Reading it in the walk's direction gives visit 1. |
+| F9 | Minor | §6 `blocked` | The definition and its enumerated case disagree for a lead-in stranded by a gate decision. |
+| F10 | Minor | §4.4 continuation-only | The added conjunct is "not exhausted", not "a continuation follows". A `fold` without `when` runs on `done` visits and leaves a `success` leaf. |
+| F11 | Minor | §4.8/§7.3 timing flags vs property 3 | The flag over-approximates when the alphabet makes one suite the only possible stop trigger. That suite's report never varies, yet it is flagged. |
+
+The plan's other claims held (§4). §5 lists what the model had to decide because the plan does not say.
+
+## 2. Findings
+
+### F1 (Major): §5.2 loop membership is not closed under nesting
+
+**Rule.** §4.4 and §5.2 define the members of `E`'s loop as "`E`, plus every node on a skeleton path from `E` to the producer of one of `E`'s back-edge dependencies". The forest check then requires any two loops to be disjoint or nested.
+
+**Failure.** Some members of an inner loop feed only the inner continuation. Such a member is on no path to the outer back edge, so it is an inner member but not an outer member. The inner loop is then not a subset of the outer one, and the Ritual is refused as `OverlappingLoops`.
+
+**Minimal case** (`specimens::nested_review_loop`). Take §2.2's review loop (`review`, `decide`, and the continuation-only `fold`) and put it inside an outer loop: `round → review → decide → judge`, with `round`'s `again = judge: again`.
+- The outer loop's members are `{round, review, decide, judge}`, which leaves out `fold`.
+- The inner loop's members are `{review, decide, fold}`.
+- The Ritual is refused.
+
+**Collateral.**
+- §2.3 passes only by accident. `split`'s `when = test_shards: pass` happens to put the suites on a path to `prep`'s back edge, through `split → … → review`.
+- Two guardrail mutations that the spike plan expects to be refused for other reasons are refused as `OverlappingLoops` first: `split` without `when`, and `review` anchored on `implement.work`. In both, the suites leave `prep`'s membership.
+
+**Refinement modelled** (`membership_closed = true`). When a loop's entry is a member of loop `L`, all of that loop's members join `L`, iterated to a fixpoint. Under it:
+- the nested review loop is accepted, and every property holds;
+- the two guardrails hit their intended refusals: `NonExclusiveAlternatives`, and `ExitNotGated` with `ExitNotExclusiveWithAgain`;
+- exploration exhibits each defect: a `LoopVisitKey` conflict, and `review` admitted on every `implement` visit.
+
+Revision 4 should define membership with nesting closure, or derive the forest from entries and their back-edge dependencies.
+
+### F2 (Major): the iteration-spanning side branch has no per-visit scope
+
+**Rule.** §7.2 says side branches "run once per visit by design". Fixture 5 makes `report` without `when` "a per-visit side branch". But under §5.2 a side branch is not a member, because it reaches no back-edge dependency. Its context is therefore the root (§5.2 "Scope").
+
+**Failure** (`specimens::side_branch`, where `log` reads `review.notes`).
+- `log` is admitted once per review visit, every time in the root scope, under a different anchor.
+- The `AdmissionDecision` keys differ, so §5.5 is satisfied.
+- But §4.3's "a Summon is admitted at most once per scope" fails, and so does spike property 1 (third clause). At `review` budget 3, `log` is admitted 3 times in scope root.
+- The §4.4 work ceiling, "the product of its enclosing loops' maximum budgets", is 1 for `log`, but `log` runs `max_visits` times. The ceiling undercounts every side branch.
+- The checker accepts the Ritual, because the abstract model sees one admission per scope.
+
+**Needed in revision 4.** Choose one:
+- give a side branch the scope of its frontier's visit, for identity and for the ceiling, without making it a member; or
+- state that scope uniqueness holds per (scope, anchor), and count side branches in the ceiling.
+
+F3 depends on this choice.
+
+### F3 (Major): consumers of a side branch break rules 2, 3 and 5
+
+**Minimal case** (`specimens::side_branch_join`). Add `sink`, which requires `log.out`, `report.out` and `review.notes`. Its frontier is `{log, report}`. The `review` budget is 2.
+
+**(a) The literal reading of §5.4.**
+- Rule 2 says `P` resolves to its Activation in the visit of `P`'s context "and only there". That assumes one Activation per visit.
+- `log` has two Activations in root. So `sink`'s own frontier input is ambiguous (`ambiguous: log resolves to 2 facts`).
+- In every two-round run, `sink` is never admitted.
+
+**(b) With frontier inputs resolved to their anchor** (`frontier_inputs_use_anchor = true`).
+- Rule 3's uniqueness argument is: "siblings are sequential and continuation exits are exclusive (§7.2), so the history leaves `L_P` at most once within `V`".
+- That argument ignores side-branch exits, which §7.2 leaves unrestricted.
+- The anchor `{log#1, report}` leaves the review loop twice: through visit 1 via `log#1`, and through visit 2 via `report`.
+- Rule 5 then finds that `review.notes` resolves to two Activations (`join-disagreement: review`). That join is never admitted. It strands silently.
+- The `{log#2, report}` join admits normally. So `sink` runs once, and only because the other pairing has no answer.
+
+**The checker accepts both readings.** Rule 5 says "validation refuses a join where that cannot be proven", but neither §7.1 nor §7.2 gives a check that would refuse this join. That is a soundness gap for property 7.
+
+**Needed in revision 4.**
+- A rule that refuses joining a side-branch exit with any other exit of the same loop, or that defines which pairing is meant.
+- A stated uniqueness precondition for rule 2.
+
+### F4 (Moderate): §6 claims miss deeper consumers, and the entry decision's scope is unspecified
+
+**Rule.**
+- §6: a fact is claimed by "an `AdmissionDecision` in its own scope or any enclosing scope".
+- §5.5 keys a decision by `scope path`, but never says what that path is for a loop entry. The entry's Activation lives in the new visit, while its `LoopVisit` is minted in the parent.
+
+**Failure (a): the entry's decision is scoped to the new visit** (`entry_decision_scope = NewVisit`). Two kinds of fact are then unclaimed, and both become spurious `success` leaves in §2.2:
+- every lead-in fact read by visit 1, for example `prepare.plan`, because `review#1` is nested in root rather than enclosing it;
+- every `previous` source, for example `fold#1.plan`, because `review#2` is a sibling scope of `review#1`.
+
+**Failure (b): the entry's decision is scoped to the parent** (the model's default). A fact consumed only by a member of an inner loop is still unclaimed. In `specimens::deep_consumer`, `outer#1:side` is read only by `ic` in `outer#1/inner#1`, and it becomes a `success` leaf.
+
+**Refinement.** A decision claims everything it anchors on or consumes, in any scope (`claim_scope = Any`). That removes (b). The own-or-enclosing restriction protects nothing the model could find. §5.5 must also name the entry decision's scope.
+
+### F5 (Moderate): back-edge lookups into nested loops are undefined
+
+**Rule.** Rule 1 resolves a back-edge input to "P's fact in E's visit n−1". §4.4 uses the same wording for `previous`, and decision points evaluate `again` atoms in visit n.
+
+**Failure.** When `P` is nested in an inner loop of `E`'s loop, visit n−1 holds one `P` per inner visit.
+- Minimal case (`specimens::nested_back_edge`): the outer entry reads `ic.notes` optionally, and `ic` is the gate of an inner loop.
+- With budgets outer 2 and inner 2, the resolution is ambiguous (`nested-visit-lookup: ic has 2 facts inside outer#1`).
+- The checker accepts the Ritual.
+
+**Refinement.** Descend through the inner loops by their exit, which applies rule 3 inside visit n−1 (`nested_lookup = ViaExitHistory`). Every property then holds. Revision 4 should adopt this, or refuse back-edge dependencies on producers inside nested loops.
+
+### F6 (Moderate): merge precedence makes `cancelled` defeasible
+
+**Rule.**
+- §4.8: "a member's own recorded settlement wins over cancellation".
+- §4.1: an optional input is decided when its producer is "settled or never admissible". The checker treats `cancelled` as settled.
+
+**Failure** (`late_member_results = true`). The sequence is:
+1. A member that was running at the stop is recorded `cancelled`.
+2. A consumer anchored on the group result pins that member's artifact as absent.
+3. The member's own result then merges in and stands.
+
+Where it shows up:
+- In `specimens::fail_fast_group`, `fixit`'s optional report reads are pinned absent, although their source exists at quiescence (`late-appearance: root:fixit input …`).
+- In §2.3, the same thing happens to `implement`'s back-edge inputs `unit_tests.report` and the other suite reports.
+
+The checker accepts both Rituals. The §4.8 "timing-dependent input" flag means "presence varies across runs". It does not cover "the pinned value contradicts the merged facts".
+
+**Needed in revision 4.** Choose one:
+- readers anchored after a `GroupStop` see the member as cancelled, whatever merges later (cancellation is final for consumers); or
+- such reads wait for a member-final record.
+
+### F7 (Minor): two definitions of when a back-edge input must be decided
+
+**Rule.** §4.4 says a back-edge input is decided "by the decision point of visit n−1". §4.1 says it is decided at the anchor. For visit n, the anchor is the decision point plus the `previous` sources.
+
+**Failure** (`specimens::back_edge_from_fold`, where `review` reads `fold.note` optionally).
+- `fold` settles after the decision point (`decide`) but before visit n's anchor (`fold.plan`).
+- Literal §4.4 refuses the input with `UndecidedBackEdgeInput`.
+- Exploration finds the input deterministic in every run, so the refusal is imprecise.
+- With `back_edge_decided = Anchor`, the input is accepted.
+
+### F8 (Minor): rule 3's "leaves" has two readings
+
+The anchor history is walked backward, so "leaves `L_P`" has two readings:
+- the walk leaves `L_P` at visit 1, into the lead-in;
+- the execution leaves `L_P` at the exiting visit.
+
+Read in the walk's direction (`leave = WalkExit`), §2.2's `report` receives `prepare.plan` (round 1) after two rounds, instead of the deciding round's plan. The model uses the forward reading. The wording should say "the visit whose fact is consumed outside `L_P`".
+
+### F9 (Minor): the `blocked` definition disagrees with its enumerated case
+
+§6 defines `blocked` as "became impossible **only because** a co-requirement is final-absent". It then lists "a resolved lead-in of a loop whose visit 1 never came" as a `blocked` case.
+
+Consider a lead-in stranded by a gate's decision, where the atom is false and nothing is absent. The minimal case is `specimens::gated_lead_in`: `review` has `when = gate: go`, and `gate` says `stop`. Under the definition, the lead-in is `success`, not `blocked`. Revision 4 must pick one.
+
+### F10 (Minor): continuation-only skipping is weaker than "a continuation follows"
+
+The conjunct that skipping adds is "this visit is not exhausted".
+- A continuation-only Summon anchored at the decision point, but without `when`, still runs on non-final `done` visits (`specimens::fold_without_when`).
+- Its output is then an unclaimed `success` leaf.
+- §7.3 reports continuation-only Summons that run on the final visit, but not this case.
+
+The conjunct could instead be "some `again` alternative holds on this visit, and the visit is not final".
+
+### F11 (Minor): the timing-dependence flag is not exact
+
+Property 3 requires the flagged inputs to be exactly the inputs that vary.
+
+Suppose the declared alphabets let only `unit_tests` fail, as in the "two outer rounds" and "budgets 3" rows of §6. Then `unit_tests` is always the stop trigger, so it always settles, and its report never varies. The §4.8 flag still lists it (`implement` input 3 and `escalate` input 2).
+
+When every suite can fail, the flag is exact. The rule is sound but alphabet-blind. This matters only if revision 4 wants `giwri check`'s list to be exact.
+
+## 3. Review-finding mutations (spike plan §4)
+
+All of them reproduce (`tests/mutations.rs`): each is refused statically, or it shows the defect under revision 2 and is fixed under revision 3.
+
+| Case | Revision 2 behaviour | Revision 3 |
+|---|---|---|
+| M1: retry inputs as skeleton edges | `UnboundedCycle` on `plan ↔ plan_check` | Accepted: back-edge inputs are back-edge dependencies |
+| M2: unscoped history | `prep#2/plan#1` receives `prep#1`'s `plan_check.notes` (stale) | Absent, and no stale input anywhere |
+| M3: no `blocked` | A crashed `check` gives `{failure, success}` | `{failure, blocked}` |
+| M4: joint-space exclusivity | `review-loop` and `feature` refused (`NonExclusiveAlternatives`) | The reachable-state analysis accepts both |
+| Mo1: decision point = full frontier | `fold` runs on the final visit | `fold` is never admitted on the final visit |
+| Mo2a: group body with triggers | Cohort bodies differ across orders, so admission is nondeterministic | `{outcome, n}` is order-free |
+| Mo3: exact reuse without a varying input | Every run whose `job#1` is `retry` replays it until exhaustion | Refused (`ExactReuseWithoutVaryingInput`) |
+| `"completed"` | Holds with a `contract_failed` member | Refused (`RemovedCountForm`) |
+| `at-least`/`at-most` | Overlap at n = 0, and a gap at n = 200 for 50%/49% | `at-most` refused |
+
+All the guardrail mutations are refused, and for each one exploration also exhibits the defect (§6):
+- **`split` without `when`** and **`review` anchored on `implement.work`.** Under the literal membership these are refused as `OverlappingLoops` (F1). Under closed membership they get their intended codes. Exploration shows `LoopVisitKey` conflicts and the multi-admission.
+- **`any` over parallel producers.** Refused with `NonExclusiveAlternatives`. Exploration shows `z` admitted twice.
+- **A predicate naming a group member.** Refused with `PredicateNamesCohortMember`.
+- **A non-optional back-edge input.** Refused with `NonOptionalBackEdgeInput`.
+- **An optional input from a running loop member, or from a root side branch.** Refused with `UndecidedOptionalInput`. Exploration shows the input undecided at its anchor, and it varies without being flagged.
+- **Parallel sibling loops.** Refused with `ParallelSiblingLoops`.
+- **Overlapping loops.** Refused with `OverlappingLoops`.
+
+## 4. Properties (spike plan §3) on the specimens
+
+**Coverage.** The specimens are:
+- §2.1;
+- §2.2, at budgets 1–3, with and without a crashing `check`;
+- §2.3, with an expansion over populations 0–3 and with a static two-member stand-in, plus suite crashes, at budgets up to 3;
+- all three §2.4 examples;
+- the lead-in chain and the two-branch lead-in;
+- stateless retry, with and without `reuse` and `iteration.number`.
+
+On every one of them, with the bounds in §6, properties 1–6 and 8 hold and the checker accepts. The exceptions are F2 and F3, which are side-branch specimens.
+
+**Checked specimen claims.**
+- **§2.1.**
+  - `c` receives exactly the `a` that `b` consumed.
+  - The evidence input is present under `slot_kind_mismatch` and absent under `slot_missing`.
+  - A crash gives one `failure` leaf annotated "d required b.file", with no extra occurrence.
+- **§2.2.**
+  - `fold` is never admitted on a final visit.
+  - `Exhaustion` is reachable at every budget, and `report` claims it.
+  - `report` receives the deciding visit's plan.
+  - Visit 1 receives `prepare.plan` through `initial`.
+  - A crashed `check` gives exactly `{failure, blocked}`.
+- **§2.3.**
+  - `prep#k/plan#1` receives no notes, and its `initial` comes from `prep#k`'s brief.
+  - `plan#2` receives `plan#1`'s notes.
+  - `escalate`'s `test_shards.disposition` comes from the final implementation visit.
+  - Outer exhaustion is an `exhausted` leaf.
+  - No run receives a stale input.
+- **Lead-ins.**
+  - A failed lead-in mints no `LoopVisit`.
+  - A lead-in input is read identically on every visit.
+  - When one branch of a two-branch lead-in crashes, the resolved branch is `blocked`.
+
+**Property 2.**
+- With a fixed result oracle, every terminal state matches a canonical-order replay in four things: its admission keys, its alternatives, its `Exhaustion`/`GroupResult`/`GroupStop` records, and its cohort bodies.
+- Only the set of cancelled members differs between runs.
+
+**Property 3.**
+- The inputs that vary are always among those §4.8 flags: `implement`'s and `escalate`'s optional member-report reads, and `fixit`'s.
+- When every suite can fail, the varying set is exactly the flagged set (F11).
+
+**Property 7.**
+- **Soundness.** No accepted case shows a double admission, an undecided optional input, or a late appearance, except F2, F3 and F6. F5 is accepted and shows an ambiguity.
+- **Precision.** Every specimen is accepted. The only spurious refusal found is F7.
+- Every mutation is refused.
+
+**Property 8.**
+- `at-least X` and `fewer-than X` are exact complements for every n from 0 to 200. This holds for count thresholds 0–12 and for 14 percentages, including `66.5%` and `33.333%`.
+- With `tolerate = "2%"`, the 3rd, 2nd and 1st `stop-on` result stops the group at n = 100, 50 and 10 respectively.
+- At n = 3, a threshold of 66% needs 2 members and 67% needs 3.
+- `"empty"` takes precedence at n = 0, and `"stopped"` comes first.
+- The specimen cohorts are exclusive for every feasible n.
+- Symmetry-reduced exploration of the fail-fast `shards` group at n = 100 gives one outcome per oracle multiset. That includes the plan's own unmatched example: 97 pass, 2 fail and 1 `input_conflicted`.
+
+## 5. What the plan does not specify (decisions made, all switchable)
+
+1. **`state.initial` sources are visit-1 requirements of an entry.** §5.3 lists only atoms, inputs and `previous`. §2.2's comment, "visit 1 runs when … `prepare.plan`, through `initial`", implies this.
+2. **The definition of back-edge inputs is circular.** Back-edge inputs depend on membership, membership depends on the skeleton, and the skeleton depends on back-edge inputs. The model resolves this by reachability: an entry's input from `P` is a back-edge input if `P` is reachable from the entry without that edge. This is iterated to a fixpoint.
+3. **The direction of the §5.1 "a site's template" edge.** The model uses site → template (the template reads `expansion.item`), template → Gather, and site → Gather.
+4. **The scope of an `Exhaustion` fact.** It is the final visit, with the loop as its context. Path-based membership would place the node in the parent loop.
+5. **Claims and leaves are per Activation.** A claim on any of an Activation's facts claims the whole Activation. The plan alternates between "artifact" and "Activation" wording.
+6. **Order within a step.** In every fixpoint round, the model records `Exhaustion` before it evaluates admissions, so the continuation-only conjunct is never raced. The plan should state this order.
+7. **Frontier inputs.** Literally, an input naming a frontier producer resolves by rules 1–3 (F3a). The refinement resolves it to the anchor fact.
+8. **Rule 5 is evaluated per anchor fact.** Each anchor's own history is resolved separately, and the results must agree.
+9. **A group occurrence is keyed by its members' common anchor.** `GroupResult` and `GroupStop` share that key, matching §4.8.
+10. **"Fractions count against full membership, including cancelled members" is vacuous for count forms.** Count forms are evaluated only when no stop fired, and members are cancelled only after a stop. The rule matters only for `tolerate`.
+11. **§7.1 abstraction choices.**
+    - An outer fact that is not a skeleton ancestor of the scope's entry counts as undecided, which is conservative.
+    - An inner loop is summarized by projecting all of its reachable states, not just its exit states, onto the nodes visible outside it. The projection keeps a "may still be admitted / never" flag for the decidedness check.
+    - Cohort outcomes over expansions are nondeterministic choices, as the plan specifies.
+    - This was precise enough for every specimen.
+12. **Not modelled:**
+    - ambiguous Wakings and the `held` class;
+    - `attempt` atoms, `value` atoms, retries and Publish;
+    - the derived live-frontier classes, except at quiescence, where "no claimant is active, admissible, waiting, or held" reduces to "nothing is pending, and the step is at its fixpoint";
+    - deriving each Summon's result alphabet ("each failure disposition it can produce"): the alphabets are declared per specimen.
+
+## 6. State-space sizes
+
+The columns are:
+- **States:** distinct canonical fact sets explored, memoized by a 128-bit fingerprint of the structurally interned state.
+- **Varying:** the number of (consumer, input) pairs whose resolution differed between orders under the same oracle.
+- **Abstract sizes:** the states per scope of the §7.1 checker. "Projected" is the summary that scope's parent sees.
+
+The whole survey runs in 42 s with a 196 MB peak (`tests/survey.rs`, `cargo test --test survey -- --nocapture`).
+
+| case | budgets | states | terminals | checker | exploration | varying | exactness | abstract sizes |
+|---|---|---|---|---|---|---|---|---|
+| repair | [] | 14 | 5 | accept | clean | 0 | flagged-not-varying {} | [("root", 15)] |
+| review-loop | [("review", 3)] | 41 | 7 | accept | clean | 0 | flagged-not-varying {} | [("review", 68), ("review (projected)", 7), ("root", 15)] |
+| feature (expansion, all suites fail) | [("prep", 1), ("plan", 2), ("implement", 2)] | 24079 | 5799 | accept | clean | 6 | flagged-not-varying {} | [("plan", 20), ("plan (projected)", 6), ("implement", 760), ("implement (projected)", 112), ("prep", 964), ("prep (projected)", 236), ("root", 322)] |
+| feature (two outer rounds) | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | flagged-not-varying {("escalate", 2), ("implement", 3)} | [("plan", 20), ("plan (projected)", 6), ("implement", 400), ("implement (projected)", 52), ("prep", 484), ("prep (projected)", 116), ("root", 142)] |
+| feature (static group) | [("prep", 1), ("plan", 2), ("implement", 2)] | 21784 | 5046 | accept | clean | 6 | flagged-not-varying {} | [("plan", 20), ("plan (projected)", 6), ("implement", 848), ("implement (projected)", 111), ("prep", 956), ("prep (projected)", 234), ("root", 320)] |
+| feature (crashes, pop≤3) | [("prep", 1), ("plan", 1), ("implement", 2)] | 233872 | 55762 | accept | clean | 6 | flagged-not-varying {} | [("plan", 20), ("plan (projected)", 6), ("implement", 1488), ("implement (projected)", 240), ("prep", 1988), ("prep (projected)", 492), ("root", 726)] |
+| feature (budgets 3) | [("prep", 1), ("plan", 3), ("implement", 3)] | 4730 | 996 | accept | clean | 4 | flagged-not-varying {("escalate", 2), ("implement", 3)} | [("plan", 20), ("plan (projected)", 6), ("implement", 400), ("implement (projected)", 52), ("prep", 484), ("prep (projected)", 116), ("root", 142)] |
+| reviewers | [] | 244 | 27 | accept | clean | 0 | flagged-not-varying {} | [("root", 181)] |
+| shards pop≤4 | [] | 13071 | 3157 | accept | clean | 0 | flagged-not-varying {} | [("root", 9)] |
+| votes pop≤4 | [] | 1569 | 121 | accept | clean | 0 | flagged-not-varying {} | [("root", 9)] |
+| fail-fast group | [] | 157 | 38 | accept | clean | 3 | flagged-not-varying {} | [("root", 130)] |
+| lead-in chain | [("review", 3)] | 26 | 6 | accept | clean | 0 | flagged-not-varying {} | [("review", 48), ("review (projected)", 6), ("root", 20)] |
+| two-branch lead-in | [("review", 3)] | 34 | 7 | accept | clean | 0 | flagged-not-varying {} | [("review", 96), ("review (projected)", 6), ("root", 27)] |
+| stateless retry | [("job", 3)] | 13 | 4 | accept | clean | 0 | flagged-not-varying {} | [("job", 12), ("job (projected)", 4), ("root", 8)] |
+| retry + reuse + iteration | [("job", 3)] | 13 | 4 | accept | clean | 0 | flagged-not-varying {} | [("job", 12), ("job (projected)", 4), ("root", 8)] |
+| F2 side branch | [("review", 3)] | 128 | 4 | accept | at-most-once×2; ceiling×2 | 0 | flagged-not-varying {} | [("review", 56), ("review (projected)", 6), ("root", 32)] |
+| F3 side-branch join | [("review", 2)] | 57 | 3 | accept | at-most-once×1; ceiling×1; other×1 | 0 | flagged-not-varying {} | [("review", 56), ("review (projected)", 6), ("root", 36)] |
+| F3 join (anchor inputs) | [("review", 2)] | 61 | 3 | accept | at-most-once×1; ceiling×1; other×1 | 0 | flagged-not-varying {} | [("review", 56), ("review (projected)", 6), ("root", 36)] |
+| F5 nested back-edge | [("outer", 2), ("inner", 2)] | 73 | 21 | accept | other×1 | 0 | flagged-not-varying {} | [("inner", 20), ("inner (projected)", 5), ("outer", 56), ("outer (projected)", 5), ("root", 7)] |
+| F6 late member results | [] | 445 | 92 | accept | undecided×3 | 3 | flagged-not-varying {} | [("root", 130)] |
+| F7 back-edge from fold | [("review", 3)] | 29 | 4 | UndecidedBackEdgeInput | clean | 0 | flagged-not-varying {} | [("review", 56), ("review (projected)", 6), ("root", 14)] |
+| F1 nested review (closed) | [("round", 2), ("review", 2)] | 77 | 21 | accept | clean | 0 | flagged-not-varying {} | [("review", 24), ("review (projected)", 6), ("round", 60), ("round (projected)", 5), ("root", 7)] |
+| any over parallel | [] | 26 | 4 | NonExclusiveAlternatives | at-most-once×1; ceiling×1 | 0 | flagged-not-varying {} | [("root", 32)] |
+| optional from running member | [("review", 2)] | 47 | 6 | UndecidedOptionalInput | undecided×2; unflagged-varying {("report", 2)} | 1 | flagged-not-varying {} | [("review", 156), ("review (projected)", 16), ("root", 32)] |
+| optional from side branch | [("review", 2)] | 58 | 4 | UndecidedOptionalInput | at-most-once×1; ceiling×1; undecided×2; other×1; unflagged-varying {("report", 2)} | 1 | flagged-not-varying {} | [("review", 56), ("review (projected)", 6), ("root", 32)] |
+| non-optional back-edge | [("review", 2)] | 2 | 1 | NonOptionalBackEdgeInput | clean | 0 | flagged-not-varying {} | [("review", 56), ("review (projected)", 6), ("root", 14)] |
+| split without when (closed) | [("prep", 1), ("plan", 1), ("implement", 2)] | 10491 | 290 | ExitNotExclusiveWithAgain,NonExclusiveAlternatives,UndecidedBackEdgeInput,UndecidedBackEdgeInput,UndecidedBackEdgeInput,UndecidedBackEdgeInput,UndecidedBackEdgeInput,UndecidedOptionalInput | at-most-once×2; ceiling×2; undecided×2; other×1; unflagged-varying {("escalate", 5), ("implement", 6)} | 6 | flagged-not-varying {("escalate", 2), ("implement", 3)} | [("plan", 16), ("plan (projected)", 4), ("implement", 1208), ("implement (projected)", 228), ("prep", 1508), ("prep (projected)", 418), ("root", 596)] |
+| review on implement.work (closed) | [("prep", 1), ("plan", 1), ("implement", 2)] | 2819 | 82 | ExitNotExclusiveWithAgain,ExitNotGated | at-most-once×2; ceiling×2; other×1 | 4 | flagged-not-varying {("escalate", 2), ("implement", 3)} | [("plan", 16), ("plan (projected)", 4), ("implement", 200), ("implement (projected)", 52), ("prep", 852), ("prep (projected)", 258), ("root", 432)] |
+| Mo3 retry exact reuse | [("job", 3)] | 7 | 2 | ExactReuseWithoutVaryingInput | clean | 0 | flagged-not-varying {} | [("job", 12), ("job (projected)", 4), ("root", 8)] |
+
+**For the §7.1 limit.**
+- The abstract scopes stay small. For §2.3 there are at most 1,988 states per scope and 492 per projection, against up to 2.3·10⁵ explored states.
+- The abstract checker does not grow with the budgets, because a visit is two booleans. It grows with the alphabets and the number of parallel members.
+- Concrete exploration grows as a product across outer rounds. Two `prep` rounds with all three suites failable passed 1.2 GB without finishing, so the survey bounds §2.3 at the sizes shown.
+- A documented limit of about 10⁵ abstract states per scope would leave two orders of magnitude of headroom over the specimens. The model refuses above `ABSTRACT_LIMIT` = 2,000,000.
