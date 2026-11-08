@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-07
 **Status:** Not Started
-**Revision:** 8.3. Revision 3 merged `agent-plans/2026-10-10-recurrence-input-dataflow-redesign.md` into this plan and folded in review round 2. Revisions 4–6 folded in the reference-model spike's findings F1–F11, N1–N6, and R1–R6; revision 6 replaced per-Activation *attachment* with a single computed scope (§5.2). Revision 7 folded in S1–S5, and 7.1 corrected its template rule. Revision 8 folds in review round 3 and two owner decisions: inputs resolve by one bounded causal walk, with previous-visit reads from any loop member and no marker; and §3.1 states the execution model plainly (§16). Revision 8.1 makes the walk return the causally latest fact (owner decision) and folds the spike's U1–U5. Revision 8.2 folds V1–V4, applying the same owner decision to every in-loop read (V3). Revision 8.3 folds W1–W5 and defines once when a producer is upstream of a reader in its visit. Revision 8.3 has not been reviewed. Implementation is **not authorized**. The spike (`agent-plans/2026-11-07-admission-reference-model-spike.md`, phase 0 of §10) is authorized.
+**Revision:** 8.4 (semantics frozen). Revision 3 merged `agent-plans/2026-10-10-recurrence-input-dataflow-redesign.md` into this plan and folded in review round 2. Revisions 4–6 folded in the reference-model spike's findings F1–F11, N1–N6, and R1–R6; revision 6 replaced per-Activation *attachment* with a single computed scope (§5.2). Revision 7 folded in S1–S5, and 7.1 corrected its template rule. Revision 8 folds in review round 3 and two owner decisions: inputs resolve by one bounded causal walk, with previous-visit reads from any loop member and no marker; and §3.1 states the execution model plainly (§16). Revision 8.1 makes the walk return the causally latest fact (owner decision) and folds the spike's U1–U5. Revision 8.2 folds V1–V4, applying the same owner decision to every in-loop read (V3). Revision 8.3 folds W1–W5 and defines once when a producer is upstream of a reader in its visit. Revision 8.4 folds X1 and freezes the semantics (owner decision 2026-11-08; see §10 item 0.5h). Revision 8.4 has not been reviewed. Implementation is **not authorized**. The spike (`agent-plans/2026-11-07-admission-reference-model-spike.md`, phase 0 of §10) is authorized.
 **Scope:** Replace GIWRI's producer-routed (push) control model with consumer-declared admission (pull), and restate bounded recurrence on top of it.
 - A Summon declares its outputs, its inputs, and the conditions under which it runs. The scheduler computes the execution graph from those declarations.
 - Loops are declared at their entry. They carry engine-selected state and iteration inputs, nest, run in sequence, and exhaust into routable facts.
@@ -744,7 +744,7 @@ An input of any loop member that the walk may resolve to an earlier visit (§5.4
 `outcomes = { ok = { exit = 0 }, retry = { exit = 75 } }` plus `again = { producer = "<self>", outcome = "retry" }` needs no `state`.
 
 **Exact reuse.** A member whose outcome feeds its own loop's `again` may declare `reuse = "exact"` only if some input varies by visit: `<entry>.iteration.number`, a `state` slot, or a previous-visit input whose producer is admitted under every `again` alternative, so each continuing visit reads a fresh fact. A previous-visit input from a conditionally admitted producer does not count, because under U1 it can repeat the same fact across visits (V2).
-- **"Feeds"** means: the member's outcome or disposition is an `again` atom, or a `when` atom of a Summon whose outcome feeds `again`, transitively (W4). A data read does not count: the reader runs afresh on the replayed artifacts, unless it declares `reuse = "exact"` itself, and then it is checked on its own.
+- **"Feeds"** means: some Summon named in the loop's `again` depends on the member within the loop, through any dependency: an `again` atom, a `when` atom, or a data read, transitively (W4, X1). Data reads count because a deterministic gate, such as a test runner, re-judging byte-identical replayed artifacts returns the same outcome, which is the lock-in this rule prevents. For example, `job` with `reuse = "exact"` read by gate `g` with `again = { producer = "g", outcome = "retry" }` is refused unless `job` reads a varying input.
 - Otherwise every visit has the same reuse key (`crates/giwri-engine/src/reuse_key.rs:1-10`). Visit 1's `retry` would be replayed until exhaustion.
 - With a varying input, identical reuse means the inputs really were identical. Replaying the outcome is then correct, and the budget bounds it.
 
@@ -1286,7 +1286,12 @@ Phase 0 is authorized. Phases 1–9 are **not authorized**: each needs the owner
 - [x] 0.5d Verify revision 8.2 in the spike: the bypass resolution and its `decided` check, the outer-visit refusal, the exact-reuse eligibility, and the cycle-refusal message. Done 2026-11-08: `spike/admission-reference-model` at `3284fd75` (FINDINGS.md §13, 164 tests). V1–V4 are resolved, and fixtures 31–33 hold. The bypass classification is stable on every case, and a bypassed read whose producer may still be running stays refused at the anchor. No plan specimen changes verdict. New findings W1–W5 are in FINDINGS.md §13.2: two Moderate (W1, §4.1's decided rule as worded refuses every downstream previous-visit read, §2.5 included; W2, step 3's "share a loop" misses a non-member reader in the loop's visit, so V3 survives for side branches), two Minor (W3, the bypass clause must mean "in some reachable state"; W4, "feeds its own loop's `again`" must be transitive for fixture 33, which the 0.5b run missed), and one Editorial. W1–W3 have executable fixes in the default or `rev8_2_refined()`.
 - [x] 0.5e Fold W1–W5 into revision 8.3.
 - [x] 0.5f Verify revision 8.3 in the spike: the upstream-in-visit definition in §4.1 and §4.4 step 3, side-branch and transitive bypasses, and "feeds" for exact reuse. Done 2026-11-08: `spike/admission-reference-model` at `11681037` (FINDINGS.md §14, 173 tests). W1–W5 are resolved, and fixtures 34–36 hold. The literal 8.3 wording (`rev8_3()`, now the default) equals 0.5d's refinement on 79 of 80 specimens. The exception is a new case for step 3's first clause applied to a non-member, which 8.3 handles correctly: accepted and clean, where 8.2 refused it. No plan specimen changes verdict. One new finding, X1 (Minor), is in FINDINGS.md §14.2: "a data read does not count" is wrong for a deterministic gate. In `reuse_data_gate`, an exact-reuse `job` feeds `again` only through `g`'s read of `job.out`, so 8.3 accepts it. Every visit then replays `job#1`, and `g` re-judges identical artifacts. Counting data reads (`rev8_3_refined()`) refuses that case and changes no other verdict.
-- [ ] 0.6 Run review round 4 on revision 8.3, per the fold rule: comprehension on the §2 samples with §3.1, and a blind code-grounded review of the folded sections.
+- [x] 0.5g Fold X1 into revision 8.4. The fix was already run in the spike (`rev8_3_refined()` at `11681037`: refuses `reuse_data_gate`, accepts it with `iteration.number`, and changes no other verdict among 80 specimens), so it needs no further spike round.
+- [x] 0.5h **Freeze the semantics** (owner decision 2026-11-08). From revision 8.4 on:
+  - A finding is folded into the plan only if it is Major, or it changes whether a plan specimen (§2, §11) is accepted or refused. Each such fold is checked in the spike before review.
+  - Every other finding goes to the implementation list in §16 ("Deferred to implementation"), and is fixed in the phase that implements the section it names.
+  - Where the plan's prose and the reference model (`spikes/admission-model` at `11681037` or later, default preset) disagree on classification, the walk, scope, or cohort counting, the model is authoritative, and the prose is a defect to fix during implementation. Phase 5's fixtures are generated from, or checked against, the model.
+- [ ] 0.6 Run review round 4 on revision 8.4, once, per the fold rule: comprehension on the §2 samples with §3.1, and a blind code-grounded review of the sections folded since round 3. Findings are triaged by the 0.5h rule.
 
 ### Phase 1 — Tests first (red)
 
@@ -1473,6 +1478,7 @@ Cases 17–25 come from the spike. Each has a minimal specimen in `spikes/admiss
 34. **Side-branch bypass (W2).** `bypass_side_reader`: a non-member gate in the loop's visit reads a bypassable `p`; it is classified previous-visit and explores with no stale reads or cross-visit joins.
 35. **Transitive bypass (W3).** `transitive_bypass` is classified previous-visit and explores clean.
 36. **Downstream reads stay accepted (W1).** §2.5's `coding_agent`, its nested and review-context variants, `nested_downstream_reader`, and `mutual_readers` are accepted.
+37. **Exact reuse behind a data-reading gate (X1).** `reuse_data_gate` is refused; with `job` reading `iteration.number` it is accepted.
 
 ## 12. Open questions
 
@@ -1698,3 +1704,15 @@ Resolved in earlier revisions: the live frontier is derived on demand (rev 2), a
 | W3 (Minor): the bypass clause had an every-state reading that misses transitive bypasses | "In some reachable state satisfying some alternative", with `transitive_bypass` as the example (§4.4) |
 | W4 (Minor): "feeds its own loop's `again`" was read as direct only | Defined: through `again` atoms and, transitively, `when` atoms; data reads do not count (§4.4) |
 | W5 (Editorial): §4.1's timing rationale; V1's message omitted `initial` | The check is a guard against silently stale reads; the message names `initial` (§4.1, §4.4) |
+
+- **2026-11-08, spike verification of revision 8.3** (spike `11681037`, 173 tests). W1–W5 resolved; the literal 8.3 wording equals the spike's refinement on 79 of 80 specimens, the 80th being a new case 8.3 handles correctly; no plan specimen changed verdict. Per-round findings since revision 8: 5, 4, 5, 1.
+
+| Finding | Resolution in revision 8.4 |
+| --- | --- |
+| X1 (Minor): W4's "a data read does not count" lets a deterministic gate lock a loop in on replayed artifacts | Any in-loop dependency of an `again` producer on the member counts as feeding (§4.4) |
+
+- **2026-11-08, semantics frozen** at revision 8.4 (owner decision; §10 item 0.5h).
+
+#### Deferred to implementation
+
+Findings triaged out by the 0.5h rule, with the phase that fixes them. None yet.
