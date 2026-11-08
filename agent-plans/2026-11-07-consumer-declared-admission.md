@@ -1020,17 +1020,60 @@ These are located refusals.
   - continuation-only Summons that run on the final visit (§4.4);
   - side branches that run on every visit.
 
-### 7.4 Computed-graph view
+### 7.4 Topology documents and graph views
 
-`giwri graph` renders, from the computed topology:
-- each producer's claimants, grouped by outcome;
-- loops with their members, entries, back-edge dependencies, and nesting;
-- groups, expansions, and templates;
-- continuation-only Summons.
+The scheduler and validator compute the whole control structure: loops, roles, claimants, cohorts, and the visit tree. That structure is published as **one versioned machine-readable contract**. Every view renders from it: the terminal, the desktop IDE, docs, or a web page. No renderer re-derives semantics from the authored TOML, so every view shows exactly the structure the engine executes.
 
-That is where the loop body is visible, since nothing in a member's own syntax marks it.
+There are two documents. Both are `giwri-protocol` types with their own version, emitted as canonical JSON with deterministically sorted members, so that equal inputs give byte-identical output and diffs stay stable.
 
-`why` for an Activation names its `AdmissionDecision`, the matched alternative, its anchor, its visit path, and each resolved or absent input with the rule of §5.4 that selected it.
+#### The static topology document
+
+A pure function of one validated Ritual definition, identified by its definition digest. It is emitted by `giwri graph --format json`, and by `giwri check --format json` alongside diagnostics. It contains:
+
+- **Nodes.** Every Summon, group, Gather, expansion site, template, and the virtual cohort-result and `Exhaustion` nodes. Each node carries:
+  - its stable id: the authored name, and for a virtual node its owner;
+  - its kind, and its context loop;
+  - its **role**: Ritual entry, lead-in, loop entry, member, continuation-only, exit consumer, side branch, template, or cohort gate;
+  - its declared outcomes;
+  - its source location (file, line, column), so a view can jump to the definition.
+- **Edges.** One per §5.1 dependency, each carrying:
+  - its source and target;
+  - its kind: input, optional input, back-edge input, `when` atom, `again` atom, `initial`, `previous`, collection, template, Gather, or cohort member;
+  - the outcome or disposition it is conditioned on, and the DNF alternative it belongs to;
+  - whether it is a back-edge dependency, which is what separates the acyclic skeleton from the full graph.
+- **Loops.** For each loop:
+  - its entry, its parent loop, and its sibling order;
+  - its members, after nesting closure;
+  - its back-edge dependencies, and its budget argument with its declared maximum;
+  - the frontier of each `again` alternative at its decision point;
+  - its exits, each with its claimant, the gate outcome or exhaustion it is anchored on, and whether it reaches a continuation;
+  - its continuation-only members and its side branches.
+- **Cohorts.** Each group and Gather with its members (or its expansion site), `fail-fast` with `stop-on` and `tolerate`, its count outcomes, and its feasible range for n.
+- **Claimants.** For each producer, every declared outcome and failure disposition, with the claimants of each. The §7.3 unhandled cases are listed too, each with its terminal outcome.
+- **Diagnostics.** The §7.1–§7.3 refusals and reports, each with a stable code, a location, and the node and edge ids it names, so a view can highlight them in place.
+- **Ceilings.** Each node's worst-case Activation count, with the totals checked against the documented limits.
+
+#### The runtime overlay document
+
+A function of one GraphInstance at one verified registry snapshot. It uses the same computation as `report` and the derived live frontier (§6), so it is never a second source of truth. It is emitted by `giwri graph <graph-instance-id> --format json`, and it refers to the static document by its definition digest and node ids. It contains:
+
+- **The visit tree.** Every `LoopVisit`, with its path (`prep#2/plan#1`), ordinal, and budget, and its status: running, continued, exited (by which claimant), or exhausted (and whether that was handled).
+- **Activations.** Each with:
+  - its node id, scope path, and attachment;
+  - its `AdmissionDecision`: the alternative and anchor fact ids;
+  - its live class (active, admissible, waiting, held, or closed) or its settled result;
+  - its resolved inputs, each with the §5.4 rule that selected it, explicit absences, and timing-dependence flags.
+- **Cohort results** with their order-free bodies. Also `GroupStop` facts, and the final record of each member.
+- **Leaves,** with their class and any unsatisfied-input annotation.
+- **Snapshot identity.** The snapshot id, so that a view can say what it is showing and when it is stale.
+
+#### Renderers
+
+- **`giwri graph`** prints a text view from the static document, overlaid with the runtime document when a GraphInstance is given. `why` and `report` use the same ids and visit paths.
+- **The desktop IDE**, and any other view, consumes the same two documents. A view owns its layout, styling, and interaction. The contract carries no coordinates.
+- **Contract tests** (phase 1.5) pin golden documents for every §2 specimen. They also check that the documents are deterministic across runs and across completion orders. The only expected difference is the set of cancelled members.
+
+**Not in this plan:** streaming or incremental overlay updates (a view re-reads a snapshot), any layout algorithm, and the IDE view itself (`DEFERRED.md`).
 
 ## 8. Supersessions
 
@@ -1106,6 +1149,11 @@ Phase 0 is authorized. Phases 1–9 are **not authorized**: each needs the owner
   - history resolution, rules 1–6;
   - leaf classification.
 - [ ] 1.3 Write record round-trip and recovery tests: `AdmissionDecision`, the `LoopVisitKey` with its parent, `GroupResult`, `GroupStop`, `Exhaustion`, schema-2 Gather, and `cancelled`.
+- [ ] 1.5 Write the topology contract tests (§7.4). They must fail.
+  - Golden static documents for every §2 specimen, and golden overlays for the scripted §2.3 round.
+  - Byte-identical output across runs.
+  - Overlay determinism across completion orders.
+  - Every diagnostic names valid node and edge ids.
 - [ ] 1.4 Inventory every use of the `skipped` disposition and of `upstream_not_activated` (§5.5), and record the decision in this plan.
 
 ### Phase 2 — Normative documents
@@ -1139,6 +1187,7 @@ Phase 0 is authorized. Phases 1–9 are **not authorized**: each needs the owner
 - [ ] 5.4 Implement the reachable-state analysis (§7.1), the gate-anchored loop rules (§7.2), and the satisfiability checks and coverage reports (§7.3).
 - [ ] 5.5 Implement group and Gather validation (§4.7–§4.9), and the template rules.
 - [ ] 5.6 Implement the exact-reuse restriction on stateless retry (§4.4).
+- [ ] 5.7 Produce the static topology document (§7.4) from validation's own results, as `giwri-protocol` types with their own version.
 
 ### Phase 6 — Engine
 
@@ -1152,7 +1201,7 @@ Phase 0 is authorized. Phases 1–9 are **not authorized**: each needs the owner
 ### Phase 7 — Command line
 
 - [ ] 7.1 Change `why`, `report`, and `resume` to render admissions, anchors, alternatives, visit paths, groups, absences, and leaves.
-- [ ] 7.2 Add `giwri graph`, and the `giwri check` coverage reports (§7.3).
+- [ ] 7.2 Add `giwri graph`, with text and `--format json` output for both the static document and the runtime overlay (§7.4). Add the `giwri check` coverage reports (§7.3), including their JSON form.
 
 ### Phase 8 — Examples and migration
 
@@ -1283,6 +1332,7 @@ Resolved in earlier revisions: the live frontier is derived on demand (rev 2), a
 - Compatibility with push-era Rituals. There is no public release, and the parser is latest-only.
 - Replacing GIWRI with a replay kernel or mutable shared workflow state, or selecting a value by recency, completion order, or a "latest slot" lookup (from the merged recurrence plan).
 - Making `project.capture` a key/value namespace.
+- An IDE graph view, layout algorithms, and streaming overlay updates. This plan defines only the §7.4 documents those depend on.
 
 ## 14. Review protocol
 
