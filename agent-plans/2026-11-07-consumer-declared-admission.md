@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-07
 **Status:** Not Started
-**Revision:** 6. Revision 3 merged `agent-plans/2026-10-10-recurrence-input-dataflow-redesign.md` into this plan and folded in review round 2. Revisions 4 and 5 folded in the reference-model spike's findings F1–F11 and N1–N6. Revision 6 folds in R1–R6, replacing per-Activation *attachment* with a single computed scope (§5.2, §16). Revision 6 has not been reviewed. Implementation is **not authorized**. The spike (`agent-plans/2026-11-07-admission-reference-model-spike.md`, phase 0 of §10) is authorized.
+**Revision:** 7. Revision 3 merged `agent-plans/2026-10-10-recurrence-input-dataflow-redesign.md` into this plan and folded in review round 2. Revisions 4–6 folded in the reference-model spike's findings F1–F11, N1–N6, and R1–R6; revision 6 replaced per-Activation *attachment* with a single computed scope (§5.2). Revision 7 folds in S1–S5 (§16). Revision 7 has not been reviewed. Implementation is **not authorized**. The spike (`agent-plans/2026-11-07-admission-reference-model-spike.md`, phase 0 of §10) is authorized.
 **Scope:** Replace GIWRI's producer-routed (push) control model with consumer-declared admission (pull), and restate bounded recurrence on top of it.
 - A Summon declares its outputs, its inputs, and the conditions under which it runs. The scheduler computes the execution graph from those declarations.
 - Loops are declared at their entry. They carry engine-selected state and iteration inputs, nest, run in sequence, and exhaust into routable facts.
@@ -848,8 +848,10 @@ Back edges are declared, so loop structure is computed rather than inferred.
 - **Computed scope.** Every node — Summon, cohort result, Gather, expansion site, `Exhaustion` — has one **scope**: a loop, or the root. Its Activations live in a visit of that loop, whose path names every enclosing visit. Revision 6 replaces revisions 4–5's *attachment*, a second, per-Activation notion that kept generating defects (N1, R1–R3), with this single static one.
   - **Members.** A member of loop `L` (after closure) has scope `L`, its innermost enclosing loop, also called its **context**. A node in no loop, and no loop's visit, has scope root.
   - **Once facts.** A fact `F` is a **once fact of `L`** when no reachable state (§7.1) has `F` settled on a visit of `L` that continues. `L`'s own `Exhaustion` and every gate outcome of `L` that excludes `again` are once facts of `L`. So is a nested loop's once fact that §7.1 shows never co-occurs with `L` continuing, for example `exhausted implement` for `prep`, because it never co-occurs with `review: revise`.
+  - **Alphabet-independent.** Once-fact status is decided as if every producer could settle with every failure disposition, not only those in its derived result alphabet. So a node's scope, identity, and ceiling never change because a Summon's failure modes were derived differently. This is conservative, and changes no specimen (S3).
   - **Lifting.** A frontier fact's **lifted scope** starts at its producer's scope and moves to the enclosing loop for as long as the fact is a once fact of the current one. `decide: done` lifts from `review` to the root; `Exhaustion(inner)` lifts from `inner` to `outer`, and no further if `outer` can still continue after it (R1).
-  - **Non-members.** A non-member's scope is the deepest lifted scope among its frontier facts, over all its alternatives. The lifted scopes must lie on one nesting chain, and every alternative must give the same scope; otherwise it is refused, located. A **side branch** is simply a non-member whose scope is a loop: `log` reading `review.notes` lives in each `review` visit, admitted once per visit, without being a member and without recurring by back edges (F2). Its consumers inherit that scope through the same rule (N1), including through cohort results, Gathers, and `Exhaustion` nodes, which are nodes like any other (R2).
+  - **Non-members.** A non-member's scope is the deepest lifted scope among its frontier facts, over all its alternatives. The lifted scopes must lie on one nesting chain, across all alternatives, or the node is refused, located. When alternatives lift to different scopes on one chain, the deepest is the node's scope: §2.2 `report` with `done` and `exhausted` both lifting is unaffected, and a `report` whose alternatives lift to `round` and to the root takes `round`. Revision 6 refused that case although it is sound (S1). A **side branch** is simply a non-member whose scope is a loop: `log` reading `review.notes` lives in each `review` visit, admitted once per visit, without being a member and without recurring by back edges (F2). Its consumers inherit that scope through the same rule (N1), including through cohort results, Gathers, and `Exhaustion` nodes, which are nodes like any other (R2).
+  - **Templates.** An expansion template has its site's scope, and each member's Activation lives in that visit. A template's own inputs (other than `expansion.item`) count as frontier facts for scope consistency, because a member has no admission of its own that could anchor them. Revision 6 let a lifted template input escape every check, so a member in `review#1` could read `review#2`'s `report` (S2).
   - **Scope consistency.** Every frontier fact's lifted scope must be the node's own scope or an ancestor of it. For a member of `L` this forbids anchoring on a fact local to another loop's visit: `m2` in loop `q` anchored on `log`, which is local to `review`, is refused with "anchor it on a once fact of `review`" (R3). Non-frontier requirements are unaffected; they resolve through history (§5.4).
   - **One admission per scope.** Exclusivity (§7.1) is per scope, and every node is admitted at most once per visit of its scope. There is no second identity component. Per-Activation identity, `why`, `report`, the topology documents (§7.4), and the work ceiling all use the scope path.
 
@@ -986,6 +988,8 @@ Validation explores an abstract model of one scope at a time.
 - **Loop exits.** An inner loop is summarized by projecting *all* of its reachable states, not only its exit states, onto the nodes visible outside it. Each projected node keeps a "may still be admitted / never" flag, for the decided-at-the-anchor check.
 - **Conservative default.** An outer fact that is not a skeleton ancestor of the scope's entry counts as undecided.
 
+**Order.** The §7.3 satisfiability checks run first. An atom that no reachable state satisfies is reported there, and is not presented to rule 1 of §7.2 as an ungated `again` (S5).
+
 **The checks.** Each must hold in every reachable state:
 - the alternatives of one predicate are pairwise exclusive;
 - a loop's `again` alternatives exclude every continuation-reaching exit claimant of the same visit (§7.2);
@@ -1009,9 +1013,10 @@ These are located refusals.
 
    An `again` naming an inner gate outcome that does *not* exclude the inner `again` is refused. That fact settles once per inner visit, so the outer decision point would fire several times per outer visit. After membership closure (F1), an overlapping-loops shape could be accepted as nesting this way, which gave two `Exhaustion` facts and a conflicting decision for one visit (N5). To continue the outer loop on an inner result, anchor on an exit consumer of the inner loop that is a direct member of `L`.
 2. **Exits are gated.** Take a Summon `X` outside loop `L` whose frontier includes a fact of a member of `L`. That is, `X` *exits* `L`. If `X` can reach a continuation, it must be anchored on one of these:
-   - a gate outcome of `L` that excludes every `again` alternative (§7.1);
-   - an outcome-specific slot of such an outcome;
-   - `L`'s exhaustion.
+   - a fact whose lifted scope (§5.2) is outside `L`: a gate outcome of `L` that excludes every `again` alternative (§7.1), `L`'s exhaustion, or a nested loop's once fact that also lifts out of `L`;
+   - an outcome-specific slot of such an outcome.
+
+   Revision 6 listed only `L`'s own gates and exhaustion here, which refused a sound exit on a nested once fact; R4 had fixed the same gap in rule 1 only (S4).
 
    A continuation is a parent back-edge dependency, or a later sibling loop's entry. The rule applies only to the loops that `X`'s frontier exits. Non-frontier reads of other loops resolve through history (§5.4), and those loops' own exit consumers carry the rule. In §5.2's terms: a non-member whose computed scope is `L` must not reach a continuation of any loop enclosing `L`, nor a later sibling's entry.
 
@@ -1153,7 +1158,9 @@ Phase 0 is authorized. Phases 1–9 are **not authorized**: each needs the owner
 - [x] 0.2c Verify revision 5 in the spike. Make the revision-5 rules the defaults, including the N2 launch-or-cancel key and held recovery. Re-run everything, including the N1–N5 cases. Done 2026-11-07: `spike/admission-reference-model` at `65f55013`. N1–N5 are resolved and F1–F11 still hold. No plan specimen is wrongly refused. New findings R1–R6 are in FINDINGS.md §8.
 - [x] 0.2d Fold R1–R6 into revision 6: computed scope replaces attachment.
 - [x] 0.2e Verify revision 6 in the spike, with every side-branch and attachment case (F2, F3, N1, R1–R3) as the test set. Done 2026-11-07: `spike/admission-reference-model` at `f63576a7` (FINDINGS.md §9). Every case is resolved under computed scope, F1–F11, N1–N5 and R1–R5 still reproduce under their old settings, and no plan specimen is wrongly refused. New findings S1–S5 are in FINDINGS.md §9.3.
-- [ ] 0.3 Run review round 3 (§14) on revision 6.
+- [x] 0.2f Fold S1–S5 into revision 7.
+- [ ] 0.2g Verify revision 7 in the spike, with the S1–S5 refinements as defaults.
+- [ ] 0.3 Run review round 3 (§14) on revision 7.
 
 ### Phase 1 — Tests first (red)
 
@@ -1488,3 +1495,16 @@ Resolved in earlier revisions: the live frontier is derived on demand (rev 2), a
 | R4 (Minor): rule 1 refused an inner outcome that excludes the inner `again` | `again` atoms must lift to the loop itself (§7.2 rule 1) |
 | R5 (Moderate): the launch-or-cancel race made divergent claims routine | Claims register through the existing per-continuation serialization; divergence only on merging independent coordinators, as today; Q7 (§4.8) |
 | R6 (Editorial): `again` on nested producers in §4.4; the runner's record read as a second claim | Fixed (§4.4, §4.8) |
+
+- **2026-11-07, spike verification of revision 6** (spike `f63576a7`, 103 tests).
+  - Every side-branch and attachment case (F2, F3, N1, N3–N5, R1–R4) is resolved under computed scope; everything else still holds with identical state spaces; no plan specimen is wrongly refused. A divergent launch-or-cancel claim arises only when merging coordinators' records, and changes no final record.
+  - About 470 lines of attachment logic left the runtime path; validation gained about 550 lines of per-loop lifting.
+  - Five findings, one Moderate, folded into revision 7:
+
+| Finding | Resolution in revision 7 |
+| --- | --- |
+| S1 (Minor): alternatives lifting to different scopes on one chain were refused | Take the deepest (§5.2) |
+| S2 (Moderate): a lifted template input escaped every scope check, and a template's scope was unstated | A template has its site's scope, and its inputs count for scope consistency (§5.2) |
+| S3 (Minor): scope depended on derived failure alphabets | Lifting assumes every failure disposition is possible (§5.2) |
+| S4 (Minor): exit gating listed only the loop's own gates | Any fact that lifts out of the loop (§7.2 rule 2) |
+| S5 (Editorial): an impossible `again` atom read as ungated | §7.3 runs before rule 1 (§7.1) |
