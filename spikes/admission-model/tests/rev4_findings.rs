@@ -1,7 +1,7 @@
 //! New findings against revision 4 (FINDINGS.md §7, N1–N5). Each pins the
 //! defect under `Config::rev4()` (the literal revision-4 reading) and, where
 //! one exists, the refinement that removes it. `tests/rev5_findings.rs`
-//! shows each resolved under `Config::rev4()` (revision 5).
+//! shows each resolved under `Config::rev5()` (revision 5).
 
 mod common;
 

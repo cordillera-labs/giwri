@@ -1,4 +1,4 @@
-//! Revision 5 (FINDINGS.md §8). N1–N5 are resolved under `Config::default()`
+//! Revision 5 (FINDINGS.md §8). N1–N5 are resolved under `Config::rev5()`
 //! (the literal revision-5 reading) and still exhibited under
 //! `Config::rev4()`. Then the revision-5 additions: the §7.2 rule-1
 //! restriction, N2's crash-and-recovery model, and the new findings R1–R4.
@@ -23,7 +23,7 @@ fn with(base: Config, f: impl FnOnce(&mut Config)) -> Config {
 /// `tally`'s non-frontier `log.out` is the `log` of its own attachment.
 #[test]
 fn n1_resolved_inherited_attachment_sets() {
-    let m = model(&s::side_branch_chain(), Config::default());
+    let m = model(&s::side_branch_chain(), Config::rev5());
     for x in ["log", "log2", "tally"] {
         assert!(m.per_visit[m.id(x)], "{x} is per-visit");
     }
@@ -55,36 +55,28 @@ fn n1_resolved_inherited_attachment_sets() {
 /// N3: the join of two `any [done, exhausted]` consumers is accepted.
 #[test]
 fn n3_resolved_some_once_fact() {
-    let (c, _e, p) = run(
-        &model(&s::final_join(), Config::default()),
-        &[("review", 2)],
-    );
+    let (c, _e, p) = run(&model(&s::final_join(), Config::rev5()), &[("review", 2)]);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
     assert!(check(&model(&s::final_join(), Config::rev4())).has("SingleAttachmentViolated"));
     // F3's join is still refused.
-    assert!(
-        check(&model(&s::side_branch_join(), Config::default())).has("SingleAttachmentViolated")
-    );
+    assert!(check(&model(&s::side_branch_join(), Config::rev5())).has("SingleAttachmentViolated"));
 }
 
 /// N4: per-scope exits count their enclosing budgets only.
 #[test]
 fn n4_resolved_ceiling_by_class() {
-    let m = model(&s::review_loop(false), Config::default());
+    let m = model(&s::review_loop(false), Config::rev5());
     assert!(!m.per_visit[m.id("report")]);
     assert_eq!(m.worst_case(m.id("report")), 1);
-    let f = model(
-        &s::feature_loop(&s::FeatureOpts::default()),
-        Config::default(),
-    );
+    let f = model(&s::feature_loop(&s::FeatureOpts::default()), Config::rev5());
     for x in ["deliver", "escalate", "review", "split"] {
         assert!(!f.per_visit[f.id(x)], "{x} is per-scope");
     }
     assert_eq!(f.worst_case(f.id("escalate")), 1);
     assert_eq!(f.worst_case(f.id("deliver")), 1);
     // A side branch still counts every visit.
-    let sb = model(&s::side_branch(), Config::default());
+    let sb = model(&s::side_branch(), Config::rev5());
     assert_eq!(sb.worst_case(sb.id("log")), 10);
     let m4 = model(&s::review_loop(false), Config::rev4());
     assert_eq!(m4.worst_case(m4.id("report")), 10);
@@ -96,7 +88,7 @@ fn n4_resolved_ceiling_by_class() {
 /// §7.2 rule 1, and exploration still shows the defect the rule is about.
 #[test]
 fn n5_resolved_rule1_own_level() {
-    let m = model(&s::overlapping_loops(), Config::default());
+    let m = model(&s::overlapping_loops(), Config::rev5());
     let (c, _e, p) = run(&m, &[("la", 2), ("lb", 2)]);
     assert!(c.has("AgainNamesNestedGate"), "{:?}", c.refusals);
     assert!(p
@@ -111,13 +103,10 @@ fn n5_resolved_rule1_own_level() {
 /// loop's `Exhaustion`, which revision 4 refused as ungated.
 #[test]
 fn rule1_accepts_own_level_and_nested_exhaustion() {
-    let f = model(
-        &s::feature_loop(&s::FeatureOpts::default()),
-        Config::default(),
-    );
+    let f = model(&s::feature_loop(&s::FeatureOpts::default()), Config::rev5());
     assert_eq!(f.ctx_name("review").as_deref(), Some("prep"));
     assert!(check(&f).accepted(), "{:?}", check(&f).refusals);
-    let m = model(&s::again_on_inner_exhaustion(), Config::default());
+    let m = model(&s::again_on_inner_exhaustion(), Config::rev5());
     let (c, e, p) = run(&m, &[("outer", 2), ("inner", 2)]);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
@@ -145,7 +134,7 @@ fn crash_env() -> Env {
 /// runner is lost leaves the run open: the expected liveness boundary.
 #[test]
 fn n2_resolved_launch_or_cancel_and_held_recovery() {
-    let m = model(&s::fail_fast_group(), Config::default());
+    let m = model(&s::fail_fast_group(), Config::rev5());
     let (c, e, p) = run_env(&m, &[], crash_env());
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
@@ -214,7 +203,7 @@ fn n2_exhibited_under_rev4() {
 /// continues after it. `esc` runs twice at the root under one scope.
 #[test]
 fn r1_nested_exit_misclassified_per_scope() {
-    let m = model(&s::nested_exit(), Config::default());
+    let m = model(&s::nested_exit(), Config::rev5());
     assert!(!m.per_visit[m.id("esc")]);
     assert_eq!(m.worst_case(m.id("esc")), 1);
     let (c, _e, p) = run(&m, &[("outer", 2), ("inner", 2)]);
@@ -232,7 +221,7 @@ fn r1_nested_exit_misclassified_per_scope() {
         p.ceiling
     );
     // Refinement: every attached loop needs its own once fact.
-    let fixed = with(Config::default(), |c| c.per_scope = PerScopeRule::EveryLoop);
+    let fixed = with(Config::rev5(), |c| c.per_scope = PerScopeRule::EveryLoop);
     let m = model(&s::nested_exit(), fixed);
     assert!(m.per_visit[m.id("esc")]);
     assert_eq!(m.worst_case(m.id("esc")), 3, "outer's budget only");
@@ -249,7 +238,7 @@ fn r1_nested_exit_misclassified_per_scope() {
 /// nothing and both admissions share attachment root.
 #[test]
 fn r2_attachment_not_inherited_through_records() {
-    let m = model(&s::per_visit_cohorts(), Config::default());
+    let m = model(&s::per_visit_cohorts(), Config::rev5());
     assert!(m.per_visit[m.id("tally")] && m.per_visit[m.id("tally2")]);
     let (c, _e, p) = run(&m, &[("review", 2)]);
     assert!(c.accepted(), "{:?}", c.refusals);
@@ -262,7 +251,7 @@ fn r2_attachment_not_inherited_through_records() {
             p.at_most_once
         );
     }
-    let fixed = with(Config::default(), |c| c.records_inherit = true);
+    let fixed = with(Config::rev5(), |c| c.records_inherit = true);
     let (c, _e, p) = run(&model(&s::per_visit_cohorts(), fixed), &[("review", 2)]);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
@@ -275,9 +264,9 @@ fn r2_attachment_not_inherited_through_records() {
 /// fires twice and `q#2` is minted under two anchors.
 #[test]
 fn r3_per_visit_fact_enters_a_loop_body() {
-    let c = check(&model(&s::per_visit_loop(), Config::default()));
+    let c = check(&model(&s::per_visit_loop(), Config::rev5()));
     assert!(c.has("ExitNotGated"), "{:?}", c.refusals);
-    let m = model(&s::per_visit_member(), Config::default());
+    let m = model(&s::per_visit_member(), Config::rev5());
     assert!(m.per_visit[m.id("m2")] && m.ctx_name("m2").as_deref() == Some("q"));
     let (c, _e, p) = run(&m, &[("review", 2), ("q", 2)]);
     eprintln!("R3: {:#?} {:#?}", p.at_most_once, p.other);
@@ -290,7 +279,7 @@ fn r3_per_visit_fact_enters_a_loop_body() {
         p.at_most_once
     );
     // Refinement: a per-visit Summon must not reach a continuation.
-    let fixed = with(Config::default(), |c| c.per_visit_gated = true);
+    let fixed = with(Config::rev5(), |c| c.per_visit_gated = true);
     let c = check(&model(&s::per_visit_member(), fixed));
     assert!(c.has("PerVisitReachesContinuation"), "{:?}", c.refusals);
     assert!(
@@ -307,7 +296,7 @@ fn r3_per_visit_fact_enters_a_loop_body() {
 /// workaround (a direct member) is accepted and clean.
 #[test]
 fn r4_rule1_refuses_once_inner_outcome() {
-    let m = model(&s::again_on_inner_exit_gate(), Config::default());
+    let m = model(&s::again_on_inner_exit_gate(), Config::rev5());
     let (c, _e, p) = run(&m, &[("outer", 2), ("inner", 2)]);
     assert!(c.has("AgainNamesNestedGate"), "{:?}", c.refusals);
     assert_eq!(c.refusals.len(), 1, "{:?}", c.refusals);
@@ -318,7 +307,7 @@ fn r4_rule1_refuses_once_inner_outcome() {
     ))
     .accepted());
     let (c, _e, p) = run(
-        &model(&s::again_on_direct_member(), Config::default()),
+        &model(&s::again_on_direct_member(), Config::rev5()),
         &[("outer", 2), ("inner", 2)],
     );
     assert!(c.accepted(), "{:?}", c.refusals);
@@ -332,7 +321,7 @@ fn r4_rule1_refuses_once_inner_outcome() {
 /// explicit reconciliation (`docs/bounded-recurrence-v1-contract.md:152`).
 #[test]
 fn r5_launch_cancel_race_without_crash() {
-    let m = model(&s::fail_fast_group(), Config::default());
+    let m = model(&s::fail_fast_group(), Config::rev5());
     let env = Env {
         crashes: 0,
         divergent: true,
@@ -348,12 +337,12 @@ fn r5_launch_cancel_race_without_crash() {
     }
 }
 
-/// The defaults and the refinements refuse no specimen, and still refuse
+/// Revision 5 and its refinements refuse no specimen, and still refuse
 /// every mutation.
 #[test]
 fn rev5_refuses_no_specimen() {
     let fo = s::FeatureOpts::default;
-    for cfg in [Config::default(), Config::rev5_refined()] {
+    for cfg in [Config::rev5(), Config::rev5_refined()] {
         let accepted = [
             s::repair(),
             s::review_loop(true),

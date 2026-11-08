@@ -3,7 +3,10 @@
 //! Every place where the plan is ambiguous or where a finding contrasts an
 //! older rule with a newer one is a field here.
 //!
-//! - `Config::default()` is the literal reading of revision 5 (phase 0.2c).
+//! - `Config::default()` is the literal reading of revision 6 (phase 0.2e):
+//!   one computed scope per node, and no attachment.
+//! - `Config::rev5()` is the literal revision-5 reading (phase 0.2c), so each
+//!   of R1–R5 can still be exhibited.
 //! - `Config::rev4()` is the literal revision-4 reading of the second run
 //!   (phase 0.2a), so each of N1–N5 can still be exhibited.
 //! - `Config::rev3()` is the revision-3 reading the first spike run modelled,
@@ -172,6 +175,35 @@ pub enum AdmissionIdentity {
     ByClass,
 }
 
+/// §5.2: where a node's Activations live.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ScopeRule {
+    /// Revisions 3–5: a node's scope is its membership context (its innermost
+    /// enclosing loop, or the root for a non-member). Revisions 4–5 add
+    /// attachment on top of it for side branches.
+    Membership,
+    /// Revision 6: members keep their context. A non-member's scope is the
+    /// deepest lifted scope among its frontier facts, where a fact lifts out
+    /// of a loop while §7.1 shows it is a once fact of that loop. Cohort
+    /// results, Gathers, sites and `Exhaustion` nodes are scoped the same way;
+    /// a template has its site's scope.
+    Computed,
+}
+
+/// §4.8: how launch and cancel claims on a fail-fast member's final-record
+/// key are registered (R5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ClaimRegistration {
+    /// Revision 5: claims race. A coordinator that has not yet seen the
+    /// `GroupStop` may still launch (explored with crashes or `Env::divergent`).
+    Racing,
+    /// Revision 6: both claims register through the per-continuation
+    /// admission serialization, so one coordinator never launches after a
+    /// `GroupStop`. Only merging two independent coordinators' records for
+    /// one continuation (`Env::divergent`) can produce both claims.
+    PerContinuation,
+}
+
 /// §5.2 "an admission's attachment is the deepest visit path among its anchor
 /// facts" (finding N1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -183,6 +215,9 @@ pub enum AttachmentRule {
     /// Refinement: an anchor contributes its own attachment, and a consumer
     /// whose frontier holds a side-branch fact is itself a side branch.
     Inherited,
+    /// Revision 6: no attachment. Identity, resolution and the ceiling use the
+    /// computed scope path alone.
+    None,
     /// Revision 5 §5.2: a set of visit paths, inherited from the anchor
     /// Activations (loop entries and expansion members included), normalized
     /// to the deepest visit on each nesting chain. Per-scope versus per-visit
@@ -214,6 +249,9 @@ pub enum AgainRule {
     /// Revision 5: outcomes of gates whose context is the loop itself, cohort
     /// gates over them, or the `Exhaustion` of a directly nested loop.
     OwnLevel,
+    /// Revision 6: gate outcomes, cohort-gate outcomes or `Exhaustion` facts
+    /// whose lifted scope (§5.2) is the loop itself.
+    Lifted,
 }
 
 /// §5.4 rule 5's single-attachment check (F3c, finding N3).
@@ -304,11 +342,50 @@ pub struct Config {
     /// per-scope": refuse a per-visit Summon that can reach a continuation
     /// (a loop member or entry), whatever its frontier exits.
     pub per_visit_gated: bool,
+    /// §5.2 scope (revision 6).
+    pub scope: ScopeRule,
+    /// §5.4 rule 5's uniform-lifting rule (revision 6): for each loop, a
+    /// consumer's frontier facts from inside it either all lift out of it or
+    /// all stay local to it.
+    pub uniform_lifting: bool,
+    /// §5.2 "every alternative must give the same scope" (revision 6,
+    /// `true`). Refinement of this run (`false`): take the deepest.
+    pub alternatives_agree: bool,
+    /// Refinement of this run (finding S2): a template's inputs count as its
+    /// frontier facts for scope consistency and uniform lifting. Literal
+    /// revision 6 (`false`): a template has its site's scope and nothing more.
+    pub template_inputs_frontier: bool,
+    /// §4.8 claim registration (R5).
+    pub claim_registration: ClaimRegistration,
+    /// Refinement of this run (finding S4): §7.2 rule 2 also accepts an exit
+    /// anchored on any fact that lifts out of the exited loop (a once fact
+    /// of it), as R4 did for rule 1. Literal (`false`): only the exited
+    /// loop's own exit-gate outcomes, their outcome-specific slots, and its
+    /// exhaustion.
+    pub exit_gate_lifted: bool,
 }
 
-/// The literal revision-5 reading.
+/// The literal revision-6 reading.
 impl Default for Config {
     fn default() -> Self {
+        Self {
+            scope: ScopeRule::Computed,
+            admission_identity: AdmissionIdentity::Scope,
+            attachment: AttachmentRule::None,
+            side_branches_rule3: false,
+            single_attachment: SingleAttachment::Off,
+            uniform_lifting: true,
+            again_rule: AgainRule::Lifted,
+            claim_registration: ClaimRegistration::PerContinuation,
+            ..Self::rev5()
+        }
+    }
+}
+
+impl Config {
+    /// The literal revision-5 reading (the third run's default).
+    #[must_use]
+    pub fn rev5() -> Self {
         Self {
             member_final: MemberFinal::LaunchOrCancel,
             recovery: Recovery::Held,
@@ -321,9 +398,7 @@ impl Default for Config {
             ..Self::rev4()
         }
     }
-}
 
-impl Config {
     /// The literal revision-4 reading (the second run's default).
     #[must_use]
     pub fn rev4() -> Self {
@@ -355,6 +430,12 @@ impl Config {
             per_scope: PerScopeRule::DeepestVisit,
             records_inherit: false,
             per_visit_gated: false,
+            scope: ScopeRule::Membership,
+            uniform_lifting: false,
+            alternatives_agree: true,
+            template_inputs_frontier: false,
+            claim_registration: ClaimRegistration::Racing,
+            exit_gate_lifted: false,
         }
     }
 
@@ -400,7 +481,7 @@ impl Config {
             per_scope: PerScopeRule::EveryLoop,
             records_inherit: true,
             per_visit_gated: true,
-            ..Self::default()
+            ..Self::rev5()
         }
     }
 }

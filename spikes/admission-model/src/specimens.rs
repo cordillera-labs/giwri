@@ -882,3 +882,213 @@ pub fn per_visit_member() -> Ritual {
         .out("done", &[]);
     r
 }
+
+// ── Revision-6 cases ──────────────────────────────────────────────────────
+
+/// N1's sibling-loop join under computed scope. Two sequential root loops
+/// `la` and `lb` (`lb`'s entry reads `la`'s exit `ea`), each with a side
+/// branch (`sa`, `sb`) and a real exit (`ea`, `eb`).
+/// - `exits` joins the two real exits: its frontier is `eb` alone, and `ea`
+///   resolves through history (accepted).
+/// - `sides` joins the two side branches: lifted scopes `la` and `lb`, which
+///   are not on one nesting chain (refused).
+/// - `mixed` joins `la`'s side branch with `lb`'s exit, which descends from
+///   `la`'s exit through `lb`'s lead-in (refused by uniform lifting).
+#[must_use]
+pub fn sibling_loops_join(which: &str) -> Ritual {
+    let mut r = Ritual::new(&format!("sibling-loops-join-{which}"));
+    r.summon("la")
+        .max(3)
+        .again(outcome("ga", "again"))
+        .input("project.capture")
+        .ok(&["y"]);
+    r.summon("ga")
+        .input("la.y")
+        .out("again", &["y"])
+        .out("done", &["y"]);
+    r.summon("ea")
+        .when(any(vec![outcome("ga", "done"), exhausted("la")]))
+        .input("la.y")
+        .ok(&["out"]);
+    r.summon("lb")
+        .max(3)
+        .again(outcome("gb", "again"))
+        .input("ea.out")
+        .ok(&["y"]);
+    r.summon("gb")
+        .input("lb.y")
+        .out("again", &["y"])
+        .out("done", &["y"]);
+    r.summon("eb")
+        .when(any(vec![outcome("gb", "done"), exhausted("lb")]))
+        .input("lb.y")
+        .ok(&["out"]);
+    r.summon("sa").input("la.y").ok(&["out"]);
+    r.summon("sb").input("lb.y").ok(&["out"]);
+    match which {
+        "exits" => {
+            r.summon("join").input("ea.out").input("eb.out").ok(&[]);
+        }
+        "sides" => {
+            r.summon("join").input("sa.out").input("sb.out").ok(&[]);
+        }
+        "mixed" => {
+            r.summon("join").input("sa.out").input("eb.out").ok(&[]);
+        }
+        other => panic!("unknown sibling join {other}"),
+    }
+    r
+}
+
+/// Hunting (revision 6): a non-member whose alternatives lift to different
+/// scopes. §2.2's loop nested in `round`, whose `judge` runs only on
+/// `decide: done`. `report` keeps §2.2's `any [done, exhausted review]`.
+/// - `decide: done` lifts out of `review`, but `round` can continue after it
+///   (`judge: again`), so it stops at `round`.
+/// - `exhausted review` lifts out of `review`, and `round` can never continue
+///   after it (no `done`, so no `judge`), so it lifts to the root.
+#[must_use]
+pub fn alternatives_disagree() -> Ritual {
+    let mut r = Ritual::new("alternatives-disagree");
+    r.summon("round")
+        .max(3)
+        .again(outcome("judge", "again"))
+        .input("project.capture")
+        .ok(&["plan"]);
+    review_tail(&mut r, "round.plan", &[]);
+    r.summon("judge")
+        .when(outcome("decide", "done"))
+        .input("review.state.plan")
+        .out("again", &[])
+        .out("done", &[]);
+    r
+}
+
+/// Hunting (revision 6): a template input lifted out of its member's visit.
+/// The side branch `log` (scope `review`) emits the collection of the site
+/// `fan`, so `fan`, its template `w` and the Gather `gw` have scope `review`.
+/// `w` also reads `report.out`, a root fact produced on the exiting visit.
+/// Every template input is non-frontier, so neither scope consistency nor the
+/// uniform-lifting rule sees it.
+#[must_use]
+pub fn template_cross_visit() -> Ritual {
+    let mut r = side_branch();
+    r.name = "template-cross-visit".into();
+    r.site("fan", "w", "log.out", &[1]);
+    r.summon("w")
+        .input("expansion.item")
+        .input("report.out")
+        .out("ok", &["v"]);
+    r.gather("gw", "fan", vec![("ok", all("ok"))]);
+    r.summon("tally2").when(outcome("gw", "ok")).ok(&[]);
+    r
+}
+
+/// Hunting (revision 6): `Exhaustion` lifting through two levels. `outer` ⊃
+/// `mid` ⊃ `inner`; `esc` takes `exhausted inner`.
+/// - `mid_continues = true`: `mid`'s gate reads `any [ic: ready, exhausted
+///   inner]` and may say `again`, so the exhaustion stops at `mid`.
+/// - `false`: `mid`'s gate runs only on `ic: ready`, so `mid` cannot continue
+///   after the exhaustion and it lifts to `outer`, which can still continue:
+///   `og` also takes `exhausted inner` and may say `again`.
+#[must_use]
+pub fn three_level_exit(mid_continues: bool) -> Ritual {
+    let mut r = Ritual::new(&format!("three-level-exit-{mid_continues}"));
+    r.summon("outer")
+        .max(2)
+        .again(outcome("og", "again"))
+        .input("project.capture")
+        .ok(&["seed"]);
+    r.summon("mid")
+        .max(2)
+        .again(outcome("mg", "again"))
+        .state("m", "outer.seed", "mid.m")
+        .input("mid.state.m")
+        .ok(&["m"]);
+    r.summon("inner")
+        .max(2)
+        .again(outcome("ic", "revise"))
+        .state("d", "mid.m", "inner.d")
+        .input("inner.state.d")
+        .ok(&["d"]);
+    r.summon("ic")
+        .input("inner.d")
+        .out("ready", &["notes"])
+        .out("revise", &["notes"]);
+    if mid_continues {
+        r.summon("mg")
+            .when(any(vec![outcome("ic", "ready"), exhausted("inner")]))
+            .out("again", &[])
+            .out("done", &[]);
+    } else {
+        r.summon("mg")
+            .when(outcome("ic", "ready"))
+            .out("again", &[])
+            .out("done", &[]);
+    }
+    let mut og_when = vec![outcome("mg", "done"), exhausted("mid")];
+    if !mid_continues {
+        og_when.push(exhausted("inner"));
+    }
+    r.summon("og")
+        .when(any(og_when))
+        .out("again", &[])
+        .out("done", &[]);
+    r.summon("esc")
+        .when(exhausted("inner"))
+        .input("ic.notes")
+        .ok(&["out"]);
+    r
+}
+
+/// Hunting (revision 6): lifting depends on a derived failure disposition.
+/// A stateless loop `job` continues on `g: retry`, or on `recover: retry`
+/// after a crash of `aux` (before `g`) or of `post` (after `g: done`). `seen`
+/// takes `g: done`. Whether `job` can continue after `done` depends only on
+/// whether `post`'s Runtime can fail, so `seen`'s scope (`job` or the root),
+/// identity path and ceiling follow `post`'s failure alphabet.
+#[must_use]
+pub fn alphabet_lifting(post_can_fail: bool) -> Ritual {
+    let mut r = Ritual::new(&format!("alphabet-lifting-{post_can_fail}"));
+    r.summon("job")
+        .max(3)
+        .again(any(vec![
+            outcome("g", "retry"),
+            outcome("recover", "retry"),
+        ]))
+        .input("project.capture")
+        .ok(&["out"]);
+    r.summon("aux").input("job.out").ok(&["x"]).crash();
+    r.summon("g")
+        .input("aux.x")
+        .out("retry", &[])
+        .out("done", &[]);
+    let post = r.summon("post");
+    post.when(outcome("g", "done")).ok(&[]);
+    if post_can_fail {
+        post.crash();
+    }
+    r.summon("recover")
+        .when(any(vec![
+            disp("aux", Disp::ExecutionFailed, None),
+            disp("post", Disp::ExecutionFailed, None),
+        ]))
+        .out("retry", &[])
+        .out("stop", &[]);
+    r.summon("seen").when(outcome("g", "done")).ok(&[]);
+    r
+}
+
+/// Hunting (revision 6): a back-edge input from a side branch of a nested
+/// loop. `iside` reads `ic.notes` on every `inner` visit; `outer` reads it
+/// optionally, which makes it a back-edge input, so `iside` becomes a member
+/// of `outer` (scope `outer` by membership) although its frontier fact is
+/// local to `inner`.
+#[must_use]
+pub fn back_edge_from_nested_side_branch() -> Ritual {
+    let mut r = nested_back_edge();
+    r.name = "back-edge-from-nested-side-branch".into();
+    r.summon("iside").input("ic.notes").ok(&["out"]);
+    r.get("outer").opt("iside.out");
+    r
+}

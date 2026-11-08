@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use crate::cohort::{evaluate, stop_fires, Eval};
 use crate::config::{
-    AdmissionIdentity, AttachmentRule, CoConjunct, Config, GroupBody, HistoryRule, LeaveDirection,
-    MemberFinal, NestedVisitLookup, Recovery,
+    AdmissionIdentity, AttachmentRule, ClaimRegistration, CoConjunct, Config, GroupBody,
+    HistoryRule, LeaveDirection, MemberFinal, NestedVisitLookup, Recovery, ScopeRule,
 };
 use crate::model::{AltC, AtomC, Kind, Model, SrcC};
 use crate::ritual::{Disp, ResultSpec};
@@ -151,8 +151,22 @@ pub struct Env {
     /// Coordinator crashes per run. A crash loses everything but facts.
     pub crashes: u8,
     /// Model a second, divergent claim on each launch-or-cancel key (a
-    /// concurrent coordinator with a different view).
+    /// concurrent coordinator with a different view). Under revision 6's
+    /// per-continuation registration this is only possible when the records
+    /// of two independent coordinators for one continuation are merged.
     pub divergent: bool,
+}
+
+impl Env {
+    /// Revision 6 (§4.8): two independent coordinators ran the same
+    /// continuation, and their records are merged. No crash.
+    #[must_use]
+    pub fn merged() -> Self {
+        Self {
+            crashes: 0,
+            divergent: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -505,6 +519,8 @@ impl<'m> Engine<'m> {
     pub fn attachment(&self, f: u32) -> Rc<Vec<Path>> {
         match self.cfg.attachment {
             AttachmentRule::Sets => self.attachment_sets(f, self.cfg.records_inherit),
+            // Revision 6: no attachment; the scope path is the whole identity.
+            AttachmentRule::None => Rc::new(vec![self.path_of(f).to_vec()]),
             a => self.attachment_of(f, a == AttachmentRule::Inherited),
         }
     }
@@ -670,7 +686,7 @@ impl<'m> Engine<'m> {
         if side {
             // A side branch lives in its context's visit on `cur` and is
             // attached to `cur` (§5.4 rule 3, revision 4).
-            let pre = self.prefix_for(self.m.ctx[p], cur).unwrap_or(0);
+            let pre = self.prefix_for(self.m.scope[p], cur).unwrap_or(0);
             let want = self.it.path(cur).to_vec();
             let fs: Vec<u32> = self
                 .facts_at(st, p, pre)
@@ -728,11 +744,11 @@ impl<'m> Engine<'m> {
                 Err(r) => return r,
             }
         }
-        let pre = match self.prefix_for(self.m.ctx[p], s) {
+        let pre = match self.prefix_for(self.m.scope[p], s) {
             Some(pre) => pre,
             None => {
                 let w = self.it.scope(wants[0].clone());
-                self.prefix_for(self.m.ctx[p], w).unwrap_or(0)
+                self.prefix_for(self.m.scope[p], w).unwrap_or(0)
             }
         };
         let fs: Vec<u32> = self
@@ -778,7 +794,7 @@ impl<'m> Engine<'m> {
         let lp = if side {
             self.m.side_loop[p].expect("a side branch exits a loop")
         } else {
-            self.m.ctx[p].expect("rule 3 needs a loop context")
+            self.m.scope[p].expect("rule 3 needs a loop context")
         };
         let v = self.deepest_enclosing(s, lp);
         let top = self.it.path(v).last().map(|x| x.0);
@@ -826,7 +842,7 @@ impl<'m> Engine<'m> {
     pub fn lookup_in_visit(&mut self, st: &St, p: usize, visit: u32, anchors: &[u32]) -> R {
         let lv = self.it.path(visit).last().map(|x| x.0);
         let name = self.m.nodes[p].name.clone();
-        if self.m.ctx[p] == lv {
+        if self.m.scope[p] == lv {
             let v = self.facts_at(st, p, visit);
             return self.pick(v, || name.clone());
         }
@@ -844,7 +860,7 @@ impl<'m> Engine<'m> {
                 self.pick(v, || name.clone())
             }
             NestedVisitLookup::ViaExitHistory => {
-                let chain = self.loop_chain(lv, self.m.ctx[p].unwrap());
+                let chain = self.loop_chain(lv, self.m.scope[p].unwrap());
                 self.descend(st, p, visit, &chain, anchors, false)
             }
         }
@@ -873,7 +889,7 @@ impl<'m> Engine<'m> {
         {
             return self.rule3(st, p, s, anchors, true);
         }
-        if let Some(pre) = self.prefix_for(self.m.ctx[p], s) {
+        if let Some(pre) = self.prefix_for(self.m.scope[p], s) {
             let v = self.facts_at(st, p, pre);
             let name = self.m.nodes[p].name.clone();
             return self.pick(v, || name.clone());
@@ -966,10 +982,10 @@ impl<'m> Engine<'m> {
 
     /// Candidate frontier facts of node `p` for evaluation scope `s`.
     fn candidates(&mut self, st: &St, p: usize, s: u32) -> Vec<u32> {
-        let v = if let Some(pre) = self.prefix_for(self.m.ctx[p], s) {
+        let v = if let Some(pre) = self.prefix_for(self.m.scope[p], s) {
             self.facts_at(st, p, pre)
         } else {
-            let v = self.deepest_enclosing(s, self.m.ctx[p].unwrap());
+            let v = self.deepest_enclosing(s, self.m.scope[p].unwrap());
             self.facts_under(st, p, v)
         };
         v.into_iter().filter(|&f| Self::settled(st, f)).collect()
@@ -1050,7 +1066,7 @@ impl<'m> Engine<'m> {
     /// anchor facts whose (inherited) attachments pass through different visits
     /// of one loop that does not enclose the consumer.
     fn cross_attachment(&mut self, x: usize, anchors: &[u32]) {
-        let ctx = self.m.ctx[x];
+        let ctx = self.m.scope[x];
         for (i, &a) in anchors.iter().enumerate() {
             for &b in &anchors[i + 1..] {
                 let pa = self.true_attachment(a);
@@ -1070,6 +1086,60 @@ impl<'m> Engine<'m> {
                                 self.render_path(&q[..=k])
                             ));
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The visits of loop `l` (at depth `i`, within the visit `pre` of its
+    /// parent) that fact `f` came out of: `f`'s own visit if it lies inside
+    /// `l`, or else, walking its anchors, the first visits of `l` they lie in.
+    fn origin_visits(&self, f: u32, i: usize, l: usize, pre: &[(usize, u32)]) -> BTreeSet<Path> {
+        let mut out = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![f];
+        while let Some(g) = stack.pop() {
+            if !seen.insert(g) {
+                continue;
+            }
+            let gp = self.path_of(g);
+            if !gp.starts_with(pre) {
+                continue;
+            }
+            if gp.len() > i && gp[i].0 == l {
+                out.insert(gp[..=i].to_vec());
+                continue;
+            }
+            stack.extend(self.it.key(g).anchor.iter().copied());
+        }
+        out
+    }
+
+    /// Exploration's witness for revision 6's §5.4 rule 5: consumer `x`,
+    /// admitted in visit path `s`, consumes a fact (an anchor or a resolved
+    /// input) that came out of a *different* visit of a loop on `s`. A loop
+    /// entry's own loop is skipped: its `again` anchors and back-edge inputs
+    /// come from the previous visit by design.
+    fn cross_visit(&mut self, x: usize, s: u32, facts: &[u32]) {
+        let path = self.it.path(s).to_vec();
+        let upto = if self.m.nodes[x].entry_of.is_some() {
+            path.len().saturating_sub(1)
+        } else {
+            path.len()
+        };
+        for i in 0..upto {
+            let l = path[i].0;
+            for &f in facts {
+                for v in self.origin_visits(f, i, l, &path[..i]) {
+                    if v[..] != path[..=i] {
+                        self.scratch.push(format!(
+                            "cross-visit-join: {} in {} consumes {} from {}",
+                            self.m.nodes[x].name,
+                            self.render_path(&path),
+                            self.describe(f),
+                            self.render_path(&v)
+                        ));
                     }
                 }
             }
@@ -1099,7 +1169,7 @@ impl<'m> Engine<'m> {
         // Violations found from here on are real: the alternative holds.
         self.scratch.clear();
         if self.m.co_skip[x] {
-            let l = self.m.ctx[x].unwrap();
+            let l = self.m.scope[x].unwrap();
             match self.cfg.co_conjunct {
                 CoConjunct::NotExhausted => {
                     let exh = self.m.loops[l].exh;
@@ -1114,7 +1184,12 @@ impl<'m> Engine<'m> {
                 }
             }
         }
-        self.cross_attachment(x, &anchors);
+        let computed = self.cfg.scope == ScopeRule::Computed;
+        if computed {
+            self.cross_visit(x, s_new, &anchors);
+        } else {
+            self.cross_attachment(x, &anchors);
+        }
         let node = &self.m.nodes[x];
         let mut states = vec![];
         for stc in &node.states.clone() {
@@ -1189,6 +1264,18 @@ impl<'m> Engine<'m> {
                 (V::Absent, true) => inputs.push(Val::Absent),
                 (_, false) => return None,
             }
+        }
+        if computed {
+            let read: Vec<u32> = inputs
+                .iter()
+                .zip(&self.m.nodes[x].inputs)
+                .filter(|(_, inp)| !inp.back_edge && !matches!(inp.src, SrcC::State(..)))
+                .filter_map(|(v, _)| match v {
+                    Val::Fact(f) => Some(*f),
+                    _ => None,
+                })
+                .collect();
+            self.cross_visit(x, s_new, &read);
         }
         Some(Act {
             alt: 0,
@@ -1270,14 +1357,14 @@ impl<'m> Engine<'m> {
                 || (is_entry
                     && self.cfg.admission_identity == AdmissionIdentity::Attachment
                     && self.cfg.attachment != AttachmentRule::Sets);
-            let mine = self.attachment(id);
+            let mine = by_attachment.then(|| self.attachment(id));
             let others: Vec<u32> = self
                 .facts_at(st, x, s_new)
                 .into_iter()
                 .filter(|&f| {
                     f != id
                         && self.it.key(f).kind == FKind::Act
-                        && (!by_attachment || self.attachment(f) == mine)
+                        && mine.as_ref().is_none_or(|a| self.attachment(f) == *a)
                 })
                 .collect();
             if !others.is_empty() {
@@ -1288,12 +1375,16 @@ impl<'m> Engine<'m> {
                     ));
                     continue;
                 }
+                let att = if self.cfg.attachment == AttachmentRule::None {
+                    String::new()
+                } else {
+                    format!(" (attachment {})", self.render_attachment(id))
+                };
                 st.viol.insert(format!(
-                    "multi-admission: {} admitted {} times in scope {} (attachment {})",
+                    "multi-admission: {} admitted {} times in scope {}{att}",
                     self.m.nodes[x].name,
                     others.len() + 1,
                     self.render_scope(s_new),
-                    self.render_attachment(id)
                 ));
             }
             for v in self.scratch.drain(..) {
@@ -1374,7 +1465,7 @@ impl<'m> Engine<'m> {
                     }
                 }
             } else {
-                for s in self.visit_scopes(st, self.m.ctx[x]) {
+                for s in self.visit_scopes(st, self.m.scope[x]) {
                     for ai in 0..self.m.alts[x].len() {
                         changed |= self.try_admit(st, x, Adm::When, ai, s, s);
                     }
@@ -1413,10 +1504,35 @@ impl<'m> Engine<'m> {
                     continue;
                 }
                 let mut inputs = vec![];
+                let mut waiting = false;
                 for inp in self.m.nodes[t].inputs.clone() {
                     match self.resolve_src(st, t, &inp.src, false, scope, &[sf], &[], i) {
                         V::Present(v) => inputs.push(v),
+                        // A non-optional requirement that is not resolved:
+                        // the member's Waking waits for it, as any admission
+                        // does (§4.9 item 2, §5.3).
+                        V::Pending | V::Absent if !inp.optional => waiting = true,
                         _ => inputs.push(Val::Absent),
+                    }
+                }
+                if waiting {
+                    self.scratch.clear();
+                    continue;
+                }
+                if self.cfg.scope == ScopeRule::Computed {
+                    let read: Vec<u32> = inputs
+                        .iter()
+                        .zip(&self.m.nodes[t].inputs)
+                        .filter(|(_, inp)| !matches!(inp.src, SrcC::State(..)))
+                        .filter_map(|(v, _)| match v {
+                            Val::Fact(f) => Some(*f),
+                            _ => None,
+                        })
+                        .collect();
+                    self.scratch.clear();
+                    self.cross_visit(t, scope, &read);
+                    for v in self.scratch.drain(..) {
+                        st.viol.insert(v);
                     }
                 }
                 self.scratch.clear();
@@ -1466,7 +1582,7 @@ impl<'m> Engine<'m> {
         } else {
             // One occurrence per common anchor (§4.8), so that a group whose
             // members are per-visit has one occurrence per attachment.
-            let ctx = self.m.ctx[coh.members[0]];
+            let ctx = self.m.scope[coh.members[0]];
             for s in self.visit_scopes(st, ctx) {
                 let per: Vec<Vec<u32>> = coh
                     .members
@@ -1504,7 +1620,7 @@ impl<'m> Engine<'m> {
             }
             let coh = self.m.nodes[g].cohort.clone().unwrap();
             if coh.site.is_none() {
-                let ctx = self.m.ctx[coh.members[0]];
+                let ctx = self.m.scope[coh.members[0]];
                 for s in self.visit_scopes(st, ctx) {
                     let anchors: Vec<BTreeSet<Vec<u32>>> = coh
                         .members
@@ -1782,9 +1898,17 @@ impl<'m> Engine<'m> {
                                     // coordinator's launch after the stop is
                                     // explored only with concurrent claims;
                                     // otherwise it is fact-equivalent to a
-                                    // launch before the stop.
+                                    // launch before the stop. Revision 6: one
+                                    // coordinator registers claims in order, so
+                                    // it never launches after a `GroupStop`;
+                                    // only a merged second coordinator can.
+                                    let late_launch = self.cfg.claim_registration
+                                        == ClaimRegistration::Racing
+                                        || self.env.divergent;
                                     if self.env.crashes > 0 || (stop && self.env.divergent) {
-                                        evs.push(Ev::Launch(f));
+                                        if !stop || late_launch {
+                                            evs.push(Ev::Launch(f));
+                                        }
                                     } else {
                                         evs.push(Ev::Settle(f));
                                     }

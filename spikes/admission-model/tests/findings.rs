@@ -1,6 +1,7 @@
 //! F1–F11. Each test asserts that the defect is gone under `Config::default()`
-//! (the literal revision-5 reading, which keeps every revision-4 fix), and that
-//! it is still exhibited under the revision-3 setting that produced it.
+//! (the literal revision-6 reading, which keeps every revision-4 fix; F2 and
+//! F3 are now resolved by computed scope instead of attachment), and that it
+//! is still exhibited under the revision-3 setting that produced it.
 
 mod common;
 
@@ -9,7 +10,8 @@ use std::collections::BTreeSet;
 use admission_model::checker::check;
 use admission_model::config::{
     AdmissionIdentity, BackEdgeDecided, ClaimScope, CoConjunct, Config, EntryDecisionScope,
-    LeafRule, LeaveDirection, MemberFinal, NestedVisitLookup, SingleAttachment, TimingFlag,
+    LeafRule, LeaveDirection, MemberFinal, NestedVisitLookup, ScopeRule, SingleAttachment,
+    TimingFlag,
 };
 use admission_model::explore::LeafClass;
 use admission_model::specimens::{
@@ -36,55 +38,80 @@ fn f1_membership_closed_under_nesting() {
     assert!(old.has_refusal("OverlappingLoops"), "{:?}", old.refusals);
 }
 
-/// F2 (Major): a side branch is admitted once per visit it attaches to, each
-/// with its own attachment, and the ceiling counts it at the budget.
+/// F2 (Major): a side branch has the scope of the loop it reads from, so it
+/// is admitted once per visit and the ceiling counts it at the budget.
+/// Revisions 4–5 reached the same admissions through attachment, which
+/// `Config::rev5()` still shows.
 #[test]
-fn f2_side_branch_per_attachment() {
+fn f2_side_branch_scoped_to_its_loop() {
     let m = model(&side_branch(), Config::default());
-    assert!(m.side[m.id("log")]);
+    assert_eq!(m.scope_name("log").as_deref(), Some("review"));
     let (c, e, p) = run(&m, &[("review", 3)]);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
-    let t = e
-        .terminals
+    let visits = |e: &admission_model::explore::Exploration| -> BTreeSet<String> {
+        let t = e
+            .terminals
+            .iter()
+            .find(|t| e.acts(t, "log").len() == 3)
+            .expect("three review visits");
+        e.acts(t, "log").iter().map(|f| e.attachment(*f)).collect()
+    };
+    let want: BTreeSet<String> = ["review#1", "review#2", "review#3"]
         .iter()
-        .find(|t| e.acts(t, "log").len() == 3)
-        .expect("three review visits");
-    let atts: BTreeSet<String> = e.acts(t, "log").iter().map(|f| e.attachment(*f)).collect();
+        .map(|s| (*s).to_string())
+        .collect();
+    assert_eq!(visits(&e), want, "one scope path per admission");
+    let m5 = model(&side_branch(), Config::rev5());
+    let (_c, e5, p5) = run(&m5, &[("review", 3)]);
+    assert_holds(&p5);
     assert_eq!(
-        atts,
-        ["review#1", "review#2", "review#3"]
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect()
+        visits(&e5),
+        want,
+        "revision 5: one attachment per admission"
     );
-    let old = model(
-        &side_branch(),
-        with(|c| c.admission_identity = AdmissionIdentity::Scope),
-    );
-    let (c, _e, p) = run(&old, &[("review", 3)]);
-    assert!(c.accepted());
-    assert!(
-        p.at_most_once
-            .iter()
-            .any(|v| v.contains("multi-admission: log admitted 3 times in scope root")),
-        "{:?}",
-        p.at_most_once
-    );
-    assert!(
-        p.ceiling.iter().any(|v| v.starts_with("log: 3")),
-        "{:?}",
-        p.ceiling
-    );
+    for old in [
+        with(|c| c.scope = ScopeRule::Membership),
+        Config {
+            admission_identity: AdmissionIdentity::Scope,
+            ..Config::rev5()
+        },
+    ] {
+        let (c, _e, p) = run(&model(&side_branch(), old), &[("review", 3)]);
+        assert!(c.accepted());
+        assert!(
+            p.at_most_once
+                .iter()
+                .any(|v| v.contains("multi-admission: log admitted 3 times in scope root")),
+            "{:?}",
+            p.at_most_once
+        );
+        assert!(
+            p.ceiling.iter().any(|v| v.starts_with("log: 3")),
+            "{:?}",
+            p.ceiling
+        );
+    }
 }
 
 /// F3 (Major): joining the side branch with the loop's real exit is refused by
-/// the single-attachment rule, and exploration confirms the cross-visit join
-/// the refusal is about. Under revision 3 the checker accepted it, and the
-/// join either never resolved (a) or stranded silently (b).
+/// the uniform-lifting rule (revision 6) and by the single-attachment rule
+/// (revisions 4–5), and exploration confirms the cross-visit join the refusal
+/// is about. Under revision 3 the checker accepted it, and the join either
+/// never resolved (a) or stranded silently (b).
 #[test]
-fn f3_side_branch_join_refused_by_single_attachment() {
+fn f3_side_branch_join_refused() {
     let m = model(&side_branch_join(), Config::default());
+    let (c, _e, p) = run(&m, &[("review", 2)]);
+    assert!(c.has("UniformLiftingViolated"), "{:?}", c.refusals);
+    assert!(
+        p.other
+            .iter()
+            .any(|v| v.starts_with("cross-visit-join: sink in review#1")),
+        "{:#?}",
+        p.other
+    );
+    let m = model(&side_branch_join(), Config::rev5());
     let (c, e, p) = run(&m, &[("review", 2)]);
     assert!(c.has("SingleAttachmentViolated"), "{:?}", c.refusals);
     assert!(
@@ -117,7 +144,10 @@ fn f3_side_branch_join_refused_by_single_attachment() {
         .filter(|t| e.acts(t, "log").len() == 2)
         .all(|t| e.acts(t, "sink").is_empty()));
     // (b) With rule 0 but without the check: the cross pairing strands.
-    let b = with(|c| c.single_attachment = SingleAttachment::Off);
+    let b = Config {
+        single_attachment: SingleAttachment::Off,
+        ..Config::rev5()
+    };
     let (c, _e, p) = run(&model(&side_branch_join(), b), &[("review", 2)]);
     assert!(c.accepted());
     assert!(

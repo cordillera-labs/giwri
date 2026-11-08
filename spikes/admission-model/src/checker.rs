@@ -13,7 +13,9 @@ use crate::cohort::{evaluate, stop_fires, validate, CohortForm, Eval};
 use crate::config::{
     AgainRule, BackEdgeDecided, CheckerMode, CoConjunct, PerScopeRule, SingleAttachment, TimingFlag,
 };
-use crate::model::{AltC, AtomC, Kind, Model, Refusal, SrcC};
+use crate::model::{
+    AgainAtom, AltC, AtomC, FactScope, Kind, Model, Refusal, ScopeAltKind, ScopeInfo, SrcC,
+};
 use crate::ritual::{Disp, ResultSpec};
 
 #[derive(Clone, Debug, Default)]
@@ -62,6 +64,7 @@ pub fn check(m: &Model) -> CheckReport {
         return rep;
     }
     structural(m, &mut rep);
+    scope_checks(m, &mut rep);
     if m.cfg.timing_flag == TimingFlag::Syntactic {
         flag_timing(m, &mut rep);
     }
@@ -231,7 +234,38 @@ fn structural(m: &Model, rep: &mut CheckReport) {
                 }
             }
         }
-        if let Some(l) = node.entry_of {
+        if let (Some(l), AgainRule::Lifted) = (node.entry_of, m.cfg.again_rule) {
+            // §7.2 rule 1, revision 6: each atom's fact lifts to the loop itself.
+            let atoms = m.scopes.as_ref().map_or(&[][..], |i| &i.again_atoms[x][..]);
+            for a in atoms {
+                let (p, lifted) = (a.producer, a.lifted);
+                if !a.occurs {
+                    rep.notes.push(format!(
+                        "{}'s again names {}, whose fact no reachable state has (§7.3 satisfiability)",
+                        node.name, m.nodes[p].name
+                    ));
+                    continue;
+                }
+                if a.gate && lifted == Some(l) {
+                    continue;
+                }
+                let nested = lifted.is_some_and(|ll| ll != l && m.loop_encloses(l, ll));
+                rep.refuse(
+                    if nested {
+                        "AgainNamesNestedGate"
+                    } else {
+                        "UngatedAgain"
+                    },
+                    format!(
+                        "{}'s again names {}, whose fact lifts to {}, not to {} itself",
+                        node.name,
+                        m.nodes[p].name,
+                        m.loop_name(lifted),
+                        node.name
+                    ),
+                );
+            }
+        } else if let Some(l) = node.entry_of {
             for alt in &m.again_alts[x] {
                 for a in &alt.atoms {
                     let p = a.producer();
@@ -451,7 +485,18 @@ fn structural(m: &Model, rep: &mut CheckReport) {
                                 && rs.iter().any(|r| !r.slots.contains(s))
                         })
                     });
-                    if !(gated_atom || is_exh || specific) {
+                    // Finding S4's refinement: any frontier fact that lifts
+                    // out of `l` is a once fact of it.
+                    let lifted_out = m.cfg.exit_gate_lifted
+                        && m.scopes.as_ref().is_some_and(|info| {
+                            info.alts[x].iter().any(|(_, facts)| {
+                                facts.iter().any(|fs| {
+                                    fs.producer == f
+                                        && fs.lifted.is_none_or(|fl| !m.loop_encloses(l, fl))
+                                })
+                            })
+                        });
+                    if !(gated_atom || is_exh || specific || lifted_out) {
                         rep.refuse(
                             "ExitNotGated",
                             format!(
@@ -643,6 +688,9 @@ struct ScopeAn {
     visible: Vec<usize>,
     projs: Vec<Vec<AS>>,
     proj_succ: Vec<BTreeSet<usize>>,
+    /// The reachable abstract states, kept for the revision-6 once-fact
+    /// queries of lifting.
+    states: Vec<AState>,
 }
 
 struct Analyzer<'m> {
@@ -879,7 +927,7 @@ impl<'m> Analyzer<'m> {
     fn in_subtree(&self, x: usize, lp: Option<usize>) -> bool {
         match lp {
             None => true,
-            Some(l) => self.m.ctx[x].is_some_and(|c| self.m.loop_encloses(l, c)),
+            Some(l) => self.m.scope[x].is_some_and(|c| self.m.loop_encloses(l, c)),
         }
     }
 
@@ -1082,7 +1130,7 @@ impl<'m> Analyzer<'m> {
         let n = m.nodes.len();
         let locals: Vec<usize> = (0..n)
             .filter(|&x| {
-                m.ctx[x] == lp
+                m.scope[x] == lp
                     && matches!(
                         m.nodes[x].kind,
                         Kind::Summon | Kind::Site | Kind::Group | Kind::Gather
@@ -1145,6 +1193,7 @@ impl<'m> Analyzer<'m> {
             visible: visible.into_iter().collect(),
             projs: vec![],
             proj_succ: vec![],
+            states: vec![],
         };
         let width = locals.len() + children.len() + outer.len();
         // Initial states.
@@ -1341,6 +1390,7 @@ impl<'m> Analyzer<'m> {
                 sc.projs.len(),
             ));
         }
+        sc.states = states;
         self.scopes.insert(lp, sc);
     }
 
@@ -1681,6 +1731,474 @@ impl<'m> Analyzer<'m> {
         match self.status(sc, s, p, Some(fa)) {
             AS::Settled(_) | AS::Unadm { may: false } => true,
             AS::Pending | AS::Unknown | AS::Unadm { may: true } => false,
+        }
+    }
+}
+
+// ── §5.2 revision 6: computed scope ──────────────────────────────────────
+
+impl Analyzer<'_> {
+    /// Node `y`'s settlement in scope state `s`: `Some(Some(r))` settled with
+    /// result `r`, `Some(None)` not (yet) settled, `None` not visible here.
+    fn settled_as(&self, sc: &ScopeAn, s: &AState, y: usize) -> Option<Option<u16>> {
+        let m = self.m;
+        if let Some(l) = sc.lp {
+            if m.nodes[y].exh_of == Some(l) {
+                return Some(self.exhausted(sc, s).then_some(0));
+            }
+        }
+        if let Some(i) = Self::slot(sc, y) {
+            let v = s.v[i];
+            return Some((v >= 2).then(|| v - 2));
+        }
+        for (ci, &c) in sc.children.iter().enumerate() {
+            if self.in_subtree(y, Some(c))
+                || m.nodes[y].exh_of.is_some_and(|el| m.loop_encloses(c, el))
+            {
+                let v = s.v[sc.locals.len() + ci];
+                if v < 2 {
+                    return Some(None);
+                }
+                let child = &self.scopes[&Some(c)];
+                let k = child.visible.iter().position(|&z| z == y)?;
+                return match child.projs[(v - 2) as usize][k] {
+                    AS::Settled(r) => Some(Some(r)),
+                    AS::Unknown => None,
+                    AS::Pending | AS::Unadm { .. } => Some(None),
+                };
+            }
+        }
+        None
+    }
+
+    /// §5.2: the fact "`p` settled with a result in `rs`" is a once fact of
+    /// loop `l` when no reachable state of `l`'s §7.1 scope has it settled on
+    /// a visit that continues. A fact the scope cannot see is not shown once.
+    fn once_in(&self, l: usize, p: usize, rs: &[u16]) -> bool {
+        let sc = &self.scopes[&Some(l)];
+        !sc.states.iter().any(|s| {
+            self.continuing(sc, s)
+                && match self.settled_as(sc, s, p) {
+                    Some(Some(r)) => rs.contains(&r),
+                    Some(None) => false,
+                    None => true,
+                }
+        })
+    }
+
+    /// The fact occurs in some reachable state of its producer's scope.
+    fn occurs(&self, p: usize, rs: &[u16]) -> bool {
+        let Some(l) = self.m.scope[p] else {
+            return true;
+        };
+        let sc = &self.scopes[&Some(l)];
+        sc.states
+            .iter()
+            .any(|s| matches!(self.settled_as(sc, s, p), Some(Some(r)) if rs.contains(&r)))
+    }
+
+    /// §5.2 lifting: start at the producer's scope and move out while the
+    /// fact is a once fact of the current loop.
+    fn lift(&self, p: usize, rs: &[u16]) -> Option<usize> {
+        let mut cur = self.m.scope[p];
+        while let Some(l) = cur {
+            if !self.once_in(l, p, rs) {
+                break;
+            }
+            cur = self.m.loops[l].parent;
+        }
+        cur
+    }
+}
+
+/// The scope alternatives of a node: what each of its admissions (or, for a
+/// record, what it summarizes) is anchored on, with the `AltC` whose atoms
+/// and slots restrict the facts.
+fn scope_alts(m: &Model, x: usize) -> Vec<(ScopeAltKind, Vec<usize>, Option<&AltC>)> {
+    let node = &m.nodes[x];
+    if let Some(l) = node.exh_of {
+        let e = m.loops[l].entry;
+        let mut dp: Vec<usize> = m.again_alts[e]
+            .iter()
+            .flat_map(|a| a.dp.iter().copied())
+            .collect();
+        dp.sort_unstable();
+        dp.dedup();
+        return vec![(ScopeAltKind::Record, dp, None)];
+    }
+    if let Some(c) = &node.cohort {
+        let fr = match c.site {
+            Some(site) => vec![m.nodes[site].site.as_ref().unwrap().template],
+            None => c.members.clone(),
+        };
+        return vec![(ScopeAltKind::Record, fr, None)];
+    }
+    if let Some(site) = node.template_of {
+        if !m.cfg.template_inputs_frontier {
+            return vec![(ScopeAltKind::Record, vec![site], None)];
+        }
+        let mut reqs = vec![site];
+        for i in &node.inputs {
+            if !i.optional {
+                reqs.extend(i.src.producer());
+            }
+        }
+        reqs.sort_unstable();
+        reqs.dedup();
+        return vec![(ScopeAltKind::Template, m.frontier(&reqs), None)];
+    }
+    m.alts[x]
+        .iter()
+        .map(|a| (ScopeAltKind::When, a.frontier.clone(), Some(a)))
+        .chain(
+            m.again_alts[x]
+                .iter()
+                .map(|a| (ScopeAltKind::Again, a.frontier.clone(), Some(a))),
+        )
+        .collect()
+}
+
+/// The results of `p` under which consumer `x`'s alternative can be anchored
+/// on it: its atoms on `p` hold, and the slots `x` requires of `p` exist.
+fn fact_results(
+    an: &Analyzer,
+    x: usize,
+    kind: ScopeAltKind,
+    alt: Option<&AltC>,
+    p: usize,
+) -> Vec<u16> {
+    let m = an.m;
+    if m.nodes[p].kind == Kind::Exhaustion {
+        return vec![0];
+    }
+    let mut slots: Vec<&String> = vec![];
+    if kind != ScopeAltKind::Record {
+        for i in &m.nodes[x].inputs {
+            if let SrcC::Slot(q, sl) = &i.src {
+                if *q == p && !i.optional && !i.back_edge {
+                    slots.push(sl);
+                }
+            }
+        }
+        for st in &m.nodes[x].states {
+            let src = match kind {
+                ScopeAltKind::Again => &st.previous,
+                _ => &st.initial,
+            };
+            if let SrcC::Slot(q, sl) = src {
+                if *q == p {
+                    slots.push(sl);
+                }
+            }
+        }
+    }
+    let mut out: Vec<u16> = an.res[p]
+        .iter()
+        .enumerate()
+        .filter(|(_, sp)| {
+            alt.is_none_or(|a| {
+                a.atoms
+                    .iter()
+                    .filter(|at| at.producer() == p)
+                    .all(|at| atom_ok(at, sp))
+            }) && slots.iter().all(|sl| sp.slots.contains(sl))
+        })
+        .map(|(r, _)| u16::try_from(r).unwrap())
+        .collect();
+    if kind == ScopeAltKind::Record {
+        out.push(CANCEL);
+    }
+    out
+}
+
+/// The deepest of several scopes (the root is the shallowest).
+fn deepest(m: &Model, v: &[Option<usize>]) -> Option<usize> {
+    v.iter()
+        .copied()
+        .max_by_key(|l| l.map_or(0, |l| m.loops[l].depth + 1))
+        .flatten()
+}
+
+/// Scope `a` is `b` or encloses it.
+fn scope_encloses(m: &Model, a: Option<usize>, b: Option<usize>) -> bool {
+    match a {
+        None => true,
+        Some(la) => b.is_some_and(|lb| m.loop_encloses(la, lb)),
+    }
+}
+
+/// Every pair of scopes is comparable: they lie on one nesting chain.
+fn on_one_chain(m: &Model, v: &[Option<usize>]) -> bool {
+    v.iter().all(|&a| {
+        v.iter()
+            .all(|&b| scope_encloses(m, a, b) || scope_encloses(m, b, a))
+    })
+}
+
+/// A scope alternative's frontier facts as (producer, lifted scope).
+type LiftedAlt = (ScopeAltKind, Vec<(usize, Option<usize>)>);
+
+/// One round of §5.2 revision 6 under the model's current placement: the
+/// lifted scope of every frontier fact, the scope that implies for every
+/// non-member, and the loops each fact lifted out of.
+#[must_use]
+pub fn computed_scopes(m: &Model) -> (Vec<Option<usize>>, ScopeInfo) {
+    let n = m.nodes.len();
+    let mut an = Analyzer::new(m);
+    let mut rep = CheckReport::default();
+    let mut order: Vec<usize> = (0..m.loops.len()).collect();
+    order.sort_by_key(|&l| std::cmp::Reverse(m.loops[l].depth));
+    for l in order {
+        an.analyze(Some(l), &mut rep);
+    }
+    let lifted: Vec<Vec<LiftedAlt>> = (0..n)
+        .map(|x| {
+            scope_alts(m, x)
+                .into_iter()
+                .map(|(kind, fr, alt)| {
+                    let v = fr
+                        .iter()
+                        .map(|&p| (p, an.lift(p, &fact_results(&an, x, kind, alt, p))))
+                        .collect();
+                    (kind, v)
+                })
+                .collect()
+        })
+        .collect();
+    let mut scope = m.scope.clone();
+    for x in 0..n {
+        let node = &m.nodes[x];
+        if m.ctx[x].is_some() || node.exh_of.is_some() || node.template_of.is_some() {
+            continue;
+        }
+        let all: Vec<Option<usize>> = lifted[x]
+            .iter()
+            .flat_map(|(_, v)| v.iter().map(|f| f.1))
+            .collect();
+        scope[x] = deepest(m, &all);
+    }
+    for x in 0..n {
+        if let (Some(site), None) = (m.nodes[x].template_of, m.ctx[x]) {
+            scope[x] = scope[site];
+        }
+    }
+    // The loops a fact lifted out of: directly (`own`), or inherited from its
+    // producer's frontier facts. An entry's `again` facts come from the
+    // previous visit of its own loop, so exits of loops inside it there are
+    // other instances and are not inherited.
+    let own = |p: usize, l: Option<usize>| -> BTreeSet<usize> {
+        let inner = m.enclosing(scope[p]);
+        let outer = m.enclosing(l);
+        inner.difference(&outer).copied().collect()
+    };
+    let mut nx: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
+    loop {
+        let mut changed = false;
+        for p in 0..n {
+            let mut acc = BTreeSet::new();
+            for (kind, facts) in &lifted[p] {
+                for &(q, lq) in facts {
+                    let mut e = own(q, lq);
+                    e.extend(nx[q].iter().copied());
+                    if *kind == ScopeAltKind::Again {
+                        let lp = m.nodes[p].entry_of.unwrap();
+                        e.retain(|&l| !m.loop_encloses(lp, l));
+                    }
+                    acc.extend(e);
+                }
+            }
+            let enc = m.enclosing(scope[p]);
+            acc.retain(|l| !enc.contains(l));
+            if acc != nx[p] {
+                nx[p] = acc;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let alts = (0..n)
+        .map(|x| {
+            lifted[x]
+                .iter()
+                .map(|(kind, facts)| {
+                    let fs = facts
+                        .iter()
+                        .map(|&(q, lq)| {
+                            let mut exits = own(q, lq);
+                            exits.extend(nx[q].iter().copied());
+                            if *kind == ScopeAltKind::Again {
+                                let lp = m.nodes[x].entry_of.unwrap();
+                                exits.retain(|&l| !m.loop_encloses(lp, l));
+                            }
+                            FactScope {
+                                producer: q,
+                                lifted: lq,
+                                exits,
+                            }
+                        })
+                        .collect();
+                    (*kind, fs)
+                })
+                .collect()
+        })
+        .collect();
+    let again_atoms = (0..n)
+        .map(|x| {
+            let mut v = vec![];
+            for alt in &m.again_alts[x] {
+                for a in &alt.atoms {
+                    let p = a.producer();
+                    let rs: Vec<u16> = an.res[p]
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, sp)| atom_ok(a, sp))
+                        .map(|(r, _)| u16::try_from(r).unwrap())
+                        .collect();
+                    let gate = match a {
+                        AtomC::Outcome(..) => {
+                            m.nodes[p].cohort.is_some()
+                                || m.nodes[p].alphabet.iter().any(|r| r.outcome.is_some())
+                        }
+                        AtomC::Exhausted(_) => true,
+                        _ => false,
+                    };
+                    v.push(AgainAtom {
+                        producer: p,
+                        lifted: an.lift(p, &rs),
+                        gate,
+                        occurs: an.occurs(p, &rs),
+                    });
+                }
+            }
+            v
+        })
+        .collect();
+    (
+        scope,
+        ScopeInfo {
+            alts,
+            again_atoms,
+            converged: false,
+        },
+    )
+}
+
+/// The revision-6 checks of §7.1: every node's computed scope is well defined
+/// (one nesting chain, agreeing alternatives, scope consistency), and every
+/// join satisfies §5.4 rule 5's uniform-lifting rule. Also §7.2 rule 2 in
+/// §5.2's terms, and the §7.3 side-branch report.
+fn scope_checks(m: &Model, rep: &mut CheckReport) {
+    let Some(info) = &m.scopes else { return };
+    if !info.converged {
+        rep.refuse(
+            "ScopeNotConverged",
+            "computed scopes did not reach a fixpoint".into(),
+        );
+    }
+    let names =
+        |v: &[Option<usize>]| -> Vec<String> { v.iter().map(|&l| m.loop_name(l)).collect() };
+    for x in 0..m.nodes.len() {
+        let node = &m.nodes[x];
+        if node.exh_of.is_some() {
+            continue;
+        }
+        let name = &node.name;
+        let free = m.ctx[x].is_none() && node.template_of.is_none();
+        let alts = &info.alts[x];
+        if free {
+            let mut per_alt = vec![];
+            for (_, facts) in alts {
+                let ls: Vec<Option<usize>> = facts.iter().map(|f| f.lifted).collect();
+                if !on_one_chain(m, &ls) {
+                    rep.refuse(
+                        "ScopesNotOnOneChain",
+                        format!(
+                            "{name}: frontier facts {:?} lift to {:?}, which are not on one nesting chain",
+                            facts.iter().map(|f| m.nodes[f.producer].name.clone()).collect::<Vec<_>>(),
+                            names(&ls)
+                        ),
+                    );
+                }
+                per_alt.push(deepest(m, &ls));
+            }
+            if m.cfg.alternatives_agree && per_alt.iter().any(|&a| a != per_alt[0]) {
+                rep.refuse(
+                    "AlternativeScopesDisagree",
+                    format!(
+                        "{name}: its alternatives give the scopes {:?}",
+                        names(&per_alt)
+                    ),
+                );
+            }
+            if let (Some(l), Kind::Summon) = (m.scope[x], node.kind) {
+                rep.notes.push(format!(
+                    "{name}: side branch, admitted once per visit of {}",
+                    m.loop_name(Some(l))
+                ));
+                // §7.2 rule 2 in §5.2's terms: a non-member scoped to a loop
+                // reaches no later sibling's entry of any loop on its chain.
+                for k in m.enclosing(Some(l)) {
+                    for (j, lj) in m.loops.iter().enumerate() {
+                        if j != k && lj.parent == m.loops[k].parent && m.anc[x][lj.entry] {
+                            rep.refuse(
+                                "ExitNotGated",
+                                format!(
+                                    "{name} has scope {} and reaches {}, the entry of a later sibling of {}",
+                                    m.loop_name(Some(l)),
+                                    m.nodes[lj.entry].name,
+                                    m.loop_name(Some(k))
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        } else {
+            for (kind, facts) in alts {
+                if *kind == ScopeAltKind::Record {
+                    continue;
+                }
+                for f in facts {
+                    if !scope_encloses(m, f.lifted, m.scope[x]) {
+                        rep.refuse(
+                            "ScopeInconsistent",
+                            format!(
+                                "{name}: frontier fact {} is local to {}, which is neither {name}'s scope {} nor encloses it; anchor it on a once fact of {}",
+                                m.nodes[f.producer].name,
+                                m.loop_name(f.lifted),
+                                m.loop_name(m.scope[x]),
+                                m.loop_name(f.lifted)
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+        if m.cfg.uniform_lifting {
+            for (kind, facts) in alts {
+                if *kind == ScopeAltKind::Record {
+                    continue;
+                }
+                for l in 0..m.loops.len() {
+                    let local = facts
+                        .iter()
+                        .find(|f| f.lifted.is_some_and(|fl| m.loop_encloses(l, fl)));
+                    let out = facts.iter().find(|f| f.exits.contains(&l));
+                    if let (Some(a), Some(b)) = (local, out) {
+                        rep.refuse(
+                            "UniformLiftingViolated",
+                            format!(
+                                "{name} joins {}, local to each visit of {}, with {}, which lifted out of it",
+                                m.nodes[a.producer].name,
+                                m.loop_name(Some(l)),
+                                m.nodes[b.producer].name
+                            ),
+                        );
+                    }
+                }
+            }
         }
     }
 }

@@ -2,7 +2,7 @@
 //! property 3 exactness (flagged vs actually varying), and state-space sizes.
 //! Prints a table (run with `--nocapture`).
 //!
-//! Under `Config::default()` (revision 5) it asserts:
+//! Under `Config::default()` (revision 6) it asserts:
 //! - soundness: every accepted case explores clean, except documented defects;
 //! - precision: every refused case shows its defect in exploration, except
 //!   structural refusals and documented imprecisions (`Spurious`, which must
@@ -157,13 +157,14 @@ fn survey() {
         .retain(|i| !matches!(&i.source, admission_model::ritual::Source::Slot(p, _) if p == "code_review_results"));
     let rev3 = Config::rev3;
     let rev4 = Config::rev4;
+    let rev5 = Config::rev5;
     let no = Env::default;
     let crash = Env {
         crashes: 1,
         divergent: true,
     };
     let cases: Vec<Case> = vec![
-        // ── Specimens (revision 5) ──
+        // ── Specimens (revision 6) ──
         ("repair", s::repair(), d(), vec![], no(), Clean),
         (
             "review-loop",
@@ -281,7 +282,7 @@ fn survey() {
             no(),
             Clean,
         ),
-        // ── §11 cases 17–25 (revision 5) ──
+        // ── §11 cases 17–25 (revision 6) ──
         (
             "17 nested review loop",
             s::nested_review_loop(),
@@ -338,7 +339,7 @@ fn survey() {
             no(),
             Clean,
         ),
-        // ── Guardrail and review-finding mutations (revision 5) ──
+        // ── Guardrail and review-finding mutations (revision 6) ──
         (
             "any over parallel",
             s::any_over_parallel(),
@@ -395,7 +396,7 @@ fn survey() {
             no(),
             Structural,
         ),
-        // ── Revision-5 rule 1 and N2 ──
+        // ── Revision 6: the side-branch and attachment test set ──
         (
             "again on inner exhaustion",
             s::again_on_inner_exhaustion(),
@@ -421,11 +422,46 @@ fn survey() {
             Clean,
         ),
         (
-            "N2 fail-fast group, crash + divergent claims",
+            "N1 sibling join, two exits",
+            s::sibling_loops_join("exits"),
+            d(),
+            vec![("la", 2), ("lb", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "N1 sibling join, two side branches",
+            s::sibling_loops_join("sides"),
+            d(),
+            vec![("la", 2), ("lb", 2)],
+            no(),
+            Exhibited,
+        ),
+        (
+            "N1 sibling join, side branch + later exit",
+            s::sibling_loops_join("mixed"),
+            d(),
+            vec![("la", 2), ("lb", 2)],
+            no(),
+            Exhibited,
+        ),
+        (
+            "N2 single coordinator, one crash",
             s::fail_fast_group(),
             d(),
             vec![],
-            crash,
+            Env {
+                crashes: 1,
+                divergent: false,
+            },
+            Clean,
+        ),
+        (
+            "R5 merged coordinators' records",
+            s::fail_fast_group(),
+            d(),
+            vec![],
+            Env::merged(),
             Clean,
         ),
         (
@@ -444,22 +480,10 @@ fn survey() {
             no(),
             Exhibited,
         ),
-        // ── Revision-5 findings ──
         (
             "R1 nested exit",
             s::nested_exit(),
             d(),
-            vec![("outer", 2), ("inner", 2)],
-            no(),
-            Documented,
-        ),
-        (
-            "R1 nested exit (every loop)",
-            s::nested_exit(),
-            Config {
-                per_scope: PerScopeRule::EveryLoop,
-                ..d()
-            },
             vec![("outer", 2), ("inner", 2)],
             no(),
             Clean,
@@ -470,34 +494,12 @@ fn survey() {
             d(),
             vec![("review", 2)],
             no(),
-            Documented,
-        ),
-        (
-            "R2 (records inherit)",
-            s::per_visit_cohorts(),
-            Config {
-                records_inherit: true,
-                ..d()
-            },
-            vec![("review", 2)],
-            no(),
             Clean,
         ),
         (
             "R3 per-visit member",
             s::per_visit_member(),
             d(),
-            vec![("review", 2), ("q", 2)],
-            no(),
-            Documented,
-        ),
-        (
-            "R3 (per-visit gated)",
-            s::per_visit_member(),
-            Config {
-                per_visit_gated: true,
-                ..d()
-            },
             vec![("review", 2), ("q", 2)],
             no(),
             Exhibited,
@@ -508,10 +510,187 @@ fn survey() {
             d(),
             vec![("outer", 2), ("inner", 2)],
             no(),
+            Clean,
+        ),
+        (
+            "back-edge input from a nested side branch",
+            s::back_edge_from_nested_side_branch(),
+            d(),
+            vec![("outer", 2), ("inner", 2)],
+            no(),
+            Exhibited,
+        ),
+        // ── Revision-6 findings ──
+        (
+            "S1 alternatives disagree",
+            s::alternatives_disagree(),
+            d(),
+            vec![("round", 2), ("review", 2)],
+            no(),
             Spurious,
         ),
         (
-            "feature, refinements (rev5_refined)",
+            "S1 (deepest)",
+            s::alternatives_disagree(),
+            Config {
+                alternatives_agree: false,
+                ..d()
+            },
+            vec![("round", 2), ("review", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "S2 template input across visits",
+            s::template_cross_visit(),
+            d(),
+            vec![("review", 2)],
+            no(),
+            Documented,
+        ),
+        (
+            "S2 (template inputs as frontier)",
+            s::template_cross_visit(),
+            Config {
+                template_inputs_frontier: true,
+                ..d()
+            },
+            vec![("review", 2)],
+            no(),
+            Exhibited,
+        ),
+        (
+            "S3 post can fail (seen in job)",
+            s::alphabet_lifting(true),
+            d(),
+            vec![("job", 3)],
+            no(),
+            Clean,
+        ),
+        (
+            "S3 post cannot fail (seen at root)",
+            s::alphabet_lifting(false),
+            d(),
+            vec![("job", 3)],
+            no(),
+            Clean,
+        ),
+        (
+            "three-level exit, mid continues",
+            s::three_level_exit(true),
+            d(),
+            vec![("outer", 2), ("mid", 2), ("inner", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "S4 three-level exit, outer continues",
+            s::three_level_exit(false),
+            d(),
+            vec![("outer", 2), ("mid", 2), ("inner", 2)],
+            no(),
+            Spurious,
+        ),
+        (
+            "S4 (rule 2 by lifting)",
+            s::three_level_exit(false),
+            Config {
+                exit_gate_lifted: true,
+                ..d()
+            },
+            vec![("outer", 2), ("mid", 2), ("inner", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "feature, revision-6 refinements",
+            s::feature_loop(&one_failer),
+            Config {
+                alternatives_agree: false,
+                template_inputs_frontier: true,
+                exit_gate_lifted: true,
+                ..d()
+            },
+            vec![("prep", 2), ("plan", 2), ("implement", 2)],
+            no(),
+            Clean,
+        ),
+        // ── Revision 5, for comparison ──
+        (
+            "rev5: N2 crash + divergent claims",
+            s::fail_fast_group(),
+            rev5(),
+            vec![],
+            crash,
+            Clean,
+        ),
+        (
+            "rev5: R1 nested exit",
+            s::nested_exit(),
+            rev5(),
+            vec![("outer", 2), ("inner", 2)],
+            no(),
+            Documented,
+        ),
+        (
+            "rev5: R1 nested exit (every loop)",
+            s::nested_exit(),
+            Config {
+                per_scope: PerScopeRule::EveryLoop,
+                ..rev5()
+            },
+            vec![("outer", 2), ("inner", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "rev5: R2 per-visit cohorts",
+            s::per_visit_cohorts(),
+            rev5(),
+            vec![("review", 2)],
+            no(),
+            Documented,
+        ),
+        (
+            "rev5: R2 (records inherit)",
+            s::per_visit_cohorts(),
+            Config {
+                records_inherit: true,
+                ..rev5()
+            },
+            vec![("review", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "rev5: R3 per-visit member",
+            s::per_visit_member(),
+            rev5(),
+            vec![("review", 2), ("q", 2)],
+            no(),
+            Documented,
+        ),
+        (
+            "rev5: R3 (per-visit gated)",
+            s::per_visit_member(),
+            Config {
+                per_visit_gated: true,
+                ..rev5()
+            },
+            vec![("review", 2), ("q", 2)],
+            no(),
+            Exhibited,
+        ),
+        (
+            "rev5: R4 again on inner exit gate",
+            s::again_on_inner_exit_gate(),
+            rev5(),
+            vec![("outer", 2), ("inner", 2)],
+            no(),
+            Spurious,
+        ),
+        (
+            "rev5: feature, refinements (rev5_refined)",
             s::feature_loop(&one_failer),
             Config::rev5_refined(),
             vec![("prep", 2), ("plan", 2), ("implement", 2)],
@@ -568,7 +747,7 @@ fn survey() {
             s::side_branch(),
             Config {
                 admission_identity: AdmissionIdentity::Scope,
-                ..d()
+                ..rev5()
             },
             vec![("review", 3)],
             no(),
@@ -587,7 +766,7 @@ fn survey() {
             s::side_branch_join(),
             Config {
                 single_attachment: SingleAttachment::Off,
-                ..d()
+                ..rev5()
             },
             vec![("review", 2)],
             no(),
@@ -598,7 +777,7 @@ fn survey() {
             s::nested_back_edge(),
             Config {
                 nested_lookup: NestedVisitLookup::Literal,
-                ..d()
+                ..rev5()
             },
             vec![("outer", 2), ("inner", 2)],
             no(),
@@ -609,7 +788,7 @@ fn survey() {
             s::fail_fast_group(),
             Config {
                 member_final: MemberFinal::MergePrecedence,
-                ..d()
+                ..rev5()
             },
             vec![],
             no(),
@@ -628,7 +807,7 @@ fn survey() {
             s::feature_loop(&one_failer),
             Config {
                 timing_flag: TimingFlag::Syntactic,
-                ..d()
+                ..rev5()
             },
             vec![("prep", 2), ("plan", 2), ("implement", 2)],
             no(),
@@ -650,7 +829,7 @@ fn survey() {
         if !ok {
             bad.push(name);
         }
-        // Soundness under revision 5: an accepted row explores clean, unless
+        // Soundness under revision 6: an accepted row explores clean, unless
         // it is a documented defect.
         if acc && expect != Documented && !p.all_hold() {
             bad.push(name);

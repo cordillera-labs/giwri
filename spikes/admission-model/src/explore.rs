@@ -414,12 +414,12 @@ impl Exploration<'_> {
                         let pv = self.eng.it.scope(path);
                         self.eng.it.path(fs).starts_with(self.eng.it.path(pv))
                     }
-                } else if let Some(pre) = self.eng.prefix_for(self.eng.m.ctx[q], k.scope) {
+                } else if let Some(pre) = self.eng.prefix_for(self.eng.m.scope[q], k.scope) {
                     fs == pre
                 } else {
                     let v = self
                         .eng
-                        .deepest_enclosing(k.scope, self.eng.m.ctx[q].unwrap());
+                        .deepest_enclosing(k.scope, self.eng.m.scope[q].unwrap());
                     self.eng.it.path(fs).starts_with(self.eng.it.path(v))
                 };
                 if !ok {
@@ -538,7 +538,7 @@ impl Exploration<'_> {
         let fp = self.path(f).to_vec();
         let mut keep = 0;
         for (i, (l, _)) in fp.iter().enumerate() {
-            if m.ctx[x].is_some_and(|cx| m.loop_encloses(*l, cx)) {
+            if m.scope[x].is_some_and(|cx| m.loop_encloses(*l, cx)) {
                 keep = i + 1;
             }
         }

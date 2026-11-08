@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::cohort::CohortForm;
-use crate::config::{AdmissionIdentity, AttachmentRule, Config};
+use crate::config::{AdmissionIdentity, AttachmentRule, Config, ScopeRule};
 use crate::ritual::{Atom, Disp, FailFast, Pred, ResultSpec, Ritual};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +153,55 @@ enum AltKind {
     Again,
 }
 
+/// §5.2 revision 6: one frontier fact of one scope alternative, with its
+/// lifted scope and the loops it lifted out of (directly, or inherited
+/// through its producer's own frontier facts).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FactScope {
+    pub producer: usize,
+    pub lifted: Option<usize>,
+    pub exits: BTreeSet<usize>,
+}
+
+/// What kind of admission a scope alternative describes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopeAltKind {
+    /// A `when` alternative, a visit-1 alternative, or a site's collection.
+    When,
+    /// An entry's `again` alternative (visit n+1, from visit n).
+    Again,
+    /// A cohort over its members, a Gather over its template, an `Exhaustion`
+    /// over its loop's decision points: what the record summarizes.
+    Record,
+    /// A template's site plus its inputs (finding S2's refinement only).
+    Template,
+}
+
+/// One `again` atom under §7.2 rule 1, revision 6.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AgainAtom {
+    pub producer: usize,
+    pub lifted: Option<usize>,
+    pub gate: bool,
+    pub occurs: bool,
+}
+
+/// §5.2 revision 6: the computed scopes, as `Model::compile` found them at
+/// the fixpoint, and the facts the §7.1/§7.2/§5.4 scope checks need.
+#[derive(Clone, Debug, Default)]
+pub struct ScopeInfo {
+    /// Per node, per scope alternative: its kind and its frontier facts.
+    pub alts: Vec<Vec<(ScopeAltKind, Vec<FactScope>)>>,
+    /// Per node: for a loop entry, each `again` atom's producer, its lifted
+    /// scope, whether it names a gate outcome or an `Exhaustion`, and whether
+    /// its fact occurs in any reachable state (a fact that never occurs is
+    /// vacuously a once fact and lifts to the root; §7.3, not rule 1, is
+    /// what refuses it).
+    pub again_atoms: Vec<Vec<AgainAtom>>,
+    /// The placement iteration reached a fixpoint.
+    pub converged: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Refusal {
     pub code: &'static str,
@@ -173,6 +222,12 @@ pub struct Model {
     pub anc: Vec<Vec<bool>>,
     pub loops: Vec<LoopInfo>,
     pub ctx: Vec<Option<usize>>,
+    /// §5.2 scope: where a node's Activations (and records) live. Under
+    /// `ScopeRule::Membership` it is `ctx`; under `ScopeRule::Computed` a
+    /// non-member gets the deepest lifted scope of its frontier facts.
+    pub scope: Vec<Option<usize>>,
+    /// Revision 6: the computed-scope facts (`None` under membership scope).
+    pub scopes: Option<ScopeInfo>,
     /// `when` alternatives (visit-1 alternatives for an entry; the collection
     /// requirement for a site).
     pub alts: Vec<Vec<AltC>>,
@@ -249,6 +304,8 @@ impl Model {
             anc: vec![],
             loops: vec![],
             ctx: vec![],
+            scope: vec![],
+            scopes: None,
             alts: vec![],
             again_alts: vec![],
             co: vec![],
@@ -763,12 +820,56 @@ impl Model {
                 })
             })
             .collect();
-        m.attachments();
+        m.scope = m.ctx.clone();
         m.per_visit = vec![false; n];
-        if cfg.attachment == AttachmentRule::Sets {
-            m.classify();
+        if cfg.scope == ScopeRule::Computed {
+            m.compute_scopes();
+        } else {
+            m.attachments();
+            if cfg.attachment == AttachmentRule::Sets {
+                m.classify();
+            }
         }
         m
+    }
+
+    /// §5.2 revision 6: place every non-member at the deepest lifted scope of
+    /// its frontier facts. Lifting needs the §7.1 analysis of each loop, and
+    /// that analysis needs the placement, so iterate from "every non-member
+    /// at the root" (where every fact it reads is visible to every loop's
+    /// projection) to a fixpoint. Each round settles at least one more layer
+    /// of the skeleton, so the node count bounds the rounds. No attachment.
+    fn compute_scopes(&mut self) {
+        let n = self.nodes.len();
+        self.side = vec![false; n];
+        self.side_exits = vec![BTreeSet::new(); n];
+        self.side_loop = vec![None; n];
+        self.att_loops = vec![BTreeSet::new(); n];
+        let structural = !self.acyclic
+            || self.has_refusal("OverlappingLoops")
+            || self.has_refusal("ParallelSiblingLoops");
+        if !structural {
+            for x in 0..n {
+                if let Some(site) = self.nodes[x].template_of {
+                    self.scope[x] = self.ctx[site];
+                }
+            }
+            let mut converged = false;
+            for _ in 0..=n {
+                let (scope, info) = crate::checker::computed_scopes(self);
+                let done = scope == self.scope;
+                self.scope = scope;
+                self.scopes = Some(info);
+                if done {
+                    converged = true;
+                    break;
+                }
+            }
+            if let Some(info) = &mut self.scopes {
+                info.converged = converged;
+            }
+        }
+        self.ceiling_loops = (0..n).map(|x| self.enclosing(self.scope[x])).collect();
     }
 
     /// §5.2 revision 5: classify every node as per-scope or per-visit, with
@@ -1044,6 +1145,20 @@ impl Model {
     #[must_use]
     pub fn ctx_name(&self, node: &str) -> Option<String> {
         self.ctx[self.id(node)].map(|l| self.nodes[self.loops[l].entry].name.clone())
+    }
+
+    /// The entry name of a node's scope loop (§5.2), or `None` for the root.
+    #[must_use]
+    pub fn scope_name(&self, node: &str) -> Option<String> {
+        self.scope[self.id(node)].map(|l| self.nodes[self.loops[l].entry].name.clone())
+    }
+
+    /// The entry name of a loop, or `root`.
+    #[must_use]
+    pub fn loop_name(&self, l: Option<usize>) -> String {
+        l.map_or("root".into(), |l| {
+            self.nodes[self.loops[l].entry].name.clone()
+        })
     }
 
     #[must_use]

@@ -1,4 +1,4 @@
-//! The plan's §11 cases 17–25, each under `Config::default()` (revision 5).
+//! The plan's §11 cases 17–25, each under `Config::default()` (revision 6).
 
 mod common;
 
@@ -37,8 +37,8 @@ fn case17_nested_continuation_only_member() {
     assert!(!c.has("OverlappingLoops"));
 }
 
-/// Case 18: `log` is admitted once per visit, each with its own attachment, and the
-/// work ceiling counts it at the budget.
+/// Case 18: `log` has scope `review`: it is admitted once per visit, each in
+/// its own visit path, and the work ceiling counts it at the budget.
 #[test]
 fn case18_side_branch_per_visit() {
     let m = model(&side_branch(), Config::default());
@@ -52,18 +52,19 @@ fn case18_side_branch_per_visit() {
     assert_holds(&p);
     for t in &e.terminals {
         let logs = e.acts(t, "log");
-        let atts: BTreeSet<String> = logs.iter().map(|f| e.attachment(*f)).collect();
-        assert_eq!(atts.len(), logs.len(), "one attachment per admission");
+        let atts: BTreeSet<String> = logs.iter().map(|f| e.describe(*f)).collect();
+        assert_eq!(atts.len(), logs.len(), "one visit path per admission");
+        assert!(atts.iter().all(|a| a.starts_with("review#")));
         assert_eq!(logs.len(), e.acts(t, "review").len(), "one log per visit");
     }
 }
 
-/// Case 19: `sink` joining `log` with `report` is refused by the single-attachment
-/// rule.
+/// Case 19: `sink` joining `log` with `report` is refused by the
+/// uniform-lifting rule.
 #[test]
 fn case19_side_branch_join_refused() {
     let c = check(&model(&side_branch_join(), Config::default()));
-    assert!(c.has("SingleAttachmentViolated"), "{:?}", c.refusals);
+    assert!(c.has("UniformLiftingViolated"), "{:?}", c.refusals);
     assert_eq!(c.refusals.len(), 1, "{:?}", c.refusals);
 }
 
