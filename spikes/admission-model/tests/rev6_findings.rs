@@ -282,6 +282,7 @@ fn n2_single_coordinator_never_diverges() {
     let env = Env {
         crashes: 1,
         divergent: false,
+        ..Env::default()
     };
     let (c, e, p) = run_env(&m, &[], env);
     assert!(c.accepted(), "{:?}", c.refusals);

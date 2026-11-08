@@ -78,6 +78,11 @@ pub struct Props {
     pub conflict_terminals: usize,
     /// Terminals in which a member was held and its outcome then recovered.
     pub recovered_after_crash: usize,
+    /// Phase 0.5: admissions whose pinned inputs differ between the
+    /// configured resolution rule and the shadow rule.
+    pub resolution_diffs: BTreeSet<String>,
+    /// Terminals in which recovery fenced a launched member (revision 8).
+    pub fenced_terminals: usize,
 }
 
 impl Props {
@@ -104,8 +109,20 @@ pub fn explore<'m>(m: &'m Model, budgets: &[(&str, u32)]) -> Exploration<'m> {
 /// Explore under an environment (coordinator crashes, concurrent claims).
 #[must_use]
 pub fn explore_env<'m>(m: &'m Model, budgets: &[(&str, u32)], env: Env) -> Exploration<'m> {
+    explore_shadow(m, budgets, env, None)
+}
+
+/// Explore, re-resolving every admission under `shadow` too (phase 0.5).
+#[must_use]
+pub fn explore_shadow<'m>(
+    m: &'m Model,
+    budgets: &[(&str, u32)],
+    env: Env,
+    shadow: Option<crate::config::ResolutionRule>,
+) -> Exploration<'m> {
     let mut eng = Engine::new(m, budgets);
     eng.env = env;
+    eng.shadow = shadow;
     let mut st = St::default();
     eng.step(&mut st);
     let mut visited: HashSet<u128> = HashSet::new();
@@ -163,14 +180,25 @@ impl Exploration<'_> {
         let terminals = std::mem::take(&mut self.terminals);
         let mut cache: HashMap<u128, St> = HashMap::new();
         for t in &terminals {
+            if !t.fenced.is_empty() {
+                p.fenced_terminals += 1;
+            }
             for v in &t.viol {
-                if v.starts_with("two-writers") || v.starts_with("cancel-without-stop") {
+                if v.starts_with("resolution-diff") {
+                    p.resolution_diffs.insert(v.clone());
+                    continue;
+                }
+                if v.starts_with("two-writers")
+                    || v.starts_with("cancel-without-stop")
+                    || v.starts_with("launch-after-stop")
+                {
                     p.final_records.insert(v.clone());
                     continue;
                 }
                 if v.starts_with("multi-admission")
                     || v.starts_with("loopvisit-conflict")
                     || v.starts_with("divergent")
+                    || v.starts_with("duplicate-record")
                 {
                     p.at_most_once.insert(v.clone());
                 } else if v.starts_with("undecided") {
@@ -243,8 +271,9 @@ impl Exploration<'_> {
                 (Claim::Cancel, FS::Cancelled { running: false, .. }) => true,
                 (Claim::Cancel, _) => false,
                 (Claim::Launch, FS::Cancelled { running: false, .. }) => {
-                    // Revision 4's recovery may cancel a launched member.
-                    t.recovered.contains(&f)
+                    // Revision 4's recovery may cancel a launched member;
+                    // revision 8's worker or recovery a dispatched one.
+                    t.recovered.contains(&f) || t.prelaunch.contains(&f)
                 }
                 (Claim::Launch, _) => true,
             };
@@ -291,6 +320,7 @@ impl Exploration<'_> {
                 .min()
                 .or_else(|| evs.iter().filter(|e| matches!(e, Ev::Settle(_))).min())
                 .or_else(|| evs.iter().filter(|e| matches!(e, Ev::Launch(_))).min())
+                .or_else(|| evs.iter().filter(|e| matches!(e, Ev::Waking(_))).min())
                 .copied();
             let Some(ev) = ev else { break };
             let s = self.eng.apply_raw(&st, ev);
@@ -363,7 +393,7 @@ impl Exploration<'_> {
                     t,
                     x,
                     &inp.src,
-                    inp.back_edge,
+                    if inp.back_edge { inp.be_loop } else { None },
                     k.scope,
                     &k.anchor,
                     &act.states,
@@ -385,10 +415,11 @@ impl Exploration<'_> {
             let k = self.eng.it.key(a).clone();
             let x = k.node;
             let node = self.eng.m.nodes[x].clone();
-            let mut checks: Vec<(usize, bool, &Val)> = vec![];
+            let mut checks: Vec<(usize, Option<usize>, &Val)> = vec![];
             for (i, inp) in node.inputs.iter().enumerate() {
                 if let SrcC::Slot(q, _) | SrcC::Evidence(q, _) | SrcC::Disp(q) = &inp.src {
-                    checks.push((*q, inp.back_edge, &act.inputs[i]));
+                    let back = if inp.back_edge { inp.be_loop } else { None };
+                    checks.push((*q, back, &act.inputs[i]));
                 }
             }
             for (i, stc) in node.states.iter().enumerate() {
@@ -398,21 +429,24 @@ impl Exploration<'_> {
                     &stc.initial
                 };
                 if let SrcC::Slot(q, _) = src {
-                    checks.push((*q, act.again, &act.states[i]));
+                    let back = act.again.then(|| self.eng.m.nodes[x].entry_of).flatten();
+                    checks.push((*q, back, &act.states[i]));
                 }
             }
             for (q, back, v) in checks {
                 let Val::Fact(f) = v else { continue };
                 let fs = self.eng.it.key(*f).scope;
-                let ok = if back {
-                    let mut path = self.eng.it.path(k.scope).to_vec();
-                    let last = path.last_mut().unwrap();
-                    if last.1 <= 1 {
-                        false
-                    } else {
-                        last.1 -= 1;
-                        let pv = self.eng.it.scope(path);
-                        self.eng.it.path(fs).starts_with(self.eng.it.path(pv))
+                let ok = if let Some(bl) = back {
+                    // The previous visit of the input's loop (§4.4).
+                    let path = self.eng.it.path(k.scope).to_vec();
+                    match path.iter().position(|(l, _)| *l == bl) {
+                        Some(pos) if path[pos].1 > 1 => {
+                            let mut pv = path[..=pos].to_vec();
+                            pv[pos].1 -= 1;
+                            let pv = self.eng.it.scope(pv);
+                            self.eng.it.path(fs).starts_with(self.eng.it.path(pv))
+                        }
+                        _ => false,
                     }
                 } else if let Some(pre) = self.eng.prefix_for(self.eng.m.scope[q], k.scope) {
                     fs == pre

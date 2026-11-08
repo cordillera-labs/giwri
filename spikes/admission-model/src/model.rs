@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::cohort::CohortForm;
-use crate::config::{AdmissionIdentity, AttachmentRule, Config, ScopeRule};
+use crate::config::{AdmissionIdentity, AttachmentRule, Config, PrevVisitRule, ScopeRule};
 use crate::ritual::{Atom, Disp, FailFast, Pred, ResultSpec, Ritual};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,8 +44,10 @@ impl SrcC {
 pub struct InputC {
     pub src: SrcC,
     pub optional: bool,
-    /// §4.4: an input of an entry whose producer is a member of its own loop.
+    /// §4.4: a previous-visit input (revisions 3–7: of an entry only).
     pub back_edge: bool,
+    /// The loop whose previous visit a previous-visit input reads.
+    pub be_loop: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +115,7 @@ pub struct NodeInfo {
     pub max_visits: Option<u32>,
     pub reuse_exact: bool,
     pub effects: bool,
+    pub unsafe_retry: bool,
     pub cohort: Option<CohortC>,
     pub site: Option<SiteC>,
     /// For a template: its site.
@@ -255,6 +258,9 @@ pub struct Model {
     /// `AttachmentRule::Sets` this is also `side`, and `side_exits` holds the
     /// loops whose visits distinguish its admissions.
     pub per_visit: Vec<bool>,
+    /// Revision 8 (§4.4): every fixpoint of the previous-visit
+    /// classification, each as its edges `producer→reader[input]`.
+    pub prev_fixpoints: Vec<Vec<String>>,
     pub refusals: Vec<Refusal>,
 }
 
@@ -319,6 +325,7 @@ impl Model {
             att_loops: vec![],
             ceiling_loops: vec![],
             per_visit: vec![],
+            prev_fixpoints: vec![],
             refusals: vec![],
         };
         let blank = |name: &str, kind: Kind| NodeInfo {
@@ -331,6 +338,7 @@ impl Model {
             max_visits: None,
             reuse_exact: false,
             effects: false,
+            unsafe_retry: false,
             cohort: None,
             site: None,
             template_of: None,
@@ -343,6 +351,7 @@ impl Model {
             n.max_visits = s.max_visits;
             n.reuse_exact = s.reuse_exact;
             n.effects = s.effects;
+            n.unsafe_retry = s.unsafe_retry;
             m.push(n);
         }
         for g in &r.groups {
@@ -386,6 +395,7 @@ impl Model {
                     src,
                     optional: i.optional,
                     back_edge: false,
+                    be_loop: None,
                 });
             }
         }
@@ -508,10 +518,10 @@ impl Model {
         edges.sort_unstable_by_key(|e| (e.0, e.1, format!("{:?}", e.2)));
         edges.dedup();
         m.edges = edges;
-        // Back-edge inputs: an entry's input whose producer the entry reaches
-        // without that edge (and without any again/previous edge). Iterated to
-        // a fixpoint, because removing one may expose no new one but the
-        // definition (§4.4) is circular through membership.
+        // Back-edge inputs. Revisions 3–7 (spike decision 2): an entry's
+        // input whose producer the entry reaches without that edge (and
+        // without any again/previous edge), greedily to a fixpoint. Revision
+        // 8: any member's input, as a fixpoint over membership (§4.4).
         let mut be: BTreeSet<usize> = m
             .edges
             .iter()
@@ -519,31 +529,52 @@ impl Model {
             .filter(|(_, e)| matches!(e.2, EdgeKind::Again | EdgeKind::Previous))
             .map(|(i, _)| i)
             .collect();
-        let mut be_inputs: BTreeSet<usize> = BTreeSet::new();
-        loop {
-            let mut grew = false;
-            for (i, &(p, x, k)) in m.edges.iter().enumerate() {
-                if !matches!(k, EdgeKind::Input(_))
-                    || !entries.contains(&x)
-                    || be_inputs.contains(&i)
-                {
-                    continue;
+        let be_inputs: BTreeSet<usize> = if cfg.prev_visit == PrevVisitRule::EntryOnly {
+            let mut be_inputs: BTreeSet<usize> = BTreeSet::new();
+            loop {
+                let mut grew = false;
+                for (i, &(p, x, k)) in m.edges.iter().enumerate() {
+                    if !matches!(k, EdgeKind::Input(_))
+                        || !entries.contains(&x)
+                        || be_inputs.contains(&i)
+                    {
+                        continue;
+                    }
+                    let adj =
+                        m.adjacency(|j| j != i && !be.contains(&j) && !be_inputs.contains(&j));
+                    if reach(&adj, x)[p] {
+                        be_inputs.insert(i);
+                        grew = true;
+                    }
                 }
-                let adj = m.adjacency(|j| j != i && !be.contains(&j) && !be_inputs.contains(&j));
-                if reach(&adj, x)[p] {
-                    be_inputs.insert(i);
-                    grew = true;
+                if !grew {
+                    break;
                 }
             }
-            if !grew {
-                break;
+            be_inputs
+        } else {
+            let cands = m.prev_visit_candidates(&be);
+            let fx = m.prev_visit_fixpoints(&entries, &be, &cands);
+            m.prev_fixpoints = fx.iter().map(|c| m.edge_names(c)).collect();
+            match fx.len() {
+                1 => fx[0].clone(),
+                0 => {
+                    m.refuse(
+                        "PreviousVisitUnclassified",
+                        "no classification of previous-visit inputs is a fixpoint".into(),
+                    );
+                    BTreeSet::new()
+                }
+                _ => {
+                    let alts: Vec<Vec<String>> = m.prev_fixpoints.clone();
+                    m.refuse(
+                        "AmbiguousPreviousVisit",
+                        format!("{} classifications are fixpoints: {alts:?}", fx.len()),
+                    );
+                    fx[0].clone()
+                }
             }
-        }
-        for &i in &be_inputs {
-            if let (_, x, EdgeKind::Input(k)) = m.edges[i] {
-                m.nodes[x].inputs[k].back_edge = true;
-            }
-        }
+        };
         if !cfg.back_edge_inputs_in_skeleton {
             be.extend(be_inputs.iter().copied());
         }
@@ -611,13 +642,31 @@ impl Model {
                     format!("{} has back-edge dependencies but no max_visits", s.name),
                 );
             }
+            // Revision 8: previous-visit inputs of any member are back-edge
+            // dependencies too (see `members_for`), iterated with membership.
             let mut members = BTreeSet::from([e]);
-            for y in 0..n {
-                let from_e = y == e || m.anc[e][y];
-                let to_bp = bps.iter().any(|&b| b == y || m.anc[y][b]);
-                if from_e && to_bp && m.nodes[y].kind != Kind::Exhaustion {
-                    members.insert(y);
+            loop {
+                let mut deps = bps.clone();
+                if cfg.prev_visit != PrevVisitRule::EntryOnly {
+                    for &i in &be_inputs {
+                        let (p, x, _) = m.edges[i];
+                        if members.contains(&x) {
+                            deps.insert(p);
+                        }
+                    }
                 }
+                let mut next = BTreeSet::from([e]);
+                for y in 0..n {
+                    let from_e = y == e || m.anc[e][y];
+                    let to_bp = deps.iter().any(|&b| b == y || m.anc[y][b]);
+                    if from_e && to_bp && m.nodes[y].kind != Kind::Exhaustion {
+                        next.insert(y);
+                    }
+                }
+                if next == members {
+                    break;
+                }
+                members = next;
             }
             for &b in &bps {
                 if b != e && !m.anc[e][b] {
@@ -727,6 +776,32 @@ impl Model {
                     .min_by_key(|&l| m.loops[l].members.len())
             })
             .collect();
+        // §4.4: each previous-visit input belongs to the innermost loop
+        // containing reader and producer. Revision 8: a member's read of its
+        // own slot is one too (`code` reading `code.work`, §2.5).
+        for &i in &be_inputs {
+            if let (p, x, EdgeKind::Input(k)) = m.edges[i] {
+                let bl = (0..nl)
+                    .filter(|&l| m.loops[l].members.contains(&x) && m.loops[l].members.contains(&p))
+                    .min_by_key(|&l| m.loops[l].members.len())
+                    .or(m.ctx[x]);
+                m.nodes[x].inputs[k].back_edge = true;
+                m.nodes[x].inputs[k].be_loop = bl;
+            }
+        }
+        if cfg.prev_visit != PrevVisitRule::EntryOnly {
+            for x in 0..n {
+                let Some(l) = m.ctx[x] else { continue };
+                for inp in &mut m.nodes[x].inputs {
+                    if inp.src.producer() == Some(x)
+                        && matches!(inp.src, SrcC::Slot(..) | SrcC::Evidence(..) | SrcC::Disp(_))
+                    {
+                        inp.back_edge = true;
+                        inp.be_loop = Some(l);
+                    }
+                }
+            }
+        }
         // Alternatives (§4.3, §5.3).
         m.alts = vec![vec![]; n];
         m.again_alts = vec![vec![]; n];
@@ -797,7 +872,11 @@ impl Model {
                         .collect();
                     !outs.is_empty()
                         && outs.iter().all(|&(i, z)| {
-                            (z == e && m.back_edges_all(i, &be_inputs)) || snapshot.contains(&z)
+                            (z == e && m.back_edges_all(i, &be_inputs))
+                                || (be_inputs.contains(&i)
+                                    && matches!(m.edges[i].2, EdgeKind::Input(k)
+                                        if m.nodes[z].inputs[k].be_loop == Some(l)))
+                                || snapshot.contains(&z)
                         })
                 });
                 if set.len() == before {
@@ -834,6 +913,185 @@ impl Model {
             }
         }
         m
+    }
+
+    /// §4.4 revision 8: the input edges a previous-visit classification may
+    /// contain: those that close a cycle once `again`/`previous` edges are
+    /// removed. Under `MembersOptional`, a non-optional input is never one:
+    /// it is a requirement, so it fixes the order within the visit.
+    fn prev_visit_candidates(&self, base: &BTreeSet<usize>) -> Vec<usize> {
+        let mut out = vec![];
+        for (i, &(p, x, k)) in self.edges.iter().enumerate() {
+            let EdgeKind::Input(k) = k else { continue };
+            if self.cfg.prev_visit == PrevVisitRule::MembersOptional
+                && !self.nodes[x].inputs[k].optional
+            {
+                continue;
+            }
+            let adj = self.adjacency(|j| j != i && !base.contains(&j));
+            if reach(&adj, x)[p] {
+                out.push(i);
+            }
+        }
+        out
+    }
+
+    /// Loop membership (§5.2, with closure when configured) for one set of
+    /// back-edge dependencies, indexed like `entries`.
+    fn members_for(&self, entries: &[usize], back: &BTreeSet<usize>) -> Vec<BTreeSet<usize>> {
+        let n = self.nodes.len();
+        let adj = self.adjacency(|j| !back.contains(&j));
+        let anc: Vec<Vec<bool>> = (0..n).map(|i| reach(&adj, i)).collect();
+        let mut loops: Vec<BTreeSet<usize>> = entries
+            .iter()
+            .map(|&e| {
+                // §4.4 revision 8: the loop's back-edge dependencies include
+                // previous-visit inputs of *any* member, so a producer read
+                // that way by a member is a dependency too (`audit` in the
+                // plan's located message). Iterated with membership.
+                let mut mem = BTreeSet::from([e]);
+                loop {
+                    let bps: BTreeSet<usize> = self
+                        .edges
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, ed)| {
+                            back.contains(i)
+                                && (ed.1 == e
+                                    || (self.cfg.prev_visit != PrevVisitRule::EntryOnly
+                                        && mem.contains(&ed.1)
+                                        && matches!(ed.2, EdgeKind::Input(_))))
+                        })
+                        .map(|(_, ed)| ed.0)
+                        .collect();
+                    let mut next = BTreeSet::from([e]);
+                    for (y, anc_y) in anc.iter().enumerate() {
+                        if (y == e || anc[e][y])
+                            && bps.iter().any(|&b| b == y || anc_y[b])
+                            && self.nodes[y].kind != Kind::Exhaustion
+                        {
+                            next.insert(y);
+                        }
+                    }
+                    if next == mem {
+                        break mem;
+                    }
+                    mem = next;
+                }
+            })
+            .collect();
+        if self.cfg.membership_closed {
+            loop {
+                let mut grew = false;
+                for i in 0..loops.len() {
+                    for j in 0..loops.len() {
+                        if i != j
+                            && loops[i].contains(&entries[j])
+                            && !loops[i].is_superset(&loops[j])
+                        {
+                            let add = loops[j].clone();
+                            loops[i].extend(add);
+                            grew = true;
+                        }
+                    }
+                }
+                if !grew {
+                    break;
+                }
+            }
+        }
+        loops
+    }
+
+    /// §4.4 revision 8, one application of the classification to the
+    /// candidate set `c`: the candidates whose reader and producer share a
+    /// loop (membership under `c`) and whose producer the reader reaches in
+    /// the skeleton `c` leaves, without that edge.
+    fn classify_once(
+        &self,
+        entries: &[usize],
+        base: &BTreeSet<usize>,
+        cands: &[usize],
+        c: &BTreeSet<usize>,
+    ) -> BTreeSet<usize> {
+        let mut back = base.clone();
+        back.extend(c.iter().copied());
+        let loops = self.members_for(entries, &back);
+        cands
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let (p, x, _) = self.edges[i];
+                loops.iter().any(|l| l.contains(&x) && l.contains(&p)) && {
+                    let adj = self.adjacency(|j| j != i && !back.contains(&j));
+                    reach(&adj, x)[p]
+                }
+            })
+            .collect()
+    }
+
+    /// Every fixpoint `c = classify_once(c)` over subsets of the candidates.
+    fn prev_visit_fixpoints(
+        &self,
+        entries: &[usize],
+        base: &BTreeSet<usize>,
+        cands: &[usize],
+    ) -> Vec<BTreeSet<usize>> {
+        assert!(
+            cands.len() <= 16,
+            "{}: {} previous-visit candidates",
+            self.name,
+            cands.len()
+        );
+        let mut out = vec![];
+        for mask in 0u32..(1 << cands.len()) {
+            let c: BTreeSet<usize> = cands
+                .iter()
+                .enumerate()
+                .filter(|(b, _)| mask & (1 << b) != 0)
+                .map(|(_, &i)| i)
+                .collect();
+            if self.classify_once(entries, base, cands, &c) == c {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    fn edge_names(&self, c: &BTreeSet<usize>) -> Vec<String> {
+        c.iter()
+            .map(|&i| {
+                let (p, x, k) = self.edges[i];
+                let k = match k {
+                    EdgeKind::Input(k) => k,
+                    _ => usize::MAX,
+                };
+                format!("{}→{}[{k}]", self.nodes[p].name, self.nodes[x].name)
+            })
+            .collect()
+    }
+
+    /// The naive reading of "iterated to a fixpoint": start from no
+    /// previous-visit inputs and apply the classification to every candidate
+    /// at once, `rounds` times. Returns each round's set.
+    #[must_use]
+    pub fn prev_visit_iteration(&self, rounds: usize) -> Vec<Vec<String>> {
+        let entries: Vec<usize> = self.loops.iter().map(|l| l.entry).collect();
+        let base: BTreeSet<usize> = self
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| matches!(e.2, EdgeKind::Again | EdgeKind::Previous))
+            .map(|(i, _)| i)
+            .collect();
+        let cands = self.prev_visit_candidates(&base);
+        let mut c = BTreeSet::new();
+        let mut out = vec![];
+        for _ in 0..rounds {
+            c = self.classify_once(&entries, &base, &cands, &c);
+            out.push(self.edge_names(&c));
+        }
+        out
     }
 
     /// §5.2 revision 6: place every non-member at the deepest lifted scope of

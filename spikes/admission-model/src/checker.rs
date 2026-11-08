@@ -440,6 +440,15 @@ fn structural(m: &Model, rep: &mut CheckReport) {
                     if m.nodes[mm].effects {
                         rep.refuse("EffectfulFailFastMember", m.nodes[mm].name.clone());
                     }
+                    if m.nodes[mm].unsafe_retry && m.cfg.unsafe_fail_fast_refused {
+                        rep.refuse(
+                            "UnsafeFailFastMember",
+                            format!(
+                                "{}: fail-fast member {} declares ambiguous_retry = \"unsafe\", so recovery cannot fence it",
+                                node.name, m.nodes[mm].name
+                            ),
+                        );
+                    }
                 }
             }
             if !c.is_gather && c.site.is_none() {
@@ -1660,6 +1669,39 @@ impl<'m> Analyzer<'m> {
                 }
             }
         }
+        // §4.9 item 2 / §5.2 "Templates", revision 8 (round 3, Mo6): in a
+        // state where the site has settled, each template input other than
+        // `expansion.item` comes from a strict skeleton ancestor of the
+        // site, or from a producer that can never be admitted in this visit.
+        if m.cfg.template_inputs == TemplateInputs::Ancestors {
+            for t in 0..m.nodes.len() {
+                let Some(site) = m.nodes[t].template_of else {
+                    continue;
+                };
+                if !sc.locals.contains(&site)
+                    || !matches!(self.status(sc, s, site, None), AS::Settled(_))
+                {
+                    continue;
+                }
+                for (i, inp) in m.nodes[t].inputs.iter().enumerate() {
+                    let Some(p) = inp.src.producer() else {
+                        continue;
+                    };
+                    if p == site || m.anc[p][site] {
+                        continue;
+                    }
+                    if !matches!(self.status(sc, s, p, Some(fa)), AS::Unadm { may: false }) {
+                        rep.refuse(
+                            "TemplateInputNotAncestor",
+                            format!(
+                                "{} input {i}: {} is not a skeleton ancestor of site {} and can be admitted in its visit; nothing orders the read",
+                                m.nodes[t].name, m.nodes[p].name, m.nodes[site].name
+                            ),
+                        );
+                    }
+                }
+            }
+        }
         if let Some(e) = entry {
             let dp_alts: Vec<usize> = (0..m.again_alts[e].len())
                 .filter(|&i| self.dp_holds(sc, s, &m.again_alts[e][i]))
@@ -1686,22 +1728,26 @@ impl<'m> Analyzer<'m> {
                     _ => true,
                 });
                 if !at_anchor || prev_ok {
-                    for (i, inp) in m.nodes[e].inputs.iter().enumerate() {
-                        if !inp.back_edge {
-                            continue;
-                        }
-                        let Some(p) = inp.src.producer() else {
-                            continue;
-                        };
-                        self.flag_if_cancelled(sc, s, e, i, p, rep);
-                        if !self.decided(sc, s, p, fa) {
-                            rep.refuse(
-                                "UndecidedBackEdgeInput",
-                                format!(
-                                    "{} input {i}: {} may still be running at the decision point",
-                                    m.nodes[e].name, m.nodes[p].name
-                                ),
-                            );
+                    // Revision 8: previous-visit inputs of any member of
+                    // this loop, decided when visit n+1 is admitted (§4.4).
+                    for x in 0..m.nodes.len() {
+                        for (i, inp) in m.nodes[x].inputs.iter().enumerate() {
+                            if !inp.back_edge || (x != e && inp.be_loop != sc.lp) {
+                                continue;
+                            }
+                            let Some(p) = inp.src.producer() else {
+                                continue;
+                            };
+                            self.flag_if_cancelled(sc, s, x, i, p, rep);
+                            if !self.decided(sc, s, p, fa) {
+                                rep.refuse(
+                                    "UndecidedBackEdgeInput",
+                                    format!(
+                                        "{} input {i}: {} may still be running at the decision point",
+                                        m.nodes[x].name, m.nodes[p].name
+                                    ),
+                                );
+                            }
                         }
                     }
                 }
@@ -1884,7 +1930,12 @@ fn scope_alts(m: &Model, x: usize) -> Vec<(ScopeAltKind, Vec<usize>, Option<&Alt
     }
     if let Some(site) = node.template_of {
         match m.cfg.template_inputs {
-            TemplateInputs::Off => return vec![(ScopeAltKind::Record, vec![site], None)],
+            // Revision 8: template inputs come from site ancestors (or
+            // impossible producers, checked per state) and resolve through
+            // the site's history; only the site anchors a member.
+            TemplateInputs::Off | TemplateInputs::Ancestors => {
+                return vec![(ScopeAltKind::Record, vec![site], None)]
+            }
             TemplateInputs::ScopeConsistency => {
                 // §5.2 revision 7: every input other than `expansion.item`
                 // counts as a frontier fact, for scope consistency only.

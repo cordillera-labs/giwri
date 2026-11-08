@@ -1,10 +1,12 @@
 //! Spike plan §4: review-finding mutations (each refused statically, or
 //! exhibiting the defect under the revision-2 rule and fixed under revisions
-//! 3–6; `Config::default()` is revision 6)
+//! 3–8; `Config::default()` is revision 8)
 //! and guardrail mutations (each refused). Property 7 soundness is checked
 //! alongside: where the checker refuses for timing, exploration must show it.
 
 mod common;
+
+use std::collections::BTreeSet;
 
 use admission_model::checker::check;
 use admission_model::config::{
@@ -166,9 +168,10 @@ fn mo3_stateless_retry_exact_reuse_without_varying_input() {
 fn guardrail_split_without_when() {
     let c = check(&model(&split_without_when(), Config::default()));
     assert!(c.has("NonExclusiveAlternatives"), "{:?}", c.refusals);
+    // Revision 3's membership, with entry-only previous-visit inputs.
     let rev3 = Config {
         membership_closed: false,
-        ..Config::default()
+        ..Config::rev7()
     };
     let lit = check(&model(&split_without_when(), rev3));
     assert!(lit.has("OverlappingLoops"), "{:?}", lit.refusals);
@@ -179,9 +182,10 @@ fn guardrail_review_anchored_on_implement_work() {
     let c = check(&model(&review_on_implement_work(), Config::default()));
     assert!(c.has("ExitNotGated"), "{:?}", c.refusals);
     assert!(c.has("ExitNotExclusiveWithAgain"), "{:?}", c.refusals);
+    // Revision 3's membership, with entry-only previous-visit inputs.
     let rev3 = Config {
         membership_closed: false,
-        ..Config::default()
+        ..Config::rev7()
     };
     let lit = check(&model(&review_on_implement_work(), rev3));
     assert!(lit.has("OverlappingLoops"), "{:?}", lit.refusals);
@@ -205,23 +209,68 @@ fn guardrail_non_optional_back_edge() {
     assert!(c.has("NonOptionalBackEdgeInput"), "{:?}", c.refusals);
 }
 
+/// `report`'s input `i` in every terminal, as (anchor, input) pairs.
+fn report_reads(e: &admission_model::explore::Exploration, i: usize) -> BTreeSet<(String, String)> {
+    e.terminals
+        .iter()
+        .flat_map(|t| {
+            e.acts(t, "report")
+                .into_iter()
+                .map(|a| (e.anchors(a).join("+"), e.input(t, a, i)))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Under the case rules (revision 7) the read is timing-dependent. Under
+/// revision 8's walk (finding U5) the exiting visit's `lint` is never a
+/// causal ancestor of `report`'s anchor, so the read is deterministic: the
+/// latest `lint` on the causal history, which is the *previous* visit's,
+/// reached through `fold#1`'s input, or absent after one visit. The refusal
+/// stays, but its stated reason ("presence would depend on timing") no
+/// longer holds, and the read is not the exiting visit's fact.
 #[test]
 fn guardrail_optional_from_running_member() {
-    let m = model(&optional_from_running_member(), Config::default());
+    let m = model(&optional_from_running_member(), Config::rev7());
     let (c, _e, p) = run(&m, &[("review", 2)]);
     assert!(c.has("UndecidedOptionalInput"), "{:?}", c.refusals);
     assert!(
         !p.undecided.is_empty() || !p.varying_inputs.is_empty(),
         "exploration exhibits the timing dependence"
     );
+    let m = model(&optional_from_running_member(), Config::default());
+    let (c, e, p) = run(&m, &[("review", 2)]);
+    assert!(c.has("UndecidedOptionalInput"), "{:?}", c.refusals);
+    assert!(
+        p.undecided.is_empty() && p.varying_inputs.is_empty(),
+        "{p:#?}"
+    );
+    let reads = report_reads(&e, 2);
+    assert!(
+        reads.contains(&("review#1:decide".into(), "Absent".into())),
+        "{reads:?}"
+    );
+    assert!(
+        reads.contains(&("review#2:decide".into(), "review#1:lint".into())),
+        "{reads:?}"
+    );
 }
 
 #[test]
 fn guardrail_optional_from_side_branch() {
-    let m = model(&optional_from_side_branch(), Config::default());
+    let m = model(&optional_from_side_branch(), Config::rev7());
     let (c, _e, p) = run(&m, &[("review", 2)]);
     assert!(c.has("UndecidedOptionalInput"), "{:?}", c.refusals);
     assert!(!p.undecided.is_empty() || !p.varying_inputs.is_empty());
+    let m = model(&optional_from_side_branch(), Config::default());
+    let (c, e, p) = run(&m, &[("review", 2)]);
+    assert!(c.has("UndecidedOptionalInput"), "{:?}", c.refusals);
+    assert!(
+        p.undecided.is_empty() && p.varying_inputs.is_empty(),
+        "{p:#?}"
+    );
+    // `log` feeds nothing upstream of `report`, so the walk never finds it.
+    assert!(report_reads(&e, 2).iter().all(|(_, v)| v == "Absent"));
 }
 
 #[test]
@@ -234,9 +283,10 @@ fn guardrail_parallel_sibling_loops() {
 /// membership nests `lb` in `la` instead (finding N5, `tests/rev4_findings.rs`).
 #[test]
 fn guardrail_overlapping_loops() {
+    // Revision 3's membership, with entry-only previous-visit inputs.
     let rev3 = Config {
         membership_closed: false,
-        ..Config::default()
+        ..Config::rev7()
     };
     let m = model(&overlapping_loops(), rev3);
     assert!(m.has_refusal("OverlappingLoops"), "{:?}", m.refusals);

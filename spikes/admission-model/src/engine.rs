@@ -6,8 +6,9 @@ use std::rc::Rc;
 
 use crate::cohort::{evaluate, stop_fires, Eval};
 use crate::config::{
-    AdmissionIdentity, AttachmentRule, ClaimRegistration, CoConjunct, Config, GroupBody,
-    HistoryRule, LeaveDirection, MemberFinal, NestedVisitLookup, Recovery, ScopeRule,
+    AdmissionIdentity, AttachmentRule, ClaimRegistration, CoConjunct, Config, ContinuationKeys,
+    GroupBody, HistoryRule, LaunchPoint, LeaveDirection, MemberFinal, NestedVisitLookup, Recovery,
+    ResolutionRule, ScopeRule, WalkFirst,
 };
 use crate::model::{AltC, AtomC, Kind, Model, SrcC};
 use crate::ritual::{Disp, ResultSpec};
@@ -32,6 +33,10 @@ pub struct FactKey {
     pub scope: u32,
     pub anchor: Vec<u32>,
     pub key: u32,
+    /// The continuation in the record key (§5.5): always 0 under
+    /// scope-continuation keys; the plain continuation under revision 7's
+    /// keys, which resume mints anew (round 3, Mo5).
+    pub cont: u8,
 }
 
 /// Structural interning: the same fact identity always gets the same id within
@@ -143,6 +148,22 @@ pub struct St {
     /// Held members whose runner's outcome arrived after recovery.
     pub unheld: BTreeSet<u32>,
     pub crashes: u8,
+    /// The coordinator's current continuation: resume mints a new one (§5.5).
+    pub cont: u8,
+    /// Fail-fast members handed to a worker (`Env::dispatch`).
+    pub dispatched: BTreeSet<u32>,
+    /// Members whose worker recorded the Waking (`Env::dispatch`).
+    pub wakings: BTreeSet<u32>,
+    /// Members whose final record is a pre-launch `cancelled` under a won
+    /// launch claim: the worker saw the stop flag, or recovery fenced a
+    /// dispatched member that never recorded a Waking.
+    pub prelaunch: BTreeSet<u32>,
+    /// Launched members recovery closed `cancelled { started, unknown }`.
+    pub fenced: BTreeSet<u32>,
+    /// Dispatched members whose worker died before recording a Waking, with
+    /// no recovery path (`Recovery::Fenced`, finding U4): nothing can write
+    /// their final record.
+    pub orphans: BTreeSet<u32>,
 }
 
 /// The environment exploration may inflict, beyond settlement order.
@@ -155,6 +176,13 @@ pub struct Env {
     /// per-continuation registration this is only possible when the records
     /// of two independent coordinators for one continuation are merged.
     pub divergent: bool,
+    /// Dispatching a fail-fast member to a worker and the worker recording
+    /// its Waking are two events, so a `GroupStop` can land between them
+    /// (round 3, M2; §11 case 27).
+    pub dispatch: bool,
+    /// A crash may happen in any state with pending work, not only while a
+    /// fail-fast member is pending (§11 case 29).
+    pub crash_anywhere: bool,
 }
 
 impl Env {
@@ -163,8 +191,18 @@ impl Env {
     #[must_use]
     pub fn merged() -> Self {
         Self {
-            crashes: 0,
             divergent: true,
+            ..Self::default()
+        }
+    }
+
+    /// One coordinator crash, with dispatch and Waking separate.
+    #[must_use]
+    pub fn crash_dispatch() -> Self {
+        Self {
+            crashes: 1,
+            dispatch: true,
+            ..Self::default()
         }
     }
 }
@@ -189,6 +227,9 @@ pub enum Ev {
     /// A runner's terminal outcome arriving after recovery already wrote the
     /// member's final record (revision 4): kept as provenance only.
     LateReport(u32),
+    /// A dispatched member's worker reaches the point of recording its
+    /// Waking (`Env::dispatch`).
+    Waking(u32),
 }
 
 /// A §5.4 resolution result.
@@ -231,6 +272,12 @@ pub struct Engine<'m> {
     scratch: Vec<String>,
     /// Memoized attachments, by (fact, inherited).
     att_memo: RefCell<AttMemo>,
+    /// Phase 0.5: re-evaluate every admission and template member under this
+    /// resolution rule too, and record a `resolution-diff` when the pinned
+    /// inputs (or the admission itself) differ.
+    pub shadow: Option<ResolutionRule>,
+    /// How many admissions the shadow comparison evaluated.
+    pub shadow_checks: u64,
 }
 
 /// A visit path: (loop, ordinal) from the root down.
@@ -343,6 +390,8 @@ impl<'m> Engine<'m> {
             plain: spec(Disp::Resolved, None, None, &[]),
             scratch: vec![],
             att_memo: RefCell::new(HashMap::new()),
+            shadow: None,
+            shadow_checks: 0,
         }
     }
 
@@ -838,6 +887,127 @@ impl<'m> Engine<'m> {
         best.map_or(R::Missing, R::Found)
     }
 
+    /// The causal predecessors of a fact (§5.4 revision 8): its admission
+    /// anchors, the facts an Activation resolved as inputs or state, and the
+    /// members a cohort result counted.
+    fn preds(&self, st: &St, g: u32) -> Vec<u32> {
+        let k = self.it.key(g);
+        let mut v = k.anchor.clone();
+        match k.kind {
+            FKind::Act => {
+                if let Some(a) = st.acts.get(&g) {
+                    for val in a.inputs.iter().chain(&a.states) {
+                        if let Val::Fact(f) = val {
+                            v.push(*f);
+                        }
+                    }
+                }
+            }
+            FKind::Cohort => {
+                let coh = self.m.nodes[k.node].cohort.as_ref().unwrap();
+                let template = coh
+                    .site
+                    .map(|s| self.m.nodes[s].site.as_ref().unwrap().template);
+                for &f in st.facts.keys() {
+                    let kk = self.it.key(f);
+                    if kk.kind == FKind::Act
+                        && kk.anchor == k.anchor
+                        && (Some(kk.node) == template
+                            || (coh.members.contains(&kk.node) && kk.scope == k.scope))
+                    {
+                        v.push(f);
+                    }
+                }
+            }
+            FKind::Exh | FKind::Stop => {}
+        }
+        v
+    }
+
+    /// §5.4 revision 8, the bounded causal walk: the first Activation of `p`
+    /// found walking back from `anchors` through `preds`, never entering an
+    /// earlier visit of a loop that encloses the reader's own loop (the
+    /// reader lives in scope `s`).
+    pub fn walk(&mut self, st: &St, p: usize, s: u32, anchors: &[u32]) -> R {
+        let path = self.it.path(s).to_vec();
+        // Revision 2's unscoped history (finding M2), as a walk: no bound.
+        let bound = if self.cfg.history == HistoryRule::Rev2Unscoped {
+            vec![]
+        } else {
+            path[..path.len().saturating_sub(1)].to_vec()
+        };
+        let allowed = |e: &Self, g: u32| e.path_of(g).iter().zip(&bound).all(|(a, b)| a == b);
+        let mut seen = BTreeSet::new();
+        let mut hits = BTreeSet::new();
+        let mut stack: Vec<u32> = anchors.to_vec();
+        while let Some(g) = stack.pop() {
+            if !allowed(self, g) || !seen.insert(g) {
+                continue;
+            }
+            if self.is_node_fact(g, p) {
+                hits.insert(g);
+                continue;
+            }
+            stack.extend(self.preds(st, g));
+        }
+        if self.cfg.walk_first == WalkFirst::Maximal && hits.len() > 1 {
+            // Drop every hit that is a causal ancestor of another hit.
+            let mut older = BTreeSet::new();
+            for &h in &hits {
+                let mut seen = BTreeSet::new();
+                let mut stack = self.preds(st, h);
+                while let Some(g) = stack.pop() {
+                    if !allowed(self, g) || !seen.insert(g) {
+                        continue;
+                    }
+                    if hits.contains(&g) {
+                        older.insert(g);
+                    }
+                    stack.extend(self.preds(st, g));
+                }
+            }
+            hits.retain(|h| !older.contains(h));
+        }
+        if self.cfg.walk_previous_bound {
+            // Finding U1's refinement: a fact of a producer inside loop `l`
+            // counts only from the newest visit of `l` the walk entered, or,
+            // when the reader is inside `l` too, from the reader's visit of
+            // `l` or the one before it. An older hit is no hit.
+            let chain = self.m.enclosing(self.m.scope[p]);
+            hits.retain(|&h| {
+                let hp = self.path_of(h).to_vec();
+                chain.iter().all(|&l| {
+                    let Some(pos) = hp.iter().position(|x| x.0 == l) else {
+                        return true;
+                    };
+                    if path.get(pos).is_some_and(|x| x.0 == l) {
+                        return hp[pos].1 + 1 >= path[pos].1;
+                    }
+                    let newest = seen
+                        .iter()
+                        .filter_map(|&g| {
+                            let gp = self.path_of(g);
+                            (gp.len() > pos && gp[..pos] == hp[..pos] && gp[pos].0 == l)
+                                .then(|| gp[pos].1)
+                        })
+                        .max();
+                    newest.is_none_or(|nw| hp[pos].1 == nw)
+                })
+            });
+        }
+        let v: Vec<u32> = hits.into_iter().collect();
+        if v.len() > 1 {
+            let fs: Vec<String> = v.iter().map(|f| self.describe(*f)).collect();
+            self.scratch.push(format!(
+                "walk-nonunique: {} has {} first hits {fs:?}",
+                self.m.nodes[p].name,
+                v.len()
+            ));
+            return R::Ambiguous;
+        }
+        v.first().map_or(R::Missing, |&f| R::Found(f))
+    }
+
     /// `P`'s fact in a given visit, when `P` may be nested deeper in it.
     pub fn lookup_in_visit(&mut self, st: &St, p: usize, visit: u32, anchors: &[u32]) -> R {
         let lv = self.it.path(visit).last().map(|x| x.0);
@@ -868,20 +1038,56 @@ impl<'m> Engine<'m> {
 
     /// §5.4 rules 1–3 (and 5) for a requirement on producer `p` of a consumer
     /// admitted in scope `s` with `anchors`.
-    pub fn resolve(&mut self, st: &St, p: usize, s: u32, anchors: &[u32], back_edge: bool) -> R {
-        if back_edge {
+    /// `back` names the loop whose previous visit a previous-visit input
+    /// reads (`InputC::be_loop`); revisions 3–7 have only entries' inputs,
+    /// whose loop is the last one on `s`.
+    pub fn resolve(
+        &mut self,
+        st: &St,
+        p: usize,
+        s: u32,
+        anchors: &[u32],
+        back: Option<usize>,
+    ) -> R {
+        if self.cfg.resolution == ResolutionRule::Walk {
+            return self.walk(st, p, s, anchors);
+        }
+        if let Some(l) = back {
             if self.cfg.history == HistoryRule::Rev2Unscoped {
                 return self.latest_in_history(st, p, anchors);
             }
             let path = self.it.path(s).to_vec();
-            let (l, n) = *path.last().unwrap();
+            let Some(pos) = path.iter().position(|(ll, _)| *ll == l) else {
+                return R::Missing;
+            };
+            let n = path[pos].1;
             if n <= 1 {
                 return R::Missing;
             }
-            let mut prev = path[..path.len() - 1].to_vec();
+            let parent = self.it.scope(path[..pos].to_vec());
+            let mut prev = path[..pos].to_vec();
             prev.push((l, n - 1));
             let prev = self.it.scope(prev);
-            return self.lookup_in_visit(st, p, prev, anchors);
+            // Descend from where the history leaves visit n−1: the anchors
+            // themselves for an entry; for a non-entry member (revision 8),
+            // the facts of visit n−1 that a later fact on its history is
+            // anchored on.
+            let h = self.history(anchors, parent);
+            let mut bnd: Vec<u32> = h
+                .iter()
+                .copied()
+                .filter(|&f| self.starts(self.scope_of(f), prev))
+                .filter(|&f| {
+                    anchors.contains(&f)
+                        || h.iter().any(|&g| {
+                            !self.starts(self.scope_of(g), prev)
+                                && self.it.key(g).anchor.contains(&f)
+                        })
+                })
+                .collect();
+            bnd.sort_unstable();
+            bnd.dedup();
+            return self.lookup_in_visit(st, p, prev, &bnd);
         }
         if self.cfg.side_branches_rule3
             && self.m.side[p]
@@ -907,7 +1113,7 @@ impl<'m> Engine<'m> {
         st: &St,
         x: usize,
         src: &SrcC,
-        back_edge: bool,
+        back: Option<usize>,
         s: u32,
         anchors: &[u32],
         states: &[Val],
@@ -917,7 +1123,7 @@ impl<'m> Engine<'m> {
             SrcC::External => V::Present(Val::External),
             SrcC::Item => V::Present(Val::Item(key)),
             SrcC::Slot(p, slot) | SrcC::Evidence(p, slot) => {
-                match self.resolve(st, *p, s, anchors, back_edge) {
+                match self.resolve(st, *p, s, anchors, back) {
                     R::Found(f) => match st.facts.get(&f) {
                         Some(FS::Pending(_)) | None => V::Pending,
                         Some(fs) => {
@@ -937,7 +1143,7 @@ impl<'m> Engine<'m> {
                     R::Missing | R::Ambiguous => V::Absent,
                 }
             }
-            SrcC::Disp(p) => match self.resolve(st, *p, s, anchors, back_edge) {
+            SrcC::Disp(p) => match self.resolve(st, *p, s, anchors, back) {
                 R::Found(f) if Self::settled(st, f) => V::Present(Val::Fact(f)),
                 R::Found(_) => V::Pending,
                 _ => V::Absent,
@@ -946,7 +1152,7 @@ impl<'m> Engine<'m> {
                 if *e == x {
                     return V::Present(states[*k].clone());
                 }
-                match self.resolve(st, *e, s, anchors, false) {
+                match self.resolve(st, *e, s, anchors, None) {
                     R::Found(f) => match st.acts.get(&f).map(|a| a.states[*k].clone()) {
                         Some(Val::Absent) | None => V::Absent,
                         Some(v) => V::Present(v),
@@ -958,7 +1164,7 @@ impl<'m> Engine<'m> {
                 if *e == x {
                     return V::Present(Val::Iter(self.ordinal(s)));
                 }
-                match self.resolve(st, *e, s, anchors, false) {
+                match self.resolve(st, *e, s, anchors, None) {
                     R::Found(f) => V::Present(Val::Iter(self.ordinal(self.scope_of(f)))),
                     _ => V::Absent,
                 }
@@ -1005,7 +1211,7 @@ impl<'m> Engine<'m> {
             let f = if let Some(i) = frontier.iter().position(|&q| q == p) {
                 combo[i]
             } else {
-                match self.resolve(st, p, s, anchors, false) {
+                match self.resolve(st, p, s, anchors, None) {
                     R::Found(f) => f,
                     _ => return false,
                 }
@@ -1148,8 +1354,82 @@ impl<'m> Engine<'m> {
 
     // ── admission (§4.4, §5.3) ──────────────────────────────────────────
 
+    /// Rule 0 of the case rules (an input naming a frontier producer is the
+    /// anchor fact). Under the walk it is a consequence, not a shortcut.
+    fn cases_anchor_rule(&self) -> bool {
+        self.cfg.frontier_inputs_use_anchor && self.cfg.resolution == ResolutionRule::Cases
+    }
+
+    fn render_vals(&self, v: &[Val]) -> Vec<String> {
+        v.iter()
+            .map(|x| match x {
+                Val::Fact(f) => self.describe(*f),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    /// Phase 0.5: compare one pinned resolution under the shadow rule.
+    fn shadow_diff(
+        &mut self,
+        what: &str,
+        a: Option<(&[Val], &[Val])>,
+        b: Option<(&[Val], &[Val])>,
+    ) {
+        self.shadow_checks += 1;
+        if a == b {
+            return;
+        }
+        let show = |e: &Self, x: Option<(&[Val], &[Val])>| {
+            x.map_or("not admitted".to_string(), |(i, s)| {
+                format!(
+                    "inputs {:?} states {:?}",
+                    e.render_vals(i),
+                    e.render_vals(s)
+                )
+            })
+        };
+        let msg = format!(
+            "resolution-diff: {what}: {:?} gives {}, {:?} gives {}",
+            self.cfg.resolution,
+            show(self, a),
+            self.shadow.unwrap(),
+            show(self, b)
+        );
+        self.scratch.push(msg);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn evaluate(
+        &mut self,
+        st: &St,
+        x: usize,
+        adm: Adm,
+        alt: &AltC,
+        combo: &[u32],
+        s_eval: u32,
+        s_new: u32,
+    ) -> Option<Act> {
+        let primary = self.evaluate_rule(st, x, adm, alt, combo, s_eval, s_new);
+        if let Some(rule) = self.shadow.filter(|r| *r != self.cfg.resolution) {
+            let saved = std::mem::take(&mut self.scratch);
+            let keep = self.cfg.resolution;
+            self.cfg.resolution = rule;
+            let other = self.evaluate_rule(st, x, adm, alt, combo, s_eval, s_new);
+            self.cfg.resolution = keep;
+            self.scratch = saved;
+            let what = format!("{} in {}", self.m.nodes[x].name, self.render_scope(s_new));
+            self.shadow_diff(
+                &what,
+                primary.as_ref().map(|a| (&a.inputs[..], &a.states[..])),
+                other.as_ref().map(|a| (&a.inputs[..], &a.states[..])),
+            );
+        }
+        primary
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_rule(
         &mut self,
         st: &St,
         x: usize,
@@ -1195,10 +1475,14 @@ impl<'m> Engine<'m> {
         for stc in &node.states.clone() {
             let v = match adm {
                 Adm::Visit1 | Adm::When => {
-                    self.resolve_src(st, x, &stc.initial, false, s_new, &anchors, &[], 0)
+                    self.resolve_src(st, x, &stc.initial, None, s_new, &anchors, &[], 0)
                 }
                 Adm::Again => match &stc.previous {
-                    SrcC::Slot(p, slot) => match self.lookup_in_visit(st, *p, s_eval, &anchors) {
+                    SrcC::Slot(p, slot) => match if self.cfg.resolution == ResolutionRule::Walk {
+                        self.walk(st, *p, s_new, &anchors)
+                    } else {
+                        self.lookup_in_visit(st, *p, s_eval, &anchors)
+                    } {
                         R::Found(f) => match st.facts.get(&f) {
                             Some(fs @ FS::Settled(_))
                                 if self.spec(f, fs).unwrap().slots.contains(slot) =>
@@ -1210,7 +1494,7 @@ impl<'m> Engine<'m> {
                         },
                         _ => V::Absent,
                     },
-                    other => self.resolve_src(st, x, other, false, s_new, &anchors, &[], 0),
+                    other => self.resolve_src(st, x, other, None, s_new, &anchors, &[], 0),
                 },
             };
             match v {
@@ -1222,7 +1506,7 @@ impl<'m> Engine<'m> {
         for (i, inp) in self.m.nodes[x].inputs.clone().iter().enumerate() {
             let anchored = match &inp.src {
                 SrcC::Slot(p, slot) | SrcC::Evidence(p, slot)
-                    if self.cfg.frontier_inputs_use_anchor && !inp.back_edge =>
+                    if self.cases_anchor_rule() && !inp.back_edge =>
                 {
                     alt.frontier.iter().position(|q| q == p).map(|k| {
                         let f = combo[k];
@@ -1239,7 +1523,7 @@ impl<'m> Engine<'m> {
                         }
                     })
                 }
-                SrcC::Disp(p) if self.cfg.frontier_inputs_use_anchor && !inp.back_edge => alt
+                SrcC::Disp(p) if self.cases_anchor_rule() && !inp.back_edge => alt
                     .frontier
                     .iter()
                     .position(|q| q == p)
@@ -1249,7 +1533,8 @@ impl<'m> Engine<'m> {
             let v = match anchored {
                 Some(v) => v,
                 None => {
-                    self.resolve_src(st, x, &inp.src, inp.back_edge, s_new, &anchors, &states, 0)
+                    let back = if inp.back_edge { inp.be_loop } else { None };
+                    self.resolve_src(st, x, &inp.src, back, s_new, &anchors, &states, 0)
                 }
             };
             match (v, inp.optional) {
@@ -1318,6 +1603,7 @@ impl<'m> Engine<'m> {
                 scope: s_new,
                 anchor: anchors.clone(),
                 key: 0,
+                cont: self.kc(st),
             };
             if let Some(id) = self.it.lookup(&key) {
                 if let Some(a) = st.acts.get(&id) {
@@ -1498,27 +1784,34 @@ impl<'m> Engine<'m> {
                     scope,
                     anchor: vec![sf],
                     key: i,
+                    cont: self.kc(st),
                 };
                 let id = self.it.fact(key);
                 if st.facts.contains_key(&id) {
                     continue;
                 }
-                let mut inputs = vec![];
-                let mut waiting = false;
-                for inp in self.m.nodes[t].inputs.clone() {
-                    match self.resolve_src(st, t, &inp.src, false, scope, &[sf], &[], i) {
-                        V::Present(v) => inputs.push(v),
-                        // A non-optional requirement that is not resolved:
-                        // the member's Waking waits for it, as any admission
-                        // does (§4.9 item 2, §5.3).
-                        V::Pending | V::Absent if !inp.optional => waiting = true,
-                        _ => inputs.push(Val::Absent),
+                let primary = self.template_inputs(st, t, scope, sf, i);
+                if let Some(rule) = self.shadow.filter(|r| *r != self.cfg.resolution) {
+                    let saved = std::mem::take(&mut self.scratch);
+                    let keep = self.cfg.resolution;
+                    self.cfg.resolution = rule;
+                    let other = self.template_inputs(st, t, scope, sf, i);
+                    self.cfg.resolution = keep;
+                    self.scratch = saved;
+                    let what = format!("{} in {}", self.describe(id), self.render_scope(scope));
+                    self.shadow_diff(
+                        &what,
+                        primary.as_ref().map(|v| (&v[..], &[][..])),
+                        other.as_ref().map(|v| (&v[..], &[][..])),
+                    );
+                    for v in self.scratch.drain(..) {
+                        st.viol.insert(v);
                     }
                 }
-                if waiting {
+                let Some(inputs) = primary else {
                     self.scratch.clear();
                     continue;
-                }
+                };
                 if self.cfg.scope == ScopeRule::Computed {
                     let read: Vec<u32> = inputs
                         .iter()
@@ -1550,6 +1843,29 @@ impl<'m> Engine<'m> {
             }
         }
         changed
+    }
+
+    /// A template member's inputs, through the site's anchor (§4.9 item 2).
+    /// `None` while a non-optional requirement is unresolved: the member's
+    /// Waking waits for it, as any admission does (§5.3).
+    fn template_inputs(
+        &mut self,
+        st: &St,
+        t: usize,
+        scope: u32,
+        sf: u32,
+        i: u32,
+    ) -> Option<Vec<Val>> {
+        let mut inputs = vec![];
+        let mut waiting = false;
+        for inp in self.m.nodes[t].inputs.clone() {
+            match self.resolve_src(st, t, &inp.src, None, scope, &[sf], &[], i) {
+                V::Present(v) => inputs.push(v),
+                V::Pending | V::Absent if !inp.optional => waiting = true,
+                _ => inputs.push(Val::Absent),
+            }
+        }
+        (!waiting).then_some(inputs)
     }
 
     // ── cohorts (§4.7–§4.9) ─────────────────────────────────────────────
@@ -1648,10 +1964,25 @@ impl<'m> Engine<'m> {
                     scope: s,
                     anchor: anc.clone(),
                     key: 0,
+                    cont: self.kc(st),
                 };
                 let cid = self.it.fact(ck);
                 if st.facts.contains_key(&cid) {
                     continue;
+                }
+                let dup = st.facts.keys().any(|&f| {
+                    let k = self.it.key(f);
+                    f != cid
+                        && k.kind == FKind::Cohort
+                        && k.node == g
+                        && k.scope == s
+                        && k.anchor == anc
+                });
+                if dup {
+                    st.viol.insert(format!(
+                        "duplicate-record: {} recorded again under another continuation",
+                        self.describe(cid)
+                    ));
                 }
                 let sk = FactKey {
                     kind: FKind::Stop,
@@ -1659,6 +1990,7 @@ impl<'m> Engine<'m> {
                     scope: s,
                     anchor: anc.clone(),
                     key: 0,
+                    cont: self.kc(st),
                 };
                 let sid = self.it.fact(sk);
                 let settled: Vec<String> = members
@@ -1668,6 +2000,20 @@ impl<'m> Engine<'m> {
                     .collect();
                 if let Some(ff) = &coh.fail_fast {
                     if !st.facts.contains_key(&sid) && stop_fires(ff, &settled, n) {
+                        let dup = st.facts.keys().any(|&f| {
+                            let k = self.it.key(f);
+                            f != sid
+                                && k.kind == FKind::Stop
+                                && k.node == g
+                                && k.scope == s
+                                && k.anchor == anc
+                        });
+                        if dup {
+                            st.viol.insert(format!(
+                                "duplicate-record: {} GroupStop recorded again under another continuation",
+                                self.describe(sid)
+                            ));
+                        }
                         st.facts.insert(sid, FS::Settled(0));
                         changed = true;
                     }
@@ -1721,7 +2067,23 @@ impl<'m> Engine<'m> {
         changed
     }
 
-    fn stopped_members(&mut self, st: &St) -> BTreeSet<u32> {
+    /// The record-key continuation for new facts (§5.5).
+    fn kc(&self, st: &St) -> u8 {
+        match self.cfg.continuation_keys {
+            ContinuationKeys::Scope => 0,
+            ContinuationKeys::Plain => st.cont,
+        }
+    }
+
+    /// Members of an occurrence with a `GroupStop`. `any`: under any
+    /// continuation's key (the ground truth); otherwise as the current
+    /// coordinator looks it up, under its own key.
+    fn stopped_members(&mut self, st: &St, any: bool) -> BTreeSet<u32> {
+        let conts: Vec<u8> = if any {
+            (0..=st.cont).collect()
+        } else {
+            vec![self.kc(st)]
+        };
         let mut out = BTreeSet::new();
         for g in 0..self.m.nodes.len() {
             if self.m.nodes[g].kind != Kind::Group
@@ -1730,18 +2092,20 @@ impl<'m> Engine<'m> {
                 continue;
             }
             for (s, anc, members, _) in self.occurrences(st, g) {
-                let sk = FactKey {
-                    kind: FKind::Stop,
-                    node: g,
-                    scope: s,
-                    anchor: anc,
-                    key: 0,
-                };
-                if self
-                    .it
-                    .lookup(&sk)
-                    .is_some_and(|id| st.facts.contains_key(&id))
-                {
+                let hit = conts.iter().any(|&cont| {
+                    let sk = FactKey {
+                        kind: FKind::Stop,
+                        node: g,
+                        scope: s,
+                        anchor: anc.clone(),
+                        key: 0,
+                        cont,
+                    };
+                    self.it
+                        .lookup(&sk)
+                        .is_some_and(|id| st.facts.contains_key(&id))
+                });
+                if hit {
                     out.extend(members);
                 }
             }
@@ -1780,6 +2144,7 @@ impl<'m> Engine<'m> {
                             scope: s,
                             anchor: anchors,
                             key: 0,
+                            cont: self.kc(st),
                         };
                         let id = self.it.fact(key);
                         if st.facts.contains_key(&id) {
@@ -1878,12 +2243,54 @@ impl<'m> Engine<'m> {
     }
 
     pub fn events(&mut self, st: &St) -> Vec<Ev> {
-        let stopped = self.stopped_members(st);
+        let stopped = self.stopped_members(st, false);
         let explicit = self.explicit_launch();
         let lc = self.cfg.member_final == MemberFinal::LaunchOrCancel;
         let mut evs = vec![];
         let mut crashable = false;
+        let dispatch = self.env.dispatch && self.cfg.launch != LaunchPoint::Serialized;
+        let worker = self.cfg.launch == LaunchPoint::WorkerWaking;
         for (&f, fs) in &st.facts {
+            if dispatch && self.fail_fast_member(f) {
+                // Round 3, M2: dispatch, the worker's Waking, the runner.
+                let stop = stopped.contains(&f);
+                let claim = st.claims.get(&f).copied();
+                let dispatched = st.dispatched.contains(&f);
+                let waking = st.wakings.contains(&f);
+                match fs {
+                    FS::Pending(r) if *r != UNSET && !st.lost.contains(&f) => {
+                        crashable = true;
+                        if waking {
+                            evs.push(Ev::Settle(f));
+                            if stop {
+                                evs.push(Ev::Cancel(f, true));
+                            }
+                            if st.held.contains(&f) {
+                                evs.push(Ev::Lose(f));
+                            }
+                        } else if dispatched {
+                            if !st.orphans.contains(&f) {
+                                evs.push(Ev::Waking(f));
+                            }
+                            // Revision 7: launch is the Waking, so a member
+                            // without one is "not launched" to the coordinator.
+                            if worker && stop && claim.is_none() {
+                                evs.push(Ev::Cancel(f, false));
+                            }
+                        } else if !stop {
+                            evs.push(Ev::Launch(f));
+                        } else if claim.is_none() {
+                            evs.push(Ev::Cancel(f, false));
+                        }
+                    }
+                    FS::Cancelled { .. } if worker && dispatched && !waking => {
+                        // The worker records its Waking without checking.
+                        evs.push(Ev::Waking(f));
+                    }
+                    _ => {}
+                }
+                continue;
+            }
             if explicit && self.fail_fast_member(f) {
                 let stop = stopped.contains(&f);
                 let claim = st.claims.get(&f).copied();
@@ -1974,7 +2381,12 @@ impl<'m> Engine<'m> {
                 _ => {}
             }
         }
-        if crashable && st.crashes < self.env.crashes {
+        let open = self.env.crash_anywhere
+            && st
+                .facts
+                .values()
+                .any(|fs| matches!(fs, FS::Pending(r) if *r != UNSET));
+        if (crashable || open) && st.crashes < self.env.crashes {
             evs.push(Ev::Crash);
         }
         evs
@@ -2028,7 +2440,7 @@ impl<'m> Engine<'m> {
                         if lc && !Self::register(&mut s, f, Claim::Launch) {
                             return s;
                         }
-                        let stopped = self.stopped_members(&s);
+                        let stopped = self.stopped_members(&s, true);
                         self.write_final(&mut s, f, FS::Settled(r), &stopped, "runner");
                         if s.held.remove(&f) {
                             s.unheld.insert(f);
@@ -2044,7 +2456,7 @@ impl<'m> Engine<'m> {
                         if !running && lc && !Self::register(&mut s, f, Claim::Cancel) {
                             return s;
                         }
-                        let stopped = self.stopped_members(&s);
+                        let stopped = self.stopped_members(&s, true);
                         let who = if running { "runner" } else { "coordinator" };
                         self.write_final(
                             &mut s,
@@ -2061,11 +2473,66 @@ impl<'m> Engine<'m> {
                     }
                 }
             }
+            Ev::Launch(f) if self.env.dispatch && self.cfg.launch != LaunchPoint::Serialized => {
+                // Dispatch to a worker. Revision 8 registers the launch claim
+                // here, in the coordinator; revision 7 leaves it to the worker.
+                s.dispatched.insert(f);
+                if self.cfg.launch == LaunchPoint::Dispatch {
+                    let ground = self.stopped_members(&s, true);
+                    if Self::register(&mut s, f, Claim::Launch) && ground.contains(&f) {
+                        s.viol.insert(format!(
+                            "launch-after-stop: {} dispatched after its GroupStop",
+                            self.describe(f)
+                        ));
+                    }
+                }
+            }
             Ev::Launch(f) => {
+                let ground = self.stopped_members(&s, true);
+                if ground.contains(&f) && !s.claims.contains_key(&f) && self.env.crash_anywhere {
+                    s.viol.insert(format!(
+                        "launch-after-stop: {} launched after its GroupStop",
+                        self.describe(f)
+                    ));
+                }
                 if lc {
                     Self::register(&mut s, f, Claim::Launch);
                 } else {
                     s.claims.insert(f, Claim::Launch);
+                }
+            }
+            Ev::Waking(f) => {
+                let ground = self.stopped_members(&s, true);
+                if self.cfg.launch == LaunchPoint::WorkerWaking {
+                    // Revision 7 as landed: the worker's Waking is the launch
+                    // claim, registered outside the coordinator's
+                    // serialization and without a stop check.
+                    let fresh = !s.claims.contains_key(&f);
+                    let won = Self::register(&mut s, f, Claim::Launch);
+                    s.wakings.insert(f);
+                    if won && fresh && ground.contains(&f) {
+                        s.viol.insert(format!(
+                            "launch-after-stop: {} recorded its Waking after its GroupStop",
+                            self.describe(f)
+                        ));
+                    }
+                } else {
+                    // Revision 8: the worker checks the coordinator's stop
+                    // flag immediately before recording the Waking.
+                    let seen = self.stopped_members(&s, false);
+                    match s.facts.get(&f).cloned() {
+                        Some(FS::Pending(r)) if seen.contains(&f) => {
+                            let rec = FS::Cancelled {
+                                running: false,
+                                res: r,
+                            };
+                            self.write_final(&mut s, f, rec, &ground, "coordinator (pre-launch)");
+                            s.prelaunch.insert(f);
+                        }
+                        _ => {
+                            s.wakings.insert(f);
+                        }
+                    }
                 }
             }
             Ev::Diverge(f) => {
@@ -2081,13 +2548,80 @@ impl<'m> Engine<'m> {
                 s.lost.insert(f);
             }
             Ev::LateReport(f) => {
-                let stopped = self.stopped_members(&s);
+                let stopped = self.stopped_members(&s, true);
                 let keep = s.facts[&f].clone();
                 self.write_final(&mut s, f, keep, &stopped, "runner (provenance only)");
             }
+            Ev::Crash
+                if matches!(
+                    self.cfg.recovery,
+                    Recovery::Fenced | Recovery::FencedDispatched
+                ) =>
+            {
+                // Revision 8 (round 3, M1, Mo5). Resume mints a new
+                // continuation; the coordinator, its workers and their
+                // sandbox helpers are gone, so no runner reports again.
+                s.crashes += 1;
+                s.cont += 1;
+                let seen = self.stopped_members(&s, false);
+                let ground = self.stopped_members(&s, true);
+                let pending: Vec<(u32, u8)> = s
+                    .facts
+                    .iter()
+                    .filter_map(|(f, fs)| match fs {
+                        FS::Pending(r) if *r != UNSET && self.fail_fast_member(*f) => {
+                            Some((*f, *r))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                for (f, r) in pending {
+                    if !seen.contains(&f) {
+                        // No GroupStop (as this coordinator sees it): the
+                        // landed rules replay or re-dispatch the member.
+                        continue;
+                    }
+                    let launched = s.claims.get(&f) == Some(&Claim::Launch);
+                    let waking = if self.env.dispatch && self.cfg.launch != LaunchPoint::Serialized
+                    {
+                        s.wakings.contains(&f)
+                    } else {
+                        launched
+                    };
+                    if waking {
+                        let rec = FS::Cancelled {
+                            running: true,
+                            res: r,
+                        };
+                        self.write_final(&mut s, f, rec, &ground, "recovery (fenced)");
+                        s.fenced.insert(f);
+                    } else if launched {
+                        // Dispatched, no Waking: the launch claim won, and its
+                        // worker died before recording anything.
+                        if self.cfg.recovery == Recovery::FencedDispatched {
+                            let rec = FS::Cancelled {
+                                running: false,
+                                res: r,
+                            };
+                            self.write_final(&mut s, f, rec, &ground, "recovery (dispatched)");
+                            s.prelaunch.insert(f);
+                        } else {
+                            Self::register(&mut s, f, Claim::Cancel);
+                            s.orphans.insert(f);
+                        }
+                    } else if Self::register(&mut s, f, Claim::Cancel) {
+                        let rec = FS::Cancelled {
+                            running: false,
+                            res: r,
+                        };
+                        self.write_final(&mut s, f, rec, &ground, "recovery");
+                    }
+                }
+            }
             Ev::Crash => {
                 s.crashes += 1;
-                let stopped = self.stopped_members(&s);
+                s.cont += 1;
+                let stopped = self.stopped_members(&s, false);
                 let pending: Vec<(u32, u8)> = s
                     .facts
                     .iter()
@@ -2112,6 +2646,9 @@ impl<'m> Engine<'m> {
                                 };
                                 self.write_final(&mut s, f, rec, &stopped, "recovery");
                             }
+                        }
+                        Recovery::Fenced | Recovery::FencedDispatched => {
+                            unreachable!("handled by the revision-8 crash arm")
                         }
                         Recovery::AfterStopOnly | Recovery::Unconditional => {
                             let cancel = stop || self.cfg.recovery == Recovery::Unconditional;

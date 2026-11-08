@@ -3,7 +3,13 @@
 //! Every place where the plan is ambiguous or where a finding contrasts an
 //! older rule with a newer one is a field here.
 //!
-//! - `Config::default()` is the literal reading of revision 7 (phase 0.2g):
+//! - `Config::default()` is the reading of revision 8 (phase 0.5): the
+//!   bounded causal walk, previous-visit inputs of any member, launch at
+//!   dispatch, fenced recovery, scope-continuation keys, the ancestor rule
+//!   for template inputs. `Config::rev8_literal()` takes the other reading
+//!   of revision 8's two-reading sentences, and `Config::rev8_refined()`
+//!   adds this run's proposed refinements (FINDINGS.md §11).
+//! - `Config::rev7()` is the literal reading of revision 7 (phase 0.2g):
 //!   revision 6's computed scope with the S1–S5 rules folded in.
 //! - `Config::rev6()` is the literal revision-6 reading (phase 0.2e), so each
 //!   of S1–S5 can still be exhibited.
@@ -160,6 +166,18 @@ pub enum Recovery {
     /// member with an unknown result is held, and recovery never writes its
     /// final record. Without a `GroupStop` a crash changes nothing.
     Held,
+    /// Revision 8 as worded (round 3, M1): only under a `GroupStop`, a
+    /// member with no Waking is claimed `cancelled` through the
+    /// launch-or-cancel key, and a launched Waking with no result is closed
+    /// `cancelled { started: true, outcome: unknown }` (fenced: its runner
+    /// died with the coordinator and never reports). A member whose launch
+    /// claim was registered at dispatch but whose worker died before
+    /// recording a Waking has a won launch claim, so the cancel claim loses.
+    Fenced,
+    /// Refinement (finding U4): as `Fenced`, but recovery also closes a
+    /// dispatched member with no Waking `cancelled { started: false }`,
+    /// whatever claim the key holds: no worker survives the coordinator.
+    FencedDispatched,
 }
 
 /// §4.3/§5.2/§5.5: what "at most once" is counted over, and the §4.4 work
@@ -240,6 +258,85 @@ pub enum TemplateInputs {
     /// skeleton ancestors of another requirement, is a frontier fact for
     /// scope consistency and for §5.4 rule 5.
     Pruned,
+    /// Revision 8 (§4.9 item 2, §5.2 "Templates", round 3 Mo6): every input
+    /// other than `expansion.item`, optional ones included, must come from a
+    /// skeleton ancestor of the site, or from a producer that can never be
+    /// admitted in the site's visit. Otherwise `TemplateInputNotAncestor`.
+    /// The inputs then resolve through the site's history and never enter a
+    /// scope alternative.
+    Ancestors,
+}
+
+/// §5.4: how an input is resolved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ResolutionRule {
+    /// Revisions 3–7: the case rules (rule 0 the anchor, rule 1 the previous
+    /// visit, rule 2 the same visit, rule 3 the exiting visit, rule 5 joins).
+    Cases,
+    /// Revision 8: the bounded causal walk. The first Activation of `P`
+    /// found walking back from the anchor through admission anchors and
+    /// resolved inputs, never into an earlier visit of a loop enclosing the
+    /// reader's loop.
+    Walk,
+}
+
+/// §5.4 revision 8: what "the first Activation found" means when the
+/// history is a DAG (finding U2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WalkFirst {
+    /// Literal "Unique" check: the first hit on every path, and every path
+    /// must find the same Activation.
+    PerPath,
+    /// The first hits that are not causal ancestors of another first hit
+    /// ("the most recent `P` before me"); unique when there is one.
+    Maximal,
+}
+
+/// §4.4 previous-visit inputs: which inputs are classified, and how.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PrevVisitRule {
+    /// Revisions 3–7 (spike decision 2): only a loop entry's inputs, from a
+    /// producer the entry reaches without that edge, greedily.
+    EntryOnly,
+    /// Revision 8 as worded: an input of any member `M` from `P` whose edge
+    /// closes a cycle, with `M` and `P` in a common loop, solved as a
+    /// fixpoint. The model enumerates every fixpoint (reachability in the
+    /// skeleton the fixpoint leaves) and refuses when there is not exactly
+    /// one (`AmbiguousPreviousVisit`).
+    Members,
+    /// Refinement (finding U3): as `Members`, but a non-optional input is
+    /// never a candidate, since it is a requirement and so fixes the order
+    /// within the visit. An entry's non-optional read of a later member is
+    /// then an `UnboundedCycle`, not a `NonOptionalBackEdgeInput`.
+    MembersOptional,
+}
+
+/// §4.8: where a fail-fast member's launch claim is registered (round 3, M2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LaunchPoint {
+    /// Revisions 5–7 as the model read them: launching is one atomic step,
+    /// serialized with the coordinator's other claims.
+    Serialized,
+    /// Revision 7 as the landed code would execute it (M2): the coordinator
+    /// hands the member to a worker, and the worker registers the launch
+    /// claim when it records the Waking, outside the serialization and
+    /// without checking for a `GroupStop`. Explored with `Env::dispatch`.
+    WorkerWaking,
+    /// Revision 8: the coordinator registers the launch claim at dispatch;
+    /// the worker checks the stop flag immediately before recording the
+    /// Waking and, on a stop, reports a pre-launch cancellation. Explored
+    /// with `Env::dispatch`; without it, fact-identical to `Serialized`.
+    Dispatch,
+}
+
+/// §5.5: what admission, `LoopVisitKey` and `GroupStop` keys use across
+/// resume (round 3, Mo5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ContinuationKeys {
+    /// Revision 7: the plain continuation, which resume mints anew.
+    Plain,
+    /// Revision 8: the scope continuation, retained across resume.
+    Scope,
 }
 
 /// §5.2 "an admission's attachment is the deepest visit path among its anchor
@@ -407,11 +504,50 @@ pub struct Config {
     /// rule 1. Revision 6 (`false`): rule 1 sees it, as a vacuous once fact
     /// lifted to the root, and reports `UngatedAgain`.
     pub satisfiability_first: bool,
+    /// §5.4 (revision 8): the walk, or the earlier case rules.
+    pub resolution: ResolutionRule,
+    /// §5.4 revision 8: "first" on a DAG history.
+    pub walk_first: WalkFirst,
+    /// §4.4 previous-visit inputs.
+    pub prev_visit: PrevVisitRule,
+    /// §4.8 launch claims.
+    pub launch: LaunchPoint,
+    /// §5.5 keys across resume.
+    pub continuation_keys: ContinuationKeys,
+    /// §4.8 revision 8: a fail-fast member declaring
+    /// `ambiguous_retry = "unsafe"` is refused (`UnsafeFailFastMember`).
+    pub unsafe_fail_fast_refused: bool,
+    /// Refinement (finding U1): under the walk, a producer inside the
+    /// reader's innermost common loop is found only in that loop's current
+    /// or previous visit; an older hit counts as not found. Revision 8 as
+    /// worded (`false`): the walk may return any earlier visit's fact.
+    pub walk_previous_bound: bool,
 }
 
-/// The literal revision-7 reading.
+/// The revision-8 reading (phase 0.5). Where a revision-8 sentence has two
+/// readings, the default is the one under which the plan's own claims hold,
+/// and the literal other reading is a named setting (`WalkFirst::PerPath`,
+/// `Recovery::Fenced`, `PrevVisitRule::Members`).
 impl Default for Config {
     fn default() -> Self {
+        Self {
+            resolution: ResolutionRule::Walk,
+            walk_first: WalkFirst::Maximal,
+            prev_visit: PrevVisitRule::Members,
+            launch: LaunchPoint::Dispatch,
+            continuation_keys: ContinuationKeys::Scope,
+            recovery: Recovery::FencedDispatched,
+            template_inputs: TemplateInputs::Ancestors,
+            unsafe_fail_fast_refused: true,
+            ..Self::rev7()
+        }
+    }
+}
+
+impl Config {
+    /// The literal revision-7 reading (the fifth run's default).
+    #[must_use]
+    pub fn rev7() -> Self {
         Self {
             alternative_scopes: AlternativeScopes::DeepestOnOneChain,
             template_inputs: TemplateInputs::ScopeConsistency,
@@ -421,9 +557,31 @@ impl Default for Config {
             ..Self::rev6()
         }
     }
-}
 
-impl Config {
+    /// Revision 8 with the other reading of its two-reading sentences: the
+    /// per-path "Unique" walk (U2) and recovery's cancel claim competing on
+    /// the launch-or-cancel key (U4).
+    #[must_use]
+    pub fn rev8_literal() -> Self {
+        Self {
+            walk_first: WalkFirst::PerPath,
+            recovery: Recovery::Fenced,
+            ..Self::default()
+        }
+    }
+
+    /// Revision 8 with this run's proposed refinements (FINDINGS.md §11):
+    /// the previous-visit bound on the walk (U1) and optional-only
+    /// classification for non-entry members (U3).
+    #[must_use]
+    pub fn rev8_refined() -> Self {
+        Self {
+            walk_previous_bound: true,
+            prev_visit: PrevVisitRule::MembersOptional,
+            ..Self::default()
+        }
+    }
+
     /// The literal revision-6 reading (the fourth run's default, with S5's
     /// ordering made a switch).
     #[must_use]
@@ -448,7 +606,7 @@ impl Config {
     pub fn rev7_refined() -> Self {
         Self {
             template_inputs: TemplateInputs::Pruned,
-            ..Self::default()
+            ..Self::rev7()
         }
     }
 
@@ -507,6 +665,13 @@ impl Config {
             exit_gate_lifted: false,
             alphabet_independent: false,
             satisfiability_first: false,
+            resolution: ResolutionRule::Cases,
+            walk_first: WalkFirst::Maximal,
+            prev_visit: PrevVisitRule::EntryOnly,
+            launch: LaunchPoint::Serialized,
+            continuation_keys: ContinuationKeys::Scope,
+            unsafe_fail_fast_refused: false,
+            walk_previous_bound: false,
         }
     }
 

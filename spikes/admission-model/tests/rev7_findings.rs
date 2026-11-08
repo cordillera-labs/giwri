@@ -1,4 +1,4 @@
-//! Revision 7 (FINDINGS.md §10): S1–S5 folded in. `Config::default()` is the
+//! Revision 7 (FINDINGS.md §10): S1–S5 folded in. `Config::rev7()` is the
 //! literal revision-7 reading; `Config::rev6()` is the previous default, so
 //! each of S1–S5 still reproduces under it. Also pins where revision 7's
 //! wording differs from the 0.2e refinements, and this run's findings.
@@ -12,7 +12,7 @@ use admission_model::specimens as s;
 use common::{assert_holds, model, run};
 
 fn with(f: impl FnOnce(&mut Config)) -> Config {
-    let mut c = Config::default();
+    let mut c = Config::rev7();
     f(&mut c);
     c
 }
@@ -32,7 +32,7 @@ fn some(x: &str) -> Option<String> {
 #[test]
 fn s1_deepest_scope_over_alternatives() {
     let b = [("round", 2), ("review", 2)];
-    let m = model(&s::alternatives_disagree(), Config::default());
+    let m = model(&s::alternatives_disagree(), Config::rev7());
     assert_eq!(scope(&m, "report"), some("round"));
     let (c, _e, p) = run(&m, &b);
     assert!(c.accepted(), "{:?}", c.refusals);
@@ -48,7 +48,7 @@ fn s1_deepest_scope_over_alternatives() {
 #[test]
 fn s1_alternatives_on_two_sibling_chains_are_refused() {
     let r = s::sibling_loops_join("alts");
-    let c = check(&model(&r, Config::default()));
+    let c = check(&model(&r, Config::rev7()));
     assert!(c.has("ScopesNotOnOneChain"), "{:?}", c.refusals);
     let old = with(|c| c.alternative_scopes = AlternativeScopes::Deepest);
     let c = check(&model(&r, old));
@@ -64,7 +64,7 @@ fn s1_alternatives_on_two_sibling_chains_are_refused() {
 /// Counting the inputs for rule 5 too (the 0.2e refinement) refuses it.
 #[test]
 fn s2_revision7_wording_leaves_the_cross_visit_join() {
-    let m = model(&s::template_cross_visit(), Config::default());
+    let m = model(&s::template_cross_visit(), Config::rev7());
     assert_eq!(scope(&m, "w"), some("review"));
     let (c, _e, p) = run(&m, &[("review", 2)]);
     assert!(c.accepted(), "{:?}", c.refusals);
@@ -99,7 +99,7 @@ fn t2_template_reading_an_inner_loop_artifact() {
     });
     r.get("code_review").input("plan.draft");
     let b = [("prep", 1), ("plan", 2), ("implement", 2)];
-    let c = check(&model(&r, Config::default()));
+    let c = check(&model(&r, Config::rev7()));
     assert!(
         c.refusals
             .iter()
@@ -119,7 +119,7 @@ fn t2_template_reading_an_inner_loop_artifact() {
 #[test]
 fn expansion_inside_a_nested_loop() {
     let b = [("outer", 2), ("inner", 2)];
-    for cfg in [Config::default(), Config::rev7_refined()] {
+    for cfg in [Config::rev7(), Config::rev7_refined()] {
         let m = model(&s::nested_expansion(true), cfg);
         for x in ["fan", "w", "gw"] {
             assert_eq!(scope(&m, x), some("inner"), "{x}");
@@ -136,7 +136,7 @@ fn expansion_inside_a_nested_loop() {
 #[test]
 fn t2_expansion_after_a_nested_loop_reads_its_artifact() {
     let b = [("outer", 2), ("inner", 2)];
-    let m = model(&s::nested_expansion(false), Config::default());
+    let m = model(&s::nested_expansion(false), Config::rev7());
     assert_eq!(scope(&m, "w"), some("outer"));
     let (c, _e, p) = run(&m, &b);
     assert!(
@@ -163,7 +163,7 @@ fn t2_expansion_after_a_nested_loop_reads_its_artifact() {
 #[test]
 fn s3_scope_does_not_follow_failure_alphabets() {
     for fails in [true, false] {
-        let m = model(&s::alphabet_lifting(fails), Config::default());
+        let m = model(&s::alphabet_lifting(fails), Config::rev7());
         assert_eq!(scope(&m, "seen"), some("job"), "post can fail: {fails}");
         assert_eq!(m.worst_case(m.id("seen")), 3);
         let (c, _e, p) = run(&m, &[("job", 3)]);
@@ -181,7 +181,7 @@ fn s3_scope_does_not_follow_failure_alphabets() {
 /// `review` keeps `prep`, `split` keeps `implement`. Crashing suites too.
 #[test]
 fn s3_rescopes_no_plan_specimen() {
-    let m = model(&s::review_loop(true), Config::default());
+    let m = model(&s::review_loop(true), Config::rev7());
     assert_eq!(scope(&m, "report"), None);
     assert_eq!(m.worst_case(m.id("report")), 1);
     let fo = s::FeatureOpts::default;
@@ -197,7 +197,7 @@ fn s3_rescopes_no_plan_specimen() {
             ..fo()
         },
     ] {
-        let f = model(&s::feature_loop(&o), Config::default());
+        let f = model(&s::feature_loop(&o), Config::rev7());
         for x in ["deliver", "escalate"] {
             assert_eq!(scope(&f, x), None, "{x}");
             assert_eq!(f.worst_case(f.id(x)), 1, "{x}");
@@ -220,7 +220,7 @@ fn t3_conservative_lifting_refuses_a_sound_again() {
     let (c, _e, p) = run(&model(&s::alphabet_lifting_nested(), Config::rev6()), &b);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
-    let c = check(&model(&s::alphabet_lifting_nested(), Config::default()));
+    let c = check(&model(&s::alphabet_lifting_nested(), Config::rev7()));
     assert!(c.has("AgainNamesNestedGate"), "{:?}", c.refusals);
     assert!(
         c.refusals.iter().all(
@@ -239,7 +239,7 @@ fn t3_conservative_lifting_refuses_a_sound_again() {
 #[test]
 fn s4_rule2_by_lifting() {
     let b = [("outer", 2), ("mid", 2), ("inner", 2)];
-    let (c, _e, p) = run(&model(&s::three_level_exit(false), Config::default()), &b);
+    let (c, _e, p) = run(&model(&s::three_level_exit(false), Config::rev7()), &b);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
     let c = check(&model(&s::three_level_exit(false), Config::rev6()));
@@ -254,7 +254,7 @@ fn s5_satisfiability_before_rule1() {
         plan_revise: false,
         ..s::FeatureOpts::default()
     };
-    let c = check(&model(&s::feature_loop(&o), Config::default()));
+    let c = check(&model(&s::feature_loop(&o), Config::rev7()));
     assert!(c.accepted(), "{:?}", c.refusals);
     assert!(c.noted("plan's again names plan_check"), "{:?}", c.notes);
     let c = check(&model(&s::feature_loop(&o), Config::rev6()));
@@ -265,7 +265,7 @@ fn s5_satisfiability_before_rule1() {
 
 #[test]
 fn rev7_refuses_no_specimen() {
-    for cfg in [Config::default(), Config::rev7_refined()] {
+    for cfg in [Config::rev7(), Config::rev7_refined()] {
         let fo = s::FeatureOpts::default;
         let accepted = [
             s::repair(),
@@ -347,7 +347,7 @@ fn rev7_refuses_no_specimen() {
 fn presets() {
     assert_eq!(Config::rev6().template_inputs, TemplateInputs::Off);
     assert_eq!(
-        Config::default().template_inputs,
+        Config::rev7().template_inputs,
         TemplateInputs::ScopeConsistency
     );
     assert_eq!(
@@ -356,7 +356,7 @@ fn presets() {
     );
     assert_eq!(Config::rev6().alternative_scopes, AlternativeScopes::Agree);
     assert_eq!(
-        Config::default().alternative_scopes,
+        Config::rev7().alternative_scopes,
         AlternativeScopes::DeepestOnOneChain
     );
 }
@@ -371,7 +371,7 @@ fn presets() {
 fn t4_optional_template_input_crosses_visits() {
     let r = s::template_cross_visit_with(true);
     let frontier = with(|c| c.template_inputs = TemplateInputs::Frontier);
-    for cfg in [Config::default(), frontier, Config::rev6()] {
+    for cfg in [Config::rev7(), frontier, Config::rev6()] {
         let (c, _e, p) = run(&model(&r, cfg), &[("review", 2)]);
         assert!(c.accepted(), "{:?}: {:?}", cfg.template_inputs, c.refusals);
         assert!(

@@ -1199,3 +1199,191 @@ pub fn nested_expansion(in_inner: bool) -> Ritual {
     }
     r
 }
+
+// ── Revision 8 (phase 0.5) ────────────────────────────────────────────────
+
+/// §2.5's attempt loop body: `attempt` (entry), `code` (a non-entry member
+/// reading the previous attempt's `code.work` and `review.notes`), and the
+/// `review` gate. `extra` adds inputs to `code` (e.g. `prep.state.work`).
+fn attempt_loop(r: &mut Ritual, lead: &str, extra: &[&str]) {
+    r.summon("attempt")
+        .max(10)
+        .again(outcome("review", "changes"))
+        .input(lead)
+        .ok(&["context"]);
+    let c = r.summon("code");
+    c.input("attempt.context")
+        .opt("code.work")
+        .opt("review.notes")
+        .input("attempt.iteration.number");
+    for e in extra {
+        c.input(e);
+    }
+    c.ok(&["work"]);
+    r.summon("review")
+        .input("code.work")
+        .out("done", &["verdict", "notes"])
+        .out("changes", &["verdict", "notes"]);
+}
+
+/// §2.5 standalone: a coding agent that corrects its own work. The lead-in
+/// is `plan` → `plan_check: ready`, as in the plan; `ship` takes the result.
+#[must_use]
+pub fn coding_agent() -> Ritual {
+    let mut r = Ritual::new("coding-agent");
+    r.summon("plan").input("project.capture").ok(&["draft"]);
+    r.summon("plan_check")
+        .input("plan.draft")
+        .out("ready", &[])
+        .out("hold", &[]);
+    attempt_loop(&mut r, "plan.draft", &[]);
+    r.get("attempt").when(outcome("plan_check", "ready"));
+    r.summon("ship")
+        .when(any(vec![outcome("review", "done"), exhausted("attempt")]))
+        .input("code.work")
+        .ok(&[]);
+    r
+}
+
+/// §2.5 nested in an outer feature loop, with `prep.state.work` carrying the
+/// work across rounds (`initial = project.capture`, `previous = code.work`).
+#[must_use]
+pub fn coding_agent_nested() -> Ritual {
+    let mut r = Ritual::new("coding-agent-nested");
+    r.summon("prep")
+        .max(5)
+        .again(outcome("judge", "again"))
+        .state("work", "project.capture", "code.work")
+        .input("prep.iteration.number")
+        .ok(&["brief"]);
+    attempt_loop(&mut r, "prep.brief", &["prep.state.work"]);
+    r.summon("judge")
+        .when(any(vec![outcome("review", "done"), exhausted("attempt")]))
+        .input("code.work")
+        .out("accept", &[])
+        .out("again", &[]);
+    r
+}
+
+/// §2.5 with `review` also reading the attempt's context (natural for a
+/// reviewer). `code` and `review` are then both anchored on `attempt`, and
+/// read each other: `code` the previous `review.notes` (optional), `review`
+/// this attempt's `code.work` (non-optional). Two classifications are
+/// fixpoints of §4.4's test (finding U3).
+#[must_use]
+pub fn coding_agent_review_context() -> Ritual {
+    let mut r = coding_agent();
+    r.name = "coding-agent-review-context".into();
+    r.get("review").inputs.insert(
+        0,
+        crate::ritual::Input {
+            source: crate::ritual::src("attempt.context"),
+            optional: false,
+        },
+    );
+    r
+}
+
+/// Two members anchored on the entry that read each other optionally: the
+/// shape §4.4's classification cannot order (finding U3).
+#[must_use]
+pub fn mutual_readers() -> Ritual {
+    let mut r = Ritual::new("mutual-readers");
+    r.summon("e")
+        .max(10)
+        .again(outcome("g", "again"))
+        .input("project.capture")
+        .ok(&["ctx"]);
+    r.summon("a").input("e.ctx").opt("b.out").ok(&["out"]);
+    r.summon("b").input("e.ctx").opt("a.out").ok(&["out"]);
+    r.summon("g")
+        .input("a.out")
+        .input("b.out")
+        .out("done", &[])
+        .out("again", &[]);
+    r.summon("fin")
+        .when(any(vec![outcome("g", "done"), exhausted("e")]))
+        .input("a.out")
+        .ok(&[]);
+    r
+}
+
+/// A member of an outer loop reading a producer in a loop nested downstream
+/// of it: `m` reads `ic.notes`, and `inner` runs after `m` in every `outer`
+/// visit. Its read is a previous-visit input of `outer`, and descends by
+/// `inner`'s exiting visit.
+#[must_use]
+pub fn nested_downstream_reader() -> Ritual {
+    let mut r = Ritual::new("nested-downstream-reader");
+    r.summon("oe")
+        .max(5)
+        .again(outcome("og", "again"))
+        .input("project.capture")
+        .ok(&["ctx"]);
+    r.summon("m").input("oe.ctx").opt("ic.notes").ok(&["out"]);
+    r.summon("ie")
+        .max(5)
+        .again(outcome("ic", "revise"))
+        .input("m.out")
+        .ok(&["d"]);
+    r.summon("ic")
+        .input("ie.d")
+        .out("revise", &["notes"])
+        .out("ok", &["notes"]);
+    r.summon("og")
+        .when(any(vec![outcome("ic", "ok"), exhausted("ie")]))
+        .input("m.out")
+        .out("done", &[])
+        .out("again", &[]);
+    r
+}
+
+/// Finding U1's minimal case: an in-loop producer `p` admitted only on some
+/// visits (`when = g: pass`). `e` reads `p.out` as a previous-visit input.
+/// Visit 1 passes and `q` asks for changes; visit 2 fails `g`. The case rules
+/// give `e#3` nothing (visit 2 produced no `p`); the walk gives `p#1`.
+#[must_use]
+pub fn conditional_previous() -> Ritual {
+    let mut r = Ritual::new("conditional-previous");
+    r.summon("e")
+        .max(10)
+        .again(any(vec![outcome("g", "fail"), outcome("q", "changes")]))
+        .input("project.capture")
+        .opt("p.out")
+        .ok(&["w"]);
+    r.summon("g").input("e.w").out("pass", &[]).out("fail", &[]);
+    r.summon("p")
+        .when(outcome("g", "pass"))
+        .input("e.w")
+        .ok(&["out"]);
+    r.summon("q")
+        .input("p.out")
+        .out("approve", &[])
+        .out("changes", &[]);
+    r.summon("done")
+        .when(any(vec![outcome("q", "approve"), exhausted("e")]))
+        .input("e.w")
+        .ok(&[]);
+    r
+}
+
+/// §11 case 28: a fail-fast member declaring `ambiguous_retry = "unsafe"`.
+#[must_use]
+pub fn unsafe_fail_fast_member() -> Ritual {
+    let mut r = fail_fast_group();
+    r.name = "unsafe-fail-fast-member".into();
+    r.get("integ").unsafe_retry();
+    r
+}
+
+/// A two-member fail-fast group: `fail_fast_group` without `e2e`, small
+/// enough to explore crashes at any point (§11 case 29).
+#[must_use]
+pub fn fail_fast_pair() -> Ritual {
+    let mut r = fail_fast_group();
+    r.name = "fail-fast-pair".into();
+    r.remove("e2e");
+    r.groups[0].members.retain(|m| m != "e2e");
+    r.get("fixit").inputs.pop();
+    r
+}

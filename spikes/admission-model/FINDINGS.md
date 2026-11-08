@@ -6,14 +6,15 @@
 - §7 records phase 0.2a, the re-run against revision 4.
 - §8 records phase 0.2c, the verification of revision 5.
 - §9 records phase 0.2e, the verification of revision 6.
-- §10 records phase 0.2g, the verification of revision 7, with a convergence summary across all runs. Read it first.
+- §10 records phase 0.2g, the verification of revision 7.
+- §11 records phase 0.5, the verification of revision 8, with a convergence summary across all runs. Read it first.
 
-**Model:** `spikes/admission-model/` is a throwaway, `std`-only crate with its own workspace. Run it with `CARGO_TARGET_DIR=$HOME/.cache/giwri-spike-target cargo test`, which takes about three minutes.
+**Model:** `spikes/admission-model/` is a throwaway, `std`-only crate with its own workspace. Run it with `CARGO_TARGET_DIR=$HOME/.cache/giwri-spike-target cargo test`, which takes about four minutes.
 
-Each finding has a test in `tests/findings.rs` (F1–F11), `tests/rev4_findings.rs` (N1–N5 under revision 4), `tests/rev5_findings.rs` (N1–N5 resolved, N2's crash model, R1–R5, all under `Config::rev5()`), `tests/rev6_findings.rs` (the revision-6 test set and S1–S5, under `Config::rev6()`), `tests/rev7_findings.rs` (S1–S5 resolved, T1–T4), `tests/rev4_cases.rs` (§11 cases 17–25) or `tests/mutations.rs`.
+Each finding has a test in `tests/findings.rs` (F1–F11), `tests/rev4_findings.rs` (N1–N5 under revision 4), `tests/rev5_findings.rs` (N1–N5 resolved, N2's crash model, R1–R5, all under `Config::rev5()`), `tests/rev6_findings.rs` (the revision-6 test set and S1–S5, under `Config::rev6()`), `tests/rev7_findings.rs` (S1–S5 resolved, T1–T4, under `Config::rev7()`), `tests/rev8_findings.rs` (cases 26–29, Mo6, U1–U5), `tests/rev4_cases.rs` (§11 cases 17–25) or `tests/mutations.rs`.
 - Every interpretation choice is a named field of `src/config.rs`.
-- `Config::default()` is now the literal revision-7 reading. `Config::rev6()` is the fourth run's revision-6 reading, `Config::rev5()` the third run's revision-5 reading, `Config::rev4()` the second run's revision-4 reading, and `Config::rev3()` the first run's revision-3 reading. `Config::rev4_refined()`, `Config::rev5_refined()` and `Config::rev7_refined()` add those runs' proposed refinements; the 0.2e refinements are single switches (§9, §10).
-- `tests/survey.rs` compares the checker with exhaustive exploration on every case and prints the table in §10.5.
+- `Config::default()` is now the revision-8 reading, and `Config::rev7()` the fifth run's revision-7 reading. `Config::rev8_literal()` and `Config::rev8_refined()` are this run's literal and refined variants (§11). `Config::rev6()` is the fourth run's revision-6 reading, `Config::rev5()` the third run's revision-5 reading, `Config::rev4()` the second run's revision-4 reading, and `Config::rev3()` the first run's revision-3 reading. `Config::rev4_refined()`, `Config::rev5_refined()` and `Config::rev7_refined()` add those runs' proposed refinements; the 0.2e refinements are single switches (§9, §10).
+- `tests/survey.rs` compares the checker with exhaustive exploration on every case and prints the table in §11.5.
 
 ## 1. Summary (revision 3)
 
@@ -1255,3 +1256,319 @@ The legend is as in §8.5. "rev6:" rows use `Config::rev6()`. Rows marked with a
 - the Expansion/Gather runtime beyond the §4.9 contract, and population sizes above 4.
 
 **Run.** 116 tests in 3 min 9 s of wall time, including the build. The survey alone takes 118 s. Peak RSS is about 650 MB, and the target directory is 909 MB.
+
+## 11. Revision 8 verification (phase 0.5)
+
+**Specification.** Plan revision 8 at `b5b06769`: §5.4 (the walk), §4.4 (previous-visit inputs of any member, their classification, members), §2.5 (the coding agent), §4.8 (dispatch, fenced cancellation), §5.5 (resume under a new continuation, scope-continuation keys), §5.2 Templates (inputs from site ancestors only), and §11 cases 26–29.
+
+**Configuration.**
+- `Config::default()` is the revision-8 reading:
+  - `resolution = Walk`;
+  - `walk_first = Maximal`;
+  - `prev_visit = Members`;
+  - `launch = Dispatch`;
+  - `continuation_keys = Scope`;
+  - `recovery = FencedDispatched`;
+  - `template_inputs = Ancestors`;
+  - `unsafe_fail_fast_refused`.
+- `Config::rev7()` is the previous default, unchanged. `rev7_refined()` is now based on it. Every revision-7 pin in `tests/rev7_findings.rs` runs under `rev7()`.
+- `Config::rev8_literal()` is the default with the per-path uniqueness check (`PerPath`, U2) and the literal recovery (`Fenced`, U4).
+- `Config::rev8_refined()` is the default with this run's two proposals:
+  - `walk_previous_bound` (U1);
+  - `MembersOptional`, under which non-optional inputs are never previous-visit candidates (U3).
+
+**Added to the model.**
+- **The walk (§5.4), implemented literally as resolution.**
+  - Predecessors are an Activation's admission anchors, its resolved inputs and its resolved state slots, plus a cohort's members.
+  - The walk is bounded by the reader's enclosing visit: a hit's scope path must agree with the reader's path minus its last element.
+  - Under `Walk`, every admission, template input and `previous` state selection is resolved by the walk.
+  - The revision-7 case rules remain as `Cases`. Their previous-visit lookup is generalized to non-entry readers: it descends from visit n−1's boundary facts, the exiting-visit rule of F5.
+- **Shadow comparison.** `explore_shadow` re-resolves every admission and every template input under the other rule in every explored state, and records each difference. The survey's `walk≠cases` column counts differences against comparisons.
+- **Previous-visit classification (§4.4), as an exact fixpoint.**
+  - The candidates are the input edges that close a cycle once `again` and `previous` edges are removed.
+  - One application keeps a candidate when its reader and producer are members of a common loop, with membership computed under the candidate set, and the producer is reachable from the reader in the skeleton without that edge.
+  - Every subset is tested, up to 16 candidates. No fixpoint gives `PreviousVisitUnclassified`. Several give `AmbiguousPreviousVisit`.
+  - Membership counts a member's previous-visit producer as a back-edge dependency of the loop, as §4.4's list says ("inputs, of *any* member"). This is iterated with membership.
+  - `prev_visit_iteration` is the naive simultaneous iteration, kept to show U3.
+- **Dispatch (`Env::dispatch`).** Launch is dispatch (`Ev::Launch`), and the worker records its Waking later (`Ev::Waking`).
+  - Under `LaunchPoint::Dispatch` the launch claim is taken at dispatch. A worker that finds a `GroupStop` writes a pre-launch `cancelled`.
+  - `LaunchPoint::WorkerWaking` is revision 7 as the code landed: the claim is registered at the Waking, outside the coordinator.
+- **Recovery.**
+  - `Fenced` is the literal §4.8 text: a dispatched member with no Waking is claimed `cancelled` through the launch-or-cancel key.
+  - `FencedDispatched` closes such a member `cancelled` by fencing its dispatch, and closes a launched member `cancelled { started: true }`.
+  - With no stop pending, both replay the member under the landed rules. The late-runner-report and lose paths are gone.
+- **Continuation keys.**
+  - `FactKey` carries the continuation, and every crash mints a new one.
+  - Under `Scope`, keys are scope-continuation keys, the same across resume.
+  - A second record of the same occurrence under another continuation is `duplicate-record`. A launch after the member's recorded stop is `launch-after-stop`.
+  - `Env::crash_anywhere` lets the crash fire at any point with work pending, not only while a fail-fast member runs.
+- **Mo6.** `TemplateInputNotAncestor` is raised for a template input whose producer is neither the site nor a site ancestor, unless it can never be admitted.
+- **`UnsafeFailFastMember`.** It is raised for a fail-fast member declaring `unsafe` retry.
+
+### 11.1 The walk against the revision-7 case rules
+
+| Configuration | Specimens and cases with a difference | Comparisons |
+|---|---|---|
+| default (`Maximal`) | §2.3 at the plan's budgets (`escalate`, 7–16 per row), §2.3 at budgets 3 (`implement#3`, 20), `conditional_previous` (1), and refused rows only (19, R3, U5, Mo6, U3, U2) | 74 differences in 5,278,091 comparisons over every shadowed survey row, refined rows included |
+| `rev8_refined()` | none: every accepted specimen and case agrees, in every explored state | 0 differences in each refined row, for example 89,892 comparisons at budgets 3 and 771,579 over two outer rounds |
+
+- **Equal.** On §2.2, §2.5 (standalone and nested), every lead-in, the reviewers, shards and votes, the fail-fast group, cases 17–25, N1–N5, R1–R4, S1–S5, T2 and every nested-loop case, the two rules agree in every explored state.
+- **Different (U1).** Under the default the walk reaches past visit n−1 when visit n−1 did not produce P. The case rules give nothing there. The plan's intent is the case rules (U1).
+- **Different (refused rows).** Rows the checker refuses differ, for example the F3 side join, U5 and Mo6. The checker refuses each of them on other grounds, and none is a plan specimen.
+
+### 11.2 New findings against revision 8
+
+| # | Severity | Rule | One line |
+|---|---|---|---|
+| U1 | Moderate | §5.4 walk; §4.4 | The walk reaches an *older* visit when visit n−1 did not produce P. That contradicts §4.4's "visit n−1" and §2.3's "absent when the previous visit did not produce it". |
+| U2 | Major | §5.4 Unique | Read literally, "every path finds the same Activation" fails on §2.2's `decide#2`, so §2.2 never reaches its second decision. |
+| U3 | Moderate | §4.4 classification | "Iterated to a fixpoint" is not an algorithm. The naive iteration oscillates on every plan loop. The fixpoint equation has two solutions for natural shapes, including §2.5 with a reviewer that reads the attempt's context. |
+| U4 | Major | §4.8 recovery | Read literally, recovery's cancel claim loses to the launch claim taken at dispatch, so a dispatched member with no Waking is never closed. That is M1's symptom again. |
+| U5 | Minor (rationale) | §4.1, §5.2 Templates | Under the walk, optional reads of a running member or side branch, and Mo6's non-ancestor template inputs, are deterministic. The refusals stand, but "its presence would depend on timing" is no longer why. |
+
+#### U1 (Moderate): the walk reaches past the previous visit
+
+**Case:** `specimens::conditional_previous()`, budgets `e = 3`.
+- `p` runs only when `g` passes, and `e` reads `p.out` as a previous-visit input.
+- Visit 1 passes and `q` asks for changes. Visit 2 fails `g`.
+
+**Result.**
+- The case rules give `e#3` nothing.
+- The walk goes from `e#3` back through `q#2` and `e#2`, finds no `p` in visit 2, and keeps walking into visit 1, where it finds `p#1`. Exploration reports it stale (`e#3:e received e#1:p`).
+- In §2.3 at the plan's budgets, `escalate` ("all from the final implementation visit") receives the previous visit's `code_review_results` population after a failing test visit (`tests/rev8_findings.rs::u1_escalate_receives_an_earlier_review_population`). At budgets 3, `implement#3` receives `implement#1`'s review.
+
+**Which side is right.** The case rules. §4.4 says "visit n−1 … absent on visit 1". §2.3's comments say "absent when the previous visit did not produce it". §3.1 describes the read as "the previous attempt's". The walk as written has no notion of "the previous visit". It stops only at the reader's enclosing visit.
+
+**Proposed.** "A hit inside a loop that also contains the reader counts only when it lies in the newest visit of that loop the walk has entered, or at visit n−1 of a common loop. Otherwise that path finds nothing." This is `walk_previous_bound`. Under it the walk equals the case rules on every accepted specimen (§11.1).
+
+#### U2 (Major): "every path finds the same" blocks §2.2
+
+**Case:** §2.2 (`review_loop(false)`) under `rev8_literal()`, budget 2.
+
+**Result.**
+- `decide#2` reads `summarize.summary`.
+- The path through its anchor finds `summarize#2`.
+- The path `check#2 ← review#2 ← fold#1 ← decide#1` finds `summarize#1`, because every predecessor path is walked and `summarize#1` is first on that one.
+- The read is not unique, so `decide#2` is never admitted (`walk-nonunique: summarize has 2 first hits`). The same happens in §2.3.
+
+**Which side is right.** The plan's samples. §2.2 obviously means the current visit's `summarize`.
+
+**Proposed.** "The first Activation of P is the one no other Activation of P found by the walk follows causally (the most recent)." That is `WalkFirst::Maximal`, the default. With it, the uniqueness question reduces to the case rules' exclusivity, and no specimen gains a refusal.
+
+#### U3 (Moderate): the previous-visit classification
+
+**Results.**
+- **Naive iteration does not terminate.** Applying the test to all candidates at once, starting from none, alternates between "every cycle edge" and "none". This happens on §2.5, nested §2.5 and §2.3 (`prev_visit_iteration`). With no previous-visit inputs, nothing is a member, so every cycle edge qualifies; with all of them, the skeleton loses the edges that made `P` reachable.
+- **The fixpoint equation is unique on every plan specimen.** That covers §2.2, §2.3 (every variant), §2.5 standalone and nested, and every §11 case. Reachability must be taken in the skeleton, not in the full graph.
+- **Two members reading each other** (`mutual_readers`) has two fixpoints, one for each direction. Nothing in §4.4 picks one. The model refuses it as `AmbiguousPreviousVisit` under every configuration.
+- **A member reading a producer in a nested loop downstream** (`nested_downstream_reader`) also has two fixpoints. The second classifies the inner entry's non-optional read of `m.out` as previous-visit, which rotates `m` into the inner loop. It is then refused as overlapping.
+- **§2.5 with `review` also reading `attempt.context`** (`coding_agent_review_context`) has two fixpoints. The intended one is that `code` reads the previous `review.notes`. The second is that `review` reads the previous `code.work` and `code` the current `review.notes`. It is a fixpoint because §4.4 makes a member's previous-visit producer a back-edge dependency, so `code` stays a member. This is a natural way to write §2.5.
+- **Located refusal.** The plan's own located-message example, `audit` reading `code.work` with `code` reading `audit.report`, is classified previous-visit (`audit` becomes a member through that dependency). It is refused with `UndecidedBackEdgeInput`, as §4.4 says.
+
+**Proposed.**
+- Replace "iterated to a fixpoint" with: "a non-optional input is never a previous-visit input; it is a requirement and orders the visit. Among optional inputs, the classification is the unique solution of the equation; if there is none, or more than one, the Ritual is refused, naming the inputs."
+- Under that rule (`MembersOptional`, in `rev8_refined()`), §2.5 with the reviewer's context read and the nested downstream reader each have one fixpoint and are accepted and clean. Mutual readers stay refused, and the plan specimens are unchanged.
+- The implementation needs a solver, not an iteration. Enumerating subsets is exact for the at most 16 candidates seen here. A practical one is the greatest fixpoint from "all optional cycle edges", followed by a uniqueness check.
+
+#### U4 (Major-leaning): literal fenced recovery strands a dispatched member
+
+**Case:** `fail_fast_group` with `Env::crash_dispatch()` under `rev8_literal()`.
+
+**Result.**
+- The coordinator crashes after `GroupStop` while a member is dispatched but has no Waking.
+- On resume, §4.8 "claims `cancelled` through the launch-or-cancel key". But under revision 8 the launch claim is taken at dispatch, so the key is already won.
+- The worker died with the coordinator, so nothing writes the member's final record. The group result waits forever (`not_quiescent`, `orphans`).
+- The survey row shows `admitted-nondet×3` and 126 conflict terminals as well.
+
+**Proposed.** "Recovery fences a dispatched member's lease and closes it `cancelled { started: false }`. The launch claim at dispatch does not prevent this, because the fence makes the dispatch's later Waking impossible." That is `FencedDispatched`, the default. Under it, case 28 always terminates without an operator (§11.3).
+
+#### U5 (Minor, rationale): optional reads are deterministic under the walk
+
+**Cases.** "optional from running member", "optional from side branch", S2 and T4 under the default.
+
+**Result.**
+- Each is still refused, as `UndecidedOptionalInput` or `TemplateInputNotAncestor`.
+- Exploration is clean with no varying input. The walk resolves only through causal predecessors, so a producer that is not an ancestor resolves to the newest causal one, possibly the previous visit's, or to nothing, deterministically.
+- Under `rev7()` the same reads vary with timing, and S2/T4 still show `cross-visit-join`.
+
+**Assessment.** Keep the refusals: the value read is surprising, often the previous visit's `lint`. But §4.1's and §5.2's justification, "would depend on timing", should read "would resolve to an earlier visit's fact or nothing, whatever this visit does".
+
+### 11.3 §11 cases 26–29 and Mo6
+
+| Case | Result (default) | Comparison |
+|---|---|---|
+| 26 coding agent | Holds. `code#n` gets `code#(n−1).work` and `review#(n−1).notes`, and nothing on attempt 1. `review#n` gets `code#n`. Clean at 24 states. | — |
+| 26 nested, `prep.state.work` | Holds. Attempt 1 of every outer round gets nothing from the last round, and `prep.state.work` carries the work. Clean at 81 states. | — |
+| 27 stop between dispatch and Waking | Holds. The worker sees the stop and records no Waking, and the final record is `cancelled`. Every atomic-launch final is reachable. The extra finals cancel members that were already running. 1,061 states. | `rev7()` under `WorkerWaking` (M2): `launch-after-stop`, `final-records×3`, 126 conflict terminals |
+| 28 crash while stopping | Fenced, with 0 held terminals, every terminal recording the group result, and quiescent. 2,325 states, 102 fenced terminals. | `rev7()`: 296 held terminals. `rev8_literal()`: stuck (U4) |
+| 28 `unsafe` fail-fast member | `UnsafeFailFastMember` | accepted under `rev7()` |
+| 29 resume keys | Under scope keys, resume after an `AdmissionDecision` re-admits nothing, and a crash at any point is clean (`repair`, 28 states; `fail_fast_pair` with dispatch, 194 states). Resume after `GroupStop` finds the stop and only cancels. | Plain continuation keys: `repair` gives at-most-once×6 and admitted-nondet×7. On `fail_fast_pair`, resume writes a second `GroupStop` for the same occurrence and re-admits the group |
+| Mo6 | S2 and T4 are refused with `TemplateInputNotAncestor`. T2's `plan.draft` and an exited nested loop are accepted and clean. | Under `rev7()` with the rule, the same refusals and the `cross-visit-join` witness |
+
+The survey's crash rows were re-run under the new recovery:
+- "N2 single coordinator, one crash" is now fenced: 1,133 states, 78 fenced terminals, no held terminal. Revision 7 had 3,721 states and 296 held.
+- "feature crashes, crash + dispatch" gives 74,612 states and 4,235 fenced terminals, and is clean.
+
+### 11.4 Regressions and soundness
+
+- **Earlier findings.**
+  - F1–F11, N1–N5, R1–R5, S1–S5 and T1–T4 reproduce under their presets.
+  - Two pins flip under the walk and now run under `rev7()`: F5, whose previous-visit lookup is now the exiting-visit descent, and F8, whose setting is inert under the walk.
+  - F11 runs under `rev8_refined()`.
+- **Mutations.** All 16 still refused.
+  - The guardrail on optional-from-running is now spurious under the walk (U5). The tests assert that `rev7()` exhibits the defect.
+  - "split without when" also gains `AmbiguousPreviousVisit`.
+  - The three revision-3 membership pins run on `rev7()`, with entry-only previous-visit inputs.
+- **Plan specimens.** No plan specimen is refused under the default or under `rev8_refined()`.
+- **Soundness against exploration.** It holds for every accepted default row, except the documented U1 rows (stale×1).
+- **Rows that changed.** "R3 per-visit member" (2,830 to 1,030 states) and "split without when" (10,491 to 125) explore less, because the new membership changes the loops. Both stay refused with their earlier codes.
+
+### 11.5 Survey under revision 8
+
+The legend is as in §8.5. `walk≠cases` is "differences of comparisons" from the shadow run, and "—" means not compared. "rev7:" rows use `Config::rev7()`.
+
+| case | budgets | states | terminals | checker | exploration | varying | flagged-not-varying | walk≠cases |
+|---|---|---|---|---|---|---|---|---|
+| repair | [] | 14 | 5 | accept | clean | 0 | {} | 0 of 73 |
+| review-loop | [("review", 3)] | 41 | 7 | accept | clean | 0 | {} | 0 of 410 |
+| feature (expansion, all suites fail) | [("prep", 1), ("plan", 2), ("implement", 2)] | 24079 | 5799 | accept | clean | 6 | {} | 7 of 272960 |
+| feature (two outer rounds) | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {} | 16 of 771579 |
+| feature (static group) | [("prep", 1), ("plan", 2), ("implement", 2)] | 21784 | 5046 | accept | clean | 6 | {} | 7 of 230026 |
+| feature (crashes, pop≤3) | [("prep", 1), ("plan", 1), ("implement", 2)] | 233872 | 55762 | accept | clean | 6 | {} | 8 of 1819689 |
+| U1 feature (budgets 3) | [("prep", 1), ("plan", 3), ("implement", 3)] | 4730 | 996 | accept | stale×1 | 4 | {} | 20 of 89892 |
+| feature (budgets 3, rev8_refined) | [("prep", 1), ("plan", 3), ("implement", 3)] | 4730 | 996 | accept | clean | 4 | {} | 0 of 89892 |
+| reviewers | [] | 244 | 27 | accept | clean | 0 | {} | 0 of 598 |
+| shards pop≤4 | [] | 13071 | 3157 | accept | clean | 0 | {} | 0 of 23358 |
+| votes pop≤4 | [] | 1569 | 121 | accept | clean | 0 | {} | 0 of 1720 |
+| fail-fast group | [] | 157 | 38 | accept | clean | 3 | {} | 0 of 474 |
+| lead-in chain | [("review", 3)] | 26 | 6 | accept | clean | 0 | {} | 0 of 235 |
+| two-branch lead-in | [("review", 3)] | 34 | 7 | accept | clean | 0 | {} | 0 of 238 |
+| gated lead-in | [("review", 2)] | 20 | 4 | accept | clean | 0 | {} | 0 of 113 |
+| stateless retry | [("job", 3)] | 13 | 4 | accept | clean | 0 | {} | 0 of 103 |
+| retry + reuse + iteration | [("job", 3)] | 13 | 4 | accept | clean | 0 | {} | 0 of 103 |
+| 17 nested review loop | [("round", 2), ("review", 2)] | 77 | 21 | accept | clean | 0 | {} | 0 of 1948 |
+| 18 side branch | [("review", 3)] | 128 | 4 | accept | clean | 0 | {} | 0 of 1213 |
+| 19 side-branch join | [("review", 2)] | 67 | 3 | UniformLiftingViolated | stale×1; other×2 | 0 | {} | 1 of 535 |
+| 20 deep consumer | [("outer", 2), ("inner", 2)] | 81 | 21 | accept | clean | 0 | {} | 0 of 1425 |
+| 21 nested back-edge | [("outer", 2), ("inner", 2)] | 73 | 21 | accept | clean | 0 | {} | 0 of 1302 |
+| 23 back-edge from fold | [("review", 3)] | 29 | 4 | accept | clean | 0 | {} | 0 of 309 |
+| 25 fold without when | [("review", 3)] | 29 | 4 | accept | clean | 0 | {} | 0 of 309 |
+| any over parallel | [] | 26 | 4 | NonExclusiveAlternatives | at-most-once×1; ceiling×1 | 0 | {} | 0 of 59 |
+| U5 optional from running member | [("review", 2)] | 47 | 6 | UndecidedOptionalInput | clean | 0 | {} | 3 of 227 |
+| U5 optional from side branch | [("review", 2)] | 66 | 6 | UndecidedOptionalInput | clean | 0 | {} | 2 of 361 |
+| non-optional back-edge | [("review", 2)] | 2 | 1 | NonOptionalBackEdgeInput | clean | 0 | {} | 0 of 4 |
+| split without when | [("prep", 1), ("plan", 1), ("implement", 2)] | 125 | 21 | AmbiguousPreviousVisit,BackEdgeOnNonMember,ExitNotExclusiveWithAgain,ExitNotGated,NonExclusiveAlternatives,NonOptionalBackEdgeInput,ScopeInconsistent,TemplateInputNotAncestor,UndecidedBackEdgeInput,UndecidedOptionalInput,UngatedAgain | clean | 4 | {} | 0 of 1583 |
+| review on implement.work | [("prep", 1), ("plan", 1), ("implement", 2)] | 2819 | 82 | ExitNotExclusiveWithAgain,ExitNotGated,ScopeInconsistent | at-most-once×2; ceiling×2; other×1 | 4 | {} | 0 of 28625 |
+| Mo3 retry exact reuse | [("job", 3)] | 7 | 2 | ExactReuseWithoutVaryingInput | clean | 0 | {} | 0 of 41 |
+| again on inner exhaustion | [("outer", 2), ("inner", 2)] | 23 | 5 | accept | clean | 0 | {} | 0 of 304 |
+| again on a direct member | [("outer", 2), ("inner", 2)] | 52 | 13 | accept | clean | 0 | {} | 0 of 1314 |
+| N1 side-branch chain | [("review", 2)] | 182 | 3 | accept | clean | 0 | {} | 0 of 1782 |
+| N1 sibling join, two exits | [("la", 2), ("lb", 2)] | 475 | 9 | accept | clean | 0 | {} | 0 of 5575 |
+| N1 sibling join, two side branches | [("la", 2), ("lb", 2)] | 832 | 9 | ScopesNotOnOneChain,UniformLiftingViolated | at-most-once×2; ceiling×1 | 0 | {} | 0 of 14395 |
+| N1 sibling join, side branch + later exit | [("la", 2), ("lb", 2)] | 485 | 9 | UniformLiftingViolated | other×1 | 0 | {} | 0 of 6356 |
+| N2 single coordinator, one crash (fenced) | [] | 1133 | 262 | accept | (fenced terminals 78) | 3 | {} | 0 of 2690 |
+| R5 merged coordinators' records | [] | 1345 | 272 | accept | (conflict terminals 234) | 3 | {} | 0 of 3534 |
+| N3 final join | [("review", 2)] | 29 | 3 | accept | clean | 0 | {} | 0 of 352 |
+| N5 overlapping pair (rule 1) | [("la", 2), ("lb", 2)] | 590 | 73 | AgainNamesNestedGate,ScopeInconsistent | at-most-once×1; other×1 | 0 | {} | 0 of 4510 |
+| R1 nested exit | [("outer", 2), ("inner", 2)] | 111 | 21 | accept | clean | 0 | {} | 0 of 1721 |
+| R2 per-visit cohorts | [("review", 2)] | 3782 | 3 | accept | clean | 0 | {} | 0 of 71709 |
+| R3 per-visit member | [("review", 2), ("q", 2)] | 1030 | 21 | ExitNotExclusiveWithAgain,ScopeInconsistent | at-most-once×3; admitted-nondet×7; ceiling×2; other×1 | 0 | {} | 2 of 15867 |
+| R4 again on inner exit gate | [("outer", 2), ("inner", 2)] | 46 | 13 | accept | clean | 0 | {} | 0 of 960 |
+| back-edge input from a nested side branch | [("outer", 2), ("inner", 2)] | 590 | 27 | ExitNotExclusiveWithAgain,ExitNotGated,ScopeInconsistent,UndecidedBackEdgeInput | at-most-once×2; ceiling×2 | 0 | {} | 1 of 6217 |
+| S1 alternatives lift differently | [("round", 2), ("review", 2)] | 126 | 13 | accept | clean | 0 | {} | 0 of 2260 |
+| S1 alternatives on sibling chains | [("la", 2), ("lb", 2)] | 3433 | 9 | NonExclusiveAlternatives,ScopesNotOnOneChain | at-most-once×4; ceiling×3 | 0 | {} | 0 of 74064 |
+| S2 template input across visits (Mo6 refused) | [("review", 2)] | 56 | 3 | TemplateInputNotAncestor | clean | 0 | {} | 2 of 783 |
+| S2 (rev7_refined) | [("review", 2)] | 82 | 3 | UniformLiftingViolated | other×1 | 0 | {} | — |
+| S3 post can fail (seen in job) | [("job", 3)] | 484 | 66 | accept | clean | 0 | {} | 0 of 12707 |
+| S3 post cannot fail (seen in job) | [("job", 3)] | 92 | 22 | accept | clean | 0 | {} | 0 of 2403 |
+| three-level exit, mid continues | [("outer", 2), ("mid", 2), ("inner", 2)] | 8104 | 903 | accept | clean | 0 | {} | 0 of 457304 |
+| S4 three-level exit, outer continues | [("outer", 2), ("mid", 2), ("inner", 2)] | 1650 | 351 | accept | clean | 0 | {} | 0 of 99489 |
+| S5 feature, plan never revises | [("prep", 1), ("plan", 1), ("implement", 2)] | 155 | 26 | accept | clean | 4 | {} | 0 of 819 |
+| T2 code_review reads plan.draft | [("prep", 1), ("plan", 2), ("implement", 2)] | 433 | 63 | accept | clean | 4 | {} | 0 of 4217 |
+| T2 (rev7_refined) | [("prep", 1), ("plan", 2), ("implement", 2)] | 433 | 63 | accept | clean | 4 | {} | — |
+| T4 optional template input across visits (Mo6 refused) | [("review", 2)] | 251 | 10 | TemplateInputNotAncestor | clean | 0 | {} | 2 of 2741 |
+| T4 (rev7_refined) | [("review", 2)] | 251 | 10 | UniformLiftingViolated | other×1; unflagged-varying {("w", 1)} | 1 | {} | — |
+| expansion inside a nested loop | [("outer", 2), ("inner", 2)] | 169 | 55 | accept | clean | 0 | {} | 0 of 4315 |
+| T2 expansion after a nested loop | [("outer", 2), ("inner", 2)] | 130 | 33 | accept | clean | 0 | {} | 0 of 4241 |
+| T2 nested (rev7_refined) | [("outer", 2), ("inner", 2)] | 130 | 33 | accept | clean | 0 | {} | — |
+| T3 again on a nested once fact, post cannot fail | [("outer", 2), ("job", 2)] | 521 | 37 | AgainNamesNestedGate,ScopeInconsistent | clean | 0 | {} | 0 of 14401 |
+| feature, revision-7 refinements | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {} | — |
+| 26 coding agent (§2.5) | [("attempt", 3)] | 24 | 5 | accept | clean | 0 | {} | 0 of 215 |
+| 26 coding agent nested, prep.state.work | [("prep", 2), ("attempt", 2)] | 81 | 21 | accept | clean | 0 | {} | 0 of 1609 |
+| U3 §2.5 review also reads attempt.context | [("attempt", 3)] | 7 | 2 | AmbiguousPreviousVisit,NonOptionalBackEdgeInput,UndecidedBackEdgeInput,UndecidedOptionalInput,UniformLiftingViolated | clean | 0 | {} | 0 of 22 |
+| U3 §2.5 review reads attempt.context (rev8_refined) | [("attempt", 3)] | 24 | 5 | accept | clean | 0 | {} | 0 of 215 |
+| U3 mutual readers | [("e", 2)] | 5 | 1 | AmbiguousPreviousVisit,UndecidedOptionalInput | clean | 0 | {} | 1 of 11 |
+| U3 nested downstream reader | [("oe", 2), ("ie", 2)] | 3 | 1 | AmbiguousPreviousVisit,OverlappingLoops | clean | 0 | {} | 0 of 20 |
+| U3 nested downstream reader (rev8_refined) | [("oe", 2), ("ie", 2)] | 77 | 21 | accept | clean | 0 | {} | 0 of 1429 |
+| U1 conditional previous producer | [("e", 3)] | 72 | 15 | accept | stale×1 | 0 | {} | 1 of 1497 |
+| U1 conditional previous (rev8_refined) | [("e", 3)] | 72 | 15 | accept | clean | 0 | {} | 0 of 1497 |
+| U2 review loop, per-path walk (rev8_literal) | [("review", 3)] | 23 | 4 | accept | other×1 | 0 | {} | 1 of 99 |
+| 27 stop between dispatch and Waking | [] | 1061 | 170 | accept | clean | 3 | {} | 0 of 1710 |
+| 28 crash while stopping, dispatch (fenced) | [] | 2325 | 442 | accept | (fenced terminals 102) | 3 | {} | 0 of 4958 |
+| U4 crash while stopping, dispatch (rev8_literal) | [] | 2451 | 568 | accept | admitted-nondet×3; (conflict terminals 126); (fenced terminals 126) | 3 | {} | 0 of 4421 |
+| 28 unsafe fail-fast member | [] | 157 | 38 | UnsafeFailFastMember | clean | 3 | {} | 0 of 474 |
+| 29 fail-fast pair, crash anywhere + dispatch | [] | 194 | 36 | accept | (fenced terminals 4) | 2 | {} | 0 of 297 |
+| 29 repair, crash anywhere, scope keys | [] | 28 | 10 | accept | clean | 0 | {} | 0 of 111 |
+| feature crashes, crash + dispatch (fenced) | [("prep", 1), ("plan", 1), ("implement", 2)] | 74612 | 11557 | accept | (fenced terminals 4235) | 6 | {} | 0 of 331493 |
+| feature, revision-8 refinements | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {} | 0 of 771579 |
+| rev7: feature (budgets 3) | [("prep", 1), ("plan", 3), ("implement", 3)] | 4730 | 996 | accept | clean | 4 | {} | — |
+| rev7: optional from running member | [("review", 2)] | 47 | 6 | UndecidedOptionalInput | undecided×2; unflagged-varying {("report", 2)} | 1 | {} | — |
+| rev7: optional from side branch | [("review", 2)] | 66 | 6 | UndecidedOptionalInput | undecided×2; unflagged-varying {("report", 2)} | 1 | {} | — |
+| rev7: N2 single coordinator, one crash (held) | [] | 3721 | 884 | accept | (held terminals 296) | 3 | {} | — |
+| rev7: M2 worker launches after the stop | [] | 2279 | 398 | accept | final-records×3; (conflict terminals 126) | 3 | {} | — |
+| rev7: Mo5 repair, crash anywhere, plain keys | [] | 1994 | 170 | accept | at-most-once×6; admitted-nondet×7; ceiling×6; other×1 | 0 | {} | — |
+| rev7: S2 template input across visits | [("review", 2)] | 82 | 3 | accept | other×1 | 0 | {} | — |
+| rev7: T2 code_review reads plan.draft | [("prep", 1), ("plan", 2), ("implement", 2)] | 433 | 63 | ScopeInconsistent | clean | 4 | {} | — |
+| rev7: T4 optional template input across visits | [("review", 2)] | 251 | 10 | accept | other×1; unflagged-varying {("w", 1)} | 1 | {} | — |
+| rev7: T2 expansion after a nested loop | [("outer", 2), ("inner", 2)] | 130 | 33 | ScopeInconsistent | clean | 0 | {} | — |
+| rev6: S1 alternatives disagree | [("round", 2), ("review", 2)] | 126 | 13 | AlternativeScopesDisagree | clean | 0 | {} | — |
+| rev6: S1 (0.2e deepest) | [("round", 2), ("review", 2)] | 126 | 13 | accept | clean | 0 | {} | — |
+| rev6: S2 template input across visits | [("review", 2)] | 82 | 3 | accept | other×1 | 0 | {} | — |
+| rev6: S3 post can fail (seen in job) | [("job", 3)] | 484 | 66 | accept | clean | 0 | {} | — |
+| rev6: S3 post cannot fail (seen at root) | [("job", 3)] | 92 | 22 | accept | clean | 0 | {} | — |
+| rev6: S4 three-level exit, outer continues | [("outer", 2), ("mid", 2), ("inner", 2)] | 1650 | 351 | ExitNotGated | clean | 0 | {} | — |
+| rev6: S5 feature, plan never revises | [("prep", 1), ("plan", 1), ("implement", 2)] | 155 | 26 | UngatedAgain | clean | 4 | {} | — |
+| rev6: T3 again on a nested once fact | [("outer", 2), ("job", 2)] | 521 | 37 | accept | clean | 0 | {} | — |
+| rev6: feature, refinements (0.2e) | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {} | — |
+| rev5: N2 crash + divergent claims | [] | 11155 | 2984 | accept | (held terminals 968); (conflict terminals 2394) | 3 | {} | — |
+| rev5: R1 nested exit | [("outer", 2), ("inner", 2)] | 111 | 21 | accept | at-most-once×1; ceiling×1 | 0 | {} | — |
+| rev5: R1 nested exit (every loop) | [("outer", 2), ("inner", 2)] | 111 | 21 | accept | clean | 0 | {} | — |
+| rev5: R2 per-visit cohorts | [("review", 2)] | 3782 | 3 | accept | at-most-once×2 | 0 | {} | — |
+| rev5: R2 (records inherit) | [("review", 2)] | 3782 | 3 | accept | clean | 0 | {} | — |
+| rev5: R3 per-visit member | [("review", 2), ("q", 2)] | 2830 | 37 | accept | at-most-once×1; admitted-nondet×7; other×3 | 0 | {} | — |
+| rev5: R3 (per-visit gated) | [("review", 2), ("q", 2)] | 2830 | 37 | PerVisitReachesContinuation | at-most-once×1; admitted-nondet×7; other×3 | 0 | {} | — |
+| rev5: R4 again on inner exit gate | [("outer", 2), ("inner", 2)] | 46 | 13 | AgainNamesNestedGate | clean | 0 | {} | — |
+| rev5: feature, refinements (rev5_refined) | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {} | — |
+| rev4: N1 side-branch chain | [("review", 2)] | 182 | 3 | accept | at-most-once×2; ceiling×2 | 0 | {} | — |
+| rev4: N2 crash (AfterStopOnly) | [] | 4081 | 962 | accept | final-records×3; (held terminals 296) | 3 | {} | — |
+| rev4: N2 crash (Unconditional) | [] | 1299 | 348 | accept | admitted-nondet×8; final-records×9 | 3 | {} | — |
+| rev4: N3 final join | [("review", 2)] | 29 | 3 | SingleAttachmentViolated | clean | 0 | {} | — |
+| rev4: N5 overlapping pair, nested | [("la", 2), ("lb", 2)] | 590 | 73 | accept | at-most-once×1; other×1 | 0 | {} | — |
+| rev3: F2 side branch | [("review", 3)] | 128 | 4 | accept | at-most-once×2; ceiling×2 | 0 | {} | — |
+| rev3: F3 side-branch join | [("review", 2)] | 57 | 3 | accept | at-most-once×1; ceiling×1; other×2 | 0 | {} | — |
+| rev3: F3 join (rule 0, no check) | [("review", 2)] | 61 | 3 | accept | other×2 | 0 | {} | — |
+| rev3: F5 nested back-edge | [("outer", 2), ("inner", 2)] | 73 | 21 | accept | other×1 | 0 | {} | — |
+| rev3: F6 merge precedence | [] | 445 | 92 | accept | undecided×3 | 3 | {} | — |
+| rev3: F7 back-edge from fold | [("review", 3)] | 29 | 4 | UndecidedBackEdgeInput | clean | 0 | {} | — |
+| rev3: two outer rounds (F11 flag) | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {("escalate", 2), ("implement", 3)} | — |
+
+### 11.6 Convergence
+
+| Run | Revision verified | Findings | Major | Moderate | Minor | Editorial | Tests at end |
+|---|---|---|---|---|---|---|---|
+| 0.1 | 3 | F1–F11: 11 | 3 | 3 | 5 | 0 | — |
+| 0.2a | 4 | N1–N6: 6 | 1 | 2 | 2 | 1 | — |
+| 0.2c | 5 | R1–R6: 6 | 1 | 3 | 1 | 1 | — |
+| 0.2e | 6 | S1–S5: 5 | 0 | 1 | 3 | 1 | 103 |
+| 0.2g | 7 | T1–T4: 4 | 0 | 2 | 2 | 0 | 116 |
+| 0.5 | 8 | U1–U5: 5 | 2 | 2 | 1 | 0 | 136 |
+
+**Reading the trend.** Revision 8 rewrote the resolution rule, and the two Majors are in the new text, as the fold rule predicts.
+- U2 is a wording slip with a one-word fix.
+- U4 contradicts M2's own fix, the claim at dispatch, so §4.8 needs one sentence.
+- U1 and U3 need real rules, but both are executable as `rev8_refined()`, which changes no plan specimen and makes the walk equal to the earlier case rules everywhere.
+- Round 4 should review §5.4's first-hit and bound sentences and §4.4's classification together.
+
+**Still not modelled.** These are as in §10.6. In addition, worker leases are modelled only as the fence, and §5.5 lineage beyond one crash is not modelled.
+
+**Run.** 136 tests in 4 min 11 s of wall time, including the build. The survey alone takes 164 s, up from 118 s, mostly for the shadow comparison. Peak RSS is about 650 MB, and the target directory is 1.0 GB.

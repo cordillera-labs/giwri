@@ -1,7 +1,9 @@
 //! F1–F11. Each test asserts that the defect is gone under `Config::default()`
-//! (the literal revision-6 reading, which keeps every revision-4 fix; F2 and
-//! F3 are now resolved by computed scope instead of attachment), and that it
-//! is still exhibited under the revision-3 setting that produced it.
+//! (now the revision-8 reading, which keeps every revision-4 fix; F2 and F3
+//! are resolved by computed scope instead of attachment), and that it is
+//! still exhibited under the revision-3 setting that produced it. A setting
+//! of the case rules (F5, F8) only acts under `ResolutionRule::Cases`, so it
+//! is flipped on `Config::rev7()`; under the walk it has no effect.
 
 mod common;
 
@@ -23,6 +25,13 @@ use common::{assert_holds, classes, model, run};
 
 fn with(f: impl FnOnce(&mut Config)) -> Config {
     let mut c = Config::default();
+    f(&mut c);
+    c
+}
+
+/// A case-rule setting, flipped on the last revision that had case rules.
+fn with7(f: impl FnOnce(&mut Config)) -> Config {
+    let mut c = Config::rev7();
     f(&mut c);
     c
 }
@@ -203,7 +212,7 @@ fn f5_nested_back_edge_descends_by_exit() {
     let (c, _e, p) = run(&m, &[("outer", 2), ("inner", 2)]);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
-    let old = with(|c| c.nested_lookup = NestedVisitLookup::Literal);
+    let old = with7(|c| c.nested_lookup = NestedVisitLookup::Literal);
     let (c, _e, p) = run(
         &model(&nested_back_edge(), old),
         &[("outer", 2), ("inner", 2)],
@@ -279,7 +288,12 @@ fn f8_rule3_exiting_visit() {
         })
     };
     assert!(deciding_plan(Config::default()));
-    assert!(!deciding_plan(with(|c| c.leave = LeaveDirection::WalkExit)));
+    assert!(deciding_plan(Config::rev7()));
+    assert!(!deciding_plan(
+        with7(|c| c.leave = LeaveDirection::WalkExit)
+    ));
+    // The walk has no direction to choose: the setting is inert under it.
+    assert!(deciding_plan(with(|c| c.leave = LeaveDirection::WalkExit)));
 }
 
 /// F9 (Minor): a gate-stranded lead-in is `success`; a lead-in stranded by a
@@ -371,7 +385,11 @@ fn f11_reachable_timing_flag_is_exact() {
         ..FeatureOpts::default()
     };
     let b = [("prep", 1), ("plan", 2), ("implement", 3)];
-    let (c, _e, p) = run(&model(&feature_loop(&o), Config::default()), &b);
+    // At implement budget 3 the revision-8 walk hands `implement#3` the
+    // review population of `implement#1` (finding U1, `tests/rev8_findings`),
+    // which property 4 reports; the timing flag is unaffected. So the flag
+    // is checked under the refined walk, which equals the case rules.
+    let (c, _e, p) = run(&model(&feature_loop(&o), Config::rev8_refined()), &b);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
     assert!(
@@ -381,7 +399,10 @@ fn f11_reachable_timing_flag_is_exact() {
     );
     assert!(!c.flagged.contains(&("implement".to_string(), 3)));
     assert!(c.flagged.contains(&("implement".to_string(), 4)));
-    let old = with(|c| c.timing_flag = TimingFlag::Syntactic);
+    let old = Config {
+        timing_flag: TimingFlag::Syntactic,
+        ..Config::rev8_refined()
+    };
     let (_c, _e, p) = run(&model(&feature_loop(&o), old), &b);
     assert!(
         p.flagged_not_varying

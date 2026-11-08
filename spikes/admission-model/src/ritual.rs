@@ -143,6 +143,8 @@ pub struct SummonDecl {
     pub alphabet: Vec<ResultSpec>,
     pub reuse_exact: bool,
     pub effects: bool,
+    /// `ambiguous_retry = "unsafe"` (§4.8 revision 8).
+    pub unsafe_retry: bool,
 }
 
 impl SummonDecl {
@@ -249,6 +251,10 @@ impl SummonDecl {
     }
     pub fn effects(&mut self) -> &mut Self {
         self.effects = true;
+        self
+    }
+    pub fn unsafe_retry(&mut self) -> &mut Self {
+        self.unsafe_retry = true;
         self
     }
     pub fn clear_alphabet(&mut self) -> &mut Self {

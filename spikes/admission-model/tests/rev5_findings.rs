@@ -124,6 +124,7 @@ fn crash_env() -> Env {
     Env {
         crashes: 1,
         divergent: true,
+        ..Env::default()
     }
 }
 
@@ -325,6 +326,7 @@ fn r5_launch_cancel_race_without_crash() {
     let env = Env {
         crashes: 0,
         divergent: true,
+        ..Env::default()
     };
     let (_c, e, p) = run_env(&m, &[], env);
     assert_holds(&p);

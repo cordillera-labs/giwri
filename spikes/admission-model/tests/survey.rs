@@ -2,7 +2,11 @@
 //! property 3 exactness (flagged vs actually varying), and state-space sizes.
 //! Prints a table (run with `--nocapture`).
 //!
-//! Under `Config::default()` (revision 7) it asserts:
+//! Every row whose rule is the revision-8 walk is explored with the revision-7
+//! case rules as a shadow, and the `walk≠cases` column counts the admissions
+//! whose pinned inputs differ (FINDINGS.md §11.1).
+//!
+//! Under `Config::default()` (revision 8) it asserts:
 //! - soundness: every accepted case explores clean, except documented defects;
 //! - precision: every refused case shows its defect in exploration, except
 //!   structural refusals and documented imprecisions (`Spurious`, which must
@@ -10,15 +14,17 @@
 
 mod common;
 
+use admission_model::checker::check;
 use admission_model::config::{
-    AdmissionIdentity, AlternativeScopes, Config, MemberFinal, NestedVisitLookup, PerScopeRule,
-    Recovery, SingleAttachment, TemplateInputs, TimingFlag,
+    AdmissionIdentity, AlternativeScopes, Config, ContinuationKeys, LaunchPoint, MemberFinal,
+    NestedVisitLookup, PerScopeRule, Recovery, ResolutionRule, SingleAttachment, TemplateInputs,
+    TimingFlag,
 };
 use admission_model::engine::Env;
-use admission_model::explore::Props;
+use admission_model::explore::{explore_shadow, Props};
 use admission_model::ritual::Ritual;
 use admission_model::specimens as s;
-use common::{model, run, run_env};
+use common::model;
 
 /// What the survey asserts about a row.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,11 +60,10 @@ fn exhibits(p: &Props) -> bool {
 
 fn row(name: &str, r: &Ritual, cfg: Config, budgets: &[(&str, u32)], env: Env) -> (bool, Props) {
     let m = model(r, cfg);
-    let (c, e, p) = if env == Env::default() {
-        run(&m, budgets)
-    } else {
-        run_env(&m, budgets, env)
-    };
+    let walk = cfg.resolution == ResolutionRule::Walk;
+    let c = check(&m);
+    let mut e = explore_shadow(&m, budgets, env, walk.then_some(ResolutionRule::Cases));
+    let p = e.properties(&c.flagged);
     let codes: Vec<&str> = c.refusals.iter().map(|x| x.code).collect();
     let mut viol: Vec<String> = vec![];
     for (k, set) in [
@@ -83,6 +88,9 @@ fn row(name: &str, r: &Ritual, cfg: Config, budgets: &[(&str, u32)], env: Env) -
     if p.conflict_terminals > 0 {
         viol.push(format!("(conflict terminals {})", p.conflict_terminals));
     }
+    if p.fenced_terminals > 0 {
+        viol.push(format!("(fenced terminals {})", p.fenced_terminals));
+    }
     // Property 6 invariants on every terminal.
     for t in &e.terminals {
         for l in e.leaves(t) {
@@ -101,8 +109,13 @@ fn row(name: &str, r: &Ritual, cfg: Config, budgets: &[(&str, u32)], env: Env) -
     }
     let mut codes = codes;
     codes.dedup();
+    let diffs = if walk {
+        format!("{} of {}", p.resolution_diffs.len(), e.eng.shadow_checks)
+    } else {
+        "—".to_string()
+    };
     println!(
-        "| {name} | {budgets:?} | {} | {} | {} | {} | {} | {:?} | {:?} |",
+        "| {name} | {budgets:?} | {} | {} | {} | {} | {} | {:?} | {diffs} |",
         p.states,
         p.terminals,
         if codes.is_empty() {
@@ -117,7 +130,6 @@ fn row(name: &str, r: &Ritual, cfg: Config, budgets: &[(&str, u32)], env: Env) -
         },
         p.varying_inputs.len(),
         p.flagged_not_varying,
-        c.sizes
     );
     (c.accepted(), p)
 }
@@ -174,6 +186,7 @@ fn survey() {
     let crash = Env {
         crashes: 1,
         divergent: true,
+        ..Env::default()
     };
     let cases: Vec<Case> = vec![
         // ── Specimens (revision 6) ──
@@ -222,9 +235,17 @@ fn survey() {
             Clean,
         ),
         (
-            "feature (budgets 3)",
+            "U1 feature (budgets 3)",
             s::feature_loop(&one_failer),
             d(),
+            vec![("prep", 1), ("plan", 3), ("implement", 3)],
+            no(),
+            Documented,
+        ),
+        (
+            "feature (budgets 3, rev8_refined)",
+            s::feature_loop(&one_failer),
+            Config::rev8_refined(),
             vec![("prep", 1), ("plan", 3), ("implement", 3)],
             no(),
             Clean,
@@ -361,20 +382,20 @@ fn survey() {
             Exhibited,
         ),
         (
-            "optional from running member",
+            "U5 optional from running member",
             s::optional_from_running_member(),
             d(),
             vec![("review", 2)],
             no(),
-            Exhibited,
+            Spurious,
         ),
         (
-            "optional from side branch",
+            "U5 optional from side branch",
             s::optional_from_side_branch(),
             d(),
             vec![("review", 2)],
             no(),
-            Exhibited,
+            Spurious,
         ),
         (
             "non-optional back-edge",
@@ -458,13 +479,14 @@ fn survey() {
             Exhibited,
         ),
         (
-            "N2 single coordinator, one crash",
+            "N2 single coordinator, one crash (fenced)",
             s::fail_fast_group(),
             d(),
             vec![],
             Env {
                 crashes: 1,
                 divergent: false,
+                ..Env::default()
             },
             Clean,
         ),
@@ -550,12 +572,12 @@ fn survey() {
             Exhibited,
         ),
         (
-            "S2 template input across visits (rev7 wording)",
+            "S2 template input across visits (Mo6 refused)",
             s::template_cross_visit(),
             d(),
             vec![("review", 2)],
             no(),
-            Documented,
+            Spurious,
         ),
         (
             "S2 (rev7_refined)",
@@ -612,23 +634,23 @@ fn survey() {
             d(),
             vec![("prep", 1), ("plan", 2), ("implement", 2)],
             no(),
-            SpuriousFlagged,
+            Clean,
         ),
         (
             "T2 (rev7_refined)",
-            t2_feature,
+            t2_feature.clone(),
             Config::rev7_refined(),
             vec![("prep", 1), ("plan", 2), ("implement", 2)],
             no(),
             Clean,
         ),
         (
-            "T4 optional template input across visits",
+            "T4 optional template input across visits (Mo6 refused)",
             s::template_cross_visit_with(true),
             d(),
             vec![("review", 2)],
             no(),
-            Documented,
+            Spurious,
         ),
         (
             "T4 (rev7_refined)",
@@ -652,7 +674,7 @@ fn survey() {
             d(),
             vec![("outer", 2), ("inner", 2)],
             no(),
-            Spurious,
+            Clean,
         ),
         (
             "T2 nested (rev7_refined)",
@@ -677,6 +699,267 @@ fn survey() {
             vec![("prep", 2), ("plan", 2), ("implement", 2)],
             no(),
             Clean,
+        ),
+        // ── Revision 8 (phase 0.5) ──
+        (
+            "26 coding agent (§2.5)",
+            s::coding_agent(),
+            d(),
+            vec![("attempt", 3)],
+            no(),
+            Clean,
+        ),
+        (
+            "26 coding agent nested, prep.state.work",
+            s::coding_agent_nested(),
+            d(),
+            vec![("prep", 2), ("attempt", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "U3 §2.5 review also reads attempt.context",
+            s::coding_agent_review_context(),
+            d(),
+            vec![("attempt", 3)],
+            no(),
+            Structural,
+        ),
+        (
+            "U3 §2.5 review reads attempt.context (rev8_refined)",
+            s::coding_agent_review_context(),
+            Config::rev8_refined(),
+            vec![("attempt", 3)],
+            no(),
+            Clean,
+        ),
+        (
+            "U3 mutual readers",
+            s::mutual_readers(),
+            d(),
+            vec![("e", 2)],
+            no(),
+            Structural,
+        ),
+        (
+            "U3 nested downstream reader",
+            s::nested_downstream_reader(),
+            d(),
+            vec![("oe", 2), ("ie", 2)],
+            no(),
+            Structural,
+        ),
+        (
+            "U3 nested downstream reader (rev8_refined)",
+            s::nested_downstream_reader(),
+            Config::rev8_refined(),
+            vec![("oe", 2), ("ie", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "U1 conditional previous producer",
+            s::conditional_previous(),
+            d(),
+            vec![("e", 3)],
+            no(),
+            Documented,
+        ),
+        (
+            "U1 conditional previous (rev8_refined)",
+            s::conditional_previous(),
+            Config::rev8_refined(),
+            vec![("e", 3)],
+            no(),
+            Clean,
+        ),
+        (
+            "U2 review loop, per-path walk (rev8_literal)",
+            s::review_loop(true),
+            Config::rev8_literal(),
+            vec![("review", 3)],
+            no(),
+            Documented,
+        ),
+        (
+            "27 stop between dispatch and Waking",
+            s::fail_fast_group(),
+            d(),
+            vec![],
+            Env {
+                dispatch: true,
+                ..Env::default()
+            },
+            Clean,
+        ),
+        (
+            "28 crash while stopping, dispatch (fenced)",
+            s::fail_fast_group(),
+            d(),
+            vec![],
+            Env::crash_dispatch(),
+            Clean,
+        ),
+        (
+            "U4 crash while stopping, dispatch (rev8_literal)",
+            s::fail_fast_group(),
+            Config::rev8_literal(),
+            vec![],
+            Env::crash_dispatch(),
+            Documented,
+        ),
+        (
+            "28 unsafe fail-fast member",
+            s::unsafe_fail_fast_member(),
+            d(),
+            vec![],
+            no(),
+            Structural,
+        ),
+        (
+            "29 fail-fast pair, crash anywhere + dispatch",
+            s::fail_fast_pair(),
+            d(),
+            vec![],
+            Env {
+                crashes: 1,
+                crash_anywhere: true,
+                dispatch: true,
+                ..Env::default()
+            },
+            Clean,
+        ),
+        (
+            "29 repair, crash anywhere, scope keys",
+            s::repair(),
+            d(),
+            vec![],
+            Env {
+                crashes: 1,
+                crash_anywhere: true,
+                ..Env::default()
+            },
+            Clean,
+        ),
+        (
+            "feature crashes, crash + dispatch (fenced)",
+            s::feature_loop(&s::FeatureOpts {
+                populations: vec![1],
+                suite_fail: [true, true, false],
+                plan_revise: false,
+                outer_revise: false,
+                review_changes: false,
+                ..fo()
+            }),
+            d(),
+            vec![("prep", 1), ("plan", 1), ("implement", 2)],
+            Env::crash_dispatch(),
+            Clean,
+        ),
+        (
+            "feature, revision-8 refinements",
+            s::feature_loop(&one_failer),
+            Config::rev8_refined(),
+            vec![("prep", 2), ("plan", 2), ("implement", 2)],
+            no(),
+            Clean,
+        ),
+        // ── Revision 7, for comparison ──
+        (
+            "rev7: feature (budgets 3)",
+            s::feature_loop(&one_failer),
+            Config::rev7(),
+            vec![("prep", 1), ("plan", 3), ("implement", 3)],
+            no(),
+            Clean,
+        ),
+        (
+            "rev7: optional from running member",
+            s::optional_from_running_member(),
+            Config::rev7(),
+            vec![("review", 2)],
+            no(),
+            Exhibited,
+        ),
+        (
+            "rev7: optional from side branch",
+            s::optional_from_side_branch(),
+            Config::rev7(),
+            vec![("review", 2)],
+            no(),
+            Exhibited,
+        ),
+        (
+            "rev7: N2 single coordinator, one crash (held)",
+            s::fail_fast_group(),
+            Config::rev7(),
+            vec![],
+            Env {
+                crashes: 1,
+                ..Env::default()
+            },
+            Clean,
+        ),
+        (
+            "rev7: M2 worker launches after the stop",
+            s::fail_fast_group(),
+            Config {
+                launch: LaunchPoint::WorkerWaking,
+                ..Config::rev7()
+            },
+            vec![],
+            Env {
+                dispatch: true,
+                ..Env::default()
+            },
+            Documented,
+        ),
+        (
+            "rev7: Mo5 repair, crash anywhere, plain keys",
+            s::repair(),
+            Config {
+                continuation_keys: ContinuationKeys::Plain,
+                ..Config::rev7()
+            },
+            vec![],
+            Env {
+                crashes: 1,
+                crash_anywhere: true,
+                ..Env::default()
+            },
+            Documented,
+        ),
+        (
+            "rev7: S2 template input across visits",
+            s::template_cross_visit(),
+            Config::rev7(),
+            vec![("review", 2)],
+            no(),
+            Documented,
+        ),
+        (
+            "rev7: T2 code_review reads plan.draft",
+            t2_feature,
+            Config::rev7(),
+            vec![("prep", 1), ("plan", 2), ("implement", 2)],
+            no(),
+            SpuriousFlagged,
+        ),
+        (
+            "rev7: T4 optional template input across visits",
+            s::template_cross_visit_with(true),
+            Config::rev7(),
+            vec![("review", 2)],
+            no(),
+            Documented,
+        ),
+        (
+            "rev7: T2 expansion after a nested loop",
+            s::nested_expansion(false),
+            Config::rev7(),
+            vec![("outer", 2), ("inner", 2)],
+            no(),
+            Spurious,
         ),
         // ── Revision 6, for comparison ──
         (
@@ -958,7 +1241,7 @@ fn survey() {
             Documented,
         ),
     ];
-    println!("| case | budgets | states | terminals | checker | exploration | varying | flagged-not-varying | abstract sizes |");
+    println!("| case | budgets | states | terminals | checker | exploration | varying | flagged-not-varying | walk≠cases |");
     println!("|---|---|---|---|---|---|---|---|---|");
     let mut bad = vec![];
     for (name, r, cfg, b, env, expect) in cases {
@@ -978,7 +1261,7 @@ fn survey() {
         if !ok {
             bad.push(name);
         }
-        // Soundness under revision 7: an accepted row explores clean, unless
+        // Soundness under revision 8: an accepted row explores clean, unless
         // it is a documented defect.
         if acc && expect != Documented && !p.all_hold() {
             bad.push(name);
