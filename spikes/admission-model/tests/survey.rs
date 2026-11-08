@@ -2,7 +2,7 @@
 //! property 3 exactness (flagged vs actually varying), and state-space sizes.
 //! Prints a table (run with `--nocapture`).
 //!
-//! Under `Config::default()` (revision 6) it asserts:
+//! Under `Config::default()` (revision 7) it asserts:
 //! - soundness: every accepted case explores clean, except documented defects;
 //! - precision: every refused case shows its defect in exploration, except
 //!   structural refusals and documented imprecisions (`Spurious`, which must
@@ -11,8 +11,8 @@
 mod common;
 
 use admission_model::config::{
-    AdmissionIdentity, Config, MemberFinal, NestedVisitLookup, PerScopeRule, Recovery,
-    SingleAttachment, TimingFlag,
+    AdmissionIdentity, AlternativeScopes, Config, MemberFinal, NestedVisitLookup, PerScopeRule,
+    Recovery, SingleAttachment, TemplateInputs, TimingFlag,
 };
 use admission_model::engine::Env;
 use admission_model::explore::Props;
@@ -34,6 +34,9 @@ enum Expect {
     Documented,
     /// Refused, but exploration is clean: a documented precision loss.
     Spurious,
+    /// As `Spurious`, for a row whose only varying inputs are the flagged
+    /// timing-dependent ones (§2.3's optional suite reports).
+    SpuriousFlagged,
 }
 
 type Case = (
@@ -122,7 +125,7 @@ fn row(name: &str, r: &Ritual, cfg: Config, budgets: &[(&str, u32)], env: Env) -
 #[allow(clippy::too_many_lines)]
 #[test]
 fn survey() {
-    use Expect::{Clean, Documented, Exhibited, Spurious, Structural};
+    use Expect::{Clean, Documented, Exhibited, Spurious, SpuriousFlagged, Structural};
     let d = Config::default;
     let fo = s::FeatureOpts::default;
     let all_fail = s::FeatureOpts {
@@ -155,6 +158,15 @@ fn survey() {
         .get("review")
         .inputs
         .retain(|i| !matches!(&i.source, admission_model::ritual::Source::Slot(p, _) if p == "code_review_results"));
+    let mut t2_feature = s::feature_loop(&s::FeatureOpts {
+        populations: vec![1],
+        suite_fail: [true, false, false],
+        outer_revise: false,
+        review_changes: false,
+        ..fo()
+    });
+    t2_feature.get("code_review").input("plan.draft");
+    let rev6 = Config::rev6;
     let rev3 = Config::rev3;
     let rev4 = Config::rev4;
     let rev5 = Config::rev5;
@@ -520,28 +532,25 @@ fn survey() {
             no(),
             Exhibited,
         ),
-        // ── Revision-6 findings ──
+        // ── Revision-6 findings, resolved under revision 7 ──
         (
-            "S1 alternatives disagree",
+            "S1 alternatives lift differently",
             s::alternatives_disagree(),
             d(),
-            vec![("round", 2), ("review", 2)],
-            no(),
-            Spurious,
-        ),
-        (
-            "S1 (deepest)",
-            s::alternatives_disagree(),
-            Config {
-                alternatives_agree: false,
-                ..d()
-            },
             vec![("round", 2), ("review", 2)],
             no(),
             Clean,
         ),
         (
-            "S2 template input across visits",
+            "S1 alternatives on sibling chains",
+            s::sibling_loops_join("alts"),
+            d(),
+            vec![("la", 2), ("lb", 2)],
+            no(),
+            Exhibited,
+        ),
+        (
+            "S2 template input across visits (rev7 wording)",
             s::template_cross_visit(),
             d(),
             vec![("review", 2)],
@@ -549,12 +558,9 @@ fn survey() {
             Documented,
         ),
         (
-            "S2 (template inputs as frontier)",
+            "S2 (rev7_refined)",
             s::template_cross_visit(),
-            Config {
-                template_inputs_frontier: true,
-                ..d()
-            },
+            Config::rev7_refined(),
             vec![("review", 2)],
             no(),
             Exhibited,
@@ -568,7 +574,7 @@ fn survey() {
             Clean,
         ),
         (
-            "S3 post cannot fail (seen at root)",
+            "S3 post cannot fail (seen in job)",
             s::alphabet_lifting(false),
             d(),
             vec![("job", 3)],
@@ -589,27 +595,165 @@ fn survey() {
             d(),
             vec![("outer", 2), ("mid", 2), ("inner", 2)],
             no(),
-            Spurious,
+            Clean,
         ),
         (
-            "S4 (rule 2 by lifting)",
-            s::three_level_exit(false),
-            Config {
-                exit_gate_lifted: true,
-                ..d()
-            },
-            vec![("outer", 2), ("mid", 2), ("inner", 2)],
+            "S5 feature, plan never revises",
+            s::feature_loop(&small),
+            d(),
+            vec![("prep", 1), ("plan", 1), ("implement", 2)],
+            no(),
+            Clean,
+        ),
+        // ── Revision-7 findings ──
+        (
+            "T2 code_review reads plan.draft",
+            t2_feature.clone(),
+            d(),
+            vec![("prep", 1), ("plan", 2), ("implement", 2)],
+            no(),
+            SpuriousFlagged,
+        ),
+        (
+            "T2 (rev7_refined)",
+            t2_feature,
+            Config::rev7_refined(),
+            vec![("prep", 1), ("plan", 2), ("implement", 2)],
             no(),
             Clean,
         ),
         (
-            "feature, revision-6 refinements",
+            "T4 optional template input across visits",
+            s::template_cross_visit_with(true),
+            d(),
+            vec![("review", 2)],
+            no(),
+            Documented,
+        ),
+        (
+            "T4 (rev7_refined)",
+            s::template_cross_visit_with(true),
+            Config::rev7_refined(),
+            vec![("review", 2)],
+            no(),
+            Exhibited,
+        ),
+        (
+            "expansion inside a nested loop",
+            s::nested_expansion(true),
+            d(),
+            vec![("outer", 2), ("inner", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "T2 expansion after a nested loop",
+            s::nested_expansion(false),
+            d(),
+            vec![("outer", 2), ("inner", 2)],
+            no(),
+            Spurious,
+        ),
+        (
+            "T2 nested (rev7_refined)",
+            s::nested_expansion(false),
+            Config::rev7_refined(),
+            vec![("outer", 2), ("inner", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "T3 again on a nested once fact, post cannot fail",
+            s::alphabet_lifting_nested(),
+            d(),
+            vec![("outer", 2), ("job", 2)],
+            no(),
+            Spurious,
+        ),
+        (
+            "feature, revision-7 refinements",
+            s::feature_loop(&one_failer),
+            Config::rev7_refined(),
+            vec![("prep", 2), ("plan", 2), ("implement", 2)],
+            no(),
+            Clean,
+        ),
+        // ── Revision 6, for comparison ──
+        (
+            "rev6: S1 alternatives disagree",
+            s::alternatives_disagree(),
+            rev6(),
+            vec![("round", 2), ("review", 2)],
+            no(),
+            Spurious,
+        ),
+        (
+            "rev6: S1 (0.2e deepest)",
+            s::alternatives_disagree(),
+            Config {
+                alternative_scopes: AlternativeScopes::Deepest,
+                ..rev6()
+            },
+            vec![("round", 2), ("review", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "rev6: S2 template input across visits",
+            s::template_cross_visit(),
+            rev6(),
+            vec![("review", 2)],
+            no(),
+            Documented,
+        ),
+        (
+            "rev6: S3 post can fail (seen in job)",
+            s::alphabet_lifting(true),
+            rev6(),
+            vec![("job", 3)],
+            no(),
+            Clean,
+        ),
+        (
+            "rev6: S3 post cannot fail (seen at root)",
+            s::alphabet_lifting(false),
+            rev6(),
+            vec![("job", 3)],
+            no(),
+            Clean,
+        ),
+        (
+            "rev6: S4 three-level exit, outer continues",
+            s::three_level_exit(false),
+            rev6(),
+            vec![("outer", 2), ("mid", 2), ("inner", 2)],
+            no(),
+            Spurious,
+        ),
+        (
+            "rev6: S5 feature, plan never revises",
+            s::feature_loop(&small),
+            rev6(),
+            vec![("prep", 1), ("plan", 1), ("implement", 2)],
+            no(),
+            SpuriousFlagged,
+        ),
+        (
+            "rev6: T3 again on a nested once fact",
+            s::alphabet_lifting_nested(),
+            rev6(),
+            vec![("outer", 2), ("job", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "rev6: feature, refinements (0.2e)",
             s::feature_loop(&one_failer),
             Config {
-                alternatives_agree: false,
-                template_inputs_frontier: true,
+                alternative_scopes: AlternativeScopes::Deepest,
+                template_inputs: TemplateInputs::Frontier,
                 exit_gate_lifted: true,
-                ..d()
+                ..rev6()
             },
             vec![("prep", 2), ("plan", 2), ("implement", 2)],
             no(),
@@ -824,12 +968,17 @@ fn survey() {
             Exhibited => !acc && exhibits(&p),
             Structural => !acc,
             Spurious => !acc && !exhibits(&p),
+            SpuriousFlagged => {
+                !acc && p.all_hold()
+                    && p.unflagged_varying.is_empty()
+                    && p.flagged_not_varying.is_empty()
+            }
             Documented => true,
         };
         if !ok {
             bad.push(name);
         }
-        // Soundness under revision 6: an accepted row explores clean, unless
+        // Soundness under revision 7: an accepted row explores clean, unless
         // it is a documented defect.
         if acc && expect != Documented && !p.all_hold() {
             bad.push(name);

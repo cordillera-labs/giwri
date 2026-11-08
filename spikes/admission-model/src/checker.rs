@@ -11,7 +11,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::cohort::{evaluate, stop_fires, validate, CohortForm, Eval};
 use crate::config::{
-    AgainRule, BackEdgeDecided, CheckerMode, CoConjunct, PerScopeRule, SingleAttachment, TimingFlag,
+    AgainRule, AlternativeScopes, BackEdgeDecided, CheckerMode, CoConjunct, PerScopeRule,
+    SingleAttachment, TemplateInputs, TimingFlag,
 };
 use crate::model::{
     AgainAtom, AltC, AtomC, FactScope, Kind, Model, Refusal, ScopeAltKind, ScopeInfo, SrcC,
@@ -130,6 +131,44 @@ fn results(m: &Model, x: usize) -> Vec<ResultSpec> {
     }
 }
 
+/// §5.2 revision 7 "Alphabet-independent" (S3): a Summon's resolved results
+/// plus every failure disposition, whatever its derived alphabet says. A
+/// `contract_failed` is added once without detail and once per detail some
+/// atom names, so the set depends on the authored surface only.
+fn all_failures(m: &Model, x: usize) -> Vec<ResultSpec> {
+    let mut v: Vec<ResultSpec> = results(m, x);
+    if m.nodes[x].kind != Kind::Summon {
+        return v;
+    }
+    v.retain(|r| r.disp == Disp::Resolved);
+    let fail = |disp: Disp, detail: Option<String>| ResultSpec {
+        disp,
+        outcome: None,
+        detail,
+        slots: vec![],
+        evidence: vec![],
+    };
+    v.push(fail(Disp::ExecutionFailed, None));
+    v.push(fail(Disp::InputConflicted, None));
+    v.push(fail(Disp::ContractFailed, None));
+    let mut details: BTreeSet<String> = BTreeSet::new();
+    for alt in m.alts.iter().chain(m.again_alts.iter()).flatten() {
+        for a in &alt.atoms {
+            if let AtomC::Disp(p, Disp::ContractFailed, Some(d)) = a {
+                if *p == x {
+                    details.insert(d.clone());
+                }
+            }
+        }
+    }
+    v.extend(
+        details
+            .into_iter()
+            .map(|d| fail(Disp::ContractFailed, Some(d))),
+    );
+    v
+}
+
 fn atom_ok(a: &AtomC, sp: &ResultSpec) -> bool {
     match a {
         AtomC::Outcome(_, o) => sp.disp == Disp::Resolved && sp.outcome.as_deref() == Some(o),
@@ -239,7 +278,7 @@ fn structural(m: &Model, rep: &mut CheckReport) {
             let atoms = m.scopes.as_ref().map_or(&[][..], |i| &i.again_atoms[x][..]);
             for a in atoms {
                 let (p, lifted) = (a.producer, a.lifted);
-                if !a.occurs {
+                if !a.occurs && m.cfg.satisfiability_first {
                     rep.notes.push(format!(
                         "{}'s again names {}, whose fact no reachable state has (§7.3 satisfiability)",
                         node.name, m.nodes[p].name
@@ -741,6 +780,16 @@ fn is_ff_member(m: &Model, p: usize) -> bool {
 impl<'m> Analyzer<'m> {
     fn new(m: &'m Model) -> Self {
         let res = (0..m.nodes.len()).map(|x| results(m, x)).collect();
+        Self::with_res(m, res)
+    }
+
+    /// The analysis with every failure disposition possible (S3).
+    fn all_failures(m: &'m Model) -> Self {
+        let res = (0..m.nodes.len()).map(|x| all_failures(m, x)).collect();
+        Self::with_res(m, res)
+    }
+
+    fn with_res(m: &'m Model, res: Vec<Vec<ResultSpec>>) -> Self {
         Self {
             m,
             res,
@@ -1834,18 +1883,35 @@ fn scope_alts(m: &Model, x: usize) -> Vec<(ScopeAltKind, Vec<usize>, Option<&Alt
         return vec![(ScopeAltKind::Record, fr, None)];
     }
     if let Some(site) = node.template_of {
-        if !m.cfg.template_inputs_frontier {
-            return vec![(ScopeAltKind::Record, vec![site], None)];
-        }
-        let mut reqs = vec![site];
-        for i in &node.inputs {
-            if !i.optional {
-                reqs.extend(i.src.producer());
+        match m.cfg.template_inputs {
+            TemplateInputs::Off => return vec![(ScopeAltKind::Record, vec![site], None)],
+            TemplateInputs::ScopeConsistency => {
+                // §5.2 revision 7: every input other than `expansion.item`
+                // counts as a frontier fact, for scope consistency only.
+                let mut ins: Vec<usize> = node
+                    .inputs
+                    .iter()
+                    .filter_map(|i| i.src.producer())
+                    .collect();
+                ins.sort_unstable();
+                ins.dedup();
+                return vec![
+                    (ScopeAltKind::Record, vec![site], None),
+                    (ScopeAltKind::TemplateInputs, ins, None),
+                ];
+            }
+            TemplateInputs::Frontier | TemplateInputs::Pruned => {
+                let mut reqs = vec![site];
+                for i in &node.inputs {
+                    if !i.optional || m.cfg.template_inputs == TemplateInputs::Pruned {
+                        reqs.extend(i.src.producer());
+                    }
+                }
+                reqs.sort_unstable();
+                reqs.dedup();
+                return vec![(ScopeAltKind::Template, m.frontier(&reqs), None)];
             }
         }
-        reqs.sort_unstable();
-        reqs.dedup();
-        return vec![(ScopeAltKind::Template, m.frontier(&reqs), None)];
     }
     m.alts[x]
         .iter()
@@ -1944,12 +2010,22 @@ type LiftedAlt = (ScopeAltKind, Vec<(usize, Option<usize>)>);
 #[must_use]
 pub fn computed_scopes(m: &Model) -> (Vec<Option<usize>>, ScopeInfo) {
     let n = m.nodes.len();
-    let mut an = Analyzer::new(m);
     let mut rep = CheckReport::default();
     let mut order: Vec<usize> = (0..m.loops.len()).collect();
     order.sort_by_key(|&l| std::cmp::Reverse(m.loops[l].depth));
-    for l in order {
+    // Once facts (and so lifting) come from `an`; §7.3 satisfiability of an
+    // `again` atom from `derived`, the analysis over the derived alphabets.
+    let mut an = if m.cfg.alphabet_independent {
+        Analyzer::all_failures(m)
+    } else {
+        Analyzer::new(m)
+    };
+    let mut derived = m.cfg.alphabet_independent.then(|| Analyzer::new(m));
+    for &l in &order {
         an.analyze(Some(l), &mut rep);
+        if let Some(d) = &mut derived {
+            d.analyze(Some(l), &mut rep);
+        }
     }
     let lifted: Vec<Vec<LiftedAlt>> = (0..n)
         .map(|x| {
@@ -1997,6 +2073,9 @@ pub fn computed_scopes(m: &Model) -> (Vec<Option<usize>>, ScopeInfo) {
         for p in 0..n {
             let mut acc = BTreeSet::new();
             for (kind, facts) in &lifted[p] {
+                if *kind == ScopeAltKind::TemplateInputs {
+                    continue;
+                }
                 for &(q, lq) in facts {
                     let mut e = own(q, lq);
                     e.extend(nx[q].iter().copied());
@@ -2064,11 +2143,23 @@ pub fn computed_scopes(m: &Model) -> (Vec<Option<usize>>, ScopeInfo) {
                         AtomC::Exhausted(_) => true,
                         _ => false,
                     };
+                    let occurs = match &derived {
+                        None => an.occurs(p, &rs),
+                        Some(d) => {
+                            let rs: Vec<u16> = d.res[p]
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, sp)| atom_ok(a, sp))
+                                .map(|(r, _)| u16::try_from(r).unwrap())
+                                .collect();
+                            d.occurs(p, &rs)
+                        }
+                    };
                     v.push(AgainAtom {
                         producer: p,
                         lifted: an.lift(p, &rs),
                         gate,
-                        occurs: an.occurs(p, &rs),
+                        occurs,
                     });
                 }
             }
@@ -2123,7 +2214,29 @@ fn scope_checks(m: &Model, rep: &mut CheckReport) {
                 }
                 per_alt.push(deepest(m, &ls));
             }
-            if m.cfg.alternatives_agree && per_alt.iter().any(|&a| a != per_alt[0]) {
+            let all: Vec<Option<usize>> = alts
+                .iter()
+                .flat_map(|(_, facts)| facts.iter().map(|f| f.lifted))
+                .collect();
+            if m.cfg.alternative_scopes == AlternativeScopes::DeepestOnOneChain
+                && alts.len() > 1
+                && !on_one_chain(m, &all)
+                && alts.iter().all(|(_, facts)| {
+                    on_one_chain(m, &facts.iter().map(|f| f.lifted).collect::<Vec<_>>())
+                })
+            {
+                // §5.2 revision 7: one nesting chain across all alternatives.
+                rep.refuse(
+                    "ScopesNotOnOneChain",
+                    format!(
+                        "{name}: its alternatives lift to {:?}, which are not on one nesting chain",
+                        names(&per_alt)
+                    ),
+                );
+            }
+            if m.cfg.alternative_scopes == AlternativeScopes::Agree
+                && per_alt.iter().any(|&a| a != per_alt[0])
+            {
                 rep.refuse(
                     "AlternativeScopesDisagree",
                     format!(
@@ -2178,7 +2291,7 @@ fn scope_checks(m: &Model, rep: &mut CheckReport) {
         }
         if m.cfg.uniform_lifting {
             for (kind, facts) in alts {
-                if *kind == ScopeAltKind::Record {
+                if matches!(kind, ScopeAltKind::Record | ScopeAltKind::TemplateInputs) {
                     continue;
                 }
                 for l in 0..m.loops.len() {

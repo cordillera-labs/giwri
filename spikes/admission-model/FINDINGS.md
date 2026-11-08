@@ -5,14 +5,15 @@
 - §§1–6 record the first run, against revision 3.
 - §7 records phase 0.2a, the re-run against revision 4.
 - §8 records phase 0.2c, the verification of revision 5.
-- §9 records phase 0.2e, the verification of revision 6. Read it first.
+- §9 records phase 0.2e, the verification of revision 6.
+- §10 records phase 0.2g, the verification of revision 7, with a convergence summary across all runs. Read it first.
 
-**Model:** `spikes/admission-model/` is a throwaway, `std`-only crate with its own workspace. Run it with `CARGO_TARGET_DIR=$HOME/.cache/giwri-spike-target cargo test`, which takes about 115 seconds.
+**Model:** `spikes/admission-model/` is a throwaway, `std`-only crate with its own workspace. Run it with `CARGO_TARGET_DIR=$HOME/.cache/giwri-spike-target cargo test`, which takes about three minutes.
 
-Each finding has a test in `tests/findings.rs` (F1–F11), `tests/rev4_findings.rs` (N1–N5 under revision 4), `tests/rev5_findings.rs` (N1–N5 resolved, N2's crash model, R1–R5, all under `Config::rev5()`), `tests/rev6_findings.rs` (the revision-6 test set and S1–S5), `tests/rev4_cases.rs` (§11 cases 17–25) or `tests/mutations.rs`.
+Each finding has a test in `tests/findings.rs` (F1–F11), `tests/rev4_findings.rs` (N1–N5 under revision 4), `tests/rev5_findings.rs` (N1–N5 resolved, N2's crash model, R1–R5, all under `Config::rev5()`), `tests/rev6_findings.rs` (the revision-6 test set and S1–S5, under `Config::rev6()`), `tests/rev7_findings.rs` (S1–S5 resolved, T1–T4), `tests/rev4_cases.rs` (§11 cases 17–25) or `tests/mutations.rs`.
 - Every interpretation choice is a named field of `src/config.rs`.
-- `Config::default()` is now the literal revision-6 reading. `Config::rev5()` is the third run's revision-5 reading, `Config::rev4()` the second run's revision-4 reading, and `Config::rev3()` the first run's revision-3 reading. `Config::rev4_refined()` and `Config::rev5_refined()` add those runs' proposed refinements; this run's are single switches (§9).
-- `tests/survey.rs` compares the checker with exhaustive exploration on every case and prints the table in §9.5.
+- `Config::default()` is now the literal revision-7 reading. `Config::rev6()` is the fourth run's revision-6 reading, `Config::rev5()` the third run's revision-5 reading, `Config::rev4()` the second run's revision-4 reading, and `Config::rev3()` the first run's revision-3 reading. `Config::rev4_refined()`, `Config::rev5_refined()` and `Config::rev7_refined()` add those runs' proposed refinements; the 0.2e refinements are single switches (§9, §10).
+- `tests/survey.rs` compares the checker with exhaustive exploration on every case and prints the table in §10.5.
 
 ## 1. Summary (revision 3)
 
@@ -1021,3 +1022,236 @@ The survey's legend is as in §8.5. Rows marked "rev5:", "rev4:" or "rev3:" use 
 | rev3: F6 merge precedence | [] | 445 | 92 | accept | undecided×3 | 3 | {} |
 | rev3: F7 back-edge from fold | [("review", 3)] | 29 | 4 | UndecidedBackEdgeInput | clean | 0 | {} |
 | rev3: two outer rounds (F11 flag) | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {("escalate", 2), ("implement", 3)} |
+
+## 10. Revision 7 verification (phase 0.2g)
+
+**Specification.** Plan revision 7 at `6a32c407`: §5.2 "Computed scope" (the **Alphabet-independent** and **Templates** bullets, and the non-member deepest-scope sentence), §7.1 **Order**, §7.2 rule 2, and the §16 S1–S5 table.
+
+**Configuration.**
+- `Config::default()` is the literal revision-7 reading. `Config::rev6()` is the previous default, so S1–S5 still reproduce under it. `rev5()`, `rev4()`, `rev3()` and the `_refined` presets are unchanged.
+- The S-switches:
+  - S1: `alternative_scopes`, which is `Agree` (rev6), `Deepest` (the 0.2e refinement) or `DeepestOnOneChain` (rev7);
+  - S2: `template_inputs`, which is `Off` (rev6), `ScopeConsistency` (rev7's wording), `Frontier` (the 0.2e refinement) or `Pruned` (this run's proposal);
+  - S3: `alphabet_independent`, new;
+  - S4: `exit_gate_lifted`, unchanged;
+  - S5: `satisfiability_first`, new. The 0.2e default already skipped such atoms, so `rev6()` now sets this `false` to reproduce S5 literally.
+- `Config::rev7_refined()` is the default with `template_inputs = Pruned`.
+
+**Added to the model.**
+- **S3.** Lifting runs the §7.1 analysis a second time with every failure disposition possible (`checker::all_failures`). Each Summon keeps its resolved results and gets `execution_failed`, `input_conflicted`, and a `contract_failed` with no detail plus one per detail that some atom names. That set depends only on the authored surface. Satisfiability of an `again` atom (S5) still uses the derived alphabets. The survey takes 118 s, up from 96 s.
+- **S1.** Under `DeepestOnOneChain`, the lifted scopes of all alternatives together must lie on one chain (`ScopesNotOnOneChain`).
+- **S2.** Under `ScopeConsistency`, a template's inputs form an extra alternative that only scope consistency reads. Uniform lifting and exit inheritance still see only the site.
+
+### 10.1 S1–S5 under revision 7
+
+| # | Revision 7 (default) | `rev6()` |
+|---|---|---|
+| S1 | `report` gets scope `round`. Accepted and clean | `AlternativeScopesDisagree` only, and exploration is clean |
+| S2 | **Not resolved.** Accepted, with `cross-visit-join: w in review#1` (T1) | Accepted, with the same witness |
+| S3 | `seen` has scope `job` and ceiling 3, whether or not `post` can crash. Both are clean | It moves between `job` and the root |
+| S4 | `three_level_exit(false)` is accepted and clean | `ExitNotGated` |
+| S5 | §2.3 with `plan_revise = false` is accepted, with a §7.3 note | `UngatedAgain` |
+
+Tests are in `tests/rev7_findings.rs`. The rev6 pins in `tests/rev6_findings.rs` now run under `Config::rev6()`.
+
+### 10.2 Where revision 7's wording differs from the 0.2e refinements
+
+1. **S1: stricter, and correct.** Revision 7 requires one nesting chain *across* alternatives. The 0.2e refinement dropped only the agreement check, so for alternatives in two sibling loops it picked one of the scopes arbitrarily. The case `sibling_loops_join("alts")` is now refused with `ScopesNotOnOneChain`, and its exploration shows four multi-admissions. In this case `NonExclusiveAlternatives` refuses it too. I found no case where the two alternatives are exclusive yet lie on two sibling chains.
+2. **S2: a narrower rule, and a broader input set.** Revision 7 counts template inputs "for scope consistency" only. 0.2e proposed scope consistency *and* uniform lifting. Revision 7 also counts every input, so optional ones and skeleton ancestors of the site count too. 0.2e counted only the non-optional frontier. Both differences produce findings: T1 and T4 from the narrower rule, T2 from the broader set.
+3. **S3: as proposed.** "Every failure disposition" is read as above. `cancelled` is not added, because it arises only through a fail-fast group, and the model already has it there.
+4. **S4, S5: as proposed.**
+
+### 10.3 Regressions
+
+None. Every earlier specimen, mutation and §11 case, and every row of the survey's rev3–rev6 sections, gives the same verdict, the same states and the same terminals as §9.5. The one exception is S4's intended flip. No plan specimen is refused, and S3 rescopes none of them:
+- §2.2 `report` stays at the root, with ceiling 1. It is unchanged with `check` crashing too.
+- §2.3 `escalate` and `deliver` stay at the root, with ceiling 1. `review` keeps `prep`, and `split` keeps `implement`. This holds for the expansion, static-group and crashing-suite variants.
+
+The N2 single-coordinator row (3,721 states, 296 held) and the R5 merged-coordinators row (1,345 states, 234 conflict terminals) are unchanged. Soundness against exploration holds for every accepted default row, except T1 and T4, which are documented.
+
+### 10.4 New findings against revision 7
+
+| # | Severity | Rule | One line |
+|---|---|---|---|
+| T1 | Moderate | §5.2 Templates | S2 is not resolved as worded. `report.out` lifts to the root, which encloses `w`'s scope `review`, so scope consistency passes. Only §5.4 rule 5 would refuse it, and revision 7 does not count template inputs there. |
+| T2 | Minor (precision) | §5.2 Templates | Counting *every* template input refuses a template that reads an artifact local to an inner or earlier loop, although a Summon reads it through history. §2.3's `code_review` reading `plan.draft`, as `split` does, is refused with `ScopeInconsistent`. |
+| T3 | Minor (precision, by design) | §5.2 Alphabet-independent | Conservative lifting can refuse, not only rescope. An outer `again` on a nested gate outcome is refused when a failure handler that cannot fire could continue the nested loop. |
+| T4 | Moderate | §5.2 Templates; §4.1 | An optional template input crosses visits under every reading: rev6, rev7, and 0.2e. Templates have no alternative, so neither the decided-at-the-anchor check nor the timing flag runs on them. |
+
+#### T1 (Moderate): S2 survives the fold
+
+**Case:** `specimens::template_cross_visit` (S2's case), under the default.
+
+**Result.** Accepted. Exploration shows `cross-visit-join: w in review#1 consumes root:report from review#2`, as in 0.2e.
+- Scope consistency only asks that a lifted scope enclose the node's scope. A fact lifted *out* of the member's visit always passes that test.
+- The defect is a join of a fact local to `review` (the site, via `log`) with a fact that lifted out of `review` (`report`). That is exactly §5.4 rule 5's uniform-lifting rule. 0.2e proposed "for scope consistency and uniform lifting", and the fold kept only the first half.
+
+**Proposed.** Say "count as frontier facts for scope consistency and for §5.4 rule 5". `rev7_refined()` refuses the case with `UniformLiftingViolated`.
+
+#### T2 (Minor, precision): ancestors of the site
+
+**Cases.**
+- §2.3 with `code_review` also reading `plan.draft` (`tests/rev7_findings.rs::t2_template_reading_an_inner_loop_artifact`).
+- `specimens::nested_expansion(false)`: the site follows `inner`'s exit inside `outer`, and its template reads `inner.d`.
+
+**Result.** Each is refused, with `ScopeInconsistent` on the template only. Exploration is clean.
+- `plan.draft` settles on continuing `plan` visits, so it is local to `plan`, which does not enclose `implement`.
+- For a Summon, the same input is a strict skeleton ancestor of the frontier and resolves through history (§5.4 rule 3). For a member it does the same, through the site's anchor.
+- `split` reads `plan.draft` in the plan's own §2.3, so a template doing the same is a natural thing to write.
+
+**Proposed.** Count the template's inputs minus those that are strict skeleton ancestors of another requirement (the site's collection included), as §5.3 does for a Summon's frontier. 0.2e's refinement did this, and accepts both cases cleanly.
+
+#### T3 (Minor, precision, by design): conservative lifting can refuse
+
+**Case:** `specimens::alphabet_lifting_nested`. S3's `job`, with `post` unable to fail, is nested in `outer`, whose `again` is `g: done`.
+
+**Result.**
+- Under `rev6()` it is accepted and explores clean. `done` never co-occurs with `job` continuing, so it lifts to `outer`, which is R4's pattern.
+- Under revision 7, `post` is assumed to be able to fail. Then `recover` can continue `job` after `done`, and the case is refused: `AgainNamesNestedGate`, plus `ScopeInconsistent` on the entry's `again` frontier.
+
+**Assessment.** This is the price S3 accepted, and no plan specimen pays it. It needs a handler for a failure that cannot occur, wired back into the loop. In practice every Runtime Summon can fail execution. The plan's "this is conservative" reads as if only scopes deepen. It could add "and can refuse an `again` or a member anchored on such a fact".
+
+#### T4 (Moderate): optional template inputs
+
+**Case:** `specimens::template_cross_visit_with(true)`. This is S2 with `report.out` read optionally.
+
+**Result.** It is accepted under the default, under `rev6()`, and under the 0.2e `Frontier` setting.
+- Exploration shows the cross-visit join, plus an unflagged timing-dependent input (`unflagged-varying {("w", 1)}`).
+- The member reads `review#2`'s report or nothing, depending on timing.
+- For a Summon, the same read is refused by the decided-at-the-anchor check (`optional from side branch`). A template has no alternative, so that check and the timing flag (§4.1) never run on it.
+
+**Proposed.** Count optional template inputs too, minus ancestors, for scope consistency and rule 5. That is `TemplateInputs::Pruned`, which refuses the case with `UniformLiftingViolated`. Alternatively, run the §4.1 decidedness check on templates, with the site's anchor as their anchor.
+
+**Combined wording for T1, T2 and T4.** "A template's inputs other than `expansion.item`, optional ones included, count as frontier facts for scope consistency and for §5.4 rule 5, except those that are skeleton ancestors of another requirement." Under that wording (`rev7_refined()`), every specimen keeps its verdict, both T2 cases are accepted cleanly, and T1 and T4 are refused.
+
+**Hunted and found sound.**
+- **An expansion inside a nested loop, and a Gather over it** (`nested_expansion(true)`). The site, template and Gather all have scope `inner`, and the Gather gates `inner`. `outer`'s gate `og` reads the Gather's population after `inner` exits, which resolves through `inner`'s exiting visit (rule 3). Accepted and clean under the default and `rev7_refined()`, at 169 states, with no cross-visit witness. A read from outside both loops was not tried.
+
+### 10.5 Survey under revision 7
+
+The legend is as in §8.5. "rev6:" rows use `Config::rev6()`. Rows marked with a T name a new finding.
+
+| case | budgets | states | terminals | checker | exploration | varying | flagged-not-varying |
+|---|---|---|---|---|---|---|---|
+| repair | [] | 14 | 5 | accept | clean | 0 | {} |
+| review-loop | [("review", 3)] | 41 | 7 | accept | clean | 0 | {} |
+| feature (expansion, all suites fail) | [("prep", 1), ("plan", 2), ("implement", 2)] | 24079 | 5799 | accept | clean | 6 | {} |
+| feature (two outer rounds) | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {} |
+| feature (static group) | [("prep", 1), ("plan", 2), ("implement", 2)] | 21784 | 5046 | accept | clean | 6 | {} |
+| feature (crashes, pop≤3) | [("prep", 1), ("plan", 1), ("implement", 2)] | 233872 | 55762 | accept | clean | 6 | {} |
+| feature (budgets 3) | [("prep", 1), ("plan", 3), ("implement", 3)] | 4730 | 996 | accept | clean | 4 | {} |
+| reviewers | [] | 244 | 27 | accept | clean | 0 | {} |
+| shards pop≤4 | [] | 13071 | 3157 | accept | clean | 0 | {} |
+| votes pop≤4 | [] | 1569 | 121 | accept | clean | 0 | {} |
+| fail-fast group | [] | 157 | 38 | accept | clean | 3 | {} |
+| lead-in chain | [("review", 3)] | 26 | 6 | accept | clean | 0 | {} |
+| two-branch lead-in | [("review", 3)] | 34 | 7 | accept | clean | 0 | {} |
+| gated lead-in | [("review", 2)] | 20 | 4 | accept | clean | 0 | {} |
+| stateless retry | [("job", 3)] | 13 | 4 | accept | clean | 0 | {} |
+| retry + reuse + iteration | [("job", 3)] | 13 | 4 | accept | clean | 0 | {} |
+| 17 nested review loop | [("round", 2), ("review", 2)] | 77 | 21 | accept | clean | 0 | {} |
+| 18 side branch | [("review", 3)] | 128 | 4 | accept | clean | 0 | {} |
+| 19 side-branch join | [("review", 2)] | 67 | 3 | UniformLiftingViolated | other×1 | 0 | {} |
+| 20 deep consumer | [("outer", 2), ("inner", 2)] | 81 | 21 | accept | clean | 0 | {} |
+| 21 nested back-edge | [("outer", 2), ("inner", 2)] | 73 | 21 | accept | clean | 0 | {} |
+| 23 back-edge from fold | [("review", 3)] | 29 | 4 | accept | clean | 0 | {} |
+| 25 fold without when | [("review", 3)] | 29 | 4 | accept | clean | 0 | {} |
+| any over parallel | [] | 26 | 4 | NonExclusiveAlternatives | at-most-once×1; ceiling×1 | 0 | {} |
+| optional from running member | [("review", 2)] | 47 | 6 | UndecidedOptionalInput | undecided×2; unflagged-varying {("report", 2)} | 1 | {} |
+| optional from side branch | [("review", 2)] | 66 | 6 | UndecidedOptionalInput | undecided×2; unflagged-varying {("report", 2)} | 1 | {} |
+| non-optional back-edge | [("review", 2)] | 2 | 1 | NonOptionalBackEdgeInput | clean | 0 | {} |
+| split without when | [("prep", 1), ("plan", 1), ("implement", 2)] | 10491 | 290 | ExitNotExclusiveWithAgain,NonExclusiveAlternatives,ScopeInconsistent,UndecidedBackEdgeInput,UndecidedOptionalInput | at-most-once×2; ceiling×2; undecided×2; other×1; unflagged-varying {("escalate", 5), ("implement", 6)} | 6 | {} |
+| review on implement.work | [("prep", 1), ("plan", 1), ("implement", 2)] | 2819 | 82 | ExitNotExclusiveWithAgain,ExitNotGated,ScopeInconsistent | at-most-once×2; ceiling×2; other×1 | 4 | {} |
+| Mo3 retry exact reuse | [("job", 3)] | 7 | 2 | ExactReuseWithoutVaryingInput | clean | 0 | {} |
+| again on inner exhaustion | [("outer", 2), ("inner", 2)] | 23 | 5 | accept | clean | 0 | {} |
+| again on a direct member | [("outer", 2), ("inner", 2)] | 52 | 13 | accept | clean | 0 | {} |
+| N1 side-branch chain | [("review", 2)] | 182 | 3 | accept | clean | 0 | {} |
+| N1 sibling join, two exits | [("la", 2), ("lb", 2)] | 475 | 9 | accept | clean | 0 | {} |
+| N1 sibling join, two side branches | [("la", 2), ("lb", 2)] | 832 | 9 | ScopesNotOnOneChain,UniformLiftingViolated | at-most-once×2; ceiling×1 | 0 | {} |
+| N1 sibling join, side branch + later exit | [("la", 2), ("lb", 2)] | 485 | 9 | UniformLiftingViolated | other×1 | 0 | {} |
+| N2 single coordinator, one crash | [] | 3721 | 884 | accept | (held terminals 296) | 3 | {} |
+| R5 merged coordinators' records | [] | 1345 | 272 | accept | (conflict terminals 234) | 3 | {} |
+| N3 final join | [("review", 2)] | 29 | 3 | accept | clean | 0 | {} |
+| N5 overlapping pair (rule 1) | [("la", 2), ("lb", 2)] | 590 | 73 | AgainNamesNestedGate,ScopeInconsistent | at-most-once×1; other×1 | 0 | {} |
+| R1 nested exit | [("outer", 2), ("inner", 2)] | 111 | 21 | accept | clean | 0 | {} |
+| R2 per-visit cohorts | [("review", 2)] | 3782 | 3 | accept | clean | 0 | {} |
+| R3 per-visit member | [("review", 2), ("q", 2)] | 2830 | 37 | ExitNotExclusiveWithAgain,ScopeInconsistent | at-most-once×5; admitted-nondet×7; ceiling×2; other×1 | 0 | {} |
+| R4 again on inner exit gate | [("outer", 2), ("inner", 2)] | 46 | 13 | accept | clean | 0 | {} |
+| back-edge input from a nested side branch | [("outer", 2), ("inner", 2)] | 590 | 27 | ExitNotExclusiveWithAgain,ExitNotGated,ScopeInconsistent,UndecidedBackEdgeInput | at-most-once×2; ceiling×2; undecided×2; other×1; unflagged-varying {("outer", 2)} | 1 | {} |
+| S1 alternatives lift differently | [("round", 2), ("review", 2)] | 126 | 13 | accept | clean | 0 | {} |
+| S1 alternatives on sibling chains | [("la", 2), ("lb", 2)] | 3433 | 9 | NonExclusiveAlternatives,ScopesNotOnOneChain | at-most-once×4; ceiling×3 | 0 | {} |
+| S2 template input across visits (rev7 wording) | [("review", 2)] | 82 | 3 | accept | other×1 | 0 | {} |
+| S2 (rev7_refined) | [("review", 2)] | 82 | 3 | UniformLiftingViolated | other×1 | 0 | {} |
+| S3 post can fail (seen in job) | [("job", 3)] | 484 | 66 | accept | clean | 0 | {} |
+| S3 post cannot fail (seen in job) | [("job", 3)] | 92 | 22 | accept | clean | 0 | {} |
+| three-level exit, mid continues | [("outer", 2), ("mid", 2), ("inner", 2)] | 8104 | 903 | accept | clean | 0 | {} |
+| S4 three-level exit, outer continues | [("outer", 2), ("mid", 2), ("inner", 2)] | 1650 | 351 | accept | clean | 0 | {} |
+| S5 feature, plan never revises | [("prep", 1), ("plan", 1), ("implement", 2)] | 155 | 26 | accept | clean | 4 | {} |
+| T2 code_review reads plan.draft | [("prep", 1), ("plan", 2), ("implement", 2)] | 433 | 63 | ScopeInconsistent | clean | 4 | {} |
+| T2 (rev7_refined) | [("prep", 1), ("plan", 2), ("implement", 2)] | 433 | 63 | accept | clean | 4 | {} |
+| T4 optional template input across visits | [("review", 2)] | 251 | 10 | accept | other×1; unflagged-varying {("w", 1)} | 1 | {} |
+| T4 (rev7_refined) | [("review", 2)] | 251 | 10 | UniformLiftingViolated | other×1; unflagged-varying {("w", 1)} | 1 | {} |
+| expansion inside a nested loop | [("outer", 2), ("inner", 2)] | 169 | 55 | accept | clean | 0 | {} |
+| T2 expansion after a nested loop | [("outer", 2), ("inner", 2)] | 130 | 33 | ScopeInconsistent | clean | 0 | {} |
+| T2 nested (rev7_refined) | [("outer", 2), ("inner", 2)] | 130 | 33 | accept | clean | 0 | {} |
+| T3 again on a nested once fact, post cannot fail | [("outer", 2), ("job", 2)] | 521 | 37 | AgainNamesNestedGate,ScopeInconsistent | clean | 0 | {} |
+| feature, revision-7 refinements | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {} |
+| rev6: S1 alternatives disagree | [("round", 2), ("review", 2)] | 126 | 13 | AlternativeScopesDisagree | clean | 0 | {} |
+| rev6: S1 (0.2e deepest) | [("round", 2), ("review", 2)] | 126 | 13 | accept | clean | 0 | {} |
+| rev6: S2 template input across visits | [("review", 2)] | 82 | 3 | accept | other×1 | 0 | {} |
+| rev6: S3 post can fail (seen in job) | [("job", 3)] | 484 | 66 | accept | clean | 0 | {} |
+| rev6: S3 post cannot fail (seen at root) | [("job", 3)] | 92 | 22 | accept | clean | 0 | {} |
+| rev6: S4 three-level exit, outer continues | [("outer", 2), ("mid", 2), ("inner", 2)] | 1650 | 351 | ExitNotGated | clean | 0 | {} |
+| rev6: S5 feature, plan never revises | [("prep", 1), ("plan", 1), ("implement", 2)] | 155 | 26 | UngatedAgain | clean | 4 | {} |
+| rev6: T3 again on a nested once fact | [("outer", 2), ("job", 2)] | 521 | 37 | accept | clean | 0 | {} |
+| rev6: feature, refinements (0.2e) | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {} |
+| rev5: N2 crash + divergent claims | [] | 11155 | 2984 | accept | (held terminals 968); (conflict terminals 2394) | 3 | {} |
+| rev5: R1 nested exit | [("outer", 2), ("inner", 2)] | 111 | 21 | accept | at-most-once×1; ceiling×1 | 0 | {} |
+| rev5: R1 nested exit (every loop) | [("outer", 2), ("inner", 2)] | 111 | 21 | accept | clean | 0 | {} |
+| rev5: R2 per-visit cohorts | [("review", 2)] | 3782 | 3 | accept | at-most-once×2 | 0 | {} |
+| rev5: R2 (records inherit) | [("review", 2)] | 3782 | 3 | accept | clean | 0 | {} |
+| rev5: R3 per-visit member | [("review", 2), ("q", 2)] | 2830 | 37 | accept | at-most-once×1; admitted-nondet×7; other×3 | 0 | {} |
+| rev5: R3 (per-visit gated) | [("review", 2), ("q", 2)] | 2830 | 37 | PerVisitReachesContinuation | at-most-once×1; admitted-nondet×7; other×3 | 0 | {} |
+| rev5: R4 again on inner exit gate | [("outer", 2), ("inner", 2)] | 46 | 13 | AgainNamesNestedGate | clean | 0 | {} |
+| rev5: feature, refinements (rev5_refined) | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {} |
+| rev4: N1 side-branch chain | [("review", 2)] | 182 | 3 | accept | at-most-once×2; ceiling×2 | 0 | {} |
+| rev4: N2 crash (AfterStopOnly) | [] | 4081 | 962 | accept | final-records×3; (held terminals 296) | 3 | {} |
+| rev4: N2 crash (Unconditional) | [] | 1299 | 348 | accept | admitted-nondet×8; final-records×9 | 3 | {} |
+| rev4: N3 final join | [("review", 2)] | 29 | 3 | SingleAttachmentViolated | clean | 0 | {} |
+| rev4: N5 overlapping pair, nested | [("la", 2), ("lb", 2)] | 590 | 73 | accept | at-most-once×1; other×1 | 0 | {} |
+| rev3: F2 side branch | [("review", 3)] | 128 | 4 | accept | at-most-once×2; ceiling×2 | 0 | {} |
+| rev3: F3 side-branch join | [("review", 2)] | 57 | 3 | accept | at-most-once×1; ceiling×1; other×2 | 0 | {} |
+| rev3: F3 join (rule 0, no check) | [("review", 2)] | 61 | 3 | accept | other×2 | 0 | {} |
+| rev3: F5 nested back-edge | [("outer", 2), ("inner", 2)] | 73 | 21 | accept | other×1 | 0 | {} |
+| rev3: F6 merge precedence | [] | 445 | 92 | accept | undecided×3 | 3 | {} |
+| rev3: F7 back-edge from fold | [("review", 3)] | 29 | 4 | UndecidedBackEdgeInput | clean | 0 | {} |
+| rev3: two outer rounds (F11 flag) | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {("escalate", 2), ("implement", 3)} |
+
+### 10.6 Convergence across all runs
+
+| Run | Revision verified | Findings | Major | Moderate | Minor | Editorial | Tests at end |
+|---|---|---|---|---|---|---|---|
+| 0.1 | 3 | F1–F11: 11 | 3 | 3 | 5 | 0 | — |
+| 0.2a | 4 | N1–N6: 6 | 1 | 2 | 2 | 1 | — |
+| 0.2c | 5 | R1–R6: 6 | 1 | 3 | 1 | 1 | — |
+| 0.2e | 6 | S1–S5: 5 | 0 | 1 | 3 | 1 | 103 |
+| 0.2g | 7 | T1–T4: 4 | 0 | 2 | 2 | 0 | 116 |
+
+**Reading the trend.**
+- There has been no Major finding for two rounds.
+- The Moderates have narrowed to one rule, the §5.2 template sentence.
+  - T1 is a fold omission: half of S2's proposed wording was dropped.
+  - T4 is a gap that S2's own refinement shared.
+- Everything else in revision 7 was verified as proposed or stricter.
+- The template sentence, rewritten as in §10.4, is the one remaining edit. I expect it to close without new rules. Its replacement is already executable as `rev7_refined()`, and it changes no specimen.
+
+**Still not modelled.** None of these was reached by any run's findings:
+- ambiguous Wakings, and the `held` live-frontier class outside quiescence;
+- `attempt` and `value` atoms;
+- Waking retries;
+- Publish;
+- deriving result alphabets. Alphabets are declared per specimen. Since S3, scope no longer depends on them, but exclusivity and decidedness still do;
+- §7.3 satisfiability itself. The model only routes unsatisfiable `again` atoms away from rule 1 (S5);
+- the Expansion/Gather runtime beyond the §4.9 contract, and population sizes above 4.
+
+**Run.** 116 tests in 3 min 9 s of wall time, including the build. The survey alone takes 118 s. Peak RSS is about 650 MB, and the target directory is 909 MB.

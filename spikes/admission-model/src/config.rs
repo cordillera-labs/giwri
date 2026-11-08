@@ -3,16 +3,18 @@
 //! Every place where the plan is ambiguous or where a finding contrasts an
 //! older rule with a newer one is a field here.
 //!
-//! - `Config::default()` is the literal reading of revision 6 (phase 0.2e):
-//!   one computed scope per node, and no attachment.
+//! - `Config::default()` is the literal reading of revision 7 (phase 0.2g):
+//!   revision 6's computed scope with the S1–S5 rules folded in.
+//! - `Config::rev6()` is the literal revision-6 reading (phase 0.2e), so each
+//!   of S1–S5 can still be exhibited.
 //! - `Config::rev5()` is the literal revision-5 reading (phase 0.2c), so each
 //!   of R1–R5 can still be exhibited.
 //! - `Config::rev4()` is the literal revision-4 reading of the second run
 //!   (phase 0.2a), so each of N1–N5 can still be exhibited.
 //! - `Config::rev3()` is the revision-3 reading the first spike run modelled,
 //!   so each of F1–F11 can still be exhibited.
-//! - `Config::rev4_refined()` and `Config::rev5_refined()` add each run's
-//!   proposed refinements.
+//! - `Config::rev4_refined()`, `Config::rev5_refined()` and
+//!   `Config::rev7_refined()` add each run's proposed refinements.
 
 /// §5.4: how requirements outside the consumer's context are resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -204,6 +206,42 @@ pub enum ClaimRegistration {
     PerContinuation,
 }
 
+/// §5.2 non-members: how the lifted scopes of a node's alternatives combine
+/// (finding S1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AlternativeScopes {
+    /// Revision 6: every alternative must give the same scope.
+    Agree,
+    /// The 0.2e refinement: the deepest over all alternatives, with the
+    /// one-chain check made per alternative only.
+    Deepest,
+    /// Revision 7: the deepest over all alternatives, and the lifted scopes
+    /// must lie on one nesting chain across all alternatives.
+    DeepestOnOneChain,
+}
+
+/// §5.2 templates: what a template's own inputs count for (finding S2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TemplateInputs {
+    /// Revision 6: a template has its site's scope, and its inputs are never
+    /// frontier facts, so no scope check sees them.
+    Off,
+    /// Revision 7's wording: every input other than `expansion.item`
+    /// (optional ones and skeleton ancestors of the site included) counts as
+    /// a frontier fact *for scope consistency*. Uniform lifting and exit
+    /// inheritance still see only the site.
+    ScopeConsistency,
+    /// The 0.2e refinement: the frontier of the site plus the non-optional
+    /// inputs (skeleton ancestors pruned) is the template's frontier for
+    /// scope consistency, uniform lifting and exit inheritance.
+    Frontier,
+    /// This run's proposal (findings T1, T2, T4): as `Frontier`, but with
+    /// optional inputs too. Every input other than `expansion.item`, minus
+    /// skeleton ancestors of another requirement, is a frontier fact for
+    /// scope consistency and for §5.4 rule 5.
+    Pruned,
+}
+
 /// §5.2 "an admission's attachment is the deepest visit path among its anchor
 /// facts" (finding N1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -348,13 +386,10 @@ pub struct Config {
     /// consumer's frontier facts from inside it either all lift out of it or
     /// all stay local to it.
     pub uniform_lifting: bool,
-    /// §5.2 "every alternative must give the same scope" (revision 6,
-    /// `true`). Refinement of this run (`false`): take the deepest.
-    pub alternatives_agree: bool,
-    /// Refinement of this run (finding S2): a template's inputs count as its
-    /// frontier facts for scope consistency and uniform lifting. Literal
-    /// revision 6 (`false`): a template has its site's scope and nothing more.
-    pub template_inputs_frontier: bool,
+    /// §5.2 alternatives (S1).
+    pub alternative_scopes: AlternativeScopes,
+    /// §5.2 templates (S2).
+    pub template_inputs: TemplateInputs,
     /// §4.8 claim registration (R5).
     pub claim_registration: ClaimRegistration,
     /// Refinement of this run (finding S4): §7.2 rule 2 also accepts an exit
@@ -363,11 +398,36 @@ pub struct Config {
     /// loop's own exit-gate outcomes, their outcome-specific slots, and its
     /// exhaustion.
     pub exit_gate_lifted: bool,
+    /// §5.2 "Alphabet-independent" (revision 7, finding S3): once facts are
+    /// decided as if every Summon could settle with every failure
+    /// disposition. Revision 6 (`false`): over the derived alphabets.
+    pub alphabet_independent: bool,
+    /// §7.1 "Order" (revision 7, finding S5): an `again` atom that no
+    /// reachable state satisfies is left to §7.3 and not presented to §7.2
+    /// rule 1. Revision 6 (`false`): rule 1 sees it, as a vacuous once fact
+    /// lifted to the root, and reports `UngatedAgain`.
+    pub satisfiability_first: bool,
 }
 
-/// The literal revision-6 reading.
+/// The literal revision-7 reading.
 impl Default for Config {
     fn default() -> Self {
+        Self {
+            alternative_scopes: AlternativeScopes::DeepestOnOneChain,
+            template_inputs: TemplateInputs::ScopeConsistency,
+            exit_gate_lifted: true,
+            alphabet_independent: true,
+            satisfiability_first: true,
+            ..Self::rev6()
+        }
+    }
+}
+
+impl Config {
+    /// The literal revision-6 reading (the fourth run's default, with S5's
+    /// ordering made a switch).
+    #[must_use]
+    pub fn rev6() -> Self {
         Self {
             scope: ScopeRule::Computed,
             admission_identity: AdmissionIdentity::Scope,
@@ -380,9 +440,18 @@ impl Default for Config {
             ..Self::rev5()
         }
     }
-}
 
-impl Config {
+    /// Revision 7 with this run's refinement (FINDINGS.md §10): template
+    /// inputs, optional ones included, are frontier facts for every scope
+    /// check, with skeleton ancestors pruned.
+    #[must_use]
+    pub fn rev7_refined() -> Self {
+        Self {
+            template_inputs: TemplateInputs::Pruned,
+            ..Self::default()
+        }
+    }
+
     /// The literal revision-5 reading (the third run's default).
     #[must_use]
     pub fn rev5() -> Self {
@@ -432,10 +501,12 @@ impl Config {
             per_visit_gated: false,
             scope: ScopeRule::Membership,
             uniform_lifting: false,
-            alternatives_agree: true,
-            template_inputs_frontier: false,
+            alternative_scopes: AlternativeScopes::Agree,
+            template_inputs: TemplateInputs::Off,
             claim_registration: ClaimRegistration::Racing,
             exit_gate_lifted: false,
+            alphabet_independent: false,
+            satisfiability_first: false,
         }
     }
 

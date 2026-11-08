@@ -1,20 +1,20 @@
 //! Revision 6 (FINDINGS.md §9): one computed scope per node replaces
 //! attachment. Every side-branch and attachment case (F2, F3, N1, N3–N5,
-//! R1–R4) is resolved under `Config::default()`, the literal revision-6
+//! R1–R4) is resolved under `Config::rev6()`, the literal revision-6
 //! reading; N2 is adapted to per-continuation claim registration; and the
 //! new findings of this run (S1–S4) are pinned.
 
 mod common;
 
 use admission_model::checker::check;
-use admission_model::config::{Config, ScopeRule};
+use admission_model::config::{AlternativeScopes, Config, ScopeRule, TemplateInputs};
 use admission_model::engine::{Env, FS};
 use admission_model::model::Model;
 use admission_model::specimens as s;
 use common::{assert_holds, model, run, run_env};
 
 fn with(f: impl FnOnce(&mut Config)) -> Config {
-    let mut c = Config::default();
+    let mut c = Config::rev6();
     f(&mut c);
     c
 }
@@ -36,7 +36,7 @@ fn review(n: &str) -> Option<String> {
 /// and runs three times there.
 #[test]
 fn f2_side_branch_has_the_scope_of_its_loop() {
-    let m = model(&s::side_branch(), Config::default());
+    let m = model(&s::side_branch(), Config::rev6());
     assert_eq!(m.ctx_name("log"), None, "log is no member");
     assert_eq!(scope(&m, "log"), review("review"));
     assert_eq!(m.worst_case(m.id("log")), 10);
@@ -69,7 +69,7 @@ fn f2_side_branch_has_the_scope_of_its_loop() {
 /// shows the cross-visit join.
 #[test]
 fn f3_side_branch_join_refused_by_uniform_lifting() {
-    let m = model(&s::side_branch_join(), Config::default());
+    let m = model(&s::side_branch_join(), Config::rev6());
     assert_eq!(scope(&m, "sink"), review("review"));
     let (c, _e, p) = run(&m, &[("review", 2)]);
     assert!(c.has("UniformLiftingViolated"), "{:?}", c.refusals);
@@ -99,7 +99,7 @@ fn f3_side_branch_join_refused_by_uniform_lifting() {
 /// of its own visit.
 #[test]
 fn n1_consumers_of_a_side_branch_inherit_its_scope() {
-    let m = model(&s::side_branch_chain(), Config::default());
+    let m = model(&s::side_branch_chain(), Config::rev6());
     for x in ["log", "log2", "tally"] {
         assert_eq!(scope(&m, x), review("review"), "{x}");
     }
@@ -127,13 +127,13 @@ fn n1_consumers_of_a_side_branch_inherit_its_scope() {
 #[test]
 fn n1_sibling_loop_joins() {
     let b = [("la", 2), ("lb", 2)];
-    let m = model(&s::sibling_loops_join("exits"), Config::default());
+    let m = model(&s::sibling_loops_join("exits"), Config::rev6());
     assert_eq!(scope(&m, "join"), None);
     let (c, _e, p) = run(&m, &b);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
 
-    let m = model(&s::sibling_loops_join("sides"), Config::default());
+    let m = model(&s::sibling_loops_join("sides"), Config::rev6());
     let (c, _e, p) = run(&m, &b);
     assert!(c.has("ScopesNotOnOneChain"), "{:?}", c.refusals);
     assert!(
@@ -144,7 +144,7 @@ fn n1_sibling_loop_joins() {
         p.at_most_once
     );
 
-    let m = model(&s::sibling_loops_join("mixed"), Config::default());
+    let m = model(&s::sibling_loops_join("mixed"), Config::rev6());
     assert_eq!(scope(&m, "join"), Some("la".into()));
     let (c, _e, p) = run(&m, &b);
     assert!(c.has("UniformLiftingViolated"), "{:?}", c.refusals);
@@ -162,7 +162,7 @@ fn n1_sibling_loop_joins() {
 /// N3: two consumers that both lifted out of `review` join without refusal.
 #[test]
 fn n3_final_join_accepted() {
-    let m = model(&s::final_join(), Config::default());
+    let m = model(&s::final_join(), Config::rev6());
     for x in ["report", "summary2", "archive"] {
         assert_eq!(scope(&m, x), None, "{x}");
     }
@@ -176,13 +176,10 @@ fn n3_final_join_accepted() {
 /// in `review` (10).
 #[test]
 fn n4_ceiling_by_scope() {
-    let m = model(&s::review_loop(false), Config::default());
+    let m = model(&s::review_loop(false), Config::rev6());
     assert_eq!(scope(&m, "report"), None);
     assert_eq!(m.worst_case(m.id("report")), 1);
-    let f = model(
-        &s::feature_loop(&s::FeatureOpts::default()),
-        Config::default(),
-    );
+    let f = model(&s::feature_loop(&s::FeatureOpts::default()), Config::rev6());
     for x in ["deliver", "escalate"] {
         assert_eq!(scope(&f, x), None, "{x}");
         assert_eq!(f.worst_case(f.id(x)), 1, "{x}");
@@ -190,7 +187,7 @@ fn n4_ceiling_by_scope() {
     assert_eq!(scope(&f, "review"), Some("prep".into()));
     assert_eq!(scope(&f, "split"), Some("implement".into()));
     assert!(check(&f).accepted(), "{:?}", check(&f).refusals);
-    let sb = model(&s::side_branch(), Config::default());
+    let sb = model(&s::side_branch(), Config::rev6());
     assert_eq!(sb.worst_case(sb.id("log")), 10);
 }
 
@@ -198,7 +195,7 @@ fn n4_ceiling_by_scope() {
 /// (`lb` continues after it). §7.2 rule 1 by lifted scope refuses it.
 #[test]
 fn n5_overlapping_pair_refused_by_lifted_rule1() {
-    let m = model(&s::overlapping_loops(), Config::default());
+    let m = model(&s::overlapping_loops(), Config::rev6());
     let (c, _e, p) = run(&m, &[("la", 2), ("lb", 2)]);
     assert!(c.has("AgainNamesNestedGate"), "{:?}", c.refusals);
     assert!(p
@@ -214,16 +211,13 @@ fn n5_overlapping_pair_refused_by_lifted_rule1() {
 /// ceiling is `outer`'s budget. `escalate` in §2.3 lifts to the root.
 #[test]
 fn r1_nested_exit_gets_scope_outer() {
-    let m = model(&s::nested_exit(), Config::default());
+    let m = model(&s::nested_exit(), Config::rev6());
     assert_eq!(scope(&m, "esc"), Some("outer".into()));
     assert_eq!(m.worst_case(m.id("esc")), 3, "outer's declared maximum");
     let (c, _e, p) = run(&m, &[("outer", 2), ("inner", 2)]);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
-    let f = model(
-        &s::feature_loop(&s::FeatureOpts::default()),
-        Config::default(),
-    );
+    let f = model(&s::feature_loop(&s::FeatureOpts::default()), Config::rev6());
     assert_eq!(scope(&f, "escalate"), None);
 }
 
@@ -231,7 +225,7 @@ fn r1_nested_exit_gets_scope_outer() {
 /// the scope of the side branches they summarize.
 #[test]
 fn r2_cohorts_over_side_branches_are_scoped() {
-    let m = model(&s::per_visit_cohorts(), Config::default());
+    let m = model(&s::per_visit_cohorts(), Config::rev6());
     for x in ["s1", "s2", "g", "tally", "fan", "w", "gw", "tally2"] {
         assert_eq!(scope(&m, x), review("review"), "{x}");
     }
@@ -245,7 +239,7 @@ fn r2_cohorts_over_side_branches_are_scoped() {
 /// is refused the same way.
 #[test]
 fn r3_per_visit_member_refused_by_scope_consistency() {
-    let c = check(&model(&s::per_visit_member(), Config::default()));
+    let c = check(&model(&s::per_visit_member(), Config::rev6()));
     assert!(
         c.refusals
             .iter()
@@ -253,7 +247,7 @@ fn r3_per_visit_member_refused_by_scope_consistency() {
         "{:?}",
         c.refusals
     );
-    let c = check(&model(&s::per_visit_loop(), Config::default()));
+    let c = check(&model(&s::per_visit_loop(), Config::rev6()));
     assert!(
         c.refusals
             .iter()
@@ -268,7 +262,7 @@ fn r3_per_visit_member_refused_by_scope_consistency() {
 #[test]
 fn r4_once_inner_outcome_accepted() {
     for r in [s::again_on_inner_exit_gate(), s::again_on_direct_member()] {
-        let m = model(&r, Config::default());
+        let m = model(&r, Config::rev6());
         let (c, _e, p) = run(&m, &[("outer", 2), ("inner", 2)]);
         assert!(c.accepted(), "{}: {:?}", r.name, c.refusals);
         assert_holds(&p);
@@ -284,7 +278,7 @@ fn r4_once_inner_outcome_accepted() {
 /// one final record each.
 #[test]
 fn n2_single_coordinator_never_diverges() {
-    let m = model(&s::fail_fast_group(), Config::default());
+    let m = model(&s::fail_fast_group(), Config::rev6());
     let env = Env {
         crashes: 1,
         divergent: false,
@@ -316,7 +310,7 @@ fn n2_single_coordinator_never_diverges() {
 /// record, and is what stops projection for reconciliation (§12 Q7).
 #[test]
 fn r5_divergent_claim_only_when_merging_coordinators() {
-    let m = model(&s::fail_fast_group(), Config::default());
+    let m = model(&s::fail_fast_group(), Config::rev6());
     let (_c, e, p) = run_env(&m, &[], Env::merged());
     assert_holds(&p);
     assert!(p.conflict_terminals > 0);
@@ -332,15 +326,15 @@ fn r5_divergent_claim_only_when_merging_coordinators() {
 /// The refinements S1, S2 and S4 together.
 fn rev6_refined() -> Config {
     with(|c| {
-        c.alternatives_agree = false;
-        c.template_inputs_frontier = true;
+        c.alternative_scopes = AlternativeScopes::Deepest;
+        c.template_inputs = TemplateInputs::Frontier;
         c.exit_gate_lifted = true;
     })
 }
 
 #[test]
 fn rev6_refuses_no_specimen() {
-    for cfg in [Config::default(), rev6_refined()] {
+    for cfg in [Config::rev6(), rev6_refined()] {
         rev6_verdicts(cfg);
     }
 }
@@ -419,7 +413,7 @@ fn rev6_verdicts(cfg: Config) {
 fn report_without_when_is_a_side_branch() {
     let mut r = s::review_loop(false);
     r.get("report").when = None;
-    let m = model(&r, Config::default());
+    let m = model(&r, Config::rev6());
     assert_eq!(scope(&m, "report"), review("review"));
     let (c, _e, p) = run(&m, &[("review", 2)]);
     assert!(c.accepted(), "{:?}", c.refusals);
@@ -433,13 +427,13 @@ fn report_without_when_is_a_side_branch() {
 /// refused, although taking the deepest one explores clean.
 #[test]
 fn s1_alternatives_that_lift_differently_are_refused() {
-    let m = model(&s::alternatives_disagree(), Config::default());
+    let m = model(&s::alternatives_disagree(), Config::rev6());
     let (c, _e, p) = run(&m, &[("round", 2), ("review", 2)]);
     assert!(c.has("AlternativeScopesDisagree"), "{:?}", c.refusals);
     assert_eq!(c.refusals.len(), 1, "{:?}", c.refusals);
     assert_eq!(scope(&m, "report"), Some("round".into()), "the deepest");
     assert_holds(&p);
-    let deepest = with(|c| c.alternatives_agree = false);
+    let deepest = with(|c| c.alternative_scopes = AlternativeScopes::Deepest);
     let (c, _e, p) = run(
         &model(&s::alternatives_disagree(), deepest),
         &[("round", 2), ("review", 2)],
@@ -456,7 +450,7 @@ fn s1_alternatives_that_lift_differently_are_refused() {
 /// scope checks refuses it.
 #[test]
 fn s2_template_input_crosses_visits() {
-    let m = model(&s::template_cross_visit(), Config::default());
+    let m = model(&s::template_cross_visit(), Config::rev6());
     assert_eq!(scope(&m, "w"), review("review"));
     let (c, _e, p) = run(&m, &[("review", 2)]);
     assert!(c.accepted(), "{:?}", c.refusals);
@@ -467,7 +461,7 @@ fn s2_template_input_crosses_visits() {
         "{:#?}",
         p.other
     );
-    let fixed = with(|c| c.template_inputs_frontier = true);
+    let fixed = with(|c| c.template_inputs = TemplateInputs::Frontier);
     let c = check(&model(&s::template_cross_visit(), fixed));
     assert!(c.has("UniformLiftingViolated"), "{:?}", c.refusals);
 }
@@ -482,13 +476,13 @@ fn s2_template_input_crosses_visits() {
 #[test]
 fn exhaustion_lifts_through_two_levels() {
     let b = [("outer", 2), ("mid", 2), ("inner", 2)];
-    let m = model(&s::three_level_exit(true), Config::default());
+    let m = model(&s::three_level_exit(true), Config::rev6());
     assert_eq!(scope(&m, "esc"), Some("mid".into()));
     assert_eq!(m.worst_case(m.id("esc")), 4);
     let (c, _e, p) = run(&m, &b);
     assert!(c.accepted(), "{:?}", c.refusals);
     assert_holds(&p);
-    let m = model(&s::three_level_exit(false), Config::default());
+    let m = model(&s::three_level_exit(false), Config::rev6());
     assert_eq!(scope(&m, "esc"), Some("outer".into()));
     assert_eq!(m.worst_case(m.id("esc")), 2);
     let (c, _e, p) = run(&m, &b);
@@ -514,7 +508,7 @@ fn exhaustion_lifts_through_two_levels() {
 #[test]
 fn s3_lifting_follows_failure_alphabets() {
     for (fails, want) in [(true, Some("job".to_string())), (false, None)] {
-        let m = model(&s::alphabet_lifting(fails), Config::default());
+        let m = model(&s::alphabet_lifting(fails), Config::rev6());
         assert_eq!(scope(&m, "seen"), want, "post can fail: {fails}");
         let (c, _e, p) = run(&m, &[("job", 3)]);
         assert!(c.accepted(), "{:?}", c.refusals);
@@ -528,7 +522,7 @@ fn s3_lifting_follows_failure_alphabets() {
 /// `inner` visit inside one `outer` visit.
 #[test]
 fn back_edge_input_from_a_nested_side_branch_is_refused() {
-    let m = model(&s::back_edge_from_nested_side_branch(), Config::default());
+    let m = model(&s::back_edge_from_nested_side_branch(), Config::rev6());
     assert_eq!(m.ctx_name("iside").as_deref(), Some("outer"));
     let (c, _e, p) = run(&m, &[("outer", 2), ("inner", 2)]);
     assert!(

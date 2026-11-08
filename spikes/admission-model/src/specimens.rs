@@ -894,6 +894,8 @@ pub fn per_visit_member() -> Ritual {
 ///   are not on one nesting chain (refused).
 /// - `mixed` joins `la`'s side branch with `lb`'s exit, which descends from
 ///   `la`'s exit through `lb`'s lead-in (refused by uniform lifting).
+/// - `alts` takes either side branch as two alternatives, which lift to the
+///   sibling scopes `la` and `lb` (revision 7: not on one chain).
 #[must_use]
 pub fn sibling_loops_join(which: &str) -> Ritual {
     let mut r = Ritual::new(&format!("sibling-loops-join-{which}"));
@@ -935,6 +937,14 @@ pub fn sibling_loops_join(which: &str) -> Ritual {
         "mixed" => {
             r.summon("join").input("sa.out").input("eb.out").ok(&[]);
         }
+        "alts" => {
+            r.summon("join")
+                .when(any(vec![
+                    disp("sa", Disp::Resolved, None),
+                    disp("sb", Disp::Resolved, None),
+                ]))
+                .ok(&[]);
+        }
         other => panic!("unknown sibling join {other}"),
     }
     r
@@ -972,13 +982,24 @@ pub fn alternatives_disagree() -> Ritual {
 /// uniform-lifting rule sees it.
 #[must_use]
 pub fn template_cross_visit() -> Ritual {
+    template_cross_visit_with(false)
+}
+
+/// Hunting (revision 7): `template_cross_visit` with `report.out` read
+/// optionally.
+#[must_use]
+pub fn template_cross_visit_with(optional: bool) -> Ritual {
     let mut r = side_branch();
-    r.name = "template-cross-visit".into();
+    r.name = format!("template-cross-visit{}", if optional { "-opt" } else { "" });
     r.site("fan", "w", "log.out", &[1]);
-    r.summon("w")
-        .input("expansion.item")
-        .input("report.out")
-        .out("ok", &["v"]);
+    let w = r.summon("w");
+    w.input("expansion.item");
+    if optional {
+        w.opt("report.out");
+    } else {
+        w.input("report.out");
+    }
+    w.out("ok", &["v"]);
     r.gather("gw", "fan", vec![("ok", all("ok"))]);
     r.summon("tally2").when(outcome("gw", "ok")).ok(&[]);
     r
@@ -1090,5 +1111,91 @@ pub fn back_edge_from_nested_side_branch() -> Ritual {
     r.name = "back-edge-from-nested-side-branch".into();
     r.summon("iside").input("ic.notes").ok(&["out"]);
     r.get("outer").opt("iside.out");
+    r
+}
+
+/// Hunting (revision 7, S3): `alphabet_lifting(false)` nested in `outer`,
+/// whose `again` names `job`'s gate outcome `g: done`. With `post` unable to
+/// fail, `done` never co-occurs with `job` continuing, so it lifts to
+/// `outer` (R4's pattern).
+#[must_use]
+pub fn alphabet_lifting_nested() -> Ritual {
+    let mut r = alphabet_lifting(false);
+    r.name = "alphabet-lifting-nested".into();
+    r.summon("outer")
+        .max(2)
+        .again(outcome("g", "done"))
+        .input("project.capture")
+        .ok(&["seed"]);
+    let job = r.get("job");
+    job.inputs.clear();
+    job.input("outer.seed");
+    r
+}
+
+/// Hunting (revision 7, S2): an expansion in a nested loop.
+/// - `in_inner = true`: the site is a member of `inner`; its template reads
+///   `outer.seed` and `inner.d`, and the Gather `gw` gates `inner`. `og`
+///   reads the last `gw`'s population after `inner` exits.
+/// - `false`: the site follows `inner`'s exit inside `outer`, its template
+///   reads `inner.d` (which a Summon reads through history, §5.4 rule 3),
+///   and `gw: changes` continues `outer`.
+#[must_use]
+pub fn nested_expansion(in_inner: bool) -> Ritual {
+    let mut r = Ritual::new(&format!("nested-expansion-{in_inner}"));
+    r.summon("inner")
+        .max(2)
+        .state("d", "outer.seed", "inner.d")
+        .input("inner.state.d")
+        .ok(&["d"]);
+    r.summon("w")
+        .input("expansion.item")
+        .input("inner.d")
+        .out("approve", &["notes"])
+        .out("changes", &["notes"]);
+    r.gather(
+        "gw",
+        "fan",
+        vec![
+            ("approved", all("approve")),
+            ("changes", fewer_than("100%", &["approve"])),
+        ],
+    );
+    if in_inner {
+        r.summon("outer")
+            .max(2)
+            .again(outcome("og", "again"))
+            .input("project.capture")
+            .ok(&["seed"]);
+        r.get("inner").again(outcome("gw", "changes"));
+        r.summon("split").input("inner.d").ok(&["groups"]);
+        r.site("fan", "w", "split.groups", &[0, 1]);
+        r.get("w").input("outer.seed");
+        r.summon("og")
+            .when(any(vec![outcome("gw", "approved"), exhausted("inner")]))
+            .input("gw.population")
+            .out("again", &[])
+            .out("done", &[]);
+    } else {
+        r.summon("outer")
+            .max(2)
+            .again(outcome("gw", "changes"))
+            .input("project.capture")
+            .ok(&["seed"]);
+        r.get("inner").again(outcome("ic", "revise"));
+        r.summon("ic")
+            .input("inner.d")
+            .out("ready", &[])
+            .out("revise", &[]);
+        r.summon("split")
+            .when(any(vec![outcome("ic", "ready"), exhausted("inner")]))
+            .input("inner.d")
+            .ok(&["groups"]);
+        r.site("fan", "w", "split.groups", &[0, 1]);
+        r.summon("fin")
+            .when(any(vec![outcome("gw", "approved"), exhausted("outer")]))
+            .input("outer.seed")
+            .ok(&[]);
+    }
     r
 }

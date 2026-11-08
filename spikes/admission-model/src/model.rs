@@ -173,8 +173,11 @@ pub enum ScopeAltKind {
     /// A cohort over its members, a Gather over its template, an `Exhaustion`
     /// over its loop's decision points: what the record summarizes.
     Record,
-    /// A template's site plus its inputs (finding S2's refinement only).
+    /// A template's site plus its inputs (finding S2's 0.2e refinement).
     Template,
+    /// A template's inputs under revision 7's wording: frontier facts for
+    /// scope consistency only.
+    TemplateInputs,
 }
 
 /// One `again` atom under §7.2 rule 1, revision 6.
