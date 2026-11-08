@@ -290,6 +290,11 @@ pub enum WalkFirst {
     /// The first hits that are not causal ancestors of another first hit
     /// ("the most recent `P` before me"); unique when there is one.
     Maximal,
+    /// Revision 8.1 as worded (U2's fix): every Activation of `P` in the
+    /// bounded history, not only first hits, keeping those no other one
+    /// causally follows ("the causally latest"). Equal to `Maximal` by
+    /// construction; kept literal so the equality is checked, not assumed.
+    Latest,
 }
 
 /// §4.4 previous-visit inputs: which inputs are classified, and how.
@@ -309,6 +314,13 @@ pub enum PrevVisitRule {
     /// within the visit. An entry's non-optional read of a later member is
     /// then an `UnboundedCycle`, not a `NonOptionalBackEdgeInput`.
     MembersOptional,
+    /// Revision 8.1 (§4.4, U3's fix): one non-iterative construction. The
+    /// required skeleton is every dependency except optional inputs and the
+    /// entries' `again`/`previous`; loops and members are computed on it with
+    /// only `again`/`previous` as back-edge dependencies; an optional input
+    /// of `M` from `P` is previous-visit when `M` and `P` share a loop and
+    /// `P` is not a required-skeleton ancestor of `M`.
+    RequiredSkeleton,
 }
 
 /// §4.8: where a fail-fast member's launch claim is registered (round 3, M2).
@@ -522,14 +534,41 @@ pub struct Config {
     /// or previous visit; an older hit counts as not found. Revision 8 as
     /// worded (`false`): the walk may return any earlier visit's fact.
     pub walk_previous_bound: bool,
+    /// Revision 8.1 (U5): an optional input whose producer can never be in
+    /// the reader's causal history is refused as `UndeliverableInput`, in
+    /// place of the timing refusals.
+    pub undeliverable_refused: bool,
+    /// Revision 8.1 (owner decision U1): property 4 is "never across the
+    /// enclosing-visit bound, and a previous-visit read never older than the
+    /// latest earlier fact in the round". Revision 8 (`false`): the
+    /// revision-7 property, under which reaching past visit n−1 is stale.
+    pub most_recent_semantics: bool,
 }
 
-/// The revision-8 reading (phase 0.5). Where a revision-8 sentence has two
-/// readings, the default is the one under which the plan's own claims hold,
-/// and the literal other reading is a named setting (`WalkFirst::PerPath`,
-/// `Recovery::Fenced`, `PrevVisitRule::Members`).
+/// The revision-8.1 reading (phase 0.5b): the causally latest `P` (U2),
+/// most-recent previous-visit reads (U1, owner decision), the
+/// required-skeleton classification (U3), dispatch fencing (U4) and
+/// undeliverable reads refused as such (U5).
 impl Default for Config {
     fn default() -> Self {
+        Self {
+            walk_first: WalkFirst::Latest,
+            prev_visit: PrevVisitRule::RequiredSkeleton,
+            undeliverable_refused: true,
+            most_recent_semantics: true,
+            ..Self::rev8()
+        }
+    }
+}
+
+impl Config {
+    /// The revision-8 reading (phase 0.5, the sixth run's default). Where a
+    /// revision-8 sentence has two readings, it is the one under which the
+    /// plan's own claims hold, and the literal other reading is a named
+    /// setting (`WalkFirst::PerPath`, `Recovery::Fenced`,
+    /// `PrevVisitRule::Members`).
+    #[must_use]
+    pub fn rev8() -> Self {
         Self {
             resolution: ResolutionRule::Walk,
             walk_first: WalkFirst::Maximal,
@@ -542,9 +581,7 @@ impl Default for Config {
             ..Self::rev7()
         }
     }
-}
 
-impl Config {
     /// The literal revision-7 reading (the fifth run's default).
     #[must_use]
     pub fn rev7() -> Self {
@@ -566,7 +603,7 @@ impl Config {
         Self {
             walk_first: WalkFirst::PerPath,
             recovery: Recovery::Fenced,
-            ..Self::default()
+            ..Self::rev8()
         }
     }
 
@@ -578,7 +615,7 @@ impl Config {
         Self {
             walk_previous_bound: true,
             prev_visit: PrevVisitRule::MembersOptional,
-            ..Self::default()
+            ..Self::rev8()
         }
     }
 
@@ -672,6 +709,8 @@ impl Config {
             continuation_keys: ContinuationKeys::Scope,
             unsafe_fail_fast_refused: false,
             walk_previous_bound: false,
+            undeliverable_refused: false,
+            most_recent_semantics: false,
         }
     }
 

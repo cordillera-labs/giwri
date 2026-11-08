@@ -276,6 +276,8 @@ pub struct Engine<'m> {
     /// resolution rule too, and record a `resolution-diff` when the pinned
     /// inputs (or the admission itself) differ.
     pub shadow: Option<ResolutionRule>,
+    /// Phase 0.5b: re-resolve every admission with this "first" rule too.
+    pub shadow_first: Option<WalkFirst>,
     /// How many admissions the shadow comparison evaluated.
     pub shadow_checks: u64,
 }
@@ -391,6 +393,7 @@ impl<'m> Engine<'m> {
             scratch: vec![],
             att_memo: RefCell::new(HashMap::new()),
             shadow: None,
+            shadow_first: None,
             shadow_checks: 0,
         }
     }
@@ -946,11 +949,15 @@ impl<'m> Engine<'m> {
             }
             if self.is_node_fact(g, p) {
                 hits.insert(g);
-                continue;
+                // Revision 8.1 as worded: every `P` in the history, not only
+                // the first one met on each path.
+                if self.cfg.walk_first != WalkFirst::Latest {
+                    continue;
+                }
             }
             stack.extend(self.preds(st, g));
         }
-        if self.cfg.walk_first == WalkFirst::Maximal && hits.len() > 1 {
+        if self.cfg.walk_first != WalkFirst::PerPath && hits.len() > 1 {
             // Drop every hit that is a causal ancestor of another hit.
             let mut older = BTreeSet::new();
             for &h in &hits {
@@ -1369,6 +1376,15 @@ impl<'m> Engine<'m> {
             .collect()
     }
 
+    /// The shadow rules, when they differ from the configured ones.
+    fn shadow_rules(&self) -> Option<(ResolutionRule, WalkFirst)> {
+        let r = (
+            self.shadow.unwrap_or(self.cfg.resolution),
+            self.shadow_first.unwrap_or(self.cfg.walk_first),
+        );
+        (r != (self.cfg.resolution, self.cfg.walk_first)).then_some(r)
+    }
+
     /// Phase 0.5: compare one pinned resolution under the shadow rule.
     fn shadow_diff(
         &mut self,
@@ -1389,11 +1405,15 @@ impl<'m> Engine<'m> {
                 )
             })
         };
+        let (rule, first) = self.shadow_rules().expect("a shadow rule differs");
+        let (mine, other) = if self.shadow_first.is_some() {
+            (format!("{:?}", self.cfg.walk_first), format!("{first:?}"))
+        } else {
+            (format!("{:?}", self.cfg.resolution), format!("{rule:?}"))
+        };
         let msg = format!(
-            "resolution-diff: {what}: {:?} gives {}, {:?} gives {}",
-            self.cfg.resolution,
+            "resolution-diff: {what}: {mine} gives {}, {other} gives {}",
             show(self, a),
-            self.shadow.unwrap(),
             show(self, b)
         );
         self.scratch.push(msg);
@@ -1411,12 +1431,12 @@ impl<'m> Engine<'m> {
         s_new: u32,
     ) -> Option<Act> {
         let primary = self.evaluate_rule(st, x, adm, alt, combo, s_eval, s_new);
-        if let Some(rule) = self.shadow.filter(|r| *r != self.cfg.resolution) {
+        if let Some((rule, first)) = self.shadow_rules() {
             let saved = std::mem::take(&mut self.scratch);
-            let keep = self.cfg.resolution;
-            self.cfg.resolution = rule;
+            let keep = (self.cfg.resolution, self.cfg.walk_first);
+            (self.cfg.resolution, self.cfg.walk_first) = (rule, first);
             let other = self.evaluate_rule(st, x, adm, alt, combo, s_eval, s_new);
-            self.cfg.resolution = keep;
+            (self.cfg.resolution, self.cfg.walk_first) = keep;
             self.scratch = saved;
             let what = format!("{} in {}", self.m.nodes[x].name, self.render_scope(s_new));
             self.shadow_diff(
@@ -1791,12 +1811,12 @@ impl<'m> Engine<'m> {
                     continue;
                 }
                 let primary = self.template_inputs(st, t, scope, sf, i);
-                if let Some(rule) = self.shadow.filter(|r| *r != self.cfg.resolution) {
+                if let Some((rule, first)) = self.shadow_rules() {
                     let saved = std::mem::take(&mut self.scratch);
-                    let keep = self.cfg.resolution;
-                    self.cfg.resolution = rule;
+                    let keep = (self.cfg.resolution, self.cfg.walk_first);
+                    (self.cfg.resolution, self.cfg.walk_first) = (rule, first);
                     let other = self.template_inputs(st, t, scope, sf, i);
-                    self.cfg.resolution = keep;
+                    (self.cfg.resolution, self.cfg.walk_first) = keep;
                     self.scratch = saved;
                     let what = format!("{} in {}", self.describe(id), self.render_scope(scope));
                     self.shadow_diff(

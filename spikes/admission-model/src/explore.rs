@@ -123,6 +123,10 @@ pub fn explore_shadow<'m>(
     let mut eng = Engine::new(m, budgets);
     eng.env = env;
     eng.shadow = shadow;
+    explore_from(eng, m)
+}
+
+fn explore_from<'m>(mut eng: Engine<'m>, m: &'m Model) -> Exploration<'m> {
     let mut st = St::default();
     eng.step(&mut st);
     let mut visited: HashSet<u128> = HashSet::new();
@@ -157,6 +161,21 @@ pub fn explore_shadow<'m>(
         states: visited.len(),
         terminals,
     }
+}
+
+/// Explore, re-resolving every admission under the walk's `first` rule too
+/// (phase 0.5b: `WalkFirst::Latest` against `WalkFirst::Maximal`).
+#[must_use]
+pub fn explore_shadow_first<'m>(
+    m: &'m Model,
+    budgets: &[(&str, u32)],
+    env: Env,
+    first: crate::config::WalkFirst,
+) -> Exploration<'m> {
+    let mut eng = Engine::new(m, budgets);
+    eng.env = env;
+    eng.shadow_first = Some(first);
+    explore_from(eng, m)
 }
 
 fn oracle_of(t: &St) -> BTreeMap<u32, FS> {
@@ -415,11 +434,11 @@ impl Exploration<'_> {
             let k = self.eng.it.key(a).clone();
             let x = k.node;
             let node = self.eng.m.nodes[x].clone();
-            let mut checks: Vec<(usize, Option<usize>, &Val)> = vec![];
+            let mut checks: Vec<(usize, Option<usize>, &Val, &SrcC)> = vec![];
             for (i, inp) in node.inputs.iter().enumerate() {
                 if let SrcC::Slot(q, _) | SrcC::Evidence(q, _) | SrcC::Disp(q) = &inp.src {
                     let back = if inp.back_edge { inp.be_loop } else { None };
-                    checks.push((*q, back, &act.inputs[i]));
+                    checks.push((*q, back, &act.inputs[i], &inp.src));
                 }
             }
             for (i, stc) in node.states.iter().enumerate() {
@@ -430,10 +449,19 @@ impl Exploration<'_> {
                 };
                 if let SrcC::Slot(q, _) = src {
                     let back = act.again.then(|| self.eng.m.nodes[x].entry_of).flatten();
-                    checks.push((*q, back, &act.states[i]));
+                    checks.push((*q, back, &act.states[i], src));
                 }
             }
-            for (q, back, v) in checks {
+            let most_recent = self.eng.cfg.most_recent_semantics;
+            for (q, back, v, src) in checks {
+                if most_recent {
+                    if let Some(msg) = self.most_recent_violation(t, a, q, back, v, src) {
+                        p.stale.insert(msg);
+                    }
+                    if back.is_some() {
+                        continue;
+                    }
+                }
                 let Val::Fact(f) = v else { continue };
                 let fs = self.eng.it.key(*f).scope;
                 let ok = if let Some(bl) = back {
@@ -465,6 +493,87 @@ impl Exploration<'_> {
                 }
             }
         }
+    }
+
+    /// Property 4 under revision 8.1 (owner decision U1), for reader `a`'s
+    /// read of producer `q`:
+    /// - no input crosses the reader's enclosing-visit bound (its scope path
+    ///   minus the last element);
+    /// - a previous-visit read of loop `bl` returns the latest fact (an
+    ///   Activation or a cohort result) of
+    ///   `q` in an earlier visit of `bl` within the same parent visit (latest
+    ///   by visit path), and is absent only when there is none or that
+    ///   Activation did not produce the slot. Nothing older is ever returned.
+    fn most_recent_violation(
+        &self,
+        t: &St,
+        a: u32,
+        q: usize,
+        back: Option<usize>,
+        v: &Val,
+        src: &SrcC,
+    ) -> Option<String> {
+        let rp = self.path(a).to_vec();
+        let bound = &rp[..rp.len().saturating_sub(1)];
+        if let Val::Fact(f) = v {
+            let fp = self.path(*f);
+            if !fp.iter().zip(bound).all(|(x, y)| x == y) || fp.len() < bound.len() {
+                return Some(format!(
+                    "{} received {}: across the enclosing-visit bound",
+                    self.eng.describe(a),
+                    self.eng.describe(*f)
+                ));
+            }
+        }
+        let bl = back?;
+        let Some(pos) = rp.iter().position(|(l, _)| *l == bl) else {
+            return Some(format!(
+                "{}: previous-visit read of {} outside its loop",
+                self.eng.describe(a),
+                self.eng.m.nodes[q].name
+            ));
+        };
+        let n = rp[pos].1;
+        let latest = t
+            .facts
+            .keys()
+            .copied()
+            .filter(|&g| {
+                let gp = self.path(g);
+                let gk = self.eng.it.key(g);
+                gk.node == q
+                    && matches!(gk.kind, FKind::Act | FKind::Cohort)
+                    && gp.len() > pos
+                    && gp[..pos] == rp[..pos]
+                    && gp[pos].0 == bl
+                    && gp[pos].1 < n
+            })
+            .max_by(|x, y| self.path(*x).cmp(self.path(*y)));
+        let expect_present = latest.filter(|&g| match (src, t.facts.get(&g)) {
+            (SrcC::Disp(_), Some(fs)) => !matches!(fs, FS::Pending(_)),
+            (SrcC::Slot(_, slot), Some(fs)) => self
+                .eng
+                .spec(g, fs)
+                .is_some_and(|sp| sp.slots.contains(slot)),
+            (SrcC::Evidence(_, slot), Some(fs)) => self
+                .eng
+                .spec(g, fs)
+                .is_some_and(|sp| sp.evidence.contains(slot)),
+            _ => false,
+        });
+        let got = match v {
+            Val::Fact(f) => Some(*f),
+            _ => None,
+        };
+        (got != expect_present).then(|| {
+            format!(
+                "{} received {} but the latest earlier {} in the round is {}",
+                self.eng.describe(a),
+                got.map_or("nothing".into(), |f| self.eng.describe(f)),
+                self.eng.m.nodes[q].name,
+                latest.map_or("none".into(), |g| self.eng.describe(g)),
+            )
+        })
     }
 
     /// Property 5: each node's Activation count within the §4.4 ceiling.

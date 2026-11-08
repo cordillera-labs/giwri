@@ -1,9 +1,11 @@
 //! Revision 8 (FINDINGS.md §11, phase 0.5): the bounded causal walk as the
 //! one resolution rule, previous-visit inputs of any member (§2.5), launch at
 //! dispatch, fenced recovery, scope-continuation keys, and the ancestor rule
-//! for template inputs. `Config::default()` is revision 8; `Config::rev7()`
+//! for template inputs. `Config::rev8()` is revision 8; `Config::rev7()`
 //! the previous default; `Config::rev8_literal()` the other reading of each
 //! two-reading sentence; `Config::rev8_refined()` this run's refinements.
+//! Revision 8.1 made a new default (`tests/rev81_findings.rs`); every pin
+//! here runs under `Config::rev8()`, the revision-8 default.
 
 mod common;
 
@@ -54,7 +56,7 @@ fn feature_small() -> s::FeatureOpts {
 
 #[test]
 fn presets() {
-    let d = Config::default();
+    let d = Config::rev8();
     assert_eq!(d.resolution, ResolutionRule::Walk);
     assert_eq!(d.walk_first, WalkFirst::Maximal);
     assert_eq!(d.prev_visit, PrevVisitRule::Members);
@@ -81,7 +83,7 @@ fn presets() {
 /// every explored state.
 #[test]
 fn walk_equals_case_rules_on_the_review_loop() {
-    let m = model(&s::review_loop(true), Config::default());
+    let m = model(&s::review_loop(true), Config::rev8());
     let (e, p) = shadowed(&m, &[("review", 3)]);
     assert!(e.eng.shadow_checks > 100);
     assert!(p.resolution_diffs.is_empty(), "{:#?}", p.resolution_diffs);
@@ -96,7 +98,7 @@ fn walk_equals_case_rules_on_the_review_loop() {
 #[test]
 fn u1_walk_reaches_back_two_visits() {
     let b = [("e", 3)];
-    let m = model(&s::conditional_previous(), Config::default());
+    let m = model(&s::conditional_previous(), Config::rev8());
     let (e, p) = shadowed(&m, &b);
     assert!(check(&m).accepted());
     assert!(
@@ -123,7 +125,7 @@ fn u1_walk_reaches_back_two_visits() {
 fn u1_escalate_receives_an_earlier_review_population() {
     let o = feature_small();
     let b = [("prep", 1), ("plan", 1), ("implement", 2)];
-    let m = model(&s::feature_loop(&o), Config::default());
+    let m = model(&s::feature_loop(&o), Config::rev8());
     let (e, p) = shadowed(&m, &b);
     assert!(
         p.resolution_diffs
@@ -163,7 +165,7 @@ fn u2_per_path_walk_blocks_the_review_loop() {
         .acts(t, "decide")
         .iter()
         .all(|&d| !e.describe(d).starts_with("review#2"))));
-    let m = model(&s::review_loop(false), Config::default());
+    let m = model(&s::review_loop(false), Config::rev8());
     let (_c, _e, p) = run(&m, &[("review", 2)]);
     assert_holds(&p);
 }
@@ -174,7 +176,7 @@ fn u2_per_path_walk_blocks_the_review_loop() {
 /// notes, and nothing on attempt 1; `review#n` receives `code#n`'s work.
 #[test]
 fn case26_coding_agent() {
-    let m = model(&s::coding_agent(), Config::default());
+    let m = model(&s::coding_agent(), Config::rev8());
     assert_eq!(m.prev_fixpoints, vec![vec!["review→code[2]".to_string()]]);
     let code = m.id("code");
     assert!(m.nodes[code].inputs[1].back_edge && m.nodes[code].inputs[2].back_edge);
@@ -210,7 +212,7 @@ fn case26_coding_agent() {
 /// `prep.state.work` carries the final attempt's work across rounds.
 #[test]
 fn case26_coding_agent_nested() {
-    let m = model(&s::coding_agent_nested(), Config::default());
+    let m = model(&s::coding_agent_nested(), Config::rev8());
     let b = [("prep", 2), ("attempt", 2)];
     let (c, e, p) = run(&m, &b);
     assert!(c.accepted(), "{:?}", c.refusals);
@@ -254,7 +256,7 @@ fn u3_naive_iteration_oscillates_but_the_fixpoint_is_unique() {
         s::feature_loop(&s::FeatureOpts::default()),
         s::review_loop(false),
     ] {
-        let m = model(&r, Config::default());
+        let m = model(&r, Config::rev8());
         assert_eq!(
             m.prev_fixpoints.len(),
             1,
@@ -279,7 +281,7 @@ fn u3_naive_iteration_oscillates_but_the_fixpoint_is_unique() {
     // attempt's `code.work`, `code` this attempt's `review.notes`" is a
     // second fixpoint. Excluding non-optional inputs (`code.work` is a
     // requirement of `review`) leaves the intended one.
-    let m = model(&s::coding_agent_review_context(), Config::default());
+    let m = model(&s::coding_agent_review_context(), Config::rev8());
     assert_eq!(m.prev_fixpoints.len(), 2, "{:?}", m.prev_fixpoints);
     assert!(m.has_refusal("AmbiguousPreviousVisit"));
     let m = model(&s::coding_agent_review_context(), Config::rev8_refined());
@@ -291,7 +293,7 @@ fn u3_naive_iteration_oscillates_but_the_fixpoint_is_unique() {
 /// have two fixpoints; nothing in §4.4 picks one. The model refuses.
 #[test]
 fn u3_mutual_readers_are_ambiguous() {
-    for cfg in [Config::default(), Config::rev8_refined()] {
+    for cfg in [Config::rev8(), Config::rev8_refined()] {
         let m = model(&s::mutual_readers(), cfg);
         assert_eq!(m.prev_fixpoints.len(), 2, "{:?}", m.prev_fixpoints);
         assert!(m.has_refusal("AmbiguousPreviousVisit"), "{:?}", m.refusals);
@@ -306,7 +308,7 @@ fn u3_mutual_readers_are_ambiguous() {
 #[test]
 fn u3_nested_downstream_reader() {
     let b = [("oe", 2), ("ie", 2)];
-    let m = model(&s::nested_downstream_reader(), Config::default());
+    let m = model(&s::nested_downstream_reader(), Config::rev8());
     assert_eq!(m.prev_fixpoints.len(), 2, "{:?}", m.prev_fixpoints);
     assert!(m.has_refusal("AmbiguousPreviousVisit"));
     let m = model(&s::nested_downstream_reader(), Config::rev8_refined());
@@ -346,7 +348,7 @@ fn previous_visit_input_from_a_running_member_is_refused() {
     let mut r = s::coding_agent();
     r.summon("audit").input("code.work").ok(&["report"]);
     r.get("code").opt("audit.report");
-    let c = check(&model(&r, Config::default()));
+    let c = check(&model(&r, Config::rev8()));
     assert!(c.has("UndecidedBackEdgeInput"), "{:?}", c.refusals);
 }
 
@@ -361,7 +363,7 @@ fn terminals_with(e: &Exploration, f: impl Fn(&St) -> bool) -> usize {
 /// Waking, and the member's final record is `cancelled`.
 #[test]
 fn case27_stop_between_dispatch_and_waking() {
-    let m = model(&s::fail_fast_group(), Config::default());
+    let m = model(&s::fail_fast_group(), Config::rev8());
     let env = Env {
         dispatch: true,
         ..Env::default()
@@ -430,7 +432,7 @@ fn m2_revision7_worker_launches_after_the_stop() {
 /// operator: no held member, no open terminal.
 #[test]
 fn case28_fenced_cancellation_always_terminates() {
-    let m = model(&s::fail_fast_group(), Config::default());
+    let m = model(&s::fail_fast_group(), Config::rev8());
     let (_c, e, p) = run_env(&m, &[], Env::crash_dispatch());
     assert_holds(&p);
     assert_eq!(p.held_terminals, 0);
@@ -474,7 +476,7 @@ fn u4_dispatched_member_is_stuck_under_literal_recovery() {
 /// Case 28: an `unsafe` fail-fast member is refused at validation.
 #[test]
 fn case28_unsafe_fail_fast_member_is_refused() {
-    let c = check(&model(&s::unsafe_fail_fast_member(), Config::default()));
+    let c = check(&model(&s::unsafe_fail_fast_member(), Config::rev8()));
     assert!(c.has("UnsafeFailFastMember"), "{:?}", c.refusals);
     let c = check(&model(&s::unsafe_fail_fast_member(), Config::rev7()));
     assert!(c.accepted(), "{:?}", c.refusals);
@@ -510,7 +512,7 @@ fn case29_resume_does_not_readmit() {
         p.at_most_once
     );
     let (_c, _e, p) = run_env(
-        &model(&s::repair(), Config::default()),
+        &model(&s::repair(), Config::rev8()),
         &[],
         crash_anywhere(false),
     );
@@ -551,7 +553,7 @@ fn case29_resume_sees_the_group_stop() {
     };
     let plain = Config {
         continuation_keys: ContinuationKeys::Plain,
-        ..Config::default()
+        ..Config::rev8()
     };
     let (viol, _) = after_crash(plain);
     assert!(
@@ -563,13 +565,13 @@ fn case29_resume_sees_the_group_stop() {
         viol.iter().any(|v| v.starts_with("multi-admission")),
         "{viol:?}"
     );
-    let (viol, evs) = after_crash(Config::default());
+    let (viol, evs) = after_crash(Config::rev8());
     assert!(viol.is_empty(), "{viol:?}");
     assert!(
         evs.iter().all(|e| matches!(e, Ev::Cancel(_, false))),
         "{evs:?}"
     );
-    let m = model(&s::fail_fast_pair(), Config::default());
+    let m = model(&s::fail_fast_pair(), Config::rev8());
     let (_c, _e, p) = run_env(&m, &[], crash_anywhere(true));
     assert_holds(&p);
     assert_eq!(p.held_terminals, 0);
@@ -587,7 +589,7 @@ fn mo6_template_inputs_come_from_site_ancestors() {
         s::template_cross_visit(),
         s::template_cross_visit_with(true),
     ] {
-        let m = model(&r, Config::default());
+        let m = model(&r, Config::rev8());
         let (c, _e, p) = run(&m, &[("review", 2)]);
         assert!(
             c.has("TemplateInputNotAncestor"),
@@ -631,7 +633,7 @@ fn mo6_template_inputs_come_from_site_ancestors() {
         (s::nested_expansion(true), vec![("outer", 2), ("inner", 2)]),
     ];
     for (r, b) in cases {
-        let m = model(&r, Config::default());
+        let m = model(&r, Config::rev8());
         let (c, _e, p) = run(&m, &b);
         assert!(c.accepted(), "{}: {:?}", r.name, c.refusals);
         assert_holds(&p);

@@ -1,6 +1,6 @@
 //! Spike plan §4: review-finding mutations (each refused statically, or
 //! exhibiting the defect under the revision-2 rule and fixed under revisions
-//! 3–8; `Config::default()` is revision 8)
+//! 3–8; `Config::default()` is revision 8.1)
 //! and guardrail mutations (each refused). Property 7 soundness is checked
 //! alongside: where the checker refuses for timing, exploration must show it.
 
@@ -203,10 +203,17 @@ fn guardrail_predicate_names_member() {
     assert!(c.has("PredicateNamesCohortMember"), "{:?}", c.refusals);
 }
 
+/// Revision 8: classified as a previous-visit input, refused as
+/// non-optional. Revision 8.1 (U3's construction) never classifies a
+/// non-optional input, so the read is a required-skeleton cycle no loop
+/// closes.
 #[test]
 fn guardrail_non_optional_back_edge() {
-    let c = check(&model(&non_optional_back_edge(), Config::default()));
+    let c = check(&model(&non_optional_back_edge(), Config::rev8()));
     assert!(c.has("NonOptionalBackEdgeInput"), "{:?}", c.refusals);
+    let c = check(&model(&non_optional_back_edge(), Config::default()));
+    assert!(c.has("UnboundedCycle"), "{:?}", c.refusals);
+    assert!(!c.has("NonOptionalBackEdgeInput"), "{:?}", c.refusals);
 }
 
 /// `report`'s input `i` in every terminal, as (anchor, input) pairs.
@@ -262,9 +269,14 @@ fn guardrail_optional_from_side_branch() {
     let (c, _e, p) = run(&m, &[("review", 2)]);
     assert!(c.has("UndecidedOptionalInput"), "{:?}", c.refusals);
     assert!(!p.undecided.is_empty() || !p.varying_inputs.is_empty());
+    let m = model(&optional_from_side_branch(), Config::rev8());
+    let (c, _e, _p) = run(&m, &[("review", 2)]);
+    assert!(c.has("UndecidedOptionalInput"), "{:?}", c.refusals);
+    // Revision 8.1 (U5): refused as undeliverable, not as timing-dependent.
     let m = model(&optional_from_side_branch(), Config::default());
     let (c, e, p) = run(&m, &[("review", 2)]);
-    assert!(c.has("UndecidedOptionalInput"), "{:?}", c.refusals);
+    assert!(c.has("UndeliverableInput"), "{:?}", c.refusals);
+    assert!(!c.has("UndecidedOptionalInput"), "{:?}", c.refusals);
     assert!(
         p.undecided.is_empty() && p.varying_inputs.is_empty(),
         "{p:#?}"

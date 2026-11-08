@@ -1650,7 +1650,7 @@ impl<'m> Analyzer<'m> {
             for &ai in &holding {
                 let _ = ai;
                 for (i, inp) in m.nodes[x].inputs.iter().enumerate() {
-                    if !inp.optional || inp.back_edge {
+                    if !inp.optional || inp.back_edge || m.undeliverable.contains(&(x, i)) {
                         continue;
                     }
                     let Some(p) = inp.src.producer() else {
@@ -1732,7 +1732,10 @@ impl<'m> Analyzer<'m> {
                     // this loop, decided when visit n+1 is admitted (§4.4).
                     for x in 0..m.nodes.len() {
                         for (i, inp) in m.nodes[x].inputs.iter().enumerate() {
-                            if !inp.back_edge || (x != e && inp.be_loop != sc.lp) {
+                            if !inp.back_edge
+                                || (x != e && inp.be_loop != sc.lp)
+                                || m.undeliverable.contains(&(x, i))
+                            {
                                 continue;
                             }
                             let Some(p) = inp.src.producer() else {

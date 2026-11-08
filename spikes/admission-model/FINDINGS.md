@@ -1572,3 +1572,183 @@ The legend is as in §8.5. `walk≠cases` is "differences of comparisons" from t
 **Still not modelled.** These are as in §10.6. In addition, worker leases are modelled only as the fence, and §5.5 lineage beyond one crash is not modelled.
 
 **Run.** 136 tests in 4 min 11 s of wall time, including the build. The survey alone takes 164 s, up from 118 s, mostly for the shadow comparison. Peak RSS is about 650 MB, and the target directory is 1.0 GB.
+
+## 12. Revision 8.1 verification (phase 0.5b)
+
+**Specification.** Plan revision 8.1 at `a2fd91fc`: §5.4 (the causally latest `P`, U2), §4.4 (most-recent previous-visit reads as an owner decision, U1; the required-skeleton classification, U3), §4.8 (the dispatch claim is the fence, U4), §4.4/§5.4 (undeliverable reads, U5), the §2.3 and §2.5 comments, and §11 case 26.
+
+**Configuration.**
+- `Config::default()` is the revision-8.1 reading:
+  - `walk_first = Latest`;
+  - `prev_visit = RequiredSkeleton`;
+  - `undeliverable_refused`;
+  - `most_recent_semantics` (property 4's 8.1 form);
+  - everything else as revision 8, `recovery = FencedDispatched` included.
+- `Config::rev8()` is the previous default, unchanged. `rev8_literal()` and `rev8_refined()` are now based on it, and every revision-8 pin in `tests/rev8_findings.rs` runs under `rev8()`.
+- `walk_previous_bound` (U1's proposal) is kept as a switch, off by default. Under 8.1 it is the wrong semantics, and property 4 says so (§12.2).
+
+**Added to the model.**
+- **`WalkFirst::Latest`.** The walk collects every Activation of `P` in the bounded history, not only the first one met on each path, and keeps those that no other one causally follows. `Engine::shadow_first` re-resolves every admission under another `WalkFirst` (`explore_shadow_first`).
+- **`PrevVisitRule::RequiredSkeleton` (§4.4, U3).** One construction, with no iteration and no subset enumeration:
+  1. the required skeleton is every edge except optional inputs and `again`/`previous`;
+  2. loops and members are computed on it, with only `again`/`previous` as back-edge dependencies, closed under nesting;
+  3. an optional input of `M` from `P` is previous-visit when `M` and `P` share a loop and `P` is not a required-skeleton ancestor of `M`, belonging to the innermost such loop.
+  
+  A required cycle is then a cycle in the skeleton and is refused as `UnboundedCycle`.
+- **`UndeliverableInput` (U5).** An optional input is undeliverable when the walk could never find its producer in any visit:
+  - for a previous-visit input, the producer reaches none of its loop's `again`/`previous` producers;
+  - for any other optional input, the producer reaches no source of a required edge into the reader.
+  
+  Reachability follows every dependency, across visits too, except reads that are themselves undeliverable. That makes it a greatest fixpoint, but a monotone one, from "everything deliverable". An undeliverable input is exempt from the timing refusals (`UndecidedOptionalInput`, `UndecidedBackEdgeInput`).
+- **Property 4 in its 8.1 form (`most_recent_semantics`).**
+  - No input crosses the reader's enclosing-visit bound (its scope path minus the last element).
+  - A previous-visit read of loop `L` returns the latest fact of its producer (an Activation or a cohort result, by visit path) in an earlier visit of `L` within the same parent visit. It is absent only when there is no such fact, or when that fact did not produce the slot. It never returns anything older.
+  - Other reads keep the revision-7 check, a same-visit read from this visit.
+  - The form is not vacuous. Under it, `walk_previous_bound`, which gives `e#3` nothing in `conditional_previous`, is a violation (`e#3:e received nothing but the latest earlier p in the round is e#1:p`).
+- **New specimens:**
+  - `mutual_required_readers`;
+  - the hunt cases `nested_outer_previous` (V1), `parallel_previous` (H2), `reuse_conditional_previous` (V2), `conditional_previous_nested` (H4) and `same_visit_bypass` (V3).
+- **Tests.** `tests/rev81_findings.rs` (16 tests). `tests/mutations.rs` now pins the 8.1 codes, and the survey has 8.1 rows next to `rev8:` comparison rows.
+
+### 12.1 U1–U5 under revision 8.1
+
+| # | Status | Evidence |
+|---|---|---|
+| U1 | **Holds as owner-chosen semantics.** | `conditional_previous`: `e#3` gets `e#2:p`, or `e#1:p` when visit 2 skipped `p`, and nothing on visit 1. In §2.3, `escalate` gets the most recent review population. Both are clean under 8.1's property 4, at budgets 2 and 3. Under `rev8()` the same rows are `stale×1`. |
+| U2 | **Resolved.** | `Latest` equals revision 8's maximal first hits in every explored state of 25 specimens (`latest_equals_maximal_first_hits`: 0 differences). §2.2's `decide#2` reads `summarize#2`. |
+| U3 | **Resolved.** | Exactly one classification on every specimen (34 rituals checked). It equals revision 8's unique fixpoint wherever revision 8 had one. Of the two-solution cases: §2.5 with `review` reading `attempt.context` gets `review→code[2]`, accepted and clean. The nested downstream reader gets `ic→m[1]` in `oe`, accepted and clean. Mutual optional readers get both reads as previous-visit, accepted and clean (`a#n` reads `b#(n−1)`). Mutual **required** readers are refused (`UnboundedCycle`). |
+| U4 | **Resolved.** | Every crash case terminates with no held member, no open terminal and no orphan: `fail_fast_group` (one crash; crash plus dispatch), `fail_fast_pair` (one and **two** crashes anywhere, with dispatch), `repair`, `coding_agent` with a crash anywhere, and the §2.3 crash rows (74,612 states, 4,235 fenced terminals, clean). `rev8_literal()` still strands the member. |
+| U5 | **Resolved.** | The side branch (`optional from side branch`, §4.4's `audit` example) is refused as `UndeliverableInput`, not for timing. A loop member that can still be running at the anchor (`optional from running member`) is in the history through an earlier visit, so it stays `UndecidedOptionalInput` under §4.1's rule. Mo6's S2 and T4 keep `TemplateInputNotAncestor`. |
+
+### 12.2 New findings against revision 8.1 (the hunt)
+
+| # | Severity | Rule | One line |
+|---|---|---|---|
+| V1 | Moderate | §4.4 vs §5.4 (nested restart) | An inner member's previous-visit read of an outer-loop producer is accepted, but the walk can never deliver it. |
+| V2 | Minor | §4.4 exact reuse | A previous-visit input does not vary by visit when its producer is conditional (U1), so "a previous-visit input" does not make exact reuse safe. |
+| V3 | Moderate | §3.1, §5.4 table, §4.1 | A read classified *same-visit* returns an earlier visit's fact when the alternative that held bypasses the producer. |
+| V4 | Editorial | §4.4 located messages | Under U3's construction, `NonOptionalBackEdgeInput` cannot occur, so the "add `optional = true`" message has to come from the cycle refusal. |
+
+#### V1 (Moderate): an inner member reads the outer loop's previous visit
+
+**Case:** `nested_outer_previous`, budgets `oe = 2`, `ie = 2`.
+- `oe` is the outer loop and `ie` the inner loop. The inner gate `ic` optionally reads `og.notes`, where `og` is the outer gate and runs after the inner loop.
+
+**Result.**
+- §4.4 classifies the read as a previous-visit input of `oe`, "the innermost loop containing both". It is deliverable by U5's test, because `og` is `oe`'s `again` source, so it is accepted.
+- §4.4 says it resolves to "the most recent fact … in an earlier visit of the innermost loop containing both … within the same parent visit", which is `og` in `oe#(n−1)`.
+- §5.4's walk is bounded by `ic`'s enclosing visit, `oe#n`, so it never finds that `og`. The read is absent on every visit (`stale×2`: `oe#2/ie#1:ic received nothing but the latest earlier og in the round is oe#1:og`). The case rules give `oe#1:og` (2 shadow differences).
+
+**Which side is right.** §5.4 and §2.5 ("the walk never leaves the current feature round"). §4.4's sentence overstates the reach.
+
+**Proposed.** Refuse it as undeliverable: "a previous-visit input whose loop is not the reader's innermost loop could never be delivered; read it through a `state` of that loop". This also predates 8.1 in the model (revision 8's walk is the same), but 8.1's wording now states the contradicting rule explicitly.
+
+#### V2 (Minor): a previous-visit input need not vary
+
+**Case:** `reuse_conditional_previous`, budget `job = 4`.
+- `job` has `reuse = "exact"` and outcomes `a` and `b`. It reads `p.note` as a previous-visit input, and `p` runs only after `job: a`.
+
+**Result.**
+- `job#2`, `job#3` and `job#4` can all read `job#1:p`. Once a visit k ≥ 2 says `b`, every later visit has the same key, and is replayed `b` until exhaustion. `b` is never followed by `a`.
+- It is accepted, and every property holds, since the replay is of truly identical inputs.
+
+**Assessment.**
+- §4.4's eligibility list ("`iteration.number`, a `state` slot, or a previous-visit input") is meant to prevent "visit 1's `retry` replayed until exhaustion". Under U1 it does not, from the first visit that skips the producer.
+- Under the previous-visit bound the key would repeat too ("absent" twice), but less often. So this is a wording issue, not a soundness one.
+
+**Proposed.** Count a previous-visit input as varying only when its producer is a once fact of every continuing visit, or drop it from the list.
+
+#### V3 (Moderate): a same-visit read reaches an earlier visit
+
+**Case:** `same_visit_bypass`, budget `e = 2`.
+- `m` has `when = any[p resolved, g: fail]` and reads `p.out` optionally. `p` has `when = g: pass`.
+- `p` is a required-skeleton ancestor of `m`, so §4.4 classifies the read as same-visit, and §4.1's decided rule holds: under `g: fail`, `p` cannot be admitted in this visit.
+
+**Result.** On a `g: fail` visit, the walk passes `e#2` and continues into visit 1: `m#2` receives `e#1:p`. The engine records `cross-visit-join` and the revision-7 check `stale` (`e#2:m received e#1:p`). The case rules give nothing.
+
+**Which side is wrong.**
+- §3.1 bullet 1 and §5.4's table ("a Summon earlier in the same visit gives this visit's fact") are wrong here.
+- §4.1 is incoherent: "impossible to admit in the visit the input resolves to" is evaluated for visit n, but the input resolves to visit n−1.
+- `giwri graph` would mark the read same-visit.
+
+**Proposed.** Choose between two options:
+- extend U1 explicitly to every in-loop read ("the most recent in the round; this visit's when it ran"), classify such reads as previous-visit-capable, and require them to be optional;
+- or bound reads classified same-visit to the reader's own visit.
+
+U1's owner decision covers previous-visit reads only, so this needs an owner call.
+
+#### V4 (Editorial): `NonOptionalBackEdgeInput` is unreachable
+
+- Under U3's construction, a non-optional read of a later member is a required cycle, refused as `UnboundedCycle` ("non-optional back-edge" and mutual required readers).
+- §4.4's located message for `review.notes` ("add `optional = true`") must therefore come from the cycle refusal. The cycle refusal has to recognize that making the read optional would close the cycle through a loop.
+
+#### Hunted, no defect
+
+- **H2: the latest fact two visits back, decided at admission.** In `parallel_previous`, `p` runs in parallel with the gate `g`, and only `q` reads it.
+  - When visit n−1 continues through `g: fail`, the walk deterministically returns `p#(n−2)` while `p#(n−1)` exists. Property 4 flags `received e#1:p but the latest earlier p in the round is e#2:p`.
+  - The checker refuses it (`UndecidedBackEdgeInput`), so soundness holds. The message says "may still be running", which is true here.
+  - With `p` gated so that it is never admitted on such a visit (`conditional_previous`), it is accepted and clean.
+- **H4: nested restart with U1.** In `conditional_previous` nested in an outer loop (1,633 states), attempt 1 of every outer round gets nothing, and the inner read reaches back past a visit that skipped `p` within the round, never into the last round. It is clean.
+- **Reuse keys and resolved origin.** The model's reuse key is the resolved facts, origin included. The visit an input comes from varies under U1, but that changes the key only when the fact changes, so beyond V2 nothing new was found. Reuse across outer rounds (attempt 1 of each round reads the same absences) is the landed exact-reuse behaviour and is unchanged by 8.1.
+
+### 12.3 Regressions and soundness
+
+- **Plan specimens.** None is refused under 8.1. Every revision-8 pin passes under `rev8()`, and every older preset reproduces.
+- **Survey rows that changed** (all others are identical to §11.5):
+
+| Row | Revision 8 | Revision 8.1 |
+|---|---|---|
+| U1 conditional previous; U1 feature (budgets 3) | accept, `stale×1` | accept, clean |
+| U3 review context; mutual readers; nested downstream reader | `AmbiguousPreviousVisit` | accept, clean |
+| U5 optional from side branch | `UndecidedOptionalInput` | `UndeliverableInput` |
+| non-optional back-edge | `NonOptionalBackEdgeInput` | `UnboundedCycle` (V4) |
+| split without when | 125 states, 11 codes, including `AmbiguousPreviousVisit` | 10,491 states, `ExitNotExclusiveWithAgain`, `NonExclusiveAlternatives`, `ScopeInconsistent`, `UndecidedBackEdgeInput`, `UndecidedOptionalInput`; defect exhibited |
+| back-edge input from a nested side branch | 590 states, 4 codes | 54 states, `UnboundedCycle`, `UndeliverableInput`; defect exhibited |
+
+- **Mutations.** All are still refused. The side-branch guardrail now refuses as `UndeliverableInput`, and the non-optional back edge as `UnboundedCycle`.
+- **Soundness.** Every accepted 8.1 row explores clean, except V1 and V3, which are recorded as `Documented`.
+
+### 12.4 Survey under revision 8.1 (new and changed rows)
+
+| case | budgets | states | terminals | checker | exploration | varying | flagged-not-varying | walk≠cases |
+|---|---|---|---|---|---|---|---|---|
+| U1 feature (budgets 3) | [("prep", 1), ("plan", 3), ("implement", 3)] | 4730 | 996 | accept | clean | 4 | {} | 20 of 89892 |
+| rev8: U1 feature (budgets 3) | [("prep", 1), ("plan", 3), ("implement", 3)] | 4730 | 996 | accept | stale×1 | 4 | {} | 20 of 89892 |
+| U5 optional from side branch (undeliverable) | [("review", 2)] | 66 | 6 | UndeliverableInput | clean | 0 | {} | 2 of 361 |
+| non-optional back-edge | [("review", 2)] | 2 | 1 | UnboundedCycle | clean | 0 | {} | 0 of 10 |
+| split without when | [("prep", 1), ("plan", 1), ("implement", 2)] | 10491 | 290 | ExitNotExclusiveWithAgain,NonExclusiveAlternatives,ScopeInconsistent,UndecidedBackEdgeInput,UndecidedOptionalInput | at-most-once×2; stale×1; ceiling×2; other×1 | 4 | {} | 8 of 82231 |
+| back-edge input from a nested side branch | [("outer", 2), ("inner", 2)] | 54 | 8 | UnboundedCycle,UndeliverableInput | at-most-once×1; ceiling×1 | 0 | {} | 3 of 435 |
+| U3 §2.5 review also reads attempt.context | [("attempt", 3)] | 24 | 5 | accept | clean | 0 | {} | 0 of 215 |
+| rev8: U3 §2.5 review also reads attempt.context | [("attempt", 3)] | 7 | 2 | AmbiguousPreviousVisit,NonOptionalBackEdgeInput,UndecidedBackEdgeInput,UndecidedOptionalInput,UniformLiftingViolated | clean | 0 | {} | 0 of 22 |
+| U3 §2.5 review reads attempt.context (rev8_refined) | [("attempt", 3)] | 24 | 5 | accept | clean | 0 | {} | 0 of 215 |
+| U3 mutual readers | [("e", 3)] | 26 | 4 | accept | clean | 0 | {} | 0 of 251 |
+| rev8: U3 mutual readers | [("e", 2)] | 5 | 1 | AmbiguousPreviousVisit,UndecidedOptionalInput | clean | 0 | {} | 1 of 11 |
+| U3 mutual required readers | [("e", 2)] | 2 | 1 | UnboundedCycle | clean | 0 | {} | 0 of 10 |
+| U3 nested downstream reader | [("oe", 2), ("ie", 2)] | 77 | 21 | accept | clean | 0 | {} | 0 of 1429 |
+| rev8: U3 nested downstream reader | [("oe", 2), ("ie", 2)] | 3 | 1 | AmbiguousPreviousVisit,OverlappingLoops | clean | 0 | {} | 0 of 20 |
+| U3 nested downstream reader (rev8_refined) | [("oe", 2), ("ie", 2)] | 77 | 21 | accept | clean | 0 | {} | 0 of 1429 |
+| U1 conditional previous producer | [("e", 3)] | 72 | 15 | accept | clean | 0 | {} | 1 of 1497 |
+| rev8: U1 conditional previous producer | [("e", 3)] | 72 | 15 | accept | stale×1 | 0 | {} | 1 of 1497 |
+| U1 conditional previous (rev8_refined) | [("e", 3)] | 72 | 15 | accept | clean | 0 | {} | 0 of 1497 |
+| V1 inner member reads outer previous visit | [("oe", 2), ("ie", 2)] | 73 | 21 | accept | stale×2 | 0 | {} | 2 of 1302 |
+| H2 parallel producer, latest two visits back | [("e", 3)] | 306 | 31 | UndecidedBackEdgeInput | stale×3 | 0 | {} | 4 of 2972 |
+| V2 exact reuse, conditional previous producer | [("job", 4)] | 84 | 19 | accept | clean | 0 | {} | 3 of 2804 |
+| H4 nested conditional previous | [("oe", 2), ("e", 3)] | 1633 | 465 | accept | clean | 0 | {} | 2 of 136234 |
+| V3 same-visit read, producer bypassed | [("e", 3)] | 114 | 22 | accept | stale×3; other×3 | 0 | {} | 3 of 3656 |
+
+The full table (135 rows) is printed by `cargo test --test survey -- --nocapture`.
+
+### 12.5 Convergence
+
+| Run | Revision verified | Findings | Major | Moderate | Minor | Editorial | Tests at end |
+|---|---|---|---|---|---|---|---|
+| 0.5 | 8 | U1–U5: 5 | 2 | 2 | 1 | 0 | 136 |
+| 0.5b | 8.1 | V1–V4: 4 | 0 | 2 | 1 | 1 | 152 |
+
+**Reading the trend.**
+- 8.1 resolves U2–U5 as worded, and U1 holds as the owner chose it.
+- No new Major finding.
+- Both Moderates are U1's reach meeting a sentence written for the case rules: §4.4's "innermost loop containing both" (V1), and §3.1's "same visit gives this visit's fact" (V3).
+- Round 4 should review §3.1 bullet 5, §4.1's "the visit the input resolves to", and §4.4's resolution sentence together.
+
+**Run.** 152 tests in 4 min 20 s of wall time, including the build. The survey takes 178 s. Peak RSS is 620 MB, and the target directory is 1.2 GB.

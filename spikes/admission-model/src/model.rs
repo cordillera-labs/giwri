@@ -261,6 +261,9 @@ pub struct Model {
     /// Revision 8 (§4.4): every fixpoint of the previous-visit
     /// classification, each as its edges `producer→reader[input]`.
     pub prev_fixpoints: Vec<Vec<String>>,
+    /// Revision 8.1 (U5): optional inputs, as (reader, input index), whose
+    /// producer can never be in the reader's causal history.
+    pub undeliverable: BTreeSet<(usize, usize)>,
     pub refusals: Vec<Refusal>,
 }
 
@@ -326,6 +329,7 @@ impl Model {
             ceiling_loops: vec![],
             per_visit: vec![],
             prev_fixpoints: vec![],
+            undeliverable: BTreeSet::new(),
             refusals: vec![],
         };
         let blank = |name: &str, kind: Kind| NodeInfo {
@@ -529,7 +533,13 @@ impl Model {
             .filter(|(_, e)| matches!(e.2, EdgeKind::Again | EdgeKind::Previous))
             .map(|(i, _)| i)
             .collect();
-        let be_inputs: BTreeSet<usize> = if cfg.prev_visit == PrevVisitRule::EntryOnly {
+        let mut required_members: Option<Vec<BTreeSet<usize>>> = None;
+        let be_inputs: BTreeSet<usize> = if cfg.prev_visit == PrevVisitRule::RequiredSkeleton {
+            let (set, members) = m.required_skeleton_classification(&entries, &be);
+            m.prev_fixpoints = vec![m.edge_names(&set)];
+            required_members = Some(members);
+            set
+        } else if cfg.prev_visit == PrevVisitRule::EntryOnly {
             let mut be_inputs: BTreeSet<usize> = BTreeSet::new();
             loop {
                 let mut grew = false;
@@ -644,8 +654,13 @@ impl Model {
             }
             // Revision 8: previous-visit inputs of any member are back-edge
             // dependencies too (see `members_for`), iterated with membership.
+            // Revision 8.1: membership on the required skeleton, with only
+            // `again` and `previous` as back-edge dependencies.
             let mut members = BTreeSet::from([e]);
-            loop {
+            if let Some(rm) = &required_members {
+                members.clone_from(&rm[k]);
+            }
+            while required_members.is_none() {
                 let mut deps = bps.clone();
                 if cfg.prev_visit != PrevVisitRule::EntryOnly {
                     for &i in &be_inputs {
@@ -802,6 +817,9 @@ impl Model {
                 }
             }
         }
+        if cfg.undeliverable_refused {
+            m.find_undeliverable();
+        }
         // Alternatives (§4.3, §5.3).
         m.alts = vec![vec![]; n];
         m.again_alts = vec![vec![]; n];
@@ -934,6 +952,162 @@ impl Model {
             }
         }
         out
+    }
+
+    /// §4.4 revision 8.1 (U3's fix), the one construction: build the
+    /// required skeleton (every edge except optional inputs and `again`/
+    /// `previous`), compute loops and members on it with `again`/`previous`
+    /// as the only back-edge dependencies, and classify an optional input of
+    /// `M` from `P` as previous-visit when `M` and `P` share a loop and `P`
+    /// is not a required-skeleton ancestor of `M`. Returns the classified
+    /// edges and each loop's members (indexed like `entries`).
+    fn required_skeleton_classification(
+        &self,
+        entries: &[usize],
+        base: &BTreeSet<usize>,
+    ) -> (BTreeSet<usize>, Vec<BTreeSet<usize>>) {
+        let n = self.nodes.len();
+        let optional = |i: usize| matches!(self.edges[i].2, EdgeKind::Input(k) if self.nodes[self.edges[i].1].inputs[k].optional);
+        let adj = self.adjacency(|j| !base.contains(&j) && !optional(j));
+        let anc: Vec<Vec<bool>> = (0..n).map(|i| reach(&adj, i)).collect();
+        let mut loops: Vec<BTreeSet<usize>> = entries
+            .iter()
+            .map(|&e| {
+                let bps: BTreeSet<usize> = self
+                    .edges
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, ed)| base.contains(i) && ed.1 == e)
+                    .map(|(_, ed)| ed.0)
+                    .collect();
+                (0..n)
+                    .filter(|&y| {
+                        (y == e || anc[e][y])
+                            && bps.iter().any(|&b| b == y || anc[y][b])
+                            && self.nodes[y].kind != Kind::Exhaustion
+                    })
+                    .chain([e])
+                    .collect()
+            })
+            .collect();
+        if self.cfg.membership_closed {
+            loop {
+                let mut grew = false;
+                for i in 0..loops.len() {
+                    for j in 0..loops.len() {
+                        if i != j
+                            && loops[i].contains(&entries[j])
+                            && !loops[i].is_superset(&loops[j])
+                        {
+                            let add = loops[j].clone();
+                            loops[i].extend(add);
+                            grew = true;
+                        }
+                    }
+                }
+                if !grew {
+                    break;
+                }
+            }
+        }
+        let set = (0..self.edges.len())
+            .filter(|&i| {
+                let (p, x, _) = self.edges[i];
+                optional(i) && loops.iter().any(|l| l.contains(&x) && l.contains(&p)) && !anc[p][x]
+            })
+            .collect();
+        (set, loops)
+    }
+
+    /// §4.4/§5.4 revision 8.1 (U5): an optional input is undeliverable when
+    /// the walk could never find its producer, in any visit. The walk's
+    /// history follows every dependency, across visits too (`again`,
+    /// `previous`, previous-visit inputs), except an optional read that is
+    /// itself undeliverable, so this is a greatest fixpoint, from "every
+    /// input deliverable", removing the undeliverable ones' edges.
+    /// - A previous-visit input of loop `l`: the producer reaches none of
+    ///   `l`'s `again`/`previous` producers, which the next visit's entry is
+    ///   anchored on.
+    /// - Any other optional input: the producer reaches no source of a
+    ///   required edge into the reader, so its anchors' histories never hold
+    ///   it.
+    fn find_undeliverable(&mut self) {
+        let mut cand: Vec<(usize, usize, usize)> = vec![];
+        for (i, &(p, x, kind)) in self.edges.iter().enumerate() {
+            let EdgeKind::Input(k) = kind else { continue };
+            let inp = &self.nodes[x].inputs[k];
+            if inp.optional
+                && self.nodes[x].template_of.is_none()
+                && self.nodes[x].kind == Kind::Summon
+                && matches!(inp.src, SrcC::Slot(..) | SrcC::Evidence(..) | SrcC::Disp(_))
+            {
+                cand.push((i, p, x));
+            }
+        }
+        let mut gone: BTreeSet<usize> = BTreeSet::new();
+        loop {
+            let mut grew = false;
+            for &(i, p, x) in &cand {
+                if gone.contains(&i) {
+                    continue;
+                }
+                let adj = self.adjacency(|j| j != i && !gone.contains(&j));
+                let r = reach(&adj, p);
+                let k = match self.edges[i].2 {
+                    EdgeKind::Input(k) => k,
+                    _ => unreachable!(),
+                };
+                let inp = &self.nodes[x].inputs[k];
+                let targets: Vec<usize> = if inp.back_edge {
+                    inp.be_loop.map_or(vec![], |l| {
+                        let e = self.loops[l].entry;
+                        self.edges
+                            .iter()
+                            .filter(|ed| {
+                                ed.1 == e && matches!(ed.2, EdgeKind::Again | EdgeKind::Previous)
+                            })
+                            .map(|ed| ed.0)
+                            .collect()
+                    })
+                } else {
+                    self.edges
+                        .iter()
+                        .filter(|ed| {
+                            ed.1 == x
+                                && match ed.2 {
+                                    EdgeKind::Input(j) => !self.nodes[x].inputs[j].optional,
+                                    EdgeKind::Again | EdgeKind::Previous => false,
+                                    _ => true,
+                                }
+                        })
+                        .map(|ed| ed.0)
+                        .collect()
+                };
+                if !targets.iter().any(|&q| q == p || r[q]) {
+                    gone.insert(i);
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        let mut out = BTreeSet::new();
+        for &(i, p, x) in &cand {
+            if !gone.contains(&i) {
+                continue;
+            }
+            let EdgeKind::Input(k) = self.edges[i].2 else {
+                unreachable!()
+            };
+            out.insert((x, k));
+            let msg = format!(
+                "{} input {k}: {} is never in {}'s causal history, so the input could never be delivered",
+                self.nodes[x].name, self.nodes[p].name, self.nodes[x].name
+            );
+            self.refuse("UndeliverableInput", msg);
+        }
+        self.undeliverable = out;
     }
 
     /// Loop membership (§5.2, with closure when configured) for one set of

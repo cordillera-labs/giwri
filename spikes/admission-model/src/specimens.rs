@@ -3,7 +3,7 @@
 //! to keep exploration bounded (documented per specimen).
 
 use crate::cohort::{all, at_least, fewer_than, Threshold};
-use crate::ritual::{any, disp, exhausted, fail_fast, outcome, Disp, Ritual};
+use crate::ritual::{after, any, disp, exhausted, fail_fast, outcome, Disp, Ritual};
 
 /// §2.1 repair on a bad artifact.
 #[must_use]
@@ -1385,5 +1385,169 @@ pub fn fail_fast_pair() -> Ritual {
     r.remove("e2e");
     r.groups[0].members.retain(|m| m != "e2e");
     r.get("fixit").inputs.pop();
+    r
+}
+
+// ── Revision 8.1 (phase 0.5b) ────────────────────────────────────────────
+
+/// U3: two members anchored on the entry that read each other
+/// NON-optionally. Under revision 8.1 the required skeleton holds the cycle,
+/// and no loop closes it, so it must be refused.
+#[must_use]
+pub fn mutual_required_readers() -> Ritual {
+    let mut r = mutual_readers();
+    r.name = "mutual-required-readers".into();
+    for (n, other) in [("a", "b.out"), ("b", "a.out")] {
+        let s = r.get(n);
+        s.inputs.retain(|i| i.source != crate::ritual::src(other));
+        s.input(other);
+    }
+    r
+}
+
+/// Hunt H1 (nested restart): a member of an inner loop reads, optionally,
+/// a producer of the OUTER loop that runs after the inner loop. §4.4 makes
+/// it a previous-visit input of `outer` ("the innermost loop containing
+/// both"), to the most recent `og` in an earlier outer visit. §5.4's walk is
+/// bounded by `ic`'s enclosing visit, `oe#n`, and never reaches `oe#(n−1)`.
+#[must_use]
+pub fn nested_outer_previous() -> Ritual {
+    let mut r = Ritual::new("nested-outer-previous");
+    r.summon("oe")
+        .max(5)
+        .again(outcome("og", "again"))
+        .input("project.capture")
+        .ok(&["ctx"]);
+    r.summon("ie")
+        .max(5)
+        .again(outcome("ic", "revise"))
+        .input("oe.ctx")
+        .ok(&["d"]);
+    r.summon("ic")
+        .input("ie.d")
+        .opt("og.notes")
+        .out("revise", &[])
+        .out("ok", &[]);
+    r.summon("og")
+        .when(any(vec![outcome("ic", "ok"), exhausted("ie")]))
+        .input("oe.ctx")
+        .out("done", &["notes"])
+        .out("again", &["notes"]);
+    r
+}
+
+/// Hunt H2 (decided at admission, latest fact two visits back): `p` runs
+/// in parallel with the gate `g`, and only `q` (which reads `p`) is
+/// downstream of it. When visit n−1 continues through `g: fail`, `p#(n−1)`
+/// is not in `e#n`'s history, so the walk returns `p#(n−2)`, while
+/// `p#(n−1)` exists (or is still running).
+#[must_use]
+pub fn parallel_previous() -> Ritual {
+    let mut r = Ritual::new("parallel-previous");
+    r.summon("e")
+        .max(10)
+        .again(any(vec![outcome("g", "fail"), outcome("q", "changes")]))
+        .input("project.capture")
+        .opt("p.out")
+        .ok(&["w"]);
+    r.summon("g").input("e.w").out("pass", &[]).out("fail", &[]);
+    r.summon("p").input("e.w").ok(&["out"]);
+    r.summon("q")
+        .when(outcome("g", "pass"))
+        .input("p.out")
+        .out("approve", &[])
+        .out("changes", &[]);
+    r.summon("done")
+        .when(any(vec![outcome("q", "approve"), exhausted("e")]))
+        .input("e.w")
+        .ok(&[]);
+    r
+}
+
+/// Hunt H3 (reuse keys): a stateless retry `job` with `reuse = "exact"`
+/// whose only varying input is a previous-visit read of `p`, and `p` runs
+/// only on visits where `job` says `a`. Under U1 every visit after one that
+/// skipped `p` reads the same `p` Activation, so its reuse key repeats.
+#[must_use]
+pub fn reuse_conditional_previous() -> Ritual {
+    let mut r = Ritual::new("reuse-conditional-previous");
+    r.summon("job")
+        .max(4)
+        .again(outcome("g", "retry"))
+        .input("project.capture")
+        .opt("p.note")
+        .out("a", &[])
+        .out("b", &[])
+        .reuse();
+    r.summon("p")
+        .when(outcome("job", "a"))
+        .input("project.capture")
+        .ok(&["note"]);
+    r.summon("g")
+        .when(any(vec![after("p"), outcome("job", "b")]))
+        .out("retry", &[])
+        .out("done", &[]);
+    r.summon("fin")
+        .when(any(vec![outcome("g", "done"), exhausted("job")]))
+        .ok(&[]);
+    r
+}
+
+/// Hunt H4 (nested restart with U1): `conditional_previous` as the inner
+/// loop of an outer loop. Within one outer round the inner read reaches back
+/// past a visit that skipped `p`; it never reaches the previous round.
+#[must_use]
+pub fn conditional_previous_nested() -> Ritual {
+    let mut r = conditional_previous();
+    r.name = "conditional-previous-nested".into();
+    r.summon("oe")
+        .max(5)
+        .again(outcome("og", "again"))
+        .input("project.capture")
+        .ok(&["ctx"]);
+    let e = r.get("e");
+    e.inputs[0] = crate::ritual::Input {
+        source: crate::ritual::src("oe.ctx"),
+        optional: false,
+    };
+    r.remove("done");
+    r.summon("og")
+        .when(any(vec![outcome("q", "approve"), exhausted("e")]))
+        .input("oe.ctx")
+        .out("ok", &[])
+        .out("again", &[]);
+    r
+}
+
+/// Hunt H5 (decided at admission, a same-visit read): `m` reads `p.out`
+/// optionally, and `p` is a required-skeleton ancestor of `m` (its `when`
+/// names `p`), so §4.4 classifies the read as same-visit. But `m` has a
+/// second alternative, `g: fail`, under which `p` is never admitted in this
+/// visit. Then the walk does not stop: `m#n` receives `p#(n−1)`.
+#[must_use]
+pub fn same_visit_bypass() -> Ritual {
+    let mut r = Ritual::new("same-visit-bypass");
+    r.summon("e")
+        .max(10)
+        .again(outcome("q", "changes"))
+        .input("project.capture")
+        .ok(&["w"]);
+    r.summon("g").input("e.w").out("pass", &[]).out("fail", &[]);
+    r.summon("p")
+        .when(outcome("g", "pass"))
+        .input("e.w")
+        .ok(&["out"]);
+    r.summon("m")
+        .when(any(vec![after("p"), outcome("g", "fail")]))
+        .opt("p.out")
+        .ok(&["r"]);
+    r.summon("q")
+        .input("m.r")
+        .out("approve", &[])
+        .out("changes", &[]);
+    r.summon("done")
+        .when(any(vec![outcome("q", "approve"), exhausted("e")]))
+        .input("e.w")
+        .ok(&[]);
     r
 }

@@ -6,7 +6,7 @@
 //! case rules as a shadow, and the `walk≠cases` column counts the admissions
 //! whose pinned inputs differ (FINDINGS.md §11.1).
 //!
-//! Under `Config::default()` (revision 8) it asserts:
+//! Under `Config::default()` (revision 8.1) it asserts:
 //! - soundness: every accepted case explores clean, except documented defects;
 //! - precision: every refused case shows its defect in exploration, except
 //!   structural refusals and documented imprecisions (`Spurious`, which must
@@ -240,6 +240,14 @@ fn survey() {
             d(),
             vec![("prep", 1), ("plan", 3), ("implement", 3)],
             no(),
+            Clean,
+        ),
+        (
+            "rev8: U1 feature (budgets 3)",
+            s::feature_loop(&one_failer),
+            Config::rev8(),
+            vec![("prep", 1), ("plan", 3), ("implement", 3)],
+            no(),
             Documented,
         ),
         (
@@ -390,7 +398,7 @@ fn survey() {
             Spurious,
         ),
         (
-            "U5 optional from side branch",
+            "U5 optional from side branch (undeliverable)",
             s::optional_from_side_branch(),
             d(),
             vec![("review", 2)],
@@ -723,6 +731,14 @@ fn survey() {
             d(),
             vec![("attempt", 3)],
             no(),
+            Clean,
+        ),
+        (
+            "rev8: U3 §2.5 review also reads attempt.context",
+            s::coding_agent_review_context(),
+            Config::rev8(),
+            vec![("attempt", 3)],
+            no(),
             Structural,
         ),
         (
@@ -737,6 +753,22 @@ fn survey() {
             "U3 mutual readers",
             s::mutual_readers(),
             d(),
+            vec![("e", 3)],
+            no(),
+            Clean,
+        ),
+        (
+            "rev8: U3 mutual readers",
+            s::mutual_readers(),
+            Config::rev8(),
+            vec![("e", 2)],
+            no(),
+            Structural,
+        ),
+        (
+            "U3 mutual required readers",
+            s::mutual_required_readers(),
+            d(),
             vec![("e", 2)],
             no(),
             Structural,
@@ -745,6 +777,14 @@ fn survey() {
             "U3 nested downstream reader",
             s::nested_downstream_reader(),
             d(),
+            vec![("oe", 2), ("ie", 2)],
+            no(),
+            Clean,
+        ),
+        (
+            "rev8: U3 nested downstream reader",
+            s::nested_downstream_reader(),
+            Config::rev8(),
             vec![("oe", 2), ("ie", 2)],
             no(),
             Structural,
@@ -761,6 +801,14 @@ fn survey() {
             "U1 conditional previous producer",
             s::conditional_previous(),
             d(),
+            vec![("e", 3)],
+            no(),
+            Clean,
+        ),
+        (
+            "rev8: U1 conditional previous producer",
+            s::conditional_previous(),
+            Config::rev8(),
             vec![("e", 3)],
             no(),
             Documented,
@@ -863,6 +911,55 @@ fn survey() {
             vec![("prep", 2), ("plan", 2), ("implement", 2)],
             no(),
             Clean,
+        ),
+        // ── Revision 8.1 (phase 0.5b): the hunt ──
+        (
+            "V1 inner member reads outer previous visit",
+            s::nested_outer_previous(),
+            d(),
+            vec![("oe", 2), ("ie", 2)],
+            no(),
+            Documented,
+        ),
+        (
+            "H2 parallel producer, latest two visits back",
+            s::parallel_previous(),
+            d(),
+            vec![("e", 3)],
+            no(),
+            Exhibited,
+        ),
+        (
+            "V2 exact reuse, conditional previous producer",
+            s::reuse_conditional_previous(),
+            d(),
+            vec![("job", 4)],
+            no(),
+            Clean,
+        ),
+        (
+            "H4 nested conditional previous",
+            s::conditional_previous_nested(),
+            d(),
+            vec![("oe", 2), ("e", 3)],
+            no(),
+            Clean,
+        ),
+        (
+            "V3 same-visit read, producer bypassed",
+            s::same_visit_bypass(),
+            d(),
+            vec![("e", 3)],
+            no(),
+            Documented,
+        ),
+        (
+            "rev8: feature (two outer rounds)",
+            s::feature_loop(&one_failer),
+            Config::rev8(),
+            vec![("prep", 2), ("plan", 2), ("implement", 2)],
+            no(),
+            Documented,
         ),
         // ── Revision 7, for comparison ──
         (
