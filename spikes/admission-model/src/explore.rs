@@ -356,12 +356,12 @@ impl Exploration<'_> {
             *counts.entry(self.eng.it.key(*f).node).or_default() += 1;
         }
         for (x, c) in counts {
-            let mut bound: u64 = 1;
-            let mut l = m.ctx[x];
-            while let Some(ll) = l {
-                bound *= u64::from(self.eng.budgets[ll]);
-                l = m.loops[ll].parent;
-            }
+            // Revision 3: the enclosing loops. Revision 4: the loops the node can
+            // attach to (`Model::ceiling_loops`).
+            let mut bound: u64 = m.ceiling_loops[x]
+                .iter()
+                .map(|&l| u64::from(self.eng.budgets[l]))
+                .product();
             if let Some(site) = m.nodes[x].template_of {
                 bound *= u64::from(m.nodes[site].site.as_ref().unwrap().ceiling);
             }
@@ -534,6 +534,22 @@ impl Exploration<'_> {
         None
     }
 
+    /// Revision 3's enumerated `blocked` case: `f` is a visit-1 requirement of
+    /// a loop entry that has no Activation in the matching parent visit.
+    fn unvisited_lead_in(&self, t: &St, f: u32) -> bool {
+        let m = self.eng.m;
+        let n = self.eng.it.key(f).node;
+        m.loops.iter().any(|l| {
+            let e = l.entry;
+            m.alts[e].iter().any(|a| a.reqs.contains(&n)) && {
+                let pre = self.common_prefix(f, e);
+                !t.acts
+                    .keys()
+                    .any(|a| self.eng.it.key(*a).node == e && self.path(*a).starts_with(&pre))
+            }
+        })
+    }
+
     /// The inferred unsatisfied-input annotation of a failure leaf.
     fn annotation(&self, t: &St, f: u32) -> Option<String> {
         let m = self.eng.m;
@@ -591,7 +607,14 @@ impl Exploration<'_> {
                 (LeafClass::Exhausted, None)
             } else if sp.disp != Disp::Resolved {
                 (LeafClass::Failure, self.annotation(t, f))
-            } else if self.eng.cfg.leaves == LeafRule::Rev3Blocked
+            } else if self.eng.cfg.leaves == LeafRule::Rev3LeadInExample
+                && self.unvisited_lead_in(t, f)
+            {
+                (
+                    LeafClass::Blocked,
+                    Some("lead-in of a loop never visited".into()),
+                )
+            } else if self.eng.cfg.leaves != LeafRule::Rev2NoBlocked
                 && self.stranded_by(t, f).is_some()
             {
                 (
@@ -680,6 +703,33 @@ impl Exploration<'_> {
     #[must_use]
     pub fn describe(&self, f: u32) -> String {
         self.eng.describe(f)
+    }
+
+    /// The rendered attachment of an Activation (§5.2).
+    #[must_use]
+    pub fn attachment(&self, f: u32) -> String {
+        self.eng.render_attachment(f)
+    }
+
+    /// The rendered anchor facts of an Activation.
+    #[must_use]
+    pub fn anchors(&self, f: u32) -> Vec<String> {
+        self.eng
+            .it
+            .key(f)
+            .anchor
+            .iter()
+            .map(|a| self.eng.describe(*a))
+            .collect()
+    }
+
+    /// The fact one input of an Activation resolved to (panics if absent).
+    #[must_use]
+    pub fn input_fact(&self, t: &St, act: u32, idx: usize) -> u32 {
+        match &t.acts[&act].inputs[idx] {
+            Val::Fact(f) => *f,
+            v => panic!("input {idx} of {} is {v:?}", self.eng.describe(act)),
+        }
     }
 
     /// Terminal states, rendered as their settled results, for debugging.

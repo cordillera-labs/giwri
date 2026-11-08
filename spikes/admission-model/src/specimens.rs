@@ -704,3 +704,35 @@ pub fn nested_review_loop() -> Ritual {
         .out("done", &[]);
     r
 }
+
+// ── Revision-4 finding cases ──────────────────────────────────────────────
+
+/// N1: a consumer of a side branch. `log` reads every review visit's notes;
+/// `log2` reads `log.out`, and `tally` reads `log2.out` and (non-frontier)
+/// `log.out`. Under revision 4's literal attachment, `log2`'s frontier fact
+/// `log` has root scope, so `log2` attaches to root and is not a side branch.
+#[must_use]
+pub fn side_branch_chain() -> Ritual {
+    let mut r = side_branch();
+    r.name = "side-branch-chain".into();
+    r.summon("log2").input("log.out").ok(&["out"]);
+    r.summon("tally").input("log2.out").input("log.out").ok(&[]);
+    r
+}
+
+/// N3: two final consumers with §2.2's `any [done, exhausted]` idiom, joined
+/// downstream. Both always come from the loop's exiting visit.
+#[must_use]
+pub fn final_join() -> Ritual {
+    let mut r = review_loop(false);
+    r.name = "final-join".into();
+    r.summon("summary2")
+        .when(any(vec![outcome("decide", "done"), exhausted("review")]))
+        .input("review.state.plan")
+        .ok(&["out"]);
+    r.summon("archive")
+        .input("report.out")
+        .input("summary2.out")
+        .ok(&[]);
+    r
+}

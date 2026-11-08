@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::cohort::{evaluate, stop_fires, validate, CohortForm, Eval};
-use crate::config::{BackEdgeDecided, CheckerMode};
+use crate::config::{BackEdgeDecided, CheckerMode, CoConjunct, SingleAttachment, TimingFlag};
 use crate::model::{AltC, AtomC, Kind, Model, Refusal, SrcC};
 use crate::ritual::{Disp, ResultSpec};
 
@@ -60,7 +60,9 @@ pub fn check(m: &Model) -> CheckReport {
         return rep;
     }
     structural(m, &mut rep);
-    flag_timing(m, &mut rep);
+    if m.cfg.timing_flag == TimingFlag::Syntactic {
+        flag_timing(m, &mut rep);
+    }
     match m.cfg.checker_mode {
         CheckerMode::JointSpace => joint_space(m, &mut rep),
         CheckerMode::Reachable => Analyzer::new(m).run(&mut rep),
@@ -537,6 +539,38 @@ struct Analyzer<'m> {
     m: &'m Model,
     res: Vec<Vec<ResultSpec>>,
     scopes: HashMap<Option<usize>, ScopeAn>,
+    /// Per loop, the gate outcomes `(gate, result)` that occur at most once
+    /// per parent visit: no reachable state has the outcome and a continuing
+    /// decision point (§5.4 rule 5's "exit-gate outcome that excludes again").
+    once: HashMap<usize, BTreeSet<(usize, u16)>>,
+}
+
+/// A once-per-parent-visit fact of a loop: a gate outcome, or (`u16::MAX`)
+/// the loop's `Exhaustion`.
+type Once = (usize, u16);
+
+/// A node's admission alternatives on the skeleton (no `again`): its `when`
+/// or visit-1 alternatives, a group's first member's, a Gather's or a
+/// template's site's.
+fn skeleton_alts(m: &Model, x: usize) -> Vec<&AltC> {
+    if let Some(c) = &m.nodes[x].cohort {
+        return c
+            .members
+            .first()
+            .copied()
+            .or(c.site)
+            .map_or(vec![], |y| skeleton_alts(m, y));
+    }
+    if let Some(site) = m.nodes[x].template_of {
+        return skeleton_alts(m, site);
+    }
+    m.alts[x].iter().collect()
+}
+
+fn is_ff_member(m: &Model, p: usize) -> bool {
+    m.nodes[p]
+        .group_of
+        .is_some_and(|g| m.nodes[g].cohort.as_ref().unwrap().fail_fast.is_some())
 }
 
 impl<'m> Analyzer<'m> {
@@ -546,6 +580,148 @@ impl<'m> Analyzer<'m> {
             m,
             res,
             scopes: HashMap::new(),
+            once: HashMap::new(),
+        }
+    }
+
+    /// Once-facts of `l` that alternative `alt` contributes for frontier fact
+    /// `f`: an atom naming a once outcome of `f`, or `f` being `l`'s exhaustion.
+    fn atoms_once(&self, alt: &AltC, f: usize, l: usize) -> BTreeSet<Once> {
+        let mut out = BTreeSet::new();
+        if self.m.loops[l].exh == f {
+            out.insert((f, u16::MAX));
+        }
+        let once = self.once.get(&l);
+        for a in &alt.atoms {
+            if let AtomC::Outcome(g, o) = a {
+                if *g != f {
+                    continue;
+                }
+                for (r, sp) in self.res[f].iter().enumerate() {
+                    let r = u16::try_from(r).unwrap();
+                    if sp.disp == Disp::Resolved
+                        && sp.outcome.as_deref() == Some(o)
+                        && once.is_some_and(|s| s.contains(&(f, r)))
+                    {
+                        out.insert((f, r));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The once-facts of `l` that every admission of `f` descends from
+    /// (literal "one fact": intersected over `f`'s alternatives).
+    fn node_once(&self, f: usize, l: usize) -> BTreeSet<Once> {
+        if self.m.loops[l].exh == f {
+            return BTreeSet::from([(f, u16::MAX)]);
+        }
+        let alts = skeleton_alts(self.m, f);
+        let mut acc: Option<BTreeSet<Once>> = None;
+        for alt in alts {
+            let mut u = BTreeSet::new();
+            for &h in &alt.frontier {
+                u.extend(self.atoms_once(alt, h, l));
+                u.extend(self.node_once(h, l));
+            }
+            acc = Some(match acc {
+                None => u,
+                Some(a) => a.intersection(&u).copied().collect(),
+            });
+        }
+        acc.unwrap_or_default()
+    }
+
+    /// Whether every admission of `f` descends from SOME once-fact of `l`.
+    fn node_some(&self, f: usize, l: usize) -> bool {
+        if self.m.loops[l].exh == f {
+            return true;
+        }
+        let alts = skeleton_alts(self.m, f);
+        !alts.is_empty()
+            && alts.iter().all(|alt| {
+                alt.frontier
+                    .iter()
+                    .any(|&h| !self.atoms_once(alt, h, l).is_empty() || self.node_some(h, l))
+            })
+    }
+
+    /// Finding N5's refinement: an `again` atom on a member of a loop nested in
+    /// the entry's loop names a once-per-parent-visit fact of that loop.
+    fn again_exit_gated(&self, rep: &mut CheckReport) {
+        let m = self.m;
+        for (le, lo) in m.loops.iter().enumerate() {
+            let e = lo.entry;
+            for alt in &m.again_alts[e] {
+                for a in &alt.atoms {
+                    let f = a.producer();
+                    for l in m.enclosing(m.ctx[f]) {
+                        if l == le || !m.loop_encloses(le, l) {
+                            continue;
+                        }
+                        if self.atoms_once(alt, f, l).is_empty() && !self.node_some(f, l) {
+                            rep.refuse(
+                                "AgainNotExitGated",
+                                format!(
+                                    "{}'s again names {} inside nested loop {}, which is not an exit-gate outcome or exhaustion of it",
+                                    m.nodes[e].name,
+                                    m.nodes[f].name,
+                                    m.nodes[m.loops[l].entry].name
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// §5.4 rule 5's single-attachment rule over every alternative's frontier.
+    fn single_attachment(&self, rep: &mut CheckReport) {
+        let m = self.m;
+        let mode = m.cfg.single_attachment;
+        for x in 0..m.nodes.len() {
+            let enc = m.enclosing(m.ctx[x]);
+            for alt in m.alts[x].iter().chain(&m.again_alts[x]) {
+                let fr = &alt.frontier;
+                for (i, &f1) in fr.iter().enumerate() {
+                    for &f2 in &fr[i + 1..] {
+                        let common: Vec<usize> = m.att_loops[f1]
+                            .intersection(&m.att_loops[f2])
+                            .copied()
+                            .filter(|l| !enc.contains(l))
+                            .collect();
+                        for l in common {
+                            let ok = match mode {
+                                SingleAttachment::Off => true,
+                                SingleAttachment::OneFact => {
+                                    let mut o1 = self.atoms_once(alt, f1, l);
+                                    o1.extend(self.node_once(f1, l));
+                                    let mut o2 = self.atoms_once(alt, f2, l);
+                                    o2.extend(self.node_once(f2, l));
+                                    !o1.is_disjoint(&o2)
+                                }
+                                SingleAttachment::AnyOnceFact => [f1, f2].iter().all(|&f| {
+                                    !self.atoms_once(alt, f, l).is_empty() || self.node_some(f, l)
+                                }),
+                            };
+                            if !ok {
+                                rep.refuse(
+                                    "SingleAttachmentViolated",
+                                    format!(
+                                        "{} joins {} and {}, which exit {} but cannot be shown to come from its exiting visit",
+                                        m.nodes[x].name,
+                                        m.nodes[f1].name,
+                                        m.nodes[f2].name,
+                                        m.nodes[m.loops[l].entry].name
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -590,6 +766,12 @@ impl<'m> Analyzer<'m> {
             self.analyze(Some(l), rep);
         }
         self.analyze(None, rep);
+        if self.m.cfg.single_attachment != SingleAttachment::Off {
+            self.single_attachment(rep);
+        }
+        if self.m.cfg.again_exit_gated {
+            self.again_exit_gated(rep);
+        }
     }
 
     fn slot(sc: &ScopeAn, x: usize) -> Option<usize> {
@@ -711,8 +893,14 @@ impl<'m> Analyzer<'m> {
                 }
             }
         }
-        if m.co_skip[x] && self.exhausted(sc, s) {
-            return false;
+        if m.co_skip[x] {
+            let skip = match m.cfg.co_conjunct {
+                CoConjunct::NotExhausted => self.exhausted(sc, s),
+                CoConjunct::ContinuationFollows => !self.continuing(sc, s),
+            };
+            if skip {
+                return false;
+            }
         }
         true
     }
@@ -927,6 +1115,25 @@ impl<'m> Analyzer<'m> {
         // Checks.
         for (i, s) in states.iter().enumerate() {
             self.check_state(&sc, s, &fa[i], rep);
+        }
+        // Once-per-parent-visit gate outcomes of this loop.
+        if let Some(l) = lp {
+            let mut once = BTreeSet::new();
+            for &g in &locals {
+                for (r, sp) in self.res[g].iter().enumerate() {
+                    if sp.disp != Disp::Resolved || sp.outcome.is_none() {
+                        continue;
+                    }
+                    let r = u16::try_from(r).unwrap();
+                    let repeats = states.iter().any(|s| {
+                        self.status(&sc, s, g, None) == AS::Settled(r) && self.continuing(&sc, s)
+                    });
+                    if !repeats {
+                        once.insert((g, r));
+                    }
+                }
+            }
+            self.once.insert(l, once);
         }
         // Projections for the parent.
         if lp.is_some() {
@@ -1164,6 +1371,7 @@ impl<'m> Analyzer<'m> {
                     let Some(p) = inp.src.producer() else {
                         continue;
                     };
+                    self.flag_if_cancelled(sc, s, x, i, p, rep);
                     if !self.decided(sc, s, p, fa) {
                         rep.refuse(
                             "UndecidedOptionalInput",
@@ -1209,6 +1417,7 @@ impl<'m> Analyzer<'m> {
                         let Some(p) = inp.src.producer() else {
                             continue;
                         };
+                        self.flag_if_cancelled(sc, s, e, i, p, rep);
                         if !self.decided(sc, s, p, fa) {
                             rep.refuse(
                                 "UndecidedBackEdgeInput",
@@ -1256,6 +1465,31 @@ impl<'m> Analyzer<'m> {
                     }
                 }
             }
+        }
+    }
+
+    /// §4.1 revision 4: an optional input is timing-dependent when its
+    /// producer can be cancelled in a reachable state satisfying the
+    /// alternative.
+    fn flag_if_cancelled(
+        &self,
+        sc: &ScopeAn,
+        s: &AState,
+        x: usize,
+        i: usize,
+        p: usize,
+        rep: &mut CheckReport,
+    ) {
+        let m = self.m;
+        if m.cfg.timing_flag != TimingFlag::Reachable || !is_ff_member(m, p) {
+            return;
+        }
+        if self.status(sc, s, p, None) == AS::Settled(CANCEL) {
+            rep.flagged.insert((m.nodes[x].name.clone(), i));
+            rep.notes.push(format!(
+                "{} input {i}: timing-dependent member read of {}",
+                m.nodes[x].name, m.nodes[p].name
+            ));
         }
     }
 

@@ -1,17 +1,47 @@
 //! Property 7 survey: checker verdict vs exhaustive exploration for every case,
 //! property 3 exactness (flagged vs actually varying), and state-space sizes.
-//! Prints a table (run with `--nocapture`); asserts soundness on the accepted
-//! cases that are not documented findings.
+//! Prints a table (run with `--nocapture`).
+//!
+//! Under `Config::default()` (revision 4) it asserts:
+//! - soundness: every accepted case explores clean, except documented defects;
+//! - precision: every refused case shows its defect in exploration, except
+//!   structural refusals and documented imprecisions.
 
 mod common;
 
-use admission_model::config::Config;
+use admission_model::config::{
+    AdmissionIdentity, AttachmentRule, Config, MemberFinal, NestedVisitLookup, Recovery,
+    SingleAttachment, TimingFlag,
+};
 use admission_model::explore::Props;
 use admission_model::ritual::Ritual;
 use admission_model::specimens as s;
 use common::{model, run};
 
-type Case = (&'static str, Ritual, Config, Vec<(&'static str, u32)>);
+/// What the survey asserts about a row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Expect {
+    /// Accepted, and every property holds.
+    Clean,
+    /// Refused, and exploration exhibits the defect the refusal is about.
+    Exhibited,
+    /// Refused by a structural rule (exploration may be clean).
+    Structural,
+    /// A documented defect (a revision-3 row, or a new finding): printed only.
+    Documented,
+}
+
+type Case = (
+    &'static str,
+    Ritual,
+    Config,
+    Vec<(&'static str, u32)>,
+    Expect,
+);
+
+fn exhibits(p: &Props) -> bool {
+    !p.all_hold() || !p.varying_inputs.is_empty()
+}
 
 fn row(name: &str, r: &Ritual, cfg: Config, budgets: &[(&str, u32)]) -> (bool, Props) {
     let m = model(r, cfg);
@@ -49,8 +79,10 @@ fn row(name: &str, r: &Ritual, cfg: Config, budgets: &[(&str, u32)]) -> (bool, P
             "a cancelled member is never a leaf"
         );
     }
+    let mut codes = codes;
+    codes.dedup();
     println!(
-        "| {name} | {budgets:?} | {} | {} | {} | {} | {} | flagged-not-varying {:?} | {:?} |",
+        "| {name} | {budgets:?} | {} | {} | {} | {} | {} | {:?} | {:?} |",
         p.states,
         p.terminals,
         if codes.is_empty() {
@@ -70,8 +102,10 @@ fn row(name: &str, r: &Ritual, cfg: Config, budgets: &[(&str, u32)]) -> (bool, P
     (c.accepted(), p)
 }
 
+#[allow(clippy::too_many_lines)]
 #[test]
 fn survey() {
+    use Expect::{Clean, Documented, Exhibited, Structural};
     let d = Config::default;
     let fo = s::FeatureOpts::default;
     let all_fail = s::FeatureOpts {
@@ -84,91 +118,11 @@ fn survey() {
         populations: vec![0, 1, 2, 3],
         ..fo()
     };
-    let clean_cases: Vec<Case> = vec![
-        ("repair", s::repair(), d(), vec![]),
-        (
-            "review-loop",
-            s::review_loop(true),
-            d(),
-            vec![("review", 3)],
-        ),
-        (
-            "feature (expansion, all suites fail)",
-            s::feature_loop(&all_fail),
-            d(),
-            vec![("prep", 1), ("plan", 2), ("implement", 2)],
-        ),
-        (
-            "feature (two outer rounds)",
-            s::feature_loop(&s::FeatureOpts {
-                populations: vec![0, 1],
-                suite_fail: [true, false, false],
-                ..fo()
-            }),
-            d(),
-            vec![("prep", 2), ("plan", 2), ("implement", 2)],
-        ),
-        (
-            "feature (static group)",
-            s::feature_loop(&s::FeatureOpts {
-                expansion: false,
-                ..all_fail.clone()
-            }),
-            d(),
-            vec![("prep", 1), ("plan", 2), ("implement", 2)],
-        ),
-        (
-            "feature (crashes, pop≤3)",
-            s::feature_loop(&crashy),
-            d(),
-            vec![("prep", 1), ("plan", 1), ("implement", 2)],
-        ),
-        (
-            "feature (budgets 3)",
-            s::feature_loop(&s::FeatureOpts {
-                populations: vec![0, 1],
-                suite_fail: [true, false, false],
-                ..fo()
-            }),
-            d(),
-            vec![("prep", 1), ("plan", 3), ("implement", 3)],
-        ),
-        ("reviewers", s::reviewers_quorum(), d(), vec![]),
-        ("shards pop≤4", s::shards(&[0, 1, 2, 3, 4]), d(), vec![]),
-        ("votes pop≤4", s::votes(&[0, 1, 2, 3, 4]), d(), vec![]),
-        ("fail-fast group", s::fail_fast_group(), d(), vec![]),
-        (
-            "lead-in chain",
-            s::lead_in_chain(),
-            d(),
-            vec![("review", 3)],
-        ),
-        (
-            "two-branch lead-in",
-            s::two_branch_lead_in(),
-            d(),
-            vec![("review", 3)],
-        ),
-        (
-            "stateless retry",
-            s::stateless_retry(false, false),
-            d(),
-            vec![("job", 3)],
-        ),
-        (
-            "retry + reuse + iteration",
-            s::stateless_retry(true, true),
-            d(),
-            vec![("job", 3)],
-        ),
-    ];
-    println!("| case | budgets | states | terminals | checker | exploration | varying | exactness | abstract sizes |");
-    println!("|---|---|---|---|---|---|---|---|---|");
-    for (name, r, cfg, b) in clean_cases {
-        let (acc, p) = row(name, &r, cfg, &b);
-        assert!(acc, "{name} must be accepted");
-        assert!(p.all_hold(), "{name}: {p:#?}");
-    }
+    let one_failer = s::FeatureOpts {
+        populations: vec![0, 1],
+        suite_fail: [true, false, false],
+        ..fo()
+    };
     let small = s::FeatureOpts {
         populations: vec![1],
         suite_fail: [true, false, false],
@@ -184,98 +138,353 @@ fn survey() {
         .get("review")
         .inputs
         .retain(|i| !matches!(&i.source, admission_model::ritual::Source::Slot(p, _) if p == "code_review_results"));
-    let finding_cases: Vec<Case> = vec![
-        ("F2 side branch", s::side_branch(), d(), vec![("review", 3)]),
+    let rev3 = Config::rev3;
+    let cases: Vec<Case> = vec![
+        // ── Specimens (revision 4) ──
+        ("repair", s::repair(), d(), vec![], Clean),
         (
-            "F3 side-branch join",
+            "review-loop",
+            s::review_loop(true),
+            d(),
+            vec![("review", 3)],
+            Clean,
+        ),
+        (
+            "feature (expansion, all suites fail)",
+            s::feature_loop(&all_fail),
+            d(),
+            vec![("prep", 1), ("plan", 2), ("implement", 2)],
+            Clean,
+        ),
+        (
+            "feature (two outer rounds)",
+            s::feature_loop(&one_failer),
+            d(),
+            vec![("prep", 2), ("plan", 2), ("implement", 2)],
+            Clean,
+        ),
+        (
+            "feature (static group)",
+            s::feature_loop(&s::FeatureOpts {
+                expansion: false,
+                ..all_fail.clone()
+            }),
+            d(),
+            vec![("prep", 1), ("plan", 2), ("implement", 2)],
+            Clean,
+        ),
+        (
+            "feature (crashes, pop≤3)",
+            s::feature_loop(&crashy),
+            d(),
+            vec![("prep", 1), ("plan", 1), ("implement", 2)],
+            Clean,
+        ),
+        (
+            "feature (budgets 3)",
+            s::feature_loop(&one_failer),
+            d(),
+            vec![("prep", 1), ("plan", 3), ("implement", 3)],
+            Clean,
+        ),
+        ("reviewers", s::reviewers_quorum(), d(), vec![], Clean),
+        (
+            "shards pop≤4",
+            s::shards(&[0, 1, 2, 3, 4]),
+            d(),
+            vec![],
+            Clean,
+        ),
+        (
+            "votes pop≤4",
+            s::votes(&[0, 1, 2, 3, 4]),
+            d(),
+            vec![],
+            Clean,
+        ),
+        ("fail-fast group", s::fail_fast_group(), d(), vec![], Clean),
+        (
+            "lead-in chain",
+            s::lead_in_chain(),
+            d(),
+            vec![("review", 3)],
+            Clean,
+        ),
+        (
+            "two-branch lead-in",
+            s::two_branch_lead_in(),
+            d(),
+            vec![("review", 3)],
+            Clean,
+        ),
+        (
+            "gated lead-in",
+            s::gated_lead_in(),
+            d(),
+            vec![("review", 2)],
+            Clean,
+        ),
+        (
+            "stateless retry",
+            s::stateless_retry(false, false),
+            d(),
+            vec![("job", 3)],
+            Clean,
+        ),
+        (
+            "retry + reuse + iteration",
+            s::stateless_retry(true, true),
+            d(),
+            vec![("job", 3)],
+            Clean,
+        ),
+        // ── §11 cases 17–25 (revision 4) ──
+        (
+            "17 nested review loop",
+            s::nested_review_loop(),
+            d(),
+            vec![("round", 2), ("review", 2)],
+            Clean,
+        ),
+        (
+            "18 side branch",
+            s::side_branch(),
+            d(),
+            vec![("review", 3)],
+            Clean,
+        ),
+        (
+            "19 side-branch join",
             s::side_branch_join(),
             d(),
             vec![("review", 2)],
+            Exhibited,
         ),
         (
-            "F3 join (anchor inputs)",
-            s::side_branch_join(),
-            Config {
-                frontier_inputs_use_anchor: true,
-                ..d()
-            },
-            vec![("review", 2)],
+            "20 deep consumer",
+            s::deep_consumer(),
+            d(),
+            vec![("outer", 2), ("inner", 2)],
+            Clean,
         ),
         (
-            "F5 nested back-edge",
+            "21 nested back-edge",
             s::nested_back_edge(),
             d(),
             vec![("outer", 2), ("inner", 2)],
+            Clean,
         ),
         (
-            "F6 late member results",
-            s::fail_fast_group(),
-            Config {
-                late_member_results: true,
-                ..d()
-            },
-            vec![],
-        ),
-        (
-            "F7 back-edge from fold",
+            "23 back-edge from fold",
             s::back_edge_from_fold(),
             d(),
             vec![("review", 3)],
+            Clean,
         ),
         (
-            "F1 nested review (closed)",
-            s::nested_review_loop(),
-            Config {
-                membership_closed: true,
-                ..d()
-            },
-            vec![("round", 2), ("review", 2)],
+            "25 fold without when",
+            s::fold_without_when(),
+            d(),
+            vec![("review", 3)],
+            Clean,
         ),
-        ("any over parallel", s::any_over_parallel(), d(), vec![]),
+        // ── Guardrail and review-finding mutations (revision 4) ──
+        (
+            "any over parallel",
+            s::any_over_parallel(),
+            d(),
+            vec![],
+            Exhibited,
+        ),
         (
             "optional from running member",
             s::optional_from_running_member(),
             d(),
             vec![("review", 2)],
+            Exhibited,
         ),
         (
             "optional from side branch",
             s::optional_from_side_branch(),
             d(),
             vec![("review", 2)],
+            Exhibited,
         ),
         (
             "non-optional back-edge",
             s::non_optional_back_edge(),
             d(),
             vec![("review", 2)],
+            Structural,
         ),
         (
-            "split without when (closed)",
+            "split without when",
             split_small,
-            Config {
-                membership_closed: true,
-                ..d()
-            },
+            d(),
             vec![("prep", 1), ("plan", 1), ("implement", 2)],
+            Exhibited,
         ),
         (
-            "review on implement.work (closed)",
+            "review on implement.work",
             review_small,
-            Config {
-                membership_closed: true,
-                ..d()
-            },
+            d(),
             vec![("prep", 1), ("plan", 1), ("implement", 2)],
+            Exhibited,
         ),
         (
             "Mo3 retry exact reuse",
             s::stateless_retry(true, false),
             d(),
             vec![("job", 3)],
+            Structural,
+        ),
+        // ── Revision-4 findings ──
+        (
+            "N1 side-branch chain",
+            s::side_branch_chain(),
+            d(),
+            vec![("review", 2)],
+            Documented,
+        ),
+        (
+            "N1 chain (inherited)",
+            s::side_branch_chain(),
+            Config {
+                attachment: AttachmentRule::Inherited,
+                ..d()
+            },
+            vec![("review", 2)],
+            Clean,
+        ),
+        (
+            "N2 recovery without stop",
+            s::fail_fast_group(),
+            Config {
+                recovery: Recovery::Unconditional,
+                ..d()
+            },
+            vec![],
+            Documented,
+        ),
+        (
+            "N3 final join (one fact)",
+            s::final_join(),
+            d(),
+            vec![("review", 2)],
+            Documented,
+        ),
+        (
+            "N3 final join (any once fact)",
+            s::final_join(),
+            Config {
+                single_attachment: SingleAttachment::AnyOnceFact,
+                ..d()
+            },
+            vec![("review", 2)],
+            Clean,
+        ),
+        (
+            "N5 overlapping pair, nested",
+            s::overlapping_loops(),
+            d(),
+            vec![("la", 2), ("lb", 2)],
+            Documented,
+        ),
+        (
+            "N5 (again exit-gated)",
+            s::overlapping_loops(),
+            Config {
+                again_exit_gated: true,
+                ..d()
+            },
+            vec![("la", 2), ("lb", 2)],
+            Exhibited,
+        ),
+        // ── Revision 3, for comparison ──
+        (
+            "rev3: F2 side branch",
+            s::side_branch(),
+            Config {
+                admission_identity: AdmissionIdentity::Scope,
+                ..d()
+            },
+            vec![("review", 3)],
+            Documented,
+        ),
+        (
+            "rev3: F3 side-branch join",
+            s::side_branch_join(),
+            rev3(),
+            vec![("review", 2)],
+            Documented,
+        ),
+        (
+            "rev3: F3 join (rule 0, no check)",
+            s::side_branch_join(),
+            Config {
+                single_attachment: SingleAttachment::Off,
+                ..d()
+            },
+            vec![("review", 2)],
+            Documented,
+        ),
+        (
+            "rev3: F5 nested back-edge",
+            s::nested_back_edge(),
+            Config {
+                nested_lookup: NestedVisitLookup::Literal,
+                ..d()
+            },
+            vec![("outer", 2), ("inner", 2)],
+            Documented,
+        ),
+        (
+            "rev3: F6 merge precedence",
+            s::fail_fast_group(),
+            Config {
+                member_final: MemberFinal::MergePrecedence,
+                ..d()
+            },
+            vec![],
+            Documented,
+        ),
+        (
+            "rev3: F7 back-edge from fold",
+            s::back_edge_from_fold(),
+            rev3(),
+            vec![("review", 3)],
+            Documented,
+        ),
+        (
+            "rev3: two outer rounds (F11 flag)",
+            s::feature_loop(&one_failer),
+            Config {
+                timing_flag: TimingFlag::Syntactic,
+                ..d()
+            },
+            vec![("prep", 2), ("plan", 2), ("implement", 2)],
+            Documented,
         ),
     ];
-    for (name, r, cfg, b) in finding_cases {
-        row(name, &r, cfg, &b);
+    println!("| case | budgets | states | terminals | checker | exploration | varying | flagged-not-varying | abstract sizes |");
+    println!("|---|---|---|---|---|---|---|---|---|");
+    let mut bad = vec![];
+    for (name, r, cfg, b, expect) in cases {
+        let (acc, p) = row(name, &r, cfg, &b);
+        let ok = match expect {
+            Clean => acc && p.all_hold() && p.flagged_not_varying.is_empty(),
+            Exhibited => !acc && exhibits(&p),
+            Structural => !acc,
+            Documented => true,
+        };
+        if !ok {
+            bad.push(name);
+        }
+        // Soundness under revision 4: an accepted row explores clean, unless
+        // it is a documented defect.
+        if acc && expect != Documented && !p.all_hold() {
+            bad.push(name);
+        }
     }
+    assert!(bad.is_empty(), "survey expectations failed: {bad:?}");
 }

@@ -1,5 +1,6 @@
 //! Executable, fact-level reference model of
-//! `agent-plans/2026-11-07-consumer-declared-admission.md` revision 3.
+//! `agent-plans/2026-11-07-consumer-declared-admission.md`: revision 4 by
+//! default (`Config::default()`), revision 3 via `Config::rev3()`.
 //!
 //! Throwaway spike. See `FINDINGS.md`.
 #![allow(clippy::too_many_lines, clippy::module_name_repetitions)]

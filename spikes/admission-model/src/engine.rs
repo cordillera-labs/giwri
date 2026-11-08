@@ -1,9 +1,14 @@
 //! Facts and the scheduler step (§3, §4.4, §4.8, §5.3–§5.5).
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use crate::cohort::{evaluate, stop_fires, Eval};
-use crate::config::{Config, GroupBody, HistoryRule, LeaveDirection, NestedVisitLookup};
+use crate::config::{
+    AdmissionIdentity, AttachmentRule, CoConjunct, Config, GroupBody, HistoryRule, LeaveDirection,
+    MemberFinal, NestedVisitLookup, Recovery,
+};
 use crate::model::{AltC, AtomC, Kind, Model, SrcC};
 use crate::ritual::{Disp, ResultSpec};
 
@@ -122,6 +127,9 @@ pub enum Ev {
     Settle(u32),
     Cancel(u32, bool),
     Late(u32),
+    /// A coordinator crash and resume that settles a pending fail-fast member
+    /// `cancelled` without a `GroupStop` (`Recovery::Unconditional`, N2).
+    Recover(u32),
 }
 
 /// A §5.4 resolution result.
@@ -161,6 +169,22 @@ pub struct Engine<'m> {
     /// the evaluation got past its atoms (so a non-holding alternative never
     /// reports).
     scratch: Vec<String>,
+    /// Memoized attachments, by (fact, inherited).
+    att_memo: RefCell<AttMemo>,
+}
+
+/// A visit path: (loop, ordinal) from the root down.
+pub type Path = Vec<(usize, u32)>;
+
+type AttMemo = HashMap<(u32, bool), Rc<Vec<Path>>>;
+
+/// Keep only the paths that are not a prefix of another (an antichain).
+fn maximal(mut v: Vec<Path>) -> Vec<Path> {
+    v.sort();
+    v.dedup();
+    let all = v.clone();
+    v.retain(|p| !all.iter().any(|q| q.len() > p.len() && q.starts_with(p)));
+    v
 }
 
 fn spec(disp: Disp, outcome: Option<&str>, detail: Option<&str>, slots: &[&str]) -> ResultSpec {
@@ -246,6 +270,7 @@ impl<'m> Engine<'m> {
             cancelled: spec(Disp::Cancelled, None, Some("group_stop"), &[]),
             plain: spec(Disp::Resolved, None, None, &[]),
             scratch: vec![],
+            att_memo: RefCell::new(HashMap::new()),
         }
     }
 
@@ -357,6 +382,65 @@ impl<'m> Engine<'m> {
         }
     }
 
+    /// §5.2 attachment of a fact: the deepest visit paths among its anchor
+    /// facts and its own scope, as an antichain (sibling-loop exits are
+    /// incomparable). A loop entry, a template member and a record fact attach
+    /// to their own scope. `inherited` uses each anchor's attachment rather
+    /// than its scope (finding N1).
+    #[must_use]
+    pub fn attachment_of(&self, f: u32, inherited: bool) -> Rc<Vec<Path>> {
+        if let Some(a) = self.att_memo.borrow().get(&(f, inherited)) {
+            return a.clone();
+        }
+        let k = self.it.key(f);
+        let node = &self.m.nodes[k.node];
+        let own = self.path_of(f).to_vec();
+        let out = if k.kind != FKind::Act || node.entry_of.is_some() || node.template_of.is_some() {
+            vec![own]
+        } else {
+            let mut v = vec![own];
+            for &a in &k.anchor.clone() {
+                if inherited {
+                    v.extend(self.attachment_of(a, true).iter().cloned());
+                } else {
+                    v.push(self.path_of(a).to_vec());
+                }
+            }
+            maximal(v)
+        };
+        let out = Rc::new(out);
+        self.att_memo
+            .borrow_mut()
+            .insert((f, inherited), out.clone());
+        out
+    }
+
+    /// The attachment under the configured rule.
+    #[must_use]
+    pub fn attachment(&self, f: u32) -> Rc<Vec<Path>> {
+        self.attachment_of(f, self.cfg.attachment == AttachmentRule::Inherited)
+    }
+
+    #[must_use]
+    pub fn render_path(&self, p: &[(usize, u32)]) -> String {
+        if p.is_empty() {
+            return "root".into();
+        }
+        p.iter()
+            .map(|(l, n)| format!("{}#{n}", self.m.nodes[self.m.loops[*l].entry].name))
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    #[must_use]
+    pub fn render_attachment(&self, f: u32) -> String {
+        self.attachment(f)
+            .iter()
+            .map(|p| self.render_path(p))
+            .collect::<Vec<_>>()
+            .join("+")
+    }
+
     fn ordinal(&self, s: u32) -> u32 {
         self.it.path(s).last().map_or(0, |x| x.1)
     }
@@ -456,7 +540,16 @@ impl<'m> Engine<'m> {
         }
     }
 
-    fn descend(&mut self, st: &St, p: usize, v: u32, chain: &[usize], anchors: &[u32]) -> R {
+    #[allow(clippy::too_many_arguments)]
+    fn descend(
+        &mut self,
+        st: &St,
+        p: usize,
+        v: u32,
+        chain: &[usize],
+        anchors: &[u32],
+        side: bool,
+    ) -> R {
         let h = self.history(anchors, v);
         let mut cur = v;
         for &li in chain {
@@ -475,13 +568,29 @@ impl<'m> Engine<'m> {
                 }
             }
         }
-        let fs = self.facts_at(st, p, cur);
         let name = self.m.nodes[p].name.clone();
+        if side {
+            // A side branch lives in its context's visit on `cur` and is
+            // attached to `cur` (§5.4 rule 3, revision 4).
+            let pre = self.prefix_for(self.m.ctx[p], cur).unwrap_or(0);
+            let want = self.it.path(cur).to_vec();
+            let fs: Vec<u32> = self
+                .facts_at(st, p, pre)
+                .into_iter()
+                .filter(|&f| self.attachment(f).contains(&want))
+                .collect();
+            return self.pick(fs, || name.clone());
+        }
+        let fs = self.facts_at(st, p, cur);
         self.pick(fs, || name.clone())
     }
 
-    fn rule3(&mut self, st: &St, p: usize, s: u32, anchors: &[u32]) -> R {
-        let lp = self.m.ctx[p].expect("rule 3 needs a loop context");
+    fn rule3(&mut self, st: &St, p: usize, s: u32, anchors: &[u32], side: bool) -> R {
+        let lp = if side {
+            self.m.side_loop[p].expect("a side branch exits a loop")
+        } else {
+            self.m.ctx[p].expect("rule 3 needs a loop context")
+        };
         let v = self.deepest_enclosing(s, lp);
         let top = self.it.path(v).last().map(|x| x.0);
         let chain = self.loop_chain(top, lp);
@@ -489,7 +598,7 @@ impl<'m> Engine<'m> {
             // Rule 5: every anchor's history that reaches P must agree.
             let mut found = BTreeSet::new();
             for &a in anchors {
-                match self.descend(st, p, v, &chain, &[a]) {
+                match self.descend(st, p, v, &chain, &[a], side) {
                     R::Found(f) => {
                         found.insert(f);
                     }
@@ -510,7 +619,7 @@ impl<'m> Engine<'m> {
                 }
             }
         } else {
-            self.descend(st, p, v, &chain, anchors)
+            self.descend(st, p, v, &chain, anchors, side)
         }
     }
 
@@ -547,7 +656,7 @@ impl<'m> Engine<'m> {
             }
             NestedVisitLookup::ViaExitHistory => {
                 let chain = self.loop_chain(lv, self.m.ctx[p].unwrap());
-                self.descend(st, p, visit, &chain, anchors)
+                self.descend(st, p, visit, &chain, anchors, false)
             }
         }
     }
@@ -569,6 +678,12 @@ impl<'m> Engine<'m> {
             let prev = self.it.scope(prev);
             return self.lookup_in_visit(st, p, prev, anchors);
         }
+        if self.cfg.side_branches_rule3
+            && self.m.side[p]
+            && self.cfg.history == HistoryRule::Rev3Scoped
+        {
+            return self.rule3(st, p, s, anchors, true);
+        }
         if let Some(pre) = self.prefix_for(self.m.ctx[p], s) {
             let v = self.facts_at(st, p, pre);
             let name = self.m.nodes[p].name.clone();
@@ -577,7 +692,7 @@ impl<'m> Engine<'m> {
         if self.cfg.history == HistoryRule::Rev2Unscoped {
             return self.latest_in_history(st, p, anchors);
         }
-        self.rule3(st, p, s, anchors)
+        self.rule3(st, p, s, anchors, false)
     }
 
     /// Resolve a source for consumer `x` admitted in `s` (§4.1, §5.4 rule 6).
@@ -703,6 +818,75 @@ impl<'m> Engine<'m> {
         true
     }
 
+    /// Whether a fact is an Activation of a fail-fast group member.
+    fn fail_fast_member(&self, f: u32) -> bool {
+        let k = self.it.key(f);
+        k.kind == FKind::Act
+            && self.m.nodes[k.node].group_of.is_some_and(|g| {
+                self.m.nodes[g]
+                    .cohort
+                    .as_ref()
+                    .is_some_and(|c| c.fail_fast.is_some())
+            })
+    }
+
+    /// Some `again` alternative of `l`'s entry held at the decision point of
+    /// visit `s`, and `s` is not final (§4.4, revision 4).
+    fn continuation_follows(&mut self, st: &St, l: usize, s: u32) -> bool {
+        if self.ordinal(s) >= self.budgets[l] {
+            return false;
+        }
+        let e = self.m.loops[l].entry;
+        for alt in self.m.again_alts[e].clone() {
+            let cands: Vec<Vec<u32>> = alt.dp.iter().map(|&p| self.candidates(st, p, s)).collect();
+            if cands.iter().any(Vec::is_empty) {
+                continue;
+            }
+            for combo in cartesian(&cands) {
+                let mut anchors = combo.clone();
+                anchors.sort_unstable();
+                anchors.dedup();
+                let saved = std::mem::take(&mut self.scratch);
+                let ok = self.atoms_hold(st, &alt, &combo, s, &anchors, &alt.dp);
+                self.scratch = saved;
+                if ok {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Exploration's witness for §5.4 rule 5's single-attachment rule: two
+    /// anchor facts whose (inherited) attachments pass through different visits
+    /// of one loop that does not enclose the consumer.
+    fn cross_attachment(&mut self, x: usize, anchors: &[u32]) {
+        let ctx = self.m.ctx[x];
+        for (i, &a) in anchors.iter().enumerate() {
+            for &b in &anchors[i + 1..] {
+                let pa = self.attachment_of(a, true);
+                let pb = self.attachment_of(b, true);
+                for p in pa.iter() {
+                    for q in pb.iter() {
+                        let Some(k) = (0..p.len().min(q.len())).find(|&k| p[k] != q[k]) else {
+                            continue;
+                        };
+                        let l = p[k].0;
+                        let encloses = ctx.is_some_and(|c| self.m.loop_encloses(l, c));
+                        if q[k].0 == l && !encloses {
+                            self.scratch.push(format!(
+                                "cross-attachment-join: {} joins {} and {}",
+                                self.m.nodes[x].name,
+                                self.render_path(&p[..=k]),
+                                self.render_path(&q[..=k])
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // ── admission (§4.4, §5.3) ──────────────────────────────────────────
 
     #[allow(clippy::too_many_arguments)]
@@ -727,11 +911,21 @@ impl<'m> Engine<'m> {
         self.scratch.clear();
         if self.m.co_skip[x] {
             let l = self.m.ctx[x].unwrap();
-            let exh = self.m.loops[l].exh;
-            if !self.facts_at(st, exh, s_new).is_empty() {
-                return None;
+            match self.cfg.co_conjunct {
+                CoConjunct::NotExhausted => {
+                    let exh = self.m.loops[l].exh;
+                    if !self.facts_at(st, exh, s_new).is_empty() {
+                        return None;
+                    }
+                }
+                CoConjunct::ContinuationFollows => {
+                    if !self.continuation_follows(st, l, s_new) {
+                        return None;
+                    }
+                }
             }
         }
+        self.cross_attachment(x, &anchors);
         let node = &self.m.nodes[x];
         let mut states = vec![];
         for stc in &node.states.clone() {
@@ -874,10 +1068,16 @@ impl<'m> Engine<'m> {
             };
             act.alt = u8::try_from(ai).unwrap();
             let id = self.it.fact(key);
+            let by_attachment = self.cfg.admission_identity == AdmissionIdentity::Attachment;
+            let mine = self.attachment(id);
             let others: Vec<u32> = self
                 .facts_at(st, x, s_new)
                 .into_iter()
-                .filter(|&f| f != id && self.it.key(f).kind == FKind::Act)
+                .filter(|&f| {
+                    f != id
+                        && self.it.key(f).kind == FKind::Act
+                        && (!by_attachment || self.attachment(f) == mine)
+                })
                 .collect();
             if !others.is_empty() {
                 if self.m.nodes[x].entry_of.is_some() {
@@ -888,10 +1088,11 @@ impl<'m> Engine<'m> {
                     continue;
                 }
                 st.viol.insert(format!(
-                    "multi-admission: {} admitted {} times in scope {}",
+                    "multi-admission: {} admitted {} times in scope {} (attachment {})",
                     self.m.nodes[x].name,
                     others.len() + 1,
-                    self.render_scope(s_new)
+                    self.render_scope(s_new),
+                    self.render_attachment(id)
                 ));
             }
             for v in self.scratch.drain(..) {
@@ -949,10 +1150,11 @@ impl<'m> Engine<'m> {
                     let mut pp = self.it.path(p).to_vec();
                     pp.push((l, 1));
                     let s1 = self.it.scope(pp);
-                    if self.facts_at(st, x, s1).is_empty() {
-                        for ai in 0..self.m.alts[x].len() {
-                            changed |= self.try_admit(st, x, Adm::Visit1, ai, s1, s1);
-                        }
+                    // No skip once the visit exists: a second decision for it
+                    // under another anchor is a `LoopVisitKey` conflict, and
+                    // `try_admit` records it.
+                    for ai in 0..self.m.alts[x].len() {
+                        changed |= self.try_admit(st, x, Adm::Visit1, ai, s1, s1);
                     }
                 }
                 for s in self.visit_scopes(st, Some(l)) {
@@ -966,9 +1168,6 @@ impl<'m> Engine<'m> {
                     let mut np = self.it.path(s).to_vec();
                     np.last_mut().unwrap().1 = n_ord + 1;
                     let s_new = self.it.scope(np);
-                    if !self.facts_at(st, x, s_new).is_empty() {
-                        continue;
-                    }
                     for ai in 0..self.m.again_alts[x].len() {
                         changed |= self.try_admit(st, x, Adm::Again, ai, s, s_new);
                     }
@@ -1344,14 +1543,24 @@ impl<'m> Engine<'m> {
             match fs {
                 FS::Pending(r) if *r != UNSET => {
                     evs.push(Ev::Settle(f));
+                    if self.cfg.recovery == Recovery::Unconditional
+                        && !stopped.contains(&f)
+                        && self.fail_fast_member(f)
+                    {
+                        evs.push(Ev::Recover(f));
+                    }
                     if stopped.contains(&f) {
                         evs.push(Ev::Cancel(f, false));
-                        if self.cfg.late_member_results {
+                        if self.cfg.member_final == MemberFinal::MergePrecedence {
                             evs.push(Ev::Cancel(f, true));
                         }
                     }
                 }
-                FS::Cancelled { running: true, .. } => evs.push(Ev::Late(f)),
+                FS::Cancelled { running: true, .. }
+                    if self.cfg.member_final == MemberFinal::MergePrecedence =>
+                {
+                    evs.push(Ev::Late(f));
+                }
                 _ => {}
             }
         }
@@ -1370,6 +1579,17 @@ impl<'m> Engine<'m> {
             Ev::Cancel(f, running) => {
                 if let Some(FS::Pending(r)) = s.facts.get(&f).cloned() {
                     s.facts.insert(f, FS::Cancelled { running, res: r });
+                }
+            }
+            Ev::Recover(f) => {
+                if let Some(FS::Pending(r)) = s.facts.get(&f).cloned() {
+                    s.facts.insert(
+                        f,
+                        FS::Cancelled {
+                            running: true,
+                            res: r,
+                        },
+                    );
                 }
             }
             Ev::Late(f) => {

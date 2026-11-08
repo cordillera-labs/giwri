@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::cohort::CohortForm;
-use crate::config::Config;
+use crate::config::{AdmissionIdentity, AttachmentRule, Config};
 use crate::ritual::{Atom, Disp, FailFast, Pred, ResultSpec, Ritual};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,6 +179,20 @@ pub struct Model {
     pub again_alts: Vec<Vec<AltC>>,
     pub co: Vec<bool>,
     pub co_skip: Vec<bool>,
+    /// §5.2 side branch: a non-member whose frontier exits a loop and reaches
+    /// no continuation. Under `AttachmentRule::Inherited`, also a consumer
+    /// whose frontier holds a side-branch fact (finding N1).
+    pub side: Vec<bool>,
+    /// The loops a side branch exits, as §5.2 and the §4.4 ceiling count them.
+    pub side_exits: Vec<BTreeSet<usize>>,
+    /// The innermost loop a side branch attaches to (rule 3's `L_P`).
+    pub side_loop: Vec<Option<usize>>,
+    /// Every loop whose visit can appear on an admission's attachment path:
+    /// the enclosing loops plus, transitively, the loops its frontier exits.
+    /// Used by the single-attachment check, whatever the attachment rule.
+    pub att_loops: Vec<BTreeSet<usize>>,
+    /// §4.4 work ceiling: the loops whose budgets multiply a node's count.
+    pub ceiling_loops: Vec<BTreeSet<usize>>,
     pub refusals: Vec<Refusal>,
 }
 
@@ -235,6 +249,11 @@ impl Model {
             again_alts: vec![],
             co: vec![],
             co_skip: vec![],
+            side: vec![],
+            side_exits: vec![],
+            side_loop: vec![],
+            att_loops: vec![],
+            ceiling_loops: vec![],
             refusals: vec![],
         };
         let blank = |name: &str, kind: Kind| NodeInfo {
@@ -739,7 +758,103 @@ impl Model {
                 })
             })
             .collect();
+        m.attachments();
         m
+    }
+
+    /// The loops enclosing context `c`, including `c`.
+    #[must_use]
+    pub fn enclosing(&self, c: Option<usize>) -> BTreeSet<usize> {
+        let mut out = BTreeSet::new();
+        let mut cur = c;
+        while let Some(l) = cur {
+            out.insert(l);
+            cur = self.loops[l].parent;
+        }
+        out
+    }
+
+    /// §7.2: `x` can reach a continuation: it is a loop member (so it is on a
+    /// path to a back-edge dependency), or it reaches a loop entry.
+    #[must_use]
+    pub fn reaches_any_continuation(&self, x: usize) -> bool {
+        self.ctx[x].is_some()
+            || self
+                .loops
+                .iter()
+                .any(|l| l.parent.is_none() && (l.entry == x || self.anc[x][l.entry]))
+    }
+
+    /// The admissions alternatives of a node for attachment purposes: its own
+    /// (`when`, visit 1, `again`), a group's first member's, a Gather's site's.
+    fn adm_alts(&self, x: usize) -> Vec<&AltC> {
+        if let Some(c) = &self.nodes[x].cohort {
+            let src = c.members.first().copied().or(c.site);
+            return src.map_or(vec![], |y| self.adm_alts(y));
+        }
+        if let Some(site) = self.nodes[x].template_of {
+            return self.adm_alts(site);
+        }
+        self.alts[x].iter().chain(&self.again_alts[x]).collect()
+    }
+
+    /// Side branches, attachment loops and ceiling loops, in skeleton order.
+    fn attachments(&mut self) {
+        let n = self.nodes.len();
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by_key(|&x| (0..n).filter(|&a| self.anc[a][x]).count());
+        self.side = vec![false; n];
+        self.side_exits = vec![BTreeSet::new(); n];
+        self.side_loop = vec![None; n];
+        self.att_loops = vec![BTreeSet::new(); n];
+        self.ceiling_loops = vec![BTreeSet::new(); n];
+        let inherited = self.cfg.attachment == AttachmentRule::Inherited;
+        for x in order {
+            let enc = self.enclosing(self.ctx[x]);
+            let mut att = enc.clone();
+            let mut sx = BTreeSet::new();
+            for alt in self.adm_alts(x) {
+                for &f in &alt.frontier {
+                    att.extend(self.att_loops[f].iter().copied());
+                    let mut fl = self.enclosing(self.ctx[f]);
+                    if inherited && self.side[f] {
+                        fl.extend(self.side_exits[f].iter().copied());
+                    }
+                    sx.extend(fl.difference(&enc).copied());
+                }
+            }
+            let is_node = matches!(
+                self.nodes[x].kind,
+                Kind::Summon | Kind::Site | Kind::Group | Kind::Gather
+            );
+            let side = is_node && !sx.is_empty() && !self.reaches_any_continuation(x);
+            self.side[x] = side;
+            if side {
+                self.side_loop[x] = sx.iter().copied().max_by_key(|&l| self.loops[l].depth);
+                self.side_exits[x] = sx;
+            }
+            self.att_loops[x] = att;
+            let mut cl = enc;
+            if side && self.cfg.admission_identity == AdmissionIdentity::Attachment {
+                cl.extend(self.side_exits[x].iter().copied());
+            }
+            self.ceiling_loops[x] = cl;
+        }
+    }
+
+    /// §4.4 worst-case Activation count with each budget at its declared
+    /// maximum: the product over the ceiling loops, times the fan-out ceiling
+    /// for a template.
+    #[must_use]
+    pub fn worst_case(&self, x: usize) -> u64 {
+        let mut w: u64 = self.ceiling_loops[x]
+            .iter()
+            .map(|&l| u64::from(self.nodes[self.loops[l].entry].max_visits.unwrap_or(1)))
+            .product();
+        if let Some(site) = self.nodes[x].template_of {
+            w *= u64::from(self.nodes[site].site.as_ref().unwrap().ceiling);
+        }
+        w
     }
 
     fn push(&mut self, n: NodeInfo) {

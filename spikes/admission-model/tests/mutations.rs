@@ -1,5 +1,6 @@
 //! Spike plan §4: review-finding mutations (each refused statically, or
-//! exhibiting the defect under the revision-2 rule and fixed under revision 3)
+//! exhibiting the defect under the revision-2 rule and fixed under revisions 3
+//! and 4; `Config::default()` is revision 4)
 //! and guardrail mutations (each refused). Property 7 soundness is checked
 //! alongside: where the checker refuses for timing, exploration must show it.
 
@@ -158,32 +159,32 @@ fn mo3_stateless_retry_exact_reuse_without_varying_input() {
     }
 }
 
-/// Under the literal §5.2 membership these two mutations are refused, but as
-/// `OverlappingLoops` (finding F1): the suites leave `prep`'s membership. With
-/// membership closed under nesting they hit the intended guardrails.
+/// Under revision 4's closed membership these two mutations hit their intended
+/// guardrails. Under revision 3's membership they were refused, but as
+/// `OverlappingLoops` (finding F1): the suites left `prep`'s membership.
 #[test]
 fn guardrail_split_without_when() {
-    let lit = check(&model(&split_without_when(), Config::default()));
-    assert!(lit.has("OverlappingLoops"), "{:?}", lit.refusals);
-    let cfg = Config {
-        membership_closed: true,
+    let c = check(&model(&split_without_when(), Config::default()));
+    assert!(c.has("NonExclusiveAlternatives"), "{:?}", c.refusals);
+    let rev3 = Config {
+        membership_closed: false,
         ..Config::default()
     };
-    let c = check(&model(&split_without_when(), cfg));
-    assert!(c.has("NonExclusiveAlternatives"), "{:?}", c.refusals);
+    let lit = check(&model(&split_without_when(), rev3));
+    assert!(lit.has("OverlappingLoops"), "{:?}", lit.refusals);
 }
 
 #[test]
 fn guardrail_review_anchored_on_implement_work() {
-    let lit = check(&model(&review_on_implement_work(), Config::default()));
-    assert!(lit.has("OverlappingLoops"), "{:?}", lit.refusals);
-    let cfg = Config {
-        membership_closed: true,
-        ..Config::default()
-    };
-    let c = check(&model(&review_on_implement_work(), cfg));
+    let c = check(&model(&review_on_implement_work(), Config::default()));
     assert!(c.has("ExitNotGated"), "{:?}", c.refusals);
     assert!(c.has("ExitNotExclusiveWithAgain"), "{:?}", c.refusals);
+    let rev3 = Config {
+        membership_closed: false,
+        ..Config::default()
+    };
+    let lit = check(&model(&review_on_implement_work(), rev3));
+    assert!(lit.has("OverlappingLoops"), "{:?}", lit.refusals);
 }
 
 #[test]
@@ -229,8 +230,16 @@ fn guardrail_parallel_sibling_loops() {
     assert!(m.has_refusal("ParallelSiblingLoops"), "{:?}", m.refusals);
 }
 
+/// Revision 3's membership refuses the overlapping pair. Revision 4's closed
+/// membership nests `lb` in `la` instead (finding N5, `tests/rev4_findings.rs`).
 #[test]
 fn guardrail_overlapping_loops() {
-    let m = model(&overlapping_loops(), Config::default());
+    let rev3 = Config {
+        membership_closed: false,
+        ..Config::default()
+    };
+    let m = model(&overlapping_loops(), rev3);
     assert!(m.has_refusal("OverlappingLoops"), "{:?}", m.refusals);
+    let m = model(&overlapping_loops(), Config::default());
+    assert!(!m.has_refusal("OverlappingLoops"), "{:?}", m.refusals);
 }

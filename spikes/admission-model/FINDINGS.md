@@ -1,16 +1,18 @@
 # Admission reference model: findings
 
 **Spike:** `agent-plans/2026-11-07-admission-reference-model-spike.md`, authorized 2026-11-07.
-**Specification modelled:** `agent-plans/2026-11-07-consumer-declared-admission.md`, revision 3.
-**Model:** `spikes/admission-model/` is a throwaway, `std`-only crate with its own workspace. Run it with `CARGO_TARGET_DIR=$HOME/.cache/giwri-spike-target cargo test`, which takes about one minute.
+**Specification modelled:** `agent-plans/2026-11-07-consumer-declared-admission.md`.
+- §§1–6 record the first run, against revision 3.
+- §7 records phase 0.2a, the re-run against revision 4. Read it first.
 
-Each finding below has a test in `tests/findings.rs` or `tests/mutations.rs`.
-- The test pins the behaviour under the literal revision-3 reading.
-- Where a refinement removes the defect, the test also pins that refinement.
-- Every interpretation choice is a named field of `src/config.rs`, and `Config::default()` is the literal reading.
-- `tests/survey.rs` compares the checker with exhaustive exploration on every case and prints the table in §6.
+**Model:** `spikes/admission-model/` is a throwaway, `std`-only crate with its own workspace. Run it with `CARGO_TARGET_DIR=$HOME/.cache/giwri-spike-target cargo test`, which takes about 70 seconds.
 
-## 1. Summary
+Each finding has a test in `tests/findings.rs` (F1–F11), `tests/rev4_findings.rs` (N1–N5), `tests/rev4_cases.rs` (§11 cases 17–25) or `tests/mutations.rs`.
+- Every interpretation choice is a named field of `src/config.rs`.
+- `Config::default()` is now the literal revision-4 reading. `Config::rev3()` is the first run's revision-3 reading, and `Config::rev4_refined()` adds this run's proposed refinements.
+- `tests/survey.rs` compares the checker with exhaustive exploration on every case and prints the table in §7.4.
+
+## 1. Summary (revision 3)
 
 | # | Severity | Rule | One line |
 |---|---|---|---|
@@ -327,3 +329,212 @@ The whole survey runs in 42 s with a 196 MB peak (`tests/survey.rs`, `cargo test
 - The abstract checker does not grow with the budgets, because a visit is two booleans. It grows with the alphabets and the number of parallel members.
 - Concrete exploration grows as a product across outer rounds. Two `prep` rounds with all three suites failable passed 1.2 GB without finishing, so the survey bounds §2.3 at the sizes shown.
 - A documented limit of about 10⁵ abstract states per scope would leave two orders of magnitude of headroom over the specimens. The model refuses above `ABSTRACT_LIMIT` = 2,000,000.
+
+## 7. Revision 4 re-run (phase 0.2a)
+
+**Specification.** Plan revision 4 at `f2e4730a`. The later commit `bb11cc76` only adds the §7.4 topology documents, so no modelled rule changed. Line references below are to `bb11cc76`.
+
+**Configuration.**
+- `Config::default()` is the literal revision-4 reading. Where a revision-4 sentence has two readings, the default is the one under which the plan's own claims hold, and the other is a named setting. The only such case is `Recovery` (N2).
+- `Config::rev3()` restores the first run's reading. Each F-test flips one field of the default back to its revision-3 value, so each defect is shown in isolation.
+- `Config::rev4_refined()` is the default plus this run's proposed refinements for N1, N3 and N5.
+
+**Added to the model.**
+- **Attachment** (`engine::attachment_of`, `Model::ceiling_loops`).
+  - Admission identity is per scope and attachment.
+  - The work ceiling multiplies a side branch by the budgets of the loops it exits.
+  - An attachment is an antichain of visit paths, because a join across sibling loops has no single deepest path.
+- **Side branches** (`Model::side`, `side_loop`).
+  - Rule 0 resolves a frontier producer to its anchor fact.
+  - A side-branch producer outside the frontier resolves by rule 3, through the exiting visit of the loop it attaches to.
+- **The single-attachment rule.**
+  - It is a static check in the checker (`SingleAttachmentViolated`). It is built on the once-per-parent-visit gate outcomes of each loop, which the §7.1 analysis computes as "no reachable state has this outcome and a continuing decision point".
+  - Exploration has a matching witness (`cross-attachment-join`): two anchors whose attachments pass through different visits of one loop that does not enclose the consumer.
+- **"A continuation follows"**, for continuation-only Summons, in both the engine and the checker.
+- **One final record per member.** A `cancelled` record is final and nothing merges over it. At the fact level, a launched member that is cancelled and one that never launched have the same record, so the model keeps one cancel event. "No launch after `GroupStop`" therefore shows up as: nothing settles after a cancel.
+- **The timing flag over reachable states.** An optional input is flagged when its producer is `cancelled` in a reachable state that satisfies the alternative.
+- **The lead-in leaf.** A gate-stranded lead-in is `success` under the definition. Revision 3's enumerated example is kept as `LeafRule::Rev3LeadInExample`.
+- **A `LoopVisitKey` conflict witness.** The engine used to skip an entry once its visit existed, which hid a second decision for the same visit. It now evaluates every alternative, and records the conflict (N5). No earlier case changed.
+
+### 7.1 F1–F11 under revision 4
+
+All eleven are resolved under the defaults, and each one is still exhibited under its revision-3 setting (`tests/findings.rs`).
+
+| # | Revision-4 rule | Under the defaults | Revision-3 setting, still exhibited |
+|---|---|---|---|
+| F1 | Membership closed under nesting | The nested review loop is accepted and clean. `split` without `when` and `review` on `implement.work` hit their intended codes | `membership_closed = false`: `OverlappingLoops` |
+| F2 | Identity and ceiling per attachment | `log` has 3 Activations with attachments `review#1..3`, within the ceiling of 3. Worst case 10 | `AdmissionIdentity::Scope`: multi-admission ×3 and a ceiling breach |
+| F3 | Rule 0, rule 3 for side branches, single-attachment rule | `sink` is refused (`SingleAttachmentViolated`). Exploration shows the `review#1`/`review#2` join the refusal is about. The same-visit join resolves with no ambiguity | `rev3()`: accepted, "log resolves to 2 facts". Rule 0 without the check: accepted, `join-disagreement` |
+| F4 | Claims in any scope; entry decisions scoped to the parent | No spurious `success` leaf in `deep_consumer` or §2.2 | `OwnOrEnclosing` and `NewVisit`: spurious leaves |
+| F5 | Descend by the exiting visit | `outer#2` receives the `ic` that `og` consumed, or the exhausted visit's `ic` (case 21) | `NestedVisitLookup::Literal`: `nested-visit-lookup` ambiguity |
+| F6 | One final record | No late appearance in `fail_fast_group` or §2.3 | `MergePrecedence`: late appearances |
+| F7 | Back-edge inputs decided at the anchor | `fold.note` is accepted and clean | `DecisionPoint`: `UndecidedBackEdgeInput` |
+| F8 | "Exiting visit", in execution order | `report` receives the deciding visit's plan | `WalkExit`: it receives visit 1's plan |
+| F9 | A gate-stranded lead-in is `success` | `left` is `success` under `gate: stop`. A crashed co-requirement still gives `blocked` | `Rev3LeadInExample`: `blocked` |
+| F10 | "A continuation follows" | A `fold` without `when` runs only on visits that continue (case 25, budgets 1–3) | `NotExhausted`: `fold` runs on `done` visits, giving a `success` leaf |
+| F11 | Reachable-state flag | Flagged equals varying on every row. `implement` input 3 is not flagged when `unit_tests` is the only possible trigger | `TimingFlag::Syntactic`: flagged but not varying, `{(escalate, 2), (implement, 3)}` |
+
+### 7.2 New findings against revision 4
+
+| # | Severity | Rule | One line |
+|---|---|---|---|
+| N1 | Major | §5.2 attachment and side branch; §5.4 rule 2; §4.4 ceiling | Attachment is not inherited. A consumer of a side branch attaches to the side branch's scope, so F2 recurs one step downstream. |
+| N2 | Moderate | §4.8 Restrictions and final records | Recovery's `cancelled` is not conditioned on a `GroupStop`. Read literally, a coordinator crash changes the cohort outcome. Even when conditioned, recovery is a second writer for a launched member. |
+| N3 | Minor | §5.4 rule 5 single-attachment | "Both must descend from ONE fact" refuses a join of two `any [done, exhausted]` consumers, although both always come from the exiting visit. |
+| N4 | Minor | §4.4 work ceiling | A side branch anchored on a once-per-visit exit, such as `report` or `escalate`, is multiplied by the budgets of the loops it exits. |
+| N5 | Moderate | §5.2 closure versus §7.2 rule 2 | Closure turns the overlapping-loops mutation into an accepted nesting. The outer `again` then reads a non-exit gate of the inner loop, which nothing refuses. |
+| N6 | Minor | §5.3; §11 case 14 | Two revision-3 phrases survived the fold. |
+
+#### N1 (Major): attachment is not inherited downstream of a side branch
+
+**Rule.** §5.2 (line 840): "An admission's attachment is the deepest visit path among its anchor facts." The side-branch definition (line 843) is "a non-member whose frontier exits a loop". Rule 2 (line 880) relies on "only side branches attach more than once per scope".
+
+**Failure** (`specimens::side_branch_chain`, `tests/rev4_findings.rs::n1_…`). Take F2's `log`, plus `log2` reading `log.out`, plus `tally` reading `log2.out` and `log.out`.
+- `log2`'s only anchor fact is `log#k`. Its visit path, which is its scope, is root.
+- `log2`'s frontier does not exit a loop, so `log2` is not a side branch, and it attaches to root.
+- `log2` is admitted once per review visit, each time with attachment root. That is two admissions per (scope, attachment) at budget 2, and the ceiling of 1 is breached.
+- `tally` inherits the same defect.
+- The checker accepts. This is F2 again, one step downstream, and rule 2's uniqueness premise is false for `log2`.
+
+**Refinement** (`AttachmentRule::Inherited`). Each anchor contributes its own attachment, and a consumer whose frontier holds a side-branch fact is itself a side branch, with that side branch's exits. Then:
+- the chain is clean;
+- rule 3 for side-branch producers works: `tally`'s non-frontier `log.out` is the `log` of its own attachment;
+- with rule 2 for side branches instead, the same read is ambiguous.
+
+**Secondary point.** A join of exits from two sequential sibling loops, such as a `plan` member and an `implement` exit, has two incomparable visit paths. So "the deepest visit path" is not one path. The model uses an antichain. The §7.4 overlay, which carries "its attachment", needs the same decision.
+
+#### N2 (Moderate): recovery's `cancelled` versus one final record
+
+**Rule.**
+- §4.8 Restrictions (line 774): "Resume consults `GroupStop` before replaying any member. A member Activation with no Waking gets the final record `cancelled`. So does a launched Waking with no result…"
+- §4.8 final records (lines 766–767): "the coordinator writes one only for a member that never launched … A Waking that recovery settles `cancelled` … gets that as its final record."
+
+**Failure, reading 1** (`Recovery::Unconditional`, `n2_…`). The `cancelled` sentences carry no condition on a `GroupStop`. Model a crash and resume that cancels a pending member of `fail_fast_group` while no stop exists.
+- No stop fired, so the count forms run over a `cancelled` member. `all pass` fails, and `suites` settles `group_outcome_unmatched` where a run without the crash says `pass`.
+- Exploration shows `admitted-nondet×8`: cohort records, and admissions, differ from the canonical replay under the same oracle.
+- That contradicts §4.7 ("members are cancelled only after a stop") and §4.8's determinism claim. The checker accepts.
+
+**Reading 2** (the default, `AfterStopOnly`). Recovery cancels only under an existing `GroupStop`. Fact-level, this is an ordinary cancel, and every property holds. But the text still has two writers for a launched member's final record: its runner, and recovery when the runner's result is unknown. "The coordinator writes one only for a member that never launched … no total order needed" is false for this case. Keeping the late runner report "as provenance only" is a first-writer-wins precedence: the merge precedence that F6 removed, inverted. A same-key, different-body pair is a divergent claim.
+
+**Needed.**
+- Condition both recovery sentences on a `GroupStop` for the occurrence.
+- Say which write is the final record when recovery and a runner race. For example, recovery may write only for a member that never launched. A launched Waking with an unknown result is then `held` (§6), not cancelled.
+
+#### N3 (Minor): "one fact" refuses a join of two final consumers
+
+**Rule.** §5.4 rule 5 (line 894): "Both must descend from one fact of `L` that occurs at most once per parent visit."
+
+**Failure** (`specimens::final_join`, `n3_…`). `report` and `summary2` both use §2.2's `when = any [decide: done, exhausted review]`, and `archive` joins them.
+- Statically, each descends from `decide: done` or from the exhaustion, never from one fact. So the literal check refuses (`SingleAttachmentViolated`).
+- Exploration finds no cross-visit join. The refusal is spurious.
+- A reachable-state reading would need per-run fact identity across visits, which the §7.1 abstraction (one visit, two booleans) does not have.
+
+**Refinement** (`SingleAttachment::AnyOnceFact`). Require each frontier fact to descend from *some* once-per-parent-visit fact of `L`.
+- This is sound. A once fact holds only on a visit with no continuation, which is `L`'s exiting visit within the parent visit, so all once facts lie in one visit.
+- It accepts `archive`, and it still refuses F3's `sink`.
+
+#### N4 (Minor): the ceiling overcounts once-per-visit exits
+
+**Rule.** §4.4 (line 652): "its enclosing loops, plus, for a side branch, the loops it exits". By §5.2's definition, §2.2's `report` and §2.3's `escalate` and `deliver` are side branches.
+
+**Effect** (`Model::worst_case`, `n4_…`).
+- `report` counts 10 (`review`'s declared maximum) and runs at most once.
+- `escalate` counts 5 × 10 = 50 and runs at most once per `prep` visit, so 5.
+- In deeper nests the factor compounds, so a Ritual within its real worst case can be refused against the GraphInstance ceiling.
+
+**Refinement.** Multiply only by the loops a side branch exits through a per-visit fact. A frontier that descends from a once-per-parent-visit fact (N3's predicate) adds no factor for that loop.
+
+#### N5 (Moderate): closure makes an overlap into a nesting with an ungated outer decision
+
+**Rule.**
+- §5.2 closure (line 825).
+- §4.4 "Producers inside nested loops" (line 615) lets an `again` atom name a producer inside a nested loop, resolved "by its exiting visit".
+- §7.2 rule 2 (line 997) gates Summons that *reach* a continuation. An entry's own `again` atom is the continuation edge itself, so the rule does not plainly cover it.
+
+**Failure** (`specimens::overlapping_loops`, `n5_…`). Take `la → lb → ga` with `la.again = ga: again`, and `lb → ga → gb` with `lb.again = gb: again`.
+- Revision 3 refused this pair as `OverlappingLoops`. Under closure, `la ⊇ lb`, so it is a nesting, and the checker accepts.
+- `ga` is a gate inside `lb` whose outcome does not exclude `lb`'s `again`. Every `lb` visit's `ga` is therefore a decision point for `la`.
+- "The exiting visit" is undefined here. The only consumer outside `lb` is `la`'s decision itself.
+- Exploration records two `Exhaustion` facts for `la#2`, and a second decision for the `LoopVisitKey` of `la#2` (`loopvisit-conflict`).
+
+**Refinement** (`again_exit_gated`, code `AgainNotExitGated`). An `again` atom on a member of a nested loop must name a once-per-parent-visit outcome of that loop, or its exhaustion. This is §7.2 rule 2 applied to the continuation edge. It refuses the pair, and it accepts every specimen, including §2.3 and F5's case.
+
+#### N6 (Minor, editorial): revision-3 text that survived the fold
+
+- §5.3 Admission (line 858) still lists "for a continuation-only Summon, the visit is not exhausted". That is revision 3's conjunct, which §4.4 replaced with "a continuation follows" (F10).
+- §11 case 14 (line 1285) still asks to cover "the member-result-wins merge", which §4.8 removed (F6).
+
+### 7.3 What holds
+
+**Specimens.** Every §2 specimen, every lead-in, the retry cases, and §11 cases 17–25 are accepted under the defaults, and properties 1–8 hold on each of them.
+- None of the plan's specimens is wrongly refused.
+- The only spurious refusal is N3's new `final_join`. It is not a plan specimen, but it uses the plan's own `report` idiom.
+- `Config::rev4_refined()` refuses no specimen (`refinements_refuse_no_specimen`).
+
+**Mutations.**
+- All nine review-finding mutations still reproduce (`tests/mutations.rs`).
+- Every guardrail mutation is refused with its intended code, and none as `OverlappingLoops`.
+- Every refusal is either structural (`NonOptionalBackEdgeInput`, `ExactReuseWithoutVaryingInput`) or exhibited by exploration.
+- The exception is `overlapping_loops`: it is now accepted (N5).
+
+**Soundness (property 7).** Under the defaults, every accepted case explores clean, except three:
+- N1's chain;
+- N2 under its literal reading;
+- N5's nesting.
+
+**Precision.** The only spurious refusal is N3. F7's imprecision is gone.
+
+**Property 3.** Flagged equals varying on every row under the defaults (F11).
+
+**State space.** Every specimen's explored states, terminals and abstract sizes are identical to §6. The maxima are still 1,988 states per scope and 492 per projection (§2.3 with crashes), against 233,872 explored states. The 10⁵ limit keeps its headroom. The survey takes 58 s with a 218 MB peak, against 42 s for the first run's smaller survey.
+
+### 7.4 Survey under revision 4
+
+Rows marked "rev3:" use the revision-3 setting named in §7.1. N-rows use the default unless a refinement is named.
+
+| case | budgets | states | terminals | checker | exploration | varying | flagged-not-varying |
+|---|---|---|---|---|---|---|---|
+| repair | [] | 14 | 5 | accept | clean | 0 | {} |
+| review-loop | [("review", 3)] | 41 | 7 | accept | clean | 0 | {} |
+| feature (expansion, all suites fail) | [("prep", 1), ("plan", 2), ("implement", 2)] | 24079 | 5799 | accept | clean | 6 | {} |
+| feature (two outer rounds) | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {} |
+| feature (static group) | [("prep", 1), ("plan", 2), ("implement", 2)] | 21784 | 5046 | accept | clean | 6 | {} |
+| feature (crashes, pop≤3) | [("prep", 1), ("plan", 1), ("implement", 2)] | 233872 | 55762 | accept | clean | 6 | {} |
+| feature (budgets 3) | [("prep", 1), ("plan", 3), ("implement", 3)] | 4730 | 996 | accept | clean | 4 | {} |
+| reviewers | [] | 244 | 27 | accept | clean | 0 | {} |
+| shards pop≤4 | [] | 13071 | 3157 | accept | clean | 0 | {} |
+| votes pop≤4 | [] | 1569 | 121 | accept | clean | 0 | {} |
+| fail-fast group | [] | 157 | 38 | accept | clean | 3 | {} |
+| lead-in chain | [("review", 3)] | 26 | 6 | accept | clean | 0 | {} |
+| two-branch lead-in | [("review", 3)] | 34 | 7 | accept | clean | 0 | {} |
+| gated lead-in | [("review", 2)] | 20 | 4 | accept | clean | 0 | {} |
+| stateless retry | [("job", 3)] | 13 | 4 | accept | clean | 0 | {} |
+| retry + reuse + iteration | [("job", 3)] | 13 | 4 | accept | clean | 0 | {} |
+| 17 nested review loop | [("round", 2), ("review", 2)] | 77 | 21 | accept | clean | 0 | {} |
+| 18 side branch | [("review", 3)] | 128 | 4 | accept | clean | 0 | {} |
+| 19 side-branch join | [("review", 2)] | 61 | 3 | SingleAttachmentViolated | other×2 | 0 | {} |
+| 20 deep consumer | [("outer", 2), ("inner", 2)] | 81 | 21 | accept | clean | 0 | {} |
+| 21 nested back-edge | [("outer", 2), ("inner", 2)] | 73 | 21 | accept | clean | 0 | {} |
+| 23 back-edge from fold | [("review", 3)] | 29 | 4 | accept | clean | 0 | {} |
+| 25 fold without when | [("review", 3)] | 29 | 4 | accept | clean | 0 | {} |
+| any over parallel | [] | 26 | 4 | NonExclusiveAlternatives | at-most-once×1; ceiling×1 | 0 | {} |
+| optional from running member | [("review", 2)] | 47 | 6 | UndecidedOptionalInput | undecided×2; unflagged-varying {("report", 2)} | 1 | {} |
+| optional from side branch | [("review", 2)] | 66 | 6 | UndecidedOptionalInput | undecided×2; unflagged-varying {("report", 2)} | 1 | {} |
+| non-optional back-edge | [("review", 2)] | 2 | 1 | NonOptionalBackEdgeInput | clean | 0 | {} |
+| split without when | [("prep", 1), ("plan", 1), ("implement", 2)] | 10491 | 290 | ExitNotExclusiveWithAgain,NonExclusiveAlternatives,UndecidedBackEdgeInput,UndecidedOptionalInput | at-most-once×1; ceiling×2; undecided×2; other×1; unflagged-varying {("escalate", 5), ("implement", 6)} | 6 | {} |
+| review on implement.work | [("prep", 1), ("plan", 1), ("implement", 2)] | 2819 | 82 | ExitNotExclusiveWithAgain,ExitNotGated | at-most-once×1; ceiling×2; other×1 | 4 | {} |
+| Mo3 retry exact reuse | [("job", 3)] | 7 | 2 | ExactReuseWithoutVaryingInput | clean | 0 | {} |
+| N1 side-branch chain | [("review", 2)] | 182 | 3 | accept | at-most-once×2; ceiling×2 | 0 | {} |
+| N1 chain (inherited) | [("review", 2)] | 182 | 3 | accept | clean | 0 | {} |
+| N2 recovery without stop | [] | 387 | 118 | accept | admitted-nondet×8 | 3 | {} |
+| N3 final join (one fact) | [("review", 2)] | 29 | 3 | SingleAttachmentViolated | clean | 0 | {} |
+| N3 final join (any once fact) | [("review", 2)] | 29 | 3 | accept | clean | 0 | {} |
+| N5 overlapping pair, nested | [("la", 2), ("lb", 2)] | 590 | 73 | accept | at-most-once×1; other×1 | 0 | {} |
+| N5 (again exit-gated) | [("la", 2), ("lb", 2)] | 590 | 73 | AgainNotExitGated | at-most-once×1; other×1 | 0 | {} |
+| rev3: F2 side branch | [("review", 3)] | 128 | 4 | accept | at-most-once×2; ceiling×2 | 0 | {} |
+| rev3: F3 side-branch join | [("review", 2)] | 57 | 3 | accept | at-most-once×1; ceiling×1; other×2 | 0 | {} |
+| rev3: F3 join (rule 0, no check) | [("review", 2)] | 61 | 3 | accept | other×2 | 0 | {} |
+| rev3: F5 nested back-edge | [("outer", 2), ("inner", 2)] | 73 | 21 | accept | other×1 | 0 | {} |
+| rev3: F6 merge precedence | [] | 445 | 92 | accept | undecided×3 | 3 | {} |
+| rev3: F7 back-edge from fold | [("review", 3)] | 29 | 4 | UndecidedBackEdgeInput | clean | 0 | {} |
+| rev3: two outer rounds (F11 flag) | [("prep", 2), ("plan", 2), ("implement", 2)] | 25753 | 5403 | accept | clean | 4 | {("escalate", 2), ("implement", 3)} |
