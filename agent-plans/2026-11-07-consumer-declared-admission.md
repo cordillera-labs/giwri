@@ -1051,7 +1051,7 @@ Phase 0 is authorized. Phases 1–9 are **not authorized**: each needs the owner
 
 ### Phase 0 — Reference-model spike (authorized 2026-11-07)
 
-- [ ] 0.1 Execute `agent-plans/2026-11-07-admission-reference-model-spike.md`. It builds an executable fact-level model of §§4–7 on a throwaway branch.
+- [x] 0.1 Execute `agent-plans/2026-11-07-admission-reference-model-spike.md`. It builds an executable fact-level model of §§4–7 on a throwaway branch. Done 2026-11-07: `spike/admission-reference-model` at `cecb5ecf`; findings in `spikes/admission-model/FINDINGS.md` on that branch.
 - [ ] 0.2 Fold the spike's findings into revision 4 of this plan. Each finding becomes a fixed rule, or an entry in §12.
 - [ ] 0.3 Run review round 3 (§14) on revision 4.
 
