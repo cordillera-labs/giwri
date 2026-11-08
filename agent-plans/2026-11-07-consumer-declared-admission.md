@@ -1044,7 +1044,7 @@ These landed rules are superseded deliberately. Each is amended in phase 2.
 | Admitted edges create obligations; the requested-but-unadmitted back edge | contract `:115` | §4.4 decision point; §5.5 |
 | Binding-derived AND-join within one cycle visit | contract `:117` | §5.3–§5.4 joins |
 | Finish condition over selected obligations | contract `:133` | §6 derived frontier |
-| Decision order from the local writer lock | contract `:152` | §4.8 merge precedence; §5.5 keys |
+| Decision order from the local writer lock | contract `:152` | §4.8 one final record per member; §5.5 keys |
 | Outcome counting | contract `:160` | §6, adding `blocked` for stranded siblings and lead-ins |
 | Static rules: unannotated or multiple cycles, carry sources, structured cohorts, required `from` never optional, no expansion in a cycle, no nested cycle | contract `:170` | §4.1, §4.4, §4.9, §5.2, §7 |
 | "A nonzero process has no successful JSON slot" | contract | §4.2, for claimed exit codes |
@@ -1145,7 +1145,7 @@ Phase 0 is authorized. Phases 1–9 are **not authorized**: each needs the owner
 - [ ] 6.1 Implement consumer-side admission over settled facts, and the `AdmissionDecision` record and transaction.
 - [ ] 6.2 Implement loop visits: path identity, admission by visit, decision points and `Exhaustion`, and the per-parent restart. Re-key `LoopVisitKey` and its origins (§5.5).
 - [ ] 6.3 Implement history resolution (§5.4) in `ResolvedInputSet`, with explicit absences and state selection.
-- [ ] 6.4 Implement groups: `GroupResult`, `GroupStop`, the stop request, merge precedence, and `GroupStop`-aware recovery.
+- [ ] 6.4 Implement groups: `GroupResult`, `GroupStop`, the stop request, one final record per member, launch checks against `GroupStop`, and `GroupStop`-aware recovery.
 - [ ] 6.5 Read slots on claimed nonzero exits, and record outcomes in resolutions and reuse witnesses.
 - [ ] 6.6 Remove `RouteDecision`, `EdgeObligation`, and `JoinDecision`. Re-key the dependent families (§5.5), and implement the derived frontier and leaf classification (§6).
 
