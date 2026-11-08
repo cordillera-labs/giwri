@@ -855,7 +855,7 @@ For a Summon `C`, take each alternative `A` of its `when`, or the single implici
   - `A`'s frontier facts have settled in `S`;
   - `A`'s atoms hold;
   - every requirement resolves (§5.4);
-  - for a continuation-only Summon, the visit is not exhausted (§4.4).
+  - for a continuation-only Summon, a continuation follows (§4.4).
 - **Anchor.** The settled frontier facts are the admission's anchor.
 - **Decision point.** For `again`, it is the frontier of the atoms only, which excludes `previous` (§4.4).
 - **Step order.** A scheduler step repeats until nothing changes. In each round it records decision points and `Exhaustion` facts first, and then evaluates admissions. Because every conjunct is a function of facts, the order only fixes when facts are recorded, never which ones (spike decision 6).
@@ -1134,7 +1134,7 @@ Phase 0 is authorized. Phases 1–9 are **not authorized**: each needs the owner
 
 - [x] 0.1 Execute `agent-plans/2026-11-07-admission-reference-model-spike.md`. It builds an executable fact-level model of §§4–7 on a throwaway branch. Done 2026-11-07: `spike/admission-reference-model` at `cecb5ecf`; findings in `spikes/admission-model/FINDINGS.md` on that branch.
 - [x] 0.2 Fold the spike's findings into revision 4 of this plan. Each finding becomes a fixed rule, or an entry in §12.
-- [ ] 0.2a Switch the spike's `Config::default()` to the revision-4 rules, and add the revision-4 checks. Re-run every specimen and mutation, and the §11 cases 17–25. Record the results in the spike's FINDINGS.md.
+- [x] 0.2a Switch the spike's `Config::default()` to the revision-4 rules, and add the revision-4 checks. Re-run every specimen and mutation, and the §11 cases 17–25. Record the results in the spike's FINDINGS.md. Done 2026-11-07: `spike/admission-reference-model` at `abf6cf1c`. F1–F11 are resolved, and six new findings, N1–N6, are recorded in FINDINGS.md §7.
 - [ ] 0.3 Run review round 3 (§14) on revision 4.
 
 ### Phase 1 — Tests first (red)
@@ -1282,7 +1282,7 @@ Vary the completion order, and assert identical admissions and inputs, apart fro
     - no partial artifact;
     - the same group outcome and body across every permutation;
     - concurrent identical `GroupStop` records;
-    - the member-result-wins merge;
+    - one final record per member, with no launch after `GroupStop`;
     - effect-capable members refused.
 15. **Thresholds.** Cover:
     - `tolerate = "2%"` at n = 100, 50, and 10;
