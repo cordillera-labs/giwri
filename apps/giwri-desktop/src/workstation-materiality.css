@@ -106,9 +106,7 @@
 
 .profile-host .graph .rank-axis text {
   fill: var(--giwri-color-authority);
-  font:
-    7px ui-monospace,
-    monospace;
+  font: 7px var(--font-mono);
   letter-spacing: 1.4px;
   text-anchor: middle;
 }
@@ -200,7 +198,7 @@
 
 .profile-host .graph .node-label {
   fill: var(--giwri-color-text);
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-serif);
   font-size: 10px;
   letter-spacing: 0.35px;
 }
@@ -215,9 +213,7 @@
 
 .profile-host .graph .node-ports {
   fill: color-mix(in srgb, var(--giwri-color-text-muted) 78%, transparent);
-  font:
-    5.2px ui-monospace,
-    monospace;
+  font: var(--graph-label-size) var(--font-mono);
   letter-spacing: 1.2px;
   text-anchor: middle;
   opacity: calc(0.32 + var(--giwri-ornament-opacity) * 0.68);
@@ -243,158 +239,6 @@
     in srgb,
     var(--giwri-color-selected) 72%,
     var(--giwri-color-authority)
-  );
-}
-
-.profile-host .identity-anchor,
-.profile-host .mode-anchor,
-.profile-host .camera-instrument,
-.profile-host .local-inspector,
-.profile-host .legend,
-.profile-host .schema-lens {
-  background-color: rgb(7 10 11 / var(--giwri-plate-opacity));
-}
-
-.profile-host .identity-anchor::after,
-.profile-host .mode-anchor::after {
-  box-shadow: 0 5px 0 -4px
-    rgb(213 184 107 / calc(var(--giwri-structural-rail-alpha) * 0.5));
-}
-
-.profile-host .hypillary-seal {
-  position: absolute;
-  z-index: 11;
-  right: 112px;
-  bottom: 20px;
-  width: 196px;
-  height: 54px;
-  display: grid;
-  grid-template-columns: 46px 1fr auto;
-  align-items: center;
-  gap: 9px;
-  padding: 5px 10px 5px 5px;
-  border: 0;
-  border-top: 1px solid rgb(170 124 255 / var(--giwri-structural-rail-alpha));
-  border-bottom: 1px solid
-    rgb(213 184 107 / calc(var(--giwri-structural-rail-alpha) * 0.62));
-  background:
-    linear-gradient(
-      112deg,
-      rgb(11 9 17 / 0.94),
-      rgb(5 8 9 / 0.76) 74%,
-      transparent
-    ),
-    var(--giwri-color-field);
-  color: var(--giwri-color-text-muted);
-  text-align: left;
-  clip-path: polygon(
-    0 0,
-    calc(100% - 17px) 0,
-    100% 17px,
-    100% 100%,
-    12px 100%,
-    0 calc(100% - 12px)
-  );
-  opacity: 0.72;
-}
-
-.profile-host .hypillary-seal::before {
-  content: "";
-  position: absolute;
-  inset: 4px 5px 4px 4px;
-  border-left: 1px solid
-    rgb(101 217 223 / calc(var(--giwri-structural-rail-alpha) * 0.55));
-  border-right: 1px solid
-    rgb(170 124 255 / calc(var(--giwri-structural-rail-alpha) * 0.42));
-  opacity: var(--giwri-ornament-opacity);
-  pointer-events: none;
-}
-
-.profile-host .hypillary-glyph {
-  position: relative;
-  width: 42px;
-  height: 42px;
-  display: grid;
-  place-items: center;
-  border: 1px solid
-    rgb(213 184 107 / calc(var(--giwri-structural-rail-alpha) * 0.72));
-  border-radius: 50%;
-}
-
-.profile-host .hypillary-glyph .ring {
-  position: absolute;
-  width: 30px;
-  height: 14px;
-  border: 1px solid var(--giwri-color-historical);
-  border-radius: 50%;
-  opacity: calc(0.3 + var(--giwri-ornament-opacity) * 0.5);
-}
-
-.profile-host .hypillary-glyph .ring-b {
-  rotate: 60deg;
-  border-color: var(--giwri-color-inspection);
-}
-
-.profile-host .hypillary-glyph .ring-c {
-  rotate: -60deg;
-  border-color: var(--giwri-color-authority);
-}
-
-.profile-host .hypillary-core {
-  width: 5px;
-  height: 5px;
-  rotate: 45deg;
-  background: var(--giwri-color-text-muted);
-}
-
-.profile-host .hypillary-copy {
-  display: grid;
-  gap: 3px;
-}
-
-.profile-host .hypillary-copy strong {
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 68%,
-    var(--giwri-color-text)
-  );
-  font:
-    0.6rem Georgia,
-    serif;
-  letter-spacing: 0.13em;
-}
-
-.profile-host .hypillary-copy small,
-.profile-host .hypillary-seal > b {
-  font:
-    0.42rem ui-monospace,
-    monospace;
-  letter-spacing: 0.1em;
-}
-
-.profile-host .hypillary-copy small {
-  color: var(--giwri-color-text-muted);
-}
-
-.profile-host .hypillary-seal > b {
-  align-self: end;
-  padding-bottom: 3px;
-  color: var(--giwri-color-authority);
-  font-weight: 500;
-}
-
-.profile-host .attention-rail {
-  bottom: 14px;
-  min-width: 430px;
-  justify-content: center;
-  padding: 5px 24px;
-  border-top: 1px solid
-    rgb(101 217 223 / calc(var(--giwri-structural-rail-alpha) * 0.42));
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgb(5 7 9 / 0.88) 14% 86%,
-    transparent
   );
 }
 

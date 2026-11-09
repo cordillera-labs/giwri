@@ -1,15 +1,15 @@
 /*
  * Deranged operational presentation.
  *
- * This layer deliberately increases spatial/conjured construction without
- * introducing motion or workflow-derived meaning. The Ritual Viewer is still
- * a projection of the same host-backed static definition: no traversal,
- * execution, health, empirical, or analytical state is implied here.
+ * Deranged is Ritual at maximal presentation bandwidth. The host-backed graph,
+ * node positions, durable controls, rank buses, and instrument chassis remain
+ * mechanically coherent; the renderer spends more on field animation, spectral
+ * echoes, luminous contours, conduit energy, texture, and ornament.
  *
- * Continuous field motion remains reserved for explicit appearance preview or
- * future canonical state mappings. Operational Deranged mode gets a denser
- * static field grammar instead: containment contours, registration geometry,
- * stronger authored conduits, and a more visibly suspended graph plane.
+ * Presentation-scoped motion is allowed here because the selected Deranged
+ * profile is itself the explicit displayed source. It must never resemble or
+ * imply traversal, execution, health, readiness, progress, empirical state, or
+ * analytical state. Host-backed state remains visually dominant.
  */
 .profile-host[data-intensity="deranged"] .ritual-field {
   isolation: isolate;
@@ -23,13 +23,13 @@
  * primary object on screen.
  */
 body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
-  opacity: 0.38;
+  opacity: 0.46;
 }
 
 /*
- * A pair of static, off-axis containment contours gives the graph its own
- * conjured plane without enclosing it in a dashboard card. These marks are
- * presentation-only and intentionally do not encode graph or execution state.
+ * Conjured field contours give the graph a richer presentation plane without
+ * moving the authored machine itself. Their slow precession is presentation-only
+ * ornament and intentionally does not encode graph or execution state.
  */
 .profile-host[data-intensity="deranged"] .ritual-field::before,
 .profile-host[data-intensity="deranged"] .ritual-field::after {
@@ -45,6 +45,8 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   border: 1px solid rgba(170, 124, 255, 0.16);
   border-radius: 50%;
   transform: rotate(-7deg);
+  animation: giwri-deranged-field-precession-a 24s linear infinite;
+  will-change: transform, opacity;
   box-shadow:
     0 0 42px rgba(170, 124, 255, 0.04),
     inset 0 0 42px rgba(101, 217, 223, 0.025);
@@ -56,6 +58,8 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
   border-color: rgba(213, 184, 107, 0.13);
   border-style: dashed;
   transform: rotate(11deg);
+  animation: giwri-deranged-field-precession-b 19s linear infinite reverse;
+  will-change: transform, opacity;
   box-shadow: none;
 }
 
@@ -122,21 +126,297 @@ body:has(.profile-host[data-intensity="deranged"]) .deranged-field {
 }
 
 /* Keep summoned instruments visibly on a separate hybrid instrument plane. */
-.profile-host[data-intensity="deranged"] .local-inspector,
-.profile-host[data-intensity="deranged"] .legend,
-.profile-host[data-intensity="deranged"] .schema-lens {
-  backdrop-filter: blur(2px);
-  box-shadow:
-    inset 0 0 0 1px rgba(232, 226, 207, 0.035),
-    0 18px 42px rgba(0, 0, 0, 0.38),
-    0 0 22px rgba(170, 124, 255, 0.045);
+
+@keyframes giwri-deranged-conduit-forward {
+  to {
+    stroke-dashoffset: -96;
+  }
+}
+
+@keyframes giwri-deranged-conduit-reverse {
+  to {
+    stroke-dashoffset: 96;
+  }
+}
+
+@keyframes giwri-deranged-cap-energy {
+  0%,
+  100% {
+    opacity: 0.58;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes giwri-deranged-field-precession-a {
+  0% {
+    transform: rotate(-7deg) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: rotate(5deg) scale(1.018);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(17deg) scale(1);
+    opacity: 0.72;
+  }
+}
+
+@keyframes giwri-deranged-field-precession-b {
+  0% {
+    transform: rotate(11deg) scale(1);
+    opacity: 0.58;
+  }
+  50% {
+    transform: rotate(-3deg) scale(1.03);
+    opacity: 0.9;
+  }
+  100% {
+    transform: rotate(-17deg) scale(1);
+    opacity: 0.58;
+  }
+}
+
+@keyframes giwri-deranged-overprint-phase {
+  0%,
+  100% {
+    opacity: 0.72;
+    filter: drop-shadow(0 0 0 rgba(170, 124, 255, 0));
+  }
+  50% {
+    opacity: 0.94;
+    filter: drop-shadow(0 0 7px rgba(170, 124, 255, 0.08));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  /* This file currently contains no animation. Keep that contract explicit. */
   .profile-host[data-intensity="deranged"] .ritual-field,
   .profile-host[data-intensity="deranged"] .ritual-field * {
     animation: none !important;
     transition-duration: 0s !important;
   }
 }
+
+/* Major mode-differentiation pass.
+ *
+ * Deranged keeps the Ritual chassis and host-backed graph registration intact.
+ * Differentiation comes from denser field construction, richer secondary
+ * contours, stronger conduit energy, and additional animated ornament.
+ */
+.profile-host[data-intensity="deranged"] .deranged-containment {
+  display: block;
+}
+
+.profile-host[data-intensity="deranged"] .field-chassis .chassis-outline {
+  opacity: 0.18;
+  stroke-dasharray: 3 13;
+}
+
+.profile-host[data-intensity="deranged"] .field-chassis .chassis-rail {
+  opacity: 0.34;
+  stroke-dasharray: 18 7 3 7;
+}
+
+.profile-host[data-intensity="deranged"] .field-chassis .field-locus {
+  opacity: 0.34;
+}
+
+.profile-host[data-intensity="deranged"] .deranged-containment ellipse {
+  fill: none;
+  stroke: rgba(170, 124, 255, 0.21);
+  stroke-width: 1.1;
+  stroke-dasharray: 2 11 19 7;
+}
+
+.profile-host[data-intensity="deranged"] .deranged-containment .counter-orbit {
+  stroke: rgba(101, 217, 223, 0.13);
+  stroke-dasharray: 1 8;
+}
+
+.profile-host[data-intensity="deranged"] .deranged-containment .broken-axis {
+  fill: none;
+  stroke: rgba(213, 184, 107, 0.14);
+  stroke-width: 1;
+  stroke-dasharray: 24 9 3 9;
+}
+
+.profile-host[data-intensity="deranged"] .graph .node-chassis {
+  fill: rgba(8, 8, 14, 0.82);
+  stroke: rgba(170, 124, 255, 0.34);
+  stroke-dasharray: 22 4 2 4;
+}
+
+.profile-host[data-intensity="deranged"] .graph .node-plate {
+  fill: rgba(7, 10, 13, 0.93);
+  stroke: rgba(213, 184, 107, 0.5);
+}
+
+.profile-host[data-intensity="deranged"] .graph .node-engraving {
+  stroke: rgba(101, 217, 223, 0.24);
+}
+
+.profile-host[data-intensity="deranged"] .graph .outer-contour {
+  stroke-width: 2.2;
+  stroke-dasharray: 30 5 2 5;
+}
+
+.profile-host[data-intensity="deranged"] .graph .edge-channel {
+  stroke-width: 11;
+  opacity: 0.54;
+}
+
+/* Typography inherits Ritual's sans-serif visual culture. Deranged may add
+ * presentation-scoped phase echoes or shimmer to secondary/overprint type, but
+ * durable labels and exact identities remain fixed and readable. */
+.profile-host[data-intensity="deranged"] .graph .node-label,
+.profile-host[data-intensity="deranged"] .definition-state strong {
+  font-family: var(--font-display);
+}
+
+.profile-host[data-intensity="deranged"] .graph .node-label {
+  font-weight: 800;
+  letter-spacing: 0.055em;
+}
+
+.profile-host[data-intensity="deranged"] .definition-state strong {
+  font-weight: 900;
+}
+
+/* ---- Deranged = Ritual apparatus at maximal rendering bandwidth --------
+ *
+ * Durable graph construction stays registered. Extra energy lives in dash
+ * travel, halos, spectral copies, and field ornament rather than geometry
+ * looking physically knocked out of alignment.
+ */
+.profile-host[data-intensity="deranged"] .ritual-field {
+  inset: 68px 20px 42px 16px;
+}
+
+.profile-host[data-intensity="deranged"] .ritual-machine {
+  display: block;
+  opacity: 0.96;
+  filter: drop-shadow(0 0 7px rgba(170, 124, 255, 0.055))
+    drop-shadow(0 0 10px rgba(101, 217, 223, 0.035));
+}
+
+.profile-host[data-intensity="deranged"] .ritual-machine .machine-spine.upper {
+  stroke: rgba(213, 184, 107, 0.68);
+  stroke-dasharray: 34 8 3 8;
+  transform: none;
+  animation: giwri-deranged-conduit-forward 3.4s linear infinite;
+}
+
+.profile-host[data-intensity="deranged"] .ritual-machine .machine-spine.lower {
+  stroke: rgba(170, 124, 255, 0.56);
+  stroke-dasharray: 18 7 2 10;
+  transform: none;
+  animation: giwri-deranged-conduit-reverse 4.2s linear infinite;
+}
+
+.profile-host[data-intensity="deranged"] .ritual-machine .machine-ingress,
+.profile-host[data-intensity="deranged"] .ritual-machine .machine-egress {
+  opacity: 0.76;
+  stroke-dasharray: 11 5 2 7;
+  transform: none;
+  animation: giwri-deranged-conduit-forward 3.8s linear infinite;
+}
+
+.profile-host[data-intensity="deranged"] .machine-aperture {
+  transform: none;
+  filter: drop-shadow(0 0 9px rgba(170, 124, 255, 0.09));
+}
+
+.profile-host[data-intensity="deranged"]
+  .machine-aperture
+  > circle:first-child {
+  stroke: rgba(170, 124, 255, 0.4);
+  stroke-dasharray: 24 8 2 13;
+  animation: giwri-deranged-conduit-forward 5.2s linear infinite;
+}
+
+.profile-host[data-intensity="deranged"] .machine-aperture .aperture-inner {
+  stroke: rgba(101, 217, 223, 0.26);
+  stroke-dasharray: 1 10 5 7;
+  animation: giwri-deranged-conduit-reverse 4.6s linear infinite;
+}
+
+.profile-host[data-intensity="deranged"] .machine-aperture .aperture-diamond {
+  stroke: rgba(213, 184, 107, 0.34);
+  transform: none;
+  filter: drop-shadow(0 0 5px rgba(213, 184, 107, 0.1));
+}
+
+.profile-host[data-intensity="deranged"]
+  .machine-rank-bus
+  > path:first-of-type {
+  stroke: rgba(101, 217, 223, 0.26);
+  stroke-dasharray: 2 10 13 7;
+  opacity: 0.8;
+  animation: giwri-deranged-conduit-reverse 5.4s linear infinite;
+}
+
+.profile-host[data-intensity="deranged"] .machine-rank-bus {
+  transform: none;
+}
+
+.profile-host[data-intensity="deranged"] .machine-rank-bus .bus-cap {
+  stroke: rgba(213, 184, 107, 0.4);
+  stroke-dasharray: 8 3 1 5;
+  animation: giwri-deranged-cap-energy 3.6s ease-in-out infinite;
+}
+
+.profile-host[data-intensity="deranged"] .machine-node-cradle path {
+  stroke: rgba(170, 124, 255, 0.38);
+  stroke-dasharray: 12 4 2 6;
+  opacity: 0.9;
+  animation: giwri-deranged-conduit-forward 4.8s linear infinite;
+}
+
+.profile-host[data-intensity="deranged"] .machine-node-cradle .cradle-crown {
+  stroke: rgba(213, 184, 107, 0.44);
+  stroke-dasharray: 7 3 1 5;
+}
+
+.profile-host[data-intensity="deranged"] .ritual-machine-monument {
+  fill: rgba(170, 124, 255, 0.09);
+  opacity: 0.92;
+  transform: none;
+  filter: drop-shadow(10px 0 0 rgba(101, 217, 223, 0.018));
+}
+
+.profile-host[data-intensity="deranged"] .ritual-machine-kicker {
+  fill: rgba(101, 217, 223, 0.64);
+}
+
+.profile-host[data-intensity="deranged"] .ritual-machine-title {
+  fill: rgba(213, 184, 107, 0.9);
+  letter-spacing: 3.4px;
+}
+
+.profile-host[data-intensity="deranged"] .ritual-machine-subtitle,
+.profile-host[data-intensity="deranged"] .rank-inscription {
+  fill: rgba(101, 217, 223, 0.4);
+}
+
+.profile-host[data-intensity="deranged"] .rank-monument {
+  fill: rgba(170, 124, 255, 0.085);
+  opacity: 0.9;
+}
+
+.profile-host[data-intensity="deranged"] .graph .entry-ward {
+  fill: none;
+  stroke: rgba(213, 184, 107, 0.66);
+  stroke-width: 1.2;
+  stroke-dasharray: 12 4 2 7;
+  animation: giwri-deranged-conduit-forward 3.9s linear infinite;
+}
+
+/* Durable identity remains fixed; the overprint is the presentation echo. */
+
+/* Projection and camera keep Ritual geometry; Deranged spends extra rendering
+ * on their contours and surrounding field while controls remain stable. */
+
+/* Instrument geometry remains stable; Deranged intensifies its field and
+ * contour treatment instead of deforming the housing. */

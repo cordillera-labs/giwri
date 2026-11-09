@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import App from "./App.svelte";
+  import FrameMotif from "./lib/FrameMotif.svelte";
 
   type UiIntensity = "subdued" | "ritual" | "deranged";
 
@@ -99,19 +100,24 @@
     <div class="field field-a" aria-hidden="true"></div>
     <div class="field field-b" aria-hidden="true"></div>
 
-    <header class="brand instrument">
+    <header class="brand instrument motif-host">
+      <FrameMotif kind="corner" />
       <div class="brand-sigil" aria-hidden="true">△</div>
       <div>
         <strong>GIWRI</strong>
         <span>
           {intensity === "subdued"
-            ? "DESKTOP WORKSTATION / FIRST-RUN PRESENTATION SETUP"
-            : "DREAMED ORDER NODE / FIRST-RUN PRESENTATION SETUP"}
+            ? "DESKTOP WORKSTATION / PRESENTATION CALIBRATION"
+            : "DREAMED ORDER NODE / PRESENTATION CALIBRATION"}
         </span>
       </div>
     </header>
 
-    <aside class="profile-datum instrument" aria-label="Presentation boundary">
+    <aside
+      class="profile-datum instrument motif-rail-host"
+      aria-label="Presentation boundary"
+    >
+      <FrameMotif kind="rail" />
       <span class="eyebrow">PRESENTATION BOUNDARY</span>
       <div class="datum-row">
         <span>PROFILE</span><b>{selected.label.toUpperCase()}</b>
@@ -133,41 +139,168 @@
     </aside>
 
     <section class="selector" aria-labelledby="intensity-title">
+      <span class="surface-watermark" aria-hidden="true">CALIBRATE</span>
       <span class="eyebrow center">PRESENTATION PROFILE</span>
       <h1 id="intensity-title">
         {intensity === "subdued"
-          ? "Choose your presentation profile"
-          : "Choose your interface expression"}
+          ? "Calibrate presentation"
+          : "Calibrate interface expression"}
       </h1>
       <p class="lede">
-        The same GIWRI system can be rendered with different visual intensity.
-        This choice changes presentation only.
+        Move the presentation detent and inspect the same GIWRI instrument under
+        each rendering posture. This setting changes presentation only.
       </p>
 
-      <div class="profile-frame" role="radiogroup" aria-label="UI intensity">
-        {#each profiles as profile (profile.id)}
-          <button
-            type="button"
-            role="radio"
-            aria-checked={intensity === profile.id}
-            class="profile"
-            class:selected={intensity === profile.id}
-            class:recommended={profile.id === "ritual"}
-            onclick={() => (intensity = profile.id)}
+      <div class="calibration-frame">
+        <span class="calibration-frame-label" aria-hidden="true"
+          >PRESENTATION CALIBRATION / LOCAL ONLY</span
+        >
+        <div class="calibration-specimen">
+          <div class="specimen-heading">
+            <span>LIVE PRESENTATION SPECIMEN</span>
+            <b>{selected.label.toUpperCase()}</b>
+          </div>
+
+          <svg
+            class="calibration-graph"
+            viewBox="0 0 720 280"
+            preserveAspectRatio="none"
+            aria-hidden="true"
           >
-            {#if profile.id === "ritual"}<span class="recommendation"
-                >RECOMMENDED</span
-              >{/if}
-            <span class="preview" aria-hidden="true">
-              <i class="preview-ring"></i>
-              <i class="preview-axis"></i>
-              <b>{profile.sigil}</b>
-            </span>
-            <strong>{profile.label}</strong>
-            <small>{profile.posture}</small>
-            <p>{profile.description}</p>
-          </button>
-        {/each}
+            <path
+              class="graph-trace trace-primary"
+              d="M 18 92 H 184 L 224 58 H 410 L 454 92 H 704"
+            ></path>
+            <path
+              class="graph-trace trace-secondary"
+              d="M 62 214 H 210 L 246 178 H 454 L 502 220 H 676"
+            ></path>
+            <path
+              class="graph-trace trace-echo"
+              d="M 92 248 L 278 142 L 526 184 L 676 122"
+            ></path>
+
+            <line
+              class="graph-register register-a"
+              x1="142"
+              y1="24"
+              x2="142"
+              y2="248"
+            ></line>
+            <line
+              class="graph-register register-b"
+              x1="354"
+              y1="18"
+              x2="354"
+              y2="258"
+            ></line>
+            <line
+              class="graph-register register-c"
+              x1="570"
+              y1="42"
+              x2="570"
+              y2="236"
+            ></line>
+            <path
+              class="graph-rank-cap cap-a"
+              d="M 126 32 H 136 L 142 26 L 148 32 H 158"
+            ></path>
+            <path
+              class="graph-rank-cap cap-b"
+              d="M 338 26 H 348 L 354 20 L 360 26 H 370"
+            ></path>
+            <path
+              class="graph-rank-cap cap-c"
+              d="M 554 50 H 564 L 570 44 L 576 50 H 586"
+            ></path>
+
+            <path
+              class="graph-cradle cradle-a"
+              d="M 158 76 H 148 V 108 H 158 M 210 76 H 220 V 108 H 210"
+            ></path>
+            <path
+              class="graph-cradle cradle-b"
+              d="M 428 76 H 418 V 108 H 428 M 480 76 H 490 V 108 H 480"
+            ></path>
+            <path
+              class="graph-cradle cradle-c"
+              d="M 220 162 H 210 V 194 H 220 M 272 162 H 282 V 194 H 272"
+            ></path>
+            <path
+              class="graph-cradle cradle-d"
+              d="M 476 204 H 466 V 236 H 476 M 528 204 H 538 V 236 H 528"
+            ></path>
+
+            <circle class="graph-node node-a" cx="184" cy="92" r="5"></circle>
+            <circle class="graph-node node-b" cx="454" cy="92" r="5"></circle>
+            <circle class="graph-node node-c" cx="246" cy="178" r="5"></circle>
+            <circle class="graph-node node-d" cx="502" cy="220" r="5"></circle>
+
+            <rect
+              class="graph-port port-a"
+              x="350"
+              y="88"
+              width="8"
+              height="8"
+              transform="rotate(45 354 92)"
+            ></rect>
+            <rect
+              class="graph-port port-b"
+              x="566"
+              y="174"
+              width="8"
+              height="8"
+              transform="rotate(45 570 178)"
+            ></rect>
+
+            <text class="graph-rank rank-a" x="118" y="266">00</text>
+            <text class="graph-rank rank-b" x="336" y="266">01</text>
+            <text class="graph-rank rank-c" x="552" y="266">02</text>
+          </svg>
+
+          <div class="specimen-field" aria-hidden="true">
+            <span class="specimen-rail rail-a"></span>
+            <span class="specimen-rail rail-b"></span>
+            <span class="specimen-rail rail-c"></span>
+            <span class="specimen-plate plate-a"></span>
+            <span class="specimen-plate plate-b"></span>
+            <span class="specimen-axis axis-a"></span>
+            <span class="specimen-axis axis-b"></span>
+            <span class="specimen-locus"><b>{selected.sigil}</b></span>
+            <span class="specimen-index index-0">00</span>
+            <span class="specimen-index index-1">01</span>
+            <span class="specimen-index index-2">02</span>
+          </div>
+
+          <div class="specimen-copy">
+            <strong>{selected.label}</strong>
+            <span>{selected.posture}</span>
+            <p>{selected.description}</p>
+          </div>
+        </div>
+
+        <div
+          class="profile-detents"
+          role="radiogroup"
+          aria-label="Presentation profile"
+        >
+          {#each profiles as profile, index (profile.id)}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={intensity === profile.id}
+              class="profile-detent motif-rule-host"
+              class:selected={intensity === profile.id}
+              onclick={() => (intensity = profile.id)}
+            >
+              <FrameMotif kind="rule" />
+              <small>0{index}</small>
+              <strong>{profile.label}</strong>
+              <span>{profile.posture}</span>
+              {#if profile.id === "ritual"}<em>DEFAULT</em>{/if}
+            </button>
+          {/each}
+        </div>
       </div>
 
       <button class="continue" type="button" onclick={persistProfile}>
@@ -182,7 +315,8 @@
       </span>
     </section>
 
-    <aside class="advisory instrument">
+    <aside class="advisory instrument motif-rail-host motif-right">
+      <FrameMotif kind="rail" />
       <div class="instrument-heading">
         <span class="eyebrow">STARTUP ADVISORY</span><strong
           >DISPLAY ONLY</strong
@@ -345,7 +479,7 @@
         transparent 23%
       ),
       #050709;
-    font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+    font-family: var(--font-display);
     letter-spacing: 0.045em;
   }
   .intensity-shell[data-intensity="subdued"] {
@@ -469,16 +603,14 @@
     gap: 2px;
   }
   .brand strong {
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-weight: 400;
     font-size: 1.65rem;
     letter-spacing: 0.23em;
   }
   .brand span {
     color: var(--muted);
-    font:
-      0.57rem ui-monospace,
-      monospace;
+    font: 0.57rem var(--font-mono);
     letter-spacing: 0.07em;
   }
 
@@ -539,7 +671,7 @@
   }
   .selector h1 {
     margin: 9px 0 7px;
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-weight: 400;
     font-size: clamp(2rem, 3.5vw, 3.75rem);
     letter-spacing: 0.01em;
@@ -549,160 +681,10 @@
     max-width: 720px;
     margin: 0;
     color: #b8a7d7;
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-size: 0.92rem;
     line-height: 1.55;
   }
-  .profile-frame {
-    width: 100%;
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 0;
-    margin-top: 36px;
-    border-top: 1px solid rgba(213, 184, 107, 0.26);
-    border-bottom: 1px solid rgba(213, 184, 107, 0.26);
-    background: rgba(5, 8, 10, 0.52);
-  }
-  .profile {
-    position: relative;
-    min-height: 330px;
-    padding: 30px 22px 24px;
-    border: 0;
-    border-left: 1px solid rgba(213, 184, 107, 0.22);
-    background: linear-gradient(
-      180deg,
-      rgba(9, 12, 15, 0.82),
-      rgba(5, 7, 9, 0.9)
-    );
-    color: var(--ink);
-    cursor: pointer;
-    display: grid;
-    justify-items: center;
-    align-content: start;
-    gap: 8px;
-    clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 0 100%);
-  }
-  .profile:last-child {
-    border-right: 1px solid rgba(213, 184, 107, 0.22);
-  }
-  .profile:hover {
-    background: linear-gradient(
-      180deg,
-      rgba(15, 20, 21, 0.94),
-      rgba(6, 9, 10, 0.95)
-    );
-  }
-  .profile.selected {
-    z-index: 2;
-    outline: 1px solid var(--green);
-    outline-offset: -6px;
-    box-shadow:
-      0 0 28px rgba(180, 240, 74, 0.09),
-      inset 0 0 24px rgba(180, 240, 74, 0.035);
-  }
-  .profile:first-child.selected {
-    outline-color: var(--cyan);
-  }
-  .profile:last-child.selected {
-    outline-color: var(--violet);
-    box-shadow:
-      0 0 30px rgba(170, 124, 255, 0.12),
-      inset 0 0 24px rgba(170, 124, 255, 0.05);
-  }
-  .recommendation {
-    position: absolute;
-    top: -12px;
-    left: 18%;
-    right: 18%;
-    height: 24px;
-    display: grid;
-    place-items: center;
-    background: #07100a;
-    border: 1px solid var(--green);
-    color: var(--green);
-    font-size: 0.53rem;
-    letter-spacing: 0.18em;
-  }
-  .preview {
-    position: relative;
-    width: 128px;
-    height: 128px;
-    display: grid;
-    place-items: center;
-    margin: 8px 0 7px;
-  }
-  .preview-ring {
-    position: absolute;
-    inset: 8px;
-    border: 1px solid rgba(213, 184, 107, 0.48);
-    border-radius: 50%;
-  }
-  .preview-ring::before,
-  .preview-ring::after {
-    content: "";
-    position: absolute;
-    inset: 17px;
-    border: 1px solid rgba(170, 124, 255, 0.38);
-    border-radius: 50%;
-    transform: rotate(32deg) scaleY(0.55);
-  }
-  .preview-ring::after {
-    inset: 31px;
-    border-color: rgba(101, 217, 223, 0.38);
-    transform: rotate(-32deg) scaleY(0.7);
-  }
-  .preview-axis {
-    position: absolute;
-    width: 92px;
-    border-top: 1px solid rgba(213, 184, 107, 0.42);
-    transform: rotate(60deg);
-  }
-  .preview b {
-    color: var(--green);
-    font:
-      2.4rem Georgia,
-      serif;
-    text-shadow: 0 0 12px rgba(180, 240, 74, 0.25);
-  }
-  .profile:first-child .preview b {
-    color: var(--cyan);
-    text-shadow: none;
-  }
-  .profile:first-child .preview-ring::before,
-  .profile:first-child .preview-ring::after {
-    display: none;
-  }
-  .profile:last-child .preview b {
-    color: var(--violet);
-    text-shadow: 0 0 18px rgba(170, 124, 255, 0.45);
-  }
-  .profile:last-child .preview-ring {
-    box-shadow: 0 0 20px rgba(170, 124, 255, 0.16);
-  }
-  .profile > strong {
-    font-family: Georgia, serif;
-    font-weight: 400;
-    font-size: 1.35rem;
-    letter-spacing: 0.02em;
-  }
-  .profile > small {
-    color: var(--cyan);
-    font-size: 0.52rem;
-    letter-spacing: 0.16em;
-  }
-  .profile:last-child > small {
-    color: var(--green);
-  }
-  .profile p {
-    max-width: 235px;
-    margin: 5px 0 0;
-    color: #8e9894;
-    font:
-      0.63rem/1.55 ui-monospace,
-      monospace;
-    letter-spacing: 0.03em;
-  }
-
   .continue {
     margin-top: 25px;
     min-width: 315px;
@@ -725,7 +707,7 @@
     box-shadow: 0 0 20px rgba(180, 240, 74, 0.08);
   }
   .continue span {
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-size: 1rem;
     color: var(--ink);
     justify-self: end;
@@ -745,9 +727,7 @@
   .fixture-note {
     margin-top: 8px;
     color: #5e6865;
-    font:
-      0.49rem ui-monospace,
-      monospace;
+    font: 0.49rem var(--font-mono);
     letter-spacing: 0.13em;
   }
 
@@ -775,9 +755,7 @@
   }
   .advisory p {
     color: #99a29f;
-    font:
-      0.59rem/1.55 ui-monospace,
-      monospace;
+    font: 0.59rem/1.55 var(--font-mono);
     letter-spacing: 0.025em;
   }
   .rule {
@@ -799,9 +777,7 @@
     display: block;
     margin-top: 9px;
     color: #636d69;
-    font:
-      0.52rem/1.45 ui-monospace,
-      monospace;
+    font: 0.52rem/1.45 var(--font-mono);
   }
   .profile-readout {
     position: absolute;
@@ -813,7 +789,7 @@
     gap: 5px;
   }
   .profile-readout strong {
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-weight: 400;
     font-size: 1.1rem;
   }
@@ -842,13 +818,6 @@
     }
     .selector {
       width: min(60vw, 760px);
-    }
-    .profile {
-      min-height: 300px;
-      padding-inline: 14px;
-    }
-    .profile p {
-      font-size: 0.57rem;
     }
   }
 </style>

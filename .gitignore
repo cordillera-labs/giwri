@@ -69,3 +69,5 @@ apps/giwri-desktop/src-tauri/gen/
 
 # Python bytecode caches from the repository check scripts.
 __pycache__/
+apps/giwri-desktop/test-results/
+apps/giwri-desktop/playwright-report/

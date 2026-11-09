@@ -93,6 +93,80 @@ A mixed mode is often desirable. For example:
 
 This is preferable to hiding the technical model in favor of metaphor.
 
+### 2.4 Presentation profiles must differ structurally
+
+The desktop currently exposes **Subdued**, **Ritual**, and **Deranged** presentation profiles over the same canonical system. They are not three semantic modes and should not collapse into a single interface with different brightness, saturation, or ornament density.
+
+Their defaults should remain visibly distinct at the level of expressive bandwidth:
+
+- **Subdued** — grounded technical registration: orthogonal geometry, restrained drafting marks, explicit datums, hard housings, sparse ornament, and minimal motion;
+- **Ritual** — the canonical hybrid GIWRI workstation: constructed and conjured geometry in balance, beveled circuit-like conduits, faceted authored frames, diamond/chevron loci, ceremonial typography, peripheral seals, and restrained state-bound effects;
+- **Deranged** — **Ritual at maximal presentation bandwidth**: the same machine skeleton, node positions, rank buses, cradles, instrument registers, and durable control geometry remain stable while the renderer adds richer field layers, animated conduits, spectral echoes, particles, luminous secondary contours, stronger parallax, denser ornament, and more elaborate GPU/WebGL/WebGPU effects where available.
+
+The profiles may share exact node positions, graph connectivity, ports, identities, host-backed facts, and most durable instrument geometry. That continuity is desirable: Deranged is not a damaged or mechanically unstable Ritual interface. Small phase offsets, echo copies, field drift, or registration noise may appear as **effects**, but tilting panels, scattering controls, breaking rank alignment, or making the apparatus look physically disassembled should not be the primary distinction.
+
+Ritual is the canonical high-authorship machine grammar. Deranged inherits that grammar and spends a much larger rendering budget on top of it. A user moving from Ritual to Deranged should recognize the same authored apparatus immediately; what changes is the amount of animated, luminous, layered, and ornamental information the presentation system is willing to render.
+
+A useful coarse acceptance test is:
+
+> **Blur the three Viewer screenshots until labels and fine ornament disappear. Subdued should remain obviously quieter; Ritual and Deranged may retain substantially similar durable silhouettes, but Deranged should still read as denser, more field-filled, and more visually energetic.**
+
+The native screenshot workflow may automate a coarse-signature check, but that check must not force Deranged to distort the physical chassis merely to obtain a larger pixel-distance score. Density, field extent, layering, and energy are valid differentiators.
+
+This criterion exists to prevent presentation profiles from degenerating into palette swaps without turning structural instability into a requirement.
+
+### 2.5 Startup surfaces are instruments, not onboarding pages
+
+The first-run and project/Ritual selection surfaces should use the same authored
+workstation grammar as the Viewer rather than falling back to conventional
+centered product-choice or setup-page composition.
+
+The first-run surface is a **presentation calibration instrument**. It owns one
+decision only: the local Subdued / Ritual / Deranged presentation preference.
+It should expose one dominant live specimen whose construction changes as the
+operator moves among indexed profile detents. The profile controls are positions
+on one instrument, not three miniature product previews. Structural typography,
+calibration datums, and the changing specimen should do the explanatory work;
+equal cards, recommendation badges, and duplicated current-profile panels should
+be avoided because they restore conventional onboarding-page hierarchy. Ritual
+may remain the initial/default detent without being marketed as a superior tier.
+
+The calibration apparatus itself must inherit the selected profile's rendering
+grammar, not merely recolour a fixed drawing. Subdued should become a compact
+orthogonal drafting/scope machine with explicit datums and restrained type.
+Ritual should become the canonical asymmetric hybrid apparatus, with constructed
+plates, authored conduits, ceremonial typography, and restrained effects.
+Deranged should keep that same apparatus mechanically coherent while demonstrating
+the additional rendering bandwidth of the profile: denser field layers, animated
+route traces, spectral echo geometry, stronger bloom, richer orbital/ritual
+ornament, phase copies, and more elaborate motion. The first-run capture should
+teach that Deranged means **more rendering**, not **a machine falling apart**.
+
+Ritual and Deranged calibration may also borrow the Viewer's **graph field
+grammar** so the profile preview teaches the operational visual language before
+a project is opened. Long-span conduits, rank-like registers, sparse node/port
+marks, ghost indices, and shallow route traces are appropriate as
+presentation-only specimen geometry. They must not depict a real project graph,
+execution state, readiness, progress, or host-backed topology. Ritual should
+show this grammar crisply with restrained motion. Deranged should reuse the same
+geometry and connectivity while adding animated dash travel, spectral copies,
+field modulation, halos, and ornamental overlays; the graph chassis itself
+should remain registered. Subdued should retain only ordinary drafting datums
+rather than the richer graph field.
+
+The selection surface is a **resolution machine**. Its visible facts are
+host/project resolution, project-authored tracked bindings, the current selected
+binding, and the available continuation into the Viewer. Those facts may be
+registered spatially as a host/project register facing an authored-binding
+chamber with a downstream Viewer terminus. Static registration seams are useful;
+arrows, pulses, or other marks that imply runtime dataflow are not.
+
+Both surfaces should remain recognizable as part of the same instrument family
+as the operational Viewer: severe sans display type, peripheral reference rails,
+asymmetric massing, hard constructed boundaries, and sparse conjured geometry.
+They should not become visually quieter merely because they occur before the
+Viewer.
+
 ---
 
 ## 3. Anti-real magitek direction
@@ -129,6 +203,64 @@ Prefer:
 Avoid trying to make every panel look physically made of brass, stone, glass, or bone. The interface is not a photograph of a prop.
 
 The design should communicate magic by changing the **graphic logic of the system**, not by surrounding ordinary UI with fantasy objects.
+
+### 3.2 Plate-bearing conjured matter and Deranged registration
+
+Print-style misregistration is only visually useful when there is enough filled
+area for separate colour plates to become legible. Offsetting thin rails alone
+usually reads as glow, antialiasing error, or generic chromatic aberration.
+
+GIWRI therefore distinguishes **durable structural geometry** from a narrower
+class of **plate-bearing conjured matter**.
+
+Durable structure includes graph chassis, node housings, rank scaffolds, primary
+frame rails, permanent instrument registration, and other geometry that defines
+the machine itself. This geometry remains aligned in all presentation profiles.
+
+Plate-bearing conjured matter may include:
+
+- faceted underprints behind a summoned inspector;
+- narrow title or identity slabs;
+- stepped cartouches;
+- active projection plates;
+- rank bands;
+- asymmetric stencil fields;
+- blocked regions inside an otherwise open instrument;
+- summoned analytical lenses and similar apparition surfaces.
+
+These filled regions are not a return to SaaS cards. They should remain partial,
+faceted, asymmetric, and subordinate to the larger instrument. Their purpose is
+to provide graphic material that can behave like a printed spot-colour plate.
+
+Ritual may use these surfaces in **tight registration**. Deranged may render the
+same canonical silhouette as several hard-edged spot-colour layers whose
+registration periodically separates and returns to exact alignment.
+
+> **No plate, no misregistration.**
+
+The effect is presentation-scoped:
+
+> **The apparatus stays aligned. Only conjured representation may drift.**
+
+Misregistration should not move controls, text hit targets, graph topology, or
+durable framing. Stable interaction geometry and readable text may remain fixed,
+but they should not require a second filled inner panel or fixed perimeter.
+Where the substrate is intentionally exposed, text may float directly over that
+stable void while coloured print separations move around and behind it. Any
+visible blocked surface matter should belong to a separation. This preserves
+readability without making the drifting plates look like a halo around an
+ordinary card.
+
+Deranged registration should normally vary **in and out of alignment**, not sit
+at one permanent offset. A shared alignment envelope can periodically bring all
+plates back to canonical registration while individual plate vectors determine
+how they separate between those moments. Reduced-motion presentation should
+prefer aligned plates.
+
+Presentation-driven registration drift does not imply failure, uncertainty,
+staleness, progress, or any other workflow state. If registration is later
+mapped to measured state on an operational surface, that mapping must be explicit
+and inspectable under the normal ambient-state rules.
 
 ---
 
@@ -168,6 +300,18 @@ Circles and rounded forms remain appropriate when their geometry has meaning, es
 - orbital/radial diagrams;
 - identity seals;
 - status or field indicators.
+
+For durable construction grammar, curves should be exceptional rather than a
+generic signal for "more magical" or "more expressive." GIWRI's strongest
+construction vocabulary is rectilinear, chamfered, stepped, and faceted.
+
+> **Curves are semantic geometry, not ornamental construction.**
+
+Smooth curves are strongest when they describe something intrinsically radial,
+orbital, optical, temporal, field-like, or otherwise continuous. Frames, rails,
+panel corners, graph housings, and ordinary conduit construction should default
+to straight runs, chamfers, diamonds, chevrons, stepped joints, and explicit
+angular terminals.
 
 ### 4.2 One instrument, not cards all the way down
 
@@ -233,6 +377,111 @@ The double frame discovered in the mobile Vigil prototype is a useful recurring 
 - a **violet outer/secondary contour** may read as reuse, revenance, or historical echo where that semantic mapping applies.
 
 Do not double-frame every component. The effect is strongest when reserved for the graph viewport, the current selection, major inspector boundaries, and a small number of structural nodes. The gap between contours is also a natural place for a GPU field or short-lived state effect.
+
+### 4.5 Corner-first framing and terminal logic
+
+Open or asymmetric framing must look **authored**, not like a rectangle whose
+other edges failed to render.
+
+> **Design partial frames from the corner outward, not by deleting sides from a box.**
+
+GIWRI's canonical frame construction is **angular and faceted**. Presentation
+intensity may increase articulation, layering, light, and motion, but it should
+not progressively replace strong geometric construction with ornamental curves.
+
+> **GIWRI construction is rectilinear, chamfered, and faceted. Presentation intensity increases articulation, layering, and energy — not curvature.**
+
+A visible frame fragment should normally establish three things:
+
+1. a deliberate **corner turn** or structural joint;
+2. a **line hierarchy** such as a primary rail plus a secondary/echo rail;
+3. an explicit **terminal or locus** where the open edge resolves.
+
+Preferred construction primitives include:
+
+- 45-degree chamfers and short diagonal transfers;
+- stepped orthogonal joints;
+- single and double rails;
+- diamonds and nested diamonds;
+- chevrons and triangular branch marks;
+- split rails and short secondary branches;
+- datum ticks and perpendicular caps;
+- asymmetric bracket forms;
+- offset echo contours derived from the same angular skeleton.
+
+A blunt line ending is valid only when the bluntness is itself clearly part of a
+repeated machined grammar.
+
+The three presentation profiles use the **same family of primitives**:
+
+- **Machined / Subdued** — the sparsest expression: hard single/double rails,
+  simple chamfers, datum ticks, one diamond locus, restrained caps, little or no
+  secondary branching;
+- **Ritual** — a richer faceted construction: nested rails, stepped or doubled
+  chamfers, split terminals, offset diamonds, chevrons, articulated brackets,
+  and compact angular knots concentrated at corners and transitions;
+- **Spectral / Deranged** — the same Ritual skeleton with luminous echo rails,
+  traveling dash energy, phase copies, halo treatment, field interaction, and
+  activated loci. The durable geometry remains registered and mechanically
+  coherent.
+
+Ritual should therefore never become "Subdued plus curls." Deranged should never
+become "Ritual plus more complicated curves." The authored skeleton remains easy
+to reproduce with ordinary SVG/CSS geometry and robust under resizing,
+non-uniform scaling, and dense composition.
+
+Diamonds are especially useful as a canonical GIWRI construction primitive. A
+common motif sequence may read:
+
+```text
+rail -> chamfer -> diamond locus -> branch / termination
+```
+
+Ritual may elaborate that sequence:
+
+```text
+double rail -> stepped chamfer -> nested/offset diamond -> split terminal
+```
+
+Deranged then activates rather than redesigns it:
+
+```text
+same geometry -> luminous locus -> spectral copies -> travelling energy
+```
+
+Smooth curves remain appropriate when the geometry itself is semantic: orbital
+instruments, seals, lenses, radial diagrams, temporal coils, Hypillary
+projection geometry, field boundaries, and other genuinely continuous or
+rotational phenomena. They should not be used merely to make a frame feel more
+ceremonial.
+
+Frame **families** (Temple, Split Rail, Ward, Open Rail) and frame **motifs** are
+orthogonal. The family says whether a surface is closed, inset, redundant, or
+open. The motif says how its visible edges begin, turn, branch, locate, and
+terminate.
+
+High-visibility identity plates, selector rows, and other deliberately open
+frames should use this motif system instead of relying on bare one- or two-sided
+CSS borders.
+
+This is an instrument-level coverage rule, not merely a preference for hero
+surfaces:
+
+> **A partial perimeter around an instrument is authored geometry. A plain CSS
+> side-border is only a datum or separator, never the instrument's frame.**
+
+Presentation Boundary, Startup Advisory, project/readout instruments, host
+linkage, projection controls, field-camera controls, compact inspectors, and
+similar peripheral instruments should therefore select an authored rail motif
+when they are intentionally open. Internal row dividers, measurement ticks,
+registration axes, table rules, and other subordinate technical datums may
+remain simple strokes when their start/end logic is already obvious from the
+larger instrument.
+
+Near a product mark or identity sigil, frame ornament should become quieter
+rather than more emblematic. Prefer one locus, one transfer, and one resolved
+terminal over repeated chevrons or triangular constructions that could read as
+a second logo.
 
 ---
 
@@ -354,21 +603,41 @@ Typography should carry more of the worldbuilding than literal props.
 Use a three-level system:
 
 1. **Display / ceremonial heading**  
-   large, severe, sparse, optionally serif; used for a small number of major surface titles.
+   severe, sans-serif, and highly authored; reserved for a small number of major surface identities. It may be maximal in scale, weight, compression, layering, cropping, and composition while remaining sparse in vocabulary. Dominant Ritual typography should not rely on serif type as shorthand for ceremony or occult character.
 
 2. **Condensed technical UI face**  
-   panel labels, navigation, table headings, action labels.
+   the primary operational family for Ritual and Subdued: panel labels, navigation, node names, table headings, action labels, structural captions, secondary inscriptions, and most instrument titles. Weight, width, tracking, orientation, and scale should create hierarchy before switching type genre.
 
 3. **Monospace / machine text**  
-   record identities, exact values, commands, digests, timestamps, schema details.
+   record identities, exact values, commands, digests, timestamps, schema details, routing facts, and tiny instrument marginalia.
+
+Typography is not merely content placed inside the instrument. In Ritual presentation it may participate in the instrument's construction.
 
 Useful characteristics:
 
-- spaced capitals;
-- deliberate small caps;
+- extreme scale contrast between ceremonial identity and machine annotation;
+- spaced capitals and deliberate small caps;
 - strict label/value hierarchy;
-- microtext for nonessential instrument annotations;
+- cropped or partially occluded display words where the underlying copy remains recoverable elsewhere;
+- vertical or rotated inscriptions registered to actual structural rails;
+- oversized rank/section numerals used as low-contrast architectural marks;
+- microtext belts attached to conduits, frames, apertures, and instrument edges;
+- split ceremonial/technical labeling: mnemonic name at display scale with exact identity nearby in machine text;
+- controlled registration-offset copies or overprint layers that read as plotted/printed construction rather than glow;
+- background display type treated as **mass rather than contour**: fill-only, faint or translucent, never outlined merely for effect and never given generic neon glow;
+- typographic rules, brackets, and baselines that complete frame geometry;
 - no arbitrary fantasy alphabet replacing readable copy.
+
+Microtext has two distinct roles and should not blur them:
+
+- **readable instrumentation** — exact state, values, identities, or controls that the user may need to inspect at ordinary working scale; this must remain legible and must not depend on decorative density;
+- **microtext material** — low-priority repeated inscriptions, rail notation, registration fragments, or machine marginalia that contribute texture and construction grammar. This may sit below comfortable reading size, but it must never be the sole carrier of important state or interaction meaning.
+
+> **Ceremonial typography may be maximal in scale, layering, and composition while remaining sparse in vocabulary.**
+
+> **Dominant Ritual typography is sans-serif. Maximalism comes from scale, compression, weight, spacing, layering, orientation, and composition—not from switching to a decorative type genre.**
+
+Subdued should remain comparatively conventional: horizontal baselines, restrained scale contrast, condensed technical labels, and monospace exact values. Ritual should use type as structural geometry. Deranged should keep durable labels and exact machine-readable identities registered while allowing secondary overprints, ghost copies, cropped display mass, shimmer, or phase echoes to become more elaborate. Any temporal treatment must still obey the motion doctrine and remain clearly attributable either to real state or to the explicitly selected presentation profile.
 
 Runic/sigil notation should behave like engineering notation: repeatable, learnable, and sparse.
 
@@ -431,10 +700,19 @@ Good uses:
 Bad uses:
 
 - constantly moving "intelligence" backgrounds with no information;
-- undulating strategy manifolds;
-- random particles attached to idle nodes;
-- perpetual pulsing of every live system;
+- undulating strategy manifolds presented as if they encode system state when they do not;
+- random particles attached to idle nodes with no presentation or semantic explanation;
+- perpetual pulsing that can be mistaken for liveness, health, progress, or execution;
 - motion whose only purpose is to imply sophistication.
+
+A narrow exception exists for **explicit presentation-profile demonstration**.
+The first-run calibration specimen may animate non-semantic field, conduit,
+particle, halo, and phase treatments specifically to demonstrate what Ritual or
+Deranged rendering looks like. Operational Deranged may also retain clearly
+presentation-scoped ambient motion when it cannot reasonably be confused with
+workflow state. Such effects must stay visually subordinate to host-backed state,
+must not resemble progress/activity indicators, and must respect reduced-motion
+preferences.
 
 ### 9.1 GPU effects
 
@@ -1003,6 +1281,14 @@ The desktop viewer may expose routing style as a **view preference**, not graph 
 - **Beveled orthogonal** — horizontal/vertical runs with short diagonal chamfers, similar to circuit-board trace routing;
 - **Hard orthogonal** — horizontal/vertical runs with literal right-angle corners.
 
+Presentation profiles may choose different routing defaults while still allowing an operator override. The current desktop defaults are:
+
+- **Subdued → Hard orthogonal**;
+- **Ritual → Beveled orthogonal**;
+- **Deranged → Beveled orthogonal**.
+
+An operator-selected routing override is a local presentation preference. It does not mutate authored Ritual state, and selecting Beveled routing in Subdued or Deranged does not change the active presentation profile.
+
 All edges in one graph view should use the selected style consistently. Changing style must not change connectivity, port-family membership, or authoritative Ritual state. Obstacle avoidance must operate in every style, and the selected path should still clear the same node envelopes.
 
 > **The router chooses where the conduit may pass. The edge style chooses how that route is drawn.**
@@ -1247,6 +1533,7 @@ Before accepting a GUI component or screen, ask:
 - Is glow applied uniformly instead of semantically?
 - Could the same UI be recolored and passed off as a crypto or AI dashboard?
 - Are decorative glyphs random, or do they belong to a repeatable grammar?
+- Are frame/rail curves carrying real radial or field meaning, or merely replacing stronger faceted construction?
 - Are there generic pill tabs where a stronger integrated control could exist?
 - Is the composition perfectly balanced simply because grid/flex made it easy?
 - Is literal fantasy decoration doing work the graphic system should do?
@@ -1273,7 +1560,8 @@ The following are not part of the current GIWRI direction:
 - fake confidence/intelligence meters without a real defined metric;
 - decorative 3D charts with no decision value;
 - large amounts of photoreal gothic furniture;
-- hard-coded lore concepts that redefine technical semantics.
+- hard-coded lore concepts that redefine technical semantics;
+- ornamental curls, loops, and spline-heavy frame terminals used merely as a shorthand for Ritual/Deranged intensity.
 
 ---
 
@@ -1296,7 +1584,8 @@ Useful findings so far:
 - keeping text/controls in DOM while placing GPU underlay/overlay effects around them is promising;
 - mobile requires a dedicated product surface;
 - the strongest current visual direction is anti-real magitek with purple/green GIWRI identity and restrained gold/blue secondary magic;
-- removing rounded-card defaults and industrial hazard motifs improves specificity.
+- removing rounded-card defaults and industrial hazard motifs improves specificity;
+- the strongest frame/rail identity is angular: chamfers, diamonds, stepped joints, split rails, and faceted terminals scale more coherently than decorative curves and match the graph language better.
 - Escher-like interlocking geometry and sacred-geometry scaffolds are promising when they are tied to real graph structure rather than used as arbitrary decoration;
 - derived schema regions and longitudinal statistics can provide data-driven "greebling" whose visual complexity remains explainable from analysis;
 
@@ -1324,3 +1613,7 @@ A concise statement for future UI work:
 And a corresponding visual target:
 
 > **More deranged, but reproducible.**
+
+And for construction grammar:
+
+> **Faceted machinery; curves only when the geometry itself earns them.**

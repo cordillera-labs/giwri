@@ -1,0 +1,188 @@
+/*
+ * Decorative frame motifs.
+ *
+ * Frame families define containment. Motifs define authored corners, terminals,
+ * and ornamental rail endings. GIWRI construction is deliberately faceted:
+ * straight rails, chamfers, stepped joints, diamonds, and explicit terminals.
+ * A partial frame must read as deliberate construction rather than a rectangle
+ * with missing sides.
+ */
+
+.motif-host,
+.motif-rule-host,
+.motif-rail-host {
+  position: relative;
+}
+
+.frame-motif {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  color: var(--giwri-color-authority);
+}
+
+.frame-motif path,
+.frame-motif rect,
+.frame-motif circle {
+  vector-effect: non-scaling-stroke;
+}
+
+.frame-motif .motif-primary,
+.frame-motif .motif-secondary,
+.frame-motif .motif-terminal,
+.frame-motif .motif-knot,
+.frame-motif .motif-spectral path {
+  fill: none;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+
+.frame-motif .motif-primary {
+  stroke: color-mix(in srgb, var(--giwri-color-authority) 72%, transparent);
+  stroke-width: 1.15;
+}
+
+.frame-motif .motif-secondary {
+  stroke: color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
+  stroke-width: 0.9;
+}
+
+.frame-motif .motif-terminal,
+.frame-motif .motif-knot {
+  stroke: color-mix(in srgb, var(--giwri-color-authority) 66%, transparent);
+  stroke-width: 1.05;
+}
+
+.frame-motif .motif-locus {
+  fill: color-mix(in srgb, var(--giwri-color-field) 92%, transparent);
+  stroke: color-mix(in srgb, var(--giwri-color-selected) 66%, transparent);
+  stroke-width: 1;
+}
+
+.frame-motif .motif-locus-secondary {
+  opacity: 0.58;
+}
+
+.frame-motif .motif-spectral {
+  display: none;
+}
+
+.frame-motif .motif-spectral path {
+  stroke: color-mix(in srgb, var(--giwri-color-historical) 32%, transparent);
+  stroke-width: 0.8;
+  stroke-dasharray: 18 7 2 9;
+}
+
+/* A motif owns the visible partial-frame edge. Remove the old plain strokes. */
+
+.motif-host > :not(.frame-motif),
+.motif-rule-host > :not(.frame-motif),
+.motif-rail-host > :not(.frame-motif) {
+  position: relative;
+  z-index: 5;
+}
+
+/* Open instrument perimeters use a shared authored rail rather than arbitrary
+ * combinations of border-top / border-left / border-right. The host keeps its
+ * fill and layout; the SVG owns the partial perimeter. */
+.motif-rail-host > .frame-motif--rail {
+  inset: -1px 0 0;
+  height: calc(100% + 1px);
+  opacity: 0.8;
+}
+
+.motif-rail-host.motif-right > .frame-motif--rail {
+  transform: scaleX(-1);
+  transform-origin: center;
+}
+
+/* Row rules replace dead-ended top borders with bracket/terminal construction. */
+
+/* Legacy cap-only treatment is retained only as a fallback for surfaces that
+ * have not opted into the authored rail component. Converted instrument-level
+ * surfaces suppress these pseudo-elements so they do not double the motif. */
+
+/* Subdued uses the sparsest expression of the canonical faceted grammar. */
+.profile-host[data-intensity="subdued"] .frame-motif .motif-ritual {
+  display: none;
+}
+
+.profile-host[data-intensity="subdued"] .frame-motif .motif-machined {
+  display: block;
+}
+
+.profile-host[data-intensity="subdued"] .frame-motif .motif-primary {
+  stroke: color-mix(in srgb, var(--giwri-color-inspection) 56%, transparent);
+}
+
+.profile-host[data-intensity="subdued"] .frame-motif .motif-secondary {
+  stroke: color-mix(in srgb, var(--giwri-color-structure) 38%, transparent);
+}
+
+/* Ritual keeps the same angular grammar and increases articulation instead
+ * of introducing ornamental curves. Diamonds, split rails, stepped branches,
+ * and chamfers should remain legible under arbitrary host aspect ratios. */
+.profile-host[data-intensity="ritual"] .frame-motif .motif-machined {
+  display: none;
+}
+
+.profile-host[data-intensity="ritual"] .frame-motif .motif-ritual {
+  display: block;
+}
+
+/* Deranged keeps the Ritual frame skeleton exactly coherent and spends more
+ * on spectral copies, light, and motion rather than geometric complication. */
+.profile-host[data-intensity="deranged"] .frame-motif .motif-machined {
+  display: none;
+}
+
+.profile-host[data-intensity="deranged"] .frame-motif .motif-ritual,
+.profile-host[data-intensity="deranged"] .frame-motif .motif-spectral {
+  display: block;
+}
+
+.profile-host[data-intensity="deranged"] .frame-motif .motif-primary {
+  stroke: color-mix(in srgb, var(--giwri-color-authority) 78%, transparent);
+  filter: drop-shadow(
+    0 0 4px color-mix(in srgb, var(--giwri-color-authority) 14%, transparent)
+  );
+}
+
+.profile-host[data-intensity="deranged"] .frame-motif .motif-secondary {
+  stroke: color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent);
+}
+
+.profile-host[data-intensity="deranged"] .frame-motif .motif-spectral {
+  animation: giwri-frame-motif-phase 4.8s ease-in-out infinite;
+}
+
+.profile-host[data-intensity="deranged"] .frame-motif .motif-spectral path {
+  animation: giwri-frame-motif-travel 5.8s linear infinite;
+}
+
+@keyframes giwri-frame-motif-phase {
+  0%,
+  100% {
+    opacity: 0.42;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+@keyframes giwri-frame-motif-travel {
+  to {
+    stroke-dashoffset: -72;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .frame-motif .motif-spectral,
+  .frame-motif .motif-spectral path {
+    animation: none !important;
+  }
+}

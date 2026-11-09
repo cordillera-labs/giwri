@@ -1,436 +1,152 @@
 /*
- * First-run art-direction corrections.
+ * First-run presentation calibration.
  *
- * The presentation chooser is one decision instrument, not a dashboard of
- * competing cards. Peripheral setup/readout surfaces therefore use lighter
- * edge construction and the central decision chamber owns the visual mass.
- * These rules affect presentation only; colors/effect strength come from the
- * shared presentation-token contract.
+ * One live specimen, one indexed selector, one local presentation decision.
+ * This surface demonstrates the selected presentation posture directly rather
+ * than presenting three product-like preview cards.
  */
-.intensity-shell .selector {
-  width: min(60vw, 900px);
-  top: 48.5%;
-}
 
-.intensity-shell .selector h1 {
-  max-width: 720px;
-  font-size: clamp(2rem, 3.1vw, 3.25rem);
-  line-height: 1.04;
-}
+/* The specimen is the preview. Profiles alter its construction, not a card. */
 
-.intensity-shell .profile-frame {
-  margin-top: 31px;
-  background: color-mix(in srgb, var(--giwri-color-field) 42%, transparent);
-}
+/* -----------------------------------------------------------------------
+ * Profile architecture calibration
+ *
+ * The whole central calibration machine inherits the selected presentation
+ * grammar. The specimen is not the only changing patch: enclosure, massing,
+ * type, selector rail, and action terminus all participate so the three
+ * profiles remain distinguishable at coarse/blurred scale.
+ * -------------------------------------------------------------------- */
 
-.intensity-shell .profile {
-  min-height: 312px;
-  padding: 26px 16px 22px;
-}
+/* Subdued: compact drafting/scope machine with explicit orthogonal datums. */
 
-/*
- * The three choices preview three presentation materialities, not three product
- * tiers. Subdued is a plain constructed plate, Ritual is the native hybrid
- * instrument, and Deranged is a field-heavy aperture. Their capability remains
- * identical; only the presentation layer changes.
+/* Ritual: the canonical constructed/conjured workstation apparatus. */
+
+/* Deranged: Ritual at maximal presentation bandwidth.
+ *
+ * The calibration machine keeps the Ritual chassis and graph registration.
+ * Difference comes from field density, animated conduit energy, spectral
+ * echoes, luminous secondary contours, and richer ornament—not from making
+ * the controls or durable apparatus look mechanically broken.
  */
-.intensity-shell .profile:first-child {
-  clip-path: none;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--giwri-color-plate) 96%, transparent),
-    color-mix(in srgb, var(--giwri-color-field) 72%, transparent)
-  );
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 28%,
-    transparent
-  );
-  box-shadow: inset 0 0 0 1px
-    color-mix(in srgb, var(--giwri-color-ink) 4%, transparent);
-}
 
-.intensity-shell .profile:nth-child(2) {
-  clip-path: polygon(
-    0 12px,
-    12px 0,
-    calc(100% - 12px) 0,
-    100% 12px,
-    100% 100%,
-    0 100%
-  );
-  background:
-    linear-gradient(
-      135deg,
-      color-mix(in srgb, var(--giwri-color-authority) 7%, transparent),
-      transparent 36%
-    ),
-    color-mix(in srgb, var(--giwri-color-plate) 88%, transparent);
-}
-
-.intensity-shell .profile:last-child {
-  clip-path: polygon(
-    0 18px,
-    18px 0,
-    calc(100% - 32px) 0,
-    100% 32px,
-    100% calc(100% - 18px),
-    calc(100% - 18px) 100%,
-    24px 100%,
-    0 calc(100% - 24px)
-  );
-  background:
-    radial-gradient(
-      circle at 50% 31%,
-      color-mix(in srgb, var(--giwri-color-historical) 13%, transparent),
-      transparent 34%
-    ),
-    linear-gradient(
-      145deg,
-      color-mix(in srgb, var(--giwri-color-selected) 7%, transparent),
-      transparent 44%
-    ),
-    color-mix(in srgb, var(--giwri-color-field) 86%, transparent);
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 38%,
-    transparent
-  );
-}
-
-/*
- * The recommended posture belongs to the card's constructed face. Keeping the
- * tab inside that face avoids the card clip-path amputating it while preserving
- * the recommendation as a label rather than a floating badge.
- */
-.intensity-shell .profile.recommended {
-  padding-top: 34px;
-}
-
-.intensity-shell .profile .recommendation {
-  top: 5px;
-  left: 18%;
-  right: 18%;
-  height: 20px;
-  background: color-mix(in srgb, var(--giwri-color-field) 88%, transparent);
-}
-
-/*
- * There is only one implemented first-run decision: presentation intensity.
- * The inherited five-step setup rail implied completed and future onboarding
- * state that GIWRI does not actually own. Remove that fictional progress
- * instrument entirely; project and Ritual resolution remain on their real,
- * host-backed surface after the presentation choice is persisted.
- */
-.intensity-shell .step-rail {
-  display: none;
-}
-
-/*
- * With the fictional setup rail gone, retain only a quiet construction datum
- * below the identity plate. This is static registration geometry rather than
- * progress, navigation, or workflow state: it gives the left flank structure
- * without replacing the removed rail with another semantic-looking widget.
- */
-.intensity-shell .brand::after {
-  content: "";
-  position: absolute;
-  left: 22px;
-  top: calc(100% + 12px);
-  width: 42px;
-  height: min(34vh, 260px);
-  pointer-events: none;
-  opacity: 0.34;
-  background:
-    linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--giwri-color-inspection) 46%, transparent) 0 1px,
-      transparent 1px
-    ),
-    repeating-linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--giwri-color-inspection) 26%, transparent) 0 1px,
-      transparent 1px 17px
-    );
-  mask-image: linear-gradient(to bottom, black 0 82%, transparent 100%);
-}
-
-.intensity-shell[data-intensity="subdued"] .brand::after {
-  opacity: 0.2;
-}
-
-.intensity-shell[data-intensity="deranged"] .brand::after {
-  opacity: 0.46;
-}
-
-/* Stable orientation fragments are lighter than the active decision surface. */
-.intensity-shell .brand,
-.intensity-shell .advisory,
-.intensity-shell .profile-readout {
-  clip-path: none;
-  box-shadow: none;
-  border: 0;
-}
-
-.intensity-shell .brand {
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--giwri-color-plate) 94%, transparent),
-    color-mix(in srgb, var(--giwri-color-plate) 72%, transparent) 74%,
-    transparent
-  );
-  border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 45%, transparent);
-  border-left: 1px solid
-    color-mix(in srgb, var(--giwri-color-selected) 32%, transparent);
-}
-
-.intensity-shell .advisory {
-  width: 260px;
-  background: linear-gradient(
-    270deg,
-    color-mix(in srgb, var(--giwri-color-plate) 90%, transparent),
-    color-mix(in srgb, var(--giwri-color-plate) 62%, transparent) 82%,
-    transparent
-  );
-  border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 34%, transparent);
-  border-right: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 28%, transparent);
-}
-
-.intensity-shell .profile-readout {
-  width: 260px;
-  background: linear-gradient(
-    270deg,
-    color-mix(in srgb, var(--giwri-color-plate) 82%, transparent),
-    color-mix(in srgb, var(--giwri-color-plate) 50%, transparent) 80%,
-    transparent
-  );
-  border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-historical) 23%, transparent);
-  border-right: 1px solid
-    color-mix(in srgb, var(--giwri-color-historical) 30%, transparent);
-}
-
-/* The ambient ellipses establish a field; they should not become the subject. */
-.intensity-shell .field {
-  opacity: var(--giwri-ambient-field-opacity);
-}
-
-/*
- * Subdued is deliberately not "Ritual with less glow". Its selected shell
- * removes the non-semantic orbital field, neutralizes the lore-colored lede,
- * and gives the Subdued preview a rectilinear registration mark rather than an
- * occult orbit. The other two previews remain visible as the available richer
- * presentation choices.
- */
-.intensity-shell[data-intensity="subdued"] .field {
-  opacity: 0;
-}
-
-.intensity-shell[data-intensity="subdued"] .selector .lede {
-  color: color-mix(
-    in srgb,
-    var(--giwri-color-ink) 66%,
-    var(--giwri-color-muted)
-  );
-}
-
-.intensity-shell .profile:first-child .preview-ring {
-  inset: 20px;
-  border-radius: 0;
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 58%,
-    transparent
-  );
-}
-
-.intensity-shell .profile:first-child .preview-axis {
-  width: 66px;
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 52%,
-    transparent
-  );
-  transform: none;
-}
-
-.intensity-shell .profile:first-child .preview-axis::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: -33px;
-  height: 66px;
-  border-left: 1px solid
-    color-mix(in srgb, var(--giwri-color-inspection) 34%, transparent);
-}
-
-/*
- * Ritual is a deliberately intermediate posture, not the default geometry left
- * between two authored extremes. Its preview uses one stable ceremonial orbit,
- * one restrained secondary contour, and a single inspection axis. The marks
- * preview visual grammar only; they do not stand for workflow state.
- */
-.intensity-shell .profile:nth-child(2) .preview-ring {
-  inset: 12px;
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 58%,
-    transparent
-  );
-  transform: rotate(8deg) scaleY(0.82);
-}
-
-.intensity-shell .profile:nth-child(2) .preview-ring::before {
-  inset: 18px;
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 42%,
-    transparent
-  );
-  transform: rotate(-24deg) scaleY(0.78);
-}
-
-.intensity-shell .profile:nth-child(2) .preview-ring::after {
-  display: none;
-}
-
-.intensity-shell .profile:nth-child(2) .preview-axis {
-  width: 82px;
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 46%,
-    transparent
-  );
-  transform: rotate(36deg);
-}
-
-.intensity-shell .profile:nth-child(2) .preview-axis::before,
-.intensity-shell .profile:nth-child(2) .preview-axis::after {
-  display: none;
-}
-
-/*
- * Ritual's selected appearance preview gets one deliberately slow piece of
- * conjured motion. This is permitted because first-run is an explicit
- * presentation preview, not an operational surface; the motion carries no
- * workflow meaning and stops entirely under reduced-motion preference.
- * Subdued therefore stays still, Ritual demonstrates restrained motion, and
- * Deranged remains the only profile with the full animated WebGL field.
- */
-.intensity-shell .profile:nth-child(2).selected .preview-ring {
-  animation: ritual-preview-orbit 18s linear infinite;
-}
-
-@keyframes ritual-preview-orbit {
-  from {
-    transform: rotate(8deg) scaleY(0.82);
-  }
+@keyframes giwri-calibration-trace-forward {
   to {
-    transform: rotate(368deg) scaleY(0.82);
+    stroke-dashoffset: -96;
   }
 }
 
-/*
- * Deranged should advertise a different rendering posture before selection,
- * not merely the same Ritual seal with a brighter center. The denser radial
- * registration is an explicit appearance preview: it carries no workflow
- * meaning and is not reused as operational state ornament.
- */
-.intensity-shell .profile:last-child .preview-ring {
-  inset: 5px;
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 62%,
-    transparent
-  );
-  transform: rotate(9deg) scaleY(0.92);
-}
-
-.intensity-shell .profile:last-child .preview-ring::before {
-  inset: 13px;
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 50%,
-    transparent
-  );
-  transform: rotate(41deg) scaleY(0.5);
-}
-
-.intensity-shell .profile:last-child .preview-ring::after {
-  inset: 25px;
-  border-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 52%,
-    transparent
-  );
-  transform: rotate(-48deg) scaleY(0.78);
-}
-
-.intensity-shell .profile:last-child .preview-axis {
-  width: 106px;
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 54%,
-    transparent
-  );
-  transform: rotate(72deg);
-}
-
-.intensity-shell .profile:last-child .preview-axis::before,
-.intensity-shell .profile:last-child .preview-axis::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: -1px;
-  width: 106px;
-  border-top: 1px solid
-    color-mix(in srgb, var(--giwri-color-authority) 34%, transparent);
-  transform-origin: center;
-}
-
-.intensity-shell .profile:last-child .preview-axis::before {
-  transform: rotate(58deg);
-}
-
-.intensity-shell .profile:last-child .preview-axis::after {
-  border-top-color: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 30%,
-    transparent
-  );
-  transform: rotate(-57deg);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .intensity-shell .profile:nth-child(2).selected .preview-ring {
-    animation: none;
+@keyframes giwri-calibration-trace-reverse {
+  to {
+    stroke-dashoffset: 96;
   }
 }
 
-@media (max-width: 1180px) {
-  .intensity-shell .selector {
-    width: 58vw;
+@keyframes giwri-calibration-echo {
+  0%,
+  100% {
+    opacity: 0.46;
   }
-
-  .intensity-shell .selector h1 {
-    font-size: clamp(1.9rem, 3vw, 2.35rem);
+  50% {
+    opacity: 0.9;
   }
+}
 
-  .intensity-shell .profile {
-    min-height: 290px;
-    padding-inline: 12px;
+@keyframes giwri-calibration-cap-phase {
+  0%,
+  100% {
+    opacity: 0.55;
   }
-
-  .intensity-shell .preview {
-    width: 110px;
-    height: 110px;
+  50% {
+    opacity: 1;
   }
+}
 
-  .intensity-shell .advisory,
-  .intensity-shell .profile-readout {
-    width: 220px;
+@keyframes giwri-calibration-selected-node {
+  0%,
+  100% {
+    filter: drop-shadow(
+      0 0 2px color-mix(in srgb, var(--giwri-color-selected) 28%, transparent)
+    );
+  }
+  50% {
+    filter: drop-shadow(
+      0 0 8px color-mix(in srgb, var(--giwri-color-selected) 58%, transparent)
+    );
+  }
+}
+
+@keyframes giwri-calibration-contour-energy {
+  0%,
+  100% {
+    opacity: 0.68;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes giwri-calibration-rail-breathe {
+  0%,
+  100% {
+    opacity: 0.58;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes giwri-calibration-locus {
+  0%,
+  100% {
+    filter: drop-shadow(
+      0 0 3px color-mix(in srgb, var(--giwri-color-selected) 28%, transparent)
+    );
+  }
+  50% {
+    filter: drop-shadow(
+      0 0 9px color-mix(in srgb, var(--giwri-color-selected) 58%, transparent)
+    );
+  }
+}
+
+@keyframes giwri-calibration-field-a {
+  0% {
+    transform: rotate(-7deg) scale(1);
+    opacity: 0.62;
+  }
+  50% {
+    transform: rotate(5deg) scale(1.025);
+    opacity: 0.82;
+  }
+  100% {
+    transform: rotate(17deg) scale(1);
+    opacity: 0.62;
+  }
+}
+
+@keyframes giwri-calibration-field-b {
+  0% {
+    transform: rotate(13deg) scale(1);
+    opacity: 0.56;
+  }
+  50% {
+    transform: rotate(-2deg) scale(1.04);
+    opacity: 0.78;
+  }
+  100% {
+    transform: rotate(-17deg) scale(1);
+    opacity: 0.56;
+  }
+}
+
+@keyframes giwri-calibration-orbit-a {
+  to {
+    transform: rotate(389deg);
+  }
+}
+
+@keyframes giwri-calibration-orbit-b {
+  to {
+    transform: rotate(-398deg);
   }
 }

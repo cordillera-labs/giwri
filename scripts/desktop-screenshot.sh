@@ -17,9 +17,10 @@ case "${1:-}" in
     --viewer-deranged) surface="viewer-deranged"; shift ;;
     --viewer-inspector) surface="viewer-inspector"; shift ;;
     --viewer-static-plan) surface="viewer-static-plan"; shift ;;
+    --viewer-hypillary) surface="viewer-hypillary"; shift ;;
     --*)
         printf "desktop-screenshot.sh: unrecognized option '%s'\n" "$1" >&2
-        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--first-run-subdued|--first-run-deranged|--selection|--selection-subdued|--selection-warning|--viewer|--viewer-subdued|--viewer-deranged|--viewer-inspector|--viewer-static-plan] [output.png]\n' >&2
+        printf 'usage: scripts/desktop-screenshot.sh [--first-run|--first-run-subdued|--first-run-deranged|--selection|--selection-subdued|--selection-warning|--viewer|--viewer-subdued|--viewer-deranged|--viewer-inspector|--viewer-static-plan|--viewer-hypillary] [output.png]\n' >&2
         exit 2
         ;;
 esac
@@ -64,7 +65,7 @@ export NO_AT_BRIDGE=1
 
 launch_dir="$repo_root"
 fixture_dir=''
-if [[ "$surface" == "viewer" || "$surface" == "viewer-subdued" || "$surface" == "viewer-deranged" || "$surface" == "viewer-inspector" || "$surface" == "viewer-static-plan" || "$surface" == "selection" || "$surface" == "selection-subdued" ]]; then
+if [[ "$surface" == "viewer" || "$surface" == "viewer-subdued" || "$surface" == "viewer-deranged" || "$surface" == "viewer-inspector" || "$surface" == "viewer-static-plan" || "$surface" == "viewer-hypillary" || "$surface" == "selection" || "$surface" == "selection-subdued" ]]; then
     fixture_dir="$runtime_dir/viewer-project"
     mkdir -p "$fixture_dir"
     cp "$repo_root/examples/boundary-summons/ritual.toml" "$fixture_dir/ritual.toml"
@@ -146,7 +147,9 @@ def mapped_geometry(window):
     return geo
 
 window = None
-for _ in range(80):
+# Poll for the window; 60s is a ceiling for a slow host, not an expected time.
+window_deadline = time.monotonic() + 60.0
+while time.monotonic() < window_deadline:
     for candidate in descendants(root):
         try:
             if window_pid(candidate) == app_pid and mapped_geometry(candidate):
@@ -187,7 +190,9 @@ def viewer_graph_frame(image):
 
 def materialized_lens_frame(reference, image):
     width, height = image.size
-    box = (20, max(430, height - 320), min(560, width), max(440, height - 60))
+    # Static Plan is now a summoned Ward registered to the right-side
+    # instrument rail rather than a lower-left dashboard card.
+    box = (max(560, width - 520), max(300, height - 440), width - 70, height - 60)
     histogram = ImageChops.difference(reference.crop(box).convert("L"), image.crop(box).convert("L")).histogram()
     return sum(histogram[6:]) >= 1800
 
@@ -201,15 +206,28 @@ def rank_handoff_frame(reference, image):
     graph_box = (50, 180, min(1050, width), min(520, height))
     return changed_pixels(reference, image, projection_box) >= 250 and changed_pixels(reference, image, graph_box) >= 2400
 
-def wait_for_frame(predicate, description, timeout):
-    deadline = time.monotonic() + timeout
+# Every wait below is on visible state. A timeout is only a ceiling that turns
+# a hang into a failure; nothing waits for a fixed time and assumes the app has
+# caught up. Hosts differ widely in render speed (a software-rendered runner
+# can take seconds per frame), so ceilings are generous and every wait logs how
+# long it took, which is what a failure on a slow runner needs to show.
+STATE_CEILING = 30.0
+
+def wait_for_frame(predicate, description, timeout=STATE_CEILING, fatal=True):
+    started = time.monotonic()
+    deadline = started + timeout
     last_geo = last_image = None
     while time.monotonic() < deadline:
         try: last_geo, last_image = capture_window()
         except RuntimeError:
             time.sleep(0.2); continue
-        if predicate(last_image): return last_geo, last_image
+        if predicate(last_image):
+            print(f"state reached after {time.monotonic() - started:.2f}s: {description}", file=sys.stderr)
+            return last_geo, last_image
         time.sleep(0.2)
+    if not fatal:
+        print(f"state not reached within {timeout:.0f}s, retrying: {description}", file=sys.stderr)
+        return None
     if last_image is not None:
         out.parent.mkdir(parents=True, exist_ok=True); last_image.save(out)
         mean, stddev, color_count = frame_metrics(last_image)
@@ -219,47 +237,144 @@ def wait_for_frame(predicate, description, timeout):
 
 def click(x, y, settle=0.35):
     window.warp_pointer(int(round(x)), int(round(y))); d.sync()
-    xtest.fake_input(d, X.ButtonPress, 1); xtest.fake_input(d, X.ButtonRelease, 1); d.sync(); time.sleep(settle)
+    xtest.fake_input(d, X.ButtonPress, 1); xtest.fake_input(d, X.ButtonRelease, 1)
+    # Park the pointer off any control straight away: a pointer left resting
+    # on a control with a title shows a native tooltip window, which the
+    # capture would include as an opaque box.
+    window.warp_pointer(2, 2); d.sync(); time.sleep(settle)
 
 def press_key(name, settle=0.12):
     keycode = d.keysym_to_keycode(XK.string_to_keysym(name))
     if keycode == 0: raise RuntimeError(f"X11 could not resolve key {name}")
     xtest.fake_input(d, X.KeyPress, keycode); xtest.fake_input(d, X.KeyRelease, keycode); d.sync(); time.sleep(settle)
 
+def act_until(action, predicate, description, attempts=3, ceiling=10.0):
+    """Repeat an idempotent action until its visible result appears.
+
+    An input that arrives while a slow host is still rendering can be lost;
+    re-sending an idempotent one (choosing the same row, clicking the same
+    node) is safe, and is what a person would do.
+    """
+    for attempt in range(1, attempts + 1):
+        action()
+        result = wait_for_frame(predicate, f"{description} (attempt {attempt})", ceiling, fatal=attempt == attempts)
+        if result is not None: return result
+
+def specimen_readout_box(geo):
+    """The first-run specimen's profile readout, which names the active profile."""
+    return (int(geo.width * 0.62), int(geo.height * 0.5), int(geo.width * 0.86), int(geo.height * 0.77))
+
+def selection_catalog_box(geo):
+    """The tracked-Ritual catalog that only the selection surface draws."""
+    return (int(geo.width * 0.54), 300, geo.width - 42, 512)
+
+def viewer_entry_box(geo):
+    """The Viewer entry control, which lights when a tracked Ritual is chosen."""
+    return (int(geo.width * 0.54), geo.height - 82, geo.width - 42, geo.height - 30)
+
+def rail_slot_band(geo):
+    """The instrument rail's ward slot (components/rail.css: rail 320px wide,
+    12px from the right; slot between the Field Camera and the seals)."""
+    return (geo.width - 310, 240, geo.width - 22, geo.height - 120)
+
+def ritual_field_geometry(geo):
+    """Return the current native Ritual field box in window coordinates."""
+    left = 28
+    top = 80
+    right_inset = 40 if geo.width <= 1180 else 34
+    bottom_inset = 52 if geo.width <= 1180 else 50
+    return left, top, geo.width - right_inset, geo.height - bottom_inset
+
 def ritual_world_to_window(geo, world_x, world_y, world_width=960, world_height=560):
     """Project initial-fit Ritual coordinates through the rendered SVG viewport.
 
-    App.svelte places .ritual-field at 9vh 7vw 10vh. The SVG uses the initial
-    1x camera viewport and the default xMidYMid meet aspect-ratio behavior.
-    Keeping the witness in this same geometry avoids hard-coding one accidental
-    native-window pixel for a graph node.
+    Keep this in lock-step with ritual-operational-art-direction.css. The
+    witness deliberately derives node placement from the presentation contract
+    rather than accumulating fixed screen coordinates as the workstation moves.
     """
-    field_x = geo.width * 0.07
-    field_y = geo.height * 0.09
-    field_width = geo.width * 0.86
-    field_height = geo.height * 0.81
+    field_left, field_top, field_right, field_bottom = ritual_field_geometry(geo)
+    field_width = field_right - field_left
+    field_height = field_bottom - field_top
     scale = min(field_width / world_width, field_height / world_height)
     rendered_width = world_width * scale
     rendered_height = world_height * scale
-    origin_x = field_x + (field_width - rendered_width) / 2
-    origin_y = field_y + (field_height - rendered_height) / 2
+    origin_x = field_left + (field_width - rendered_width) / 2
+    origin_y = field_top + (field_height - rendered_height) / 2
     return origin_x + world_x * scale, origin_y + world_y * scale
 
-wait_for_frame(painted_frame, "initial GIWRI application paint", 10.0)
-SUBDUED=(350,390); RITUAL=(550,390); DERANGED=(750,390); CONTINUE=(550,585)
-if surface == "first-run-subdued": click(*SUBDUED, settle=0.55)
-elif surface == "first-run-deranged": click(*DERANGED, settle=0.75)
-elif surface in {"selection","selection-subdued","selection-warning","viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan"}:
-    profile = SUBDUED if surface in {"selection-subdued","viewer-subdued"} else DERANGED if surface == "viewer-deranged" else RITUAL
-    click(*profile, settle=0.2); click(*CONTINUE, settle=0.05 if surface == "selection-warning" else 1.1)
+
+def selection_resolution_points(geo):
+    """Return authored-binding and Viewer-terminus points for the resolution machine.
+
+    Keep this in lock-step with selection-surface-art-direction.css. The
+    selection surface is deliberately asymmetric now, so the old centered
+    startup coordinates are no longer valid screenshot controls.
+    """
+    chamber_left = geo.width * (0.54 if geo.width <= 1120 else 0.55)
+    chamber_right = geo.width - (42 if geo.width <= 1120 else 58)
+    chamber_center = (chamber_left + chamber_right) / 2
+    # The first tracked binding follows the heading and PROJECT readout in the
+    # chamber that begins at y=302. Its 50px row is centered around ~400px.
+    catalog_y = 400
+    # The Viewer terminus is fixed 30px from the lower edge and is ~38px high.
+    enter_y = geo.height - 49
+    return chamber_center, catalog_y, chamber_center, enter_y
+
+wait_for_frame(painted_frame, "initial GIWRI application paint")
+# First-run profile selection deliberately uses the accessible control order
+# rather than screen coordinates. The calibration machine is allowed to change
+# silhouette and move its detent rail between presentation profiles without
+# making the native screenshot witness depend on those presentation details.
+# The first three focusable controls are Subdued, Ritual, Deranged; Continue is
+# fourth. Selecting a profile leaves focus on that detent.
+RITUAL_INDEX = 2  # the default profile; selecting it changes nothing visible
+
+def select_presentation_profile(index, continue_into_app=False, await_selection=True):
+    geo, before = capture_window()
+    for _ in range(index):
+        press_key("Tab")
+    press_key("Return")
+    if index != RITUAL_INDEX:
+        box = specimen_readout_box(geo)
+        wait_for_frame(lambda image: changed_pixels(before, image, box) >= 1200, f"presentation profile {index} applied to the specimen readout")
+    if not continue_into_app:
+        return
+    _, calibrated = capture_window()
+    for _ in range(4 - index):
+        press_key("Tab")
+    press_key("Return")
+    if await_selection:
+        box = selection_catalog_box(geo)
+        wait_for_frame(lambda image: changed_pixels(calibrated, image, box) >= 3000, "Project / Ritual selection surface")
+
+if surface == "first-run-subdued":
+    select_presentation_profile(1)
+elif surface == "first-run-deranged":
+    select_presentation_profile(3)
+elif surface in {"selection","selection-subdued","selection-warning","viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan","viewer-hypillary"}:
+    profile_index = 1 if surface in {"selection-subdued","viewer-subdued"} else 3 if surface == "viewer-deranged" else 2
+    # The warning witness must see the resolution instrument before it
+    # settles, so it does not wait for the settled selection surface.
+    select_presentation_profile(
+        profile_index,
+        continue_into_app=True,
+        await_selection=surface != "selection-warning",
+    )
     if surface == "selection-warning":
         _, resolving_project = capture_window(); warning_box=(190,309,910,391)
-        wait_for_frame(lambda image: changed_pixels(resolving_project,image,warning_box)>=250,"settled project-resolution warning instrument",8.0)
-    if surface in {"selection","selection-subdued","viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan"}:
-        if surface == "viewer-deranged": time.sleep(1.2)
-        click(550,515,settle=0.65)
-    if surface in {"viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan"}:
-        click(550,690,settle=0.2); wait_for_frame(viewer_graph_frame,"canonical Ritual graph",12.0)
+        wait_for_frame(lambda image: changed_pixels(resolving_project,image,warning_box)>=250,"settled project-resolution warning instrument")
+    if surface in {"selection","selection-subdued","viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan","viewer-hypillary"}:
+        selection_geo, unchosen = capture_window()
+        catalog_x, catalog_y, enter_x, enter_y = selection_resolution_points(selection_geo)
+        entry_box = viewer_entry_box(selection_geo)
+        act_until(
+            lambda: click(catalog_x, catalog_y),
+            lambda image: changed_pixels(unchosen, image, entry_box) >= 400,
+            "tracked Ritual chosen and Viewer entry ready",
+            attempts=4,
+        )
+    if surface in {"viewer","viewer-subdued","viewer-deranged","viewer-inspector","viewer-static-plan","viewer-hypillary"}:
+        click(enter_x, enter_y); wait_for_frame(viewer_graph_frame,"canonical Ritual graph")
     if surface == "viewer-inspector":
         # boundary-summons has four single-node ranks. layoutRitualDefinition
         # therefore places publish-report at world (840, 280) in the initial
@@ -267,18 +382,69 @@ elif surface in {"selection","selection-subdued","selection-warning","viewer","v
         # native window instead of guessing a fixed screen pixel.
         graph_geo, compact_baseline = capture_window()
         node_x, node_y = ritual_world_to_window(graph_geo, 840, 280)
-        click(node_x, node_y, settle=0.45)
-        _, selected_right_edge = wait_for_frame(
+        _, selected_right_edge = act_until(
+            lambda: click(node_x, node_y),
             lambda image: changed_pixels(compact_baseline,image,(600,120,min(1095,graph_geo.width),520))>=600,
-            "selected right-edge Viewer node and compact inspector",4.0)
-        press_key("Tab"); press_key("Return",settle=0.2)
-        inspector_box=(600,70,min(1095,graph_geo.width),560)
-        wait_for_frame(lambda image: changed_pixels(selected_right_edge,image,inspector_box)>=1800,"expanded right-edge Viewer inspector",4.0)
+            "selected right-edge Viewer node and compact inspector")
+        # publish-report is the last focusable graph node. Pointer selection
+        # focuses that authored node, so ordinary Tab order enters the inspector
+        # at PIN and then DEEPEN. This exercises the real accessible control
+        # sequence without guessing button coordinates from a visual layout.
+        # Pinning moves inspection into the instrument rail's ward slot, and
+        # keeps keyboard focus on PIN; deepening then grows the Ward upward
+        # in the same slot. Both are witnessed in that slot.
+        ward_band = rail_slot_band(graph_geo)
+        press_key("Tab")
+        press_key("Return")
+        _, pinned_inspector = wait_for_frame(
+            lambda image: changed_pixels(selected_right_edge, image, ward_band) >= 450,
+            "pinned Viewer inspector in the rail's ward slot",
+        )
+        press_key("Tab")
+        press_key("Return")
+        wait_for_frame(
+            lambda image: changed_pixels(pinned_inspector, image, ward_band) >= 650,
+            "expanded pinned Viewer inspector",
+        )
     elif surface == "viewer-static-plan":
-        static_geo, static_plan_baseline = capture_window(); click(346,static_geo.height-48,settle=0.15)
-        _, materialized_plan = wait_for_frame(lambda image: materialized_lens_frame(static_plan_baseline,image),"summoned Static Plan lens",4.0)
-        press_key("Tab"); press_key("Tab"); press_key("Return",settle=0.15)
-        wait_for_frame(lambda image: rank_handoff_frame(materialized_plan,image),"Static Plan rank handoff into Schema",4.0)
+        static_geo, static_plan_baseline = capture_window()
+        # The rail's seals are a fixed grid (components/rail.css): Static Plan
+        # and Key share the bottom row, Key at the right edge (12px inset).
+        static_plan_seal=(static_geo.width-141, static_geo.height-33)
+        _, materialized_plan = act_until(
+            lambda: click(*static_plan_seal),
+            lambda image: materialized_lens_frame(static_plan_baseline,image),
+            "summoned Static Plan lens",
+            attempts=2,
+        )
+        # Summoning a lens from its focused seal moves focus to the lens's
+        # first control (DISMISS); the next control is the R0 rank.
+        press_key("Tab")
+        press_key("Return")
+        wait_for_frame(lambda image: rank_handoff_frame(materialized_plan,image),"Static Plan rank handoff into Schema")
+    elif surface == "viewer-hypillary":
+        hypillary_geo, hypillary_baseline = capture_window()
+        # The Hypillary seal takes the top row of the rail's seal grid, right-
+        # aligned; the open instrument stands left of the rail.
+        hypillary_seal=(hypillary_geo.width-90, hypillary_geo.height-85)
+        hypillary_box=(
+            max(120,hypillary_geo.width-954),
+            max(230,hypillary_geo.height-500),
+            hypillary_geo.width-350,
+            hypillary_geo.height-62,
+        )
+        _, summoned_hypillary = act_until(
+            lambda: click(*hypillary_seal),
+            lambda image: changed_pixels(hypillary_baseline,image,hypillary_box)>=5500,
+            "summoned live Hypillary instrument",
+            attempts=2,
+        )
+        # A live instrument must continue changing after materialization. This
+        # witnesses the Canvas render loop separately from the static housing.
+        wait_for_frame(
+            lambda image: changed_pixels(summoned_hypillary,image,hypillary_box)>=500,
+            "live Hypillary telemetry geometry",
+        )
 try: geo,image=capture_window()
 except RuntimeError as cause: print(str(cause),file=sys.stderr); sys.exit(1)
 out.parent.mkdir(parents=True,exist_ok=True); image.save(out)

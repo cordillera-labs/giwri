@@ -107,6 +107,29 @@ if ! pnpm --filter giwri-desktop lint; then
     exit 1
 fi
 pnpm --filter giwri-desktop build
+# The layout witness (apps/giwri-desktop/tests/layout): the real frontend in
+# Playwright's WebKit, the engine family the Tauri host ships on Linux, at the
+# native capture size, with host facts from a test-only fixture. It asserts
+# component geometry (no overlaps, nothing clipped, readable sizes and
+# contrast) and waits only on observable state. The browser build is pinned by
+# the exact @playwright/test version and cached per host; `install` is a no-op
+# once it is present.
+pnpm --filter giwri-desktop exec playwright install webkit
+# Playwright's WebKit needs host libraries a runner may lack. Launch it once
+# and refuse here, with Playwright's own install line, rather than as two
+# dozen identical test errors. Installing them needs sudo, so, like the
+# WebKitGTK packages above, provisioning them is an owner action.
+layout_launch_log="$(mktemp)"
+if ! (cd apps/giwri-desktop && node -e 'require("@playwright/test").webkit.launch().then((browser) => browser.close())') >"${layout_launch_log}" 2>&1; then
+    echo "the desktop gate's layout witness cannot start Playwright's WebKit on this host." >&2
+    cat "${layout_launch_log}" >&2
+    echo "Install the missing libraries Playwright names above, for example:" >&2
+    echo "sudo pnpm --filter giwri-desktop exec playwright install-deps webkit" >&2
+    rm -f "${layout_launch_log}"
+    exit 1
+fi
+rm -f "${layout_launch_log}"
+pnpm --filter giwri-desktop layout-check
 bash ./scripts/node-supply-chain.sh
 
 # --- the Rust half ---------------------------------------------------------

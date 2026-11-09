@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import SubstrateProbe from "./lib/SubstrateProbe.svelte";
+  import HypillaryInstrument from "./lib/HypillaryInstrument.svelte";
+  import FrameMotif from "./lib/FrameMotif.svelte";
   import { selectHostBridge } from "./lib/host/bridge";
   import {
     fitRitualCamera,
@@ -10,6 +12,11 @@
     zoomRitualCamera,
   } from "./lib/ritual-camera";
   import { layoutRitualDefinition } from "./lib/ritual-layout";
+  import {
+    orthogonalGuide,
+    renderRoute,
+    type EdgeRenderStyle,
+  } from "./lib/edge-routing";
   import { resolvePresentationTokens } from "./lib/presentation-tokens";
   import type {
     ProjectResolutionProbe,
@@ -28,6 +35,20 @@
   type InspectorTab = "why" | "values" | "history";
   type GraphDrag = { pointerId: number; x: number; y: number };
   type PresentationIntensity = "subdued" | "ritual" | "deranged";
+  type EdgeRoutingPreference = "auto" | EdgeRenderStyle;
+
+  const EDGE_ROUTING_STORAGE_KEY = "giwri.edge-routing.v1";
+  const edgeRoutingChoices: Array<{
+    id: EdgeRoutingPreference;
+    label: string;
+    short: string;
+  }> = [
+    { id: "auto", label: "Mode default", short: "AUTO" },
+    { id: "free", label: "Freeform curve", short: "FREE" },
+    { id: "round", label: "Rounded orthogonal", short: "ROUND" },
+    { id: "bevel", label: "Beveled circuit trace", short: "BEVEL" },
+    { id: "hard", label: "Hard orthogonal", short: "HARD" },
+  ];
 
   let surface: Surface = $state("select");
   let presentationIntensity: PresentationIntensity =
@@ -44,8 +65,10 @@
   let selectedNodeName: string | undefined = $state(undefined);
   let legendVisible = $state(false);
   let schemaLensVisible = $state(false);
+  let hypillaryVisible = $state(false);
   let inspectorVisible = $state(true);
   let inspectorExpanded = $state(false);
+  let inspectorPinned = $state(false);
   let inspectorTab: InspectorTab = $state("why");
   let focusedRank: number | undefined = $state(undefined);
   let graphCamera: RitualCameraState = $state({
@@ -54,6 +77,8 @@
     centerY: 0.5,
   });
   let graphDrag: GraphDrag | undefined = $state(undefined);
+  let edgeRouting: EdgeRoutingPreference = $state("auto");
+  let edgeRoutingPersistence: "local" | "unavailable" = $state("local");
 
   const groundedVocabulary = $derived(
     resolvePresentationTokens(presentationIntensity).policy.vocabulary ===
@@ -62,6 +87,19 @@
   const renderPolicy = $derived(
     resolvePresentationTokens(presentationIntensity).policy,
   );
+  const resolvedEdgeStyle = $derived(
+    edgeRouting === "auto"
+      ? defaultEdgeStyle(presentationIntensity)
+      : edgeRouting,
+  );
+  const nodePortX = $derived(
+    presentationIntensity === "subdued"
+      ? 66
+      : presentationIntensity === "deranged"
+        ? 68
+        : 62,
+  );
+  const nodePortY = $derived(presentationIntensity === "deranged" ? 44 : 42);
   const projectResolved = $derived.by(
     () => projectResolution?.resolved === true,
   );
@@ -84,11 +122,25 @@
   );
 
   const selected = $derived(
-    graphNodes.find((node) => node.name === selectedNodeName) ?? graphNodes[0],
+    graphNodes.find((node) => node.name === selectedNodeName),
   );
+  // Pinned or expanded inspection is a Ward on the instrument rail; compact
+  // inspection stays registered beside its node in the field.
+  const inspectorWard = $derived(inspectorPinned || inspectorExpanded);
   const selectedViewportPosition = $derived(
     selected
       ? ritualWorldToViewportPercent(cameraViewport, selected.x, selected.y)
+      : undefined,
+  );
+  // The selected node's top edge (outer contour included), so compact
+  // inspection can sit above the node at any camera zoom.
+  const selectedViewportTop = $derived(
+    selected
+      ? ritualWorldToViewportPercent(
+          cameraViewport,
+          selected.x,
+          selected.y - 52,
+        ).y
       : undefined,
   );
   const selectedIncomingEdges = $derived(
@@ -142,6 +194,17 @@
   });
 
   onMount(async () => {
+    try {
+      const storedEdgeRouting = window.localStorage.getItem(
+        EDGE_ROUTING_STORAGE_KEY,
+      );
+      if (isEdgeRoutingPreference(storedEdgeRouting)) {
+        edgeRouting = storedEdgeRouting;
+      }
+    } catch {
+      edgeRoutingPersistence = "unavailable";
+    }
+
     const profileHost = document.querySelector<HTMLElement>(
       ".profile-host[data-intensity]",
     );
@@ -170,6 +233,34 @@
     }
   });
 
+  function defaultEdgeStyle(intensity: PresentationIntensity): EdgeRenderStyle {
+    if (intensity === "subdued") return "hard";
+    if (intensity === "deranged") return "bevel";
+    return "bevel";
+  }
+
+  function isEdgeRoutingPreference(
+    value: string | null,
+  ): value is EdgeRoutingPreference {
+    return (
+      value === "auto" ||
+      value === "free" ||
+      value === "round" ||
+      value === "bevel" ||
+      value === "hard"
+    );
+  }
+
+  function setEdgeRouting(next: EdgeRoutingPreference) {
+    edgeRouting = next;
+    try {
+      window.localStorage.setItem(EDGE_ROUTING_STORAGE_KEY, next);
+      edgeRoutingPersistence = "local";
+    } catch {
+      edgeRoutingPersistence = "unavailable";
+    }
+  }
+
   function chooseRitual(ritual: RitualCatalogEntry) {
     if (!projectResolved) return;
     selectedRitualAlias = ritual.alias;
@@ -185,8 +276,10 @@
     selectedNodeName = undefined;
     mode = "structure";
     schemaLensVisible = false;
+    hypillaryVisible = false;
     inspectorVisible = true;
     inspectorExpanded = false;
+    inspectorPinned = false;
     inspectorTab = "why";
     focusedRank = undefined;
     graphDrag = undefined;
@@ -199,7 +292,6 @@
       if (definition.available) {
         const nextLayout = layoutRitualDefinition(definition.nodes);
         graphCamera = fitRitualCamera(nextLayout);
-        selectedNodeName = definition.nodes[0]?.name;
       }
     } catch (cause) {
       ritualDefinitionError =
@@ -217,8 +309,12 @@
     const from = pointFor(edge.producer);
     const to = pointFor(edge.consumer);
     if (!from || !to) return undefined;
-    const bend = Math.max(30, Math.abs(to.x - from.x) * 0.42);
-    return `M${from.x + 62} ${from.y}C${from.x + bend} ${from.y} ${to.x - bend} ${to.y} ${to.x - 62} ${to.y}`;
+
+    const start = { x: from.x + nodePortX, y: from.y };
+    const end = { x: to.x - nodePortX, y: to.y };
+    const route =
+      resolvedEdgeStyle === "free" ? [start, end] : orthogonalGuide(start, end);
+    return renderRoute(route, resolvedEdgeStyle);
   }
 
   function relationPath(
@@ -227,7 +323,50 @@
     const from = pointFor(relation.producer);
     const to = pointFor(relation.consumer);
     if (!from || !to) return undefined;
-    return `M${from.x} ${from.y + 42}C${from.x} ${from.y + 86} ${to.x} ${to.y + 86} ${to.x} ${to.y + 42}`;
+
+    const start = { x: from.x, y: from.y + nodePortY };
+    const end = { x: to.x, y: to.y + nodePortY };
+    return renderRoute(orthogonalGuide(start, end, "below"), resolvedEdgeStyle);
+  }
+
+  function nodeOuterPath(node: RitualLayoutNode): string {
+    if (presentationIntensity === "subdued") {
+      return `M${node.x - 72} ${node.y - 46}H${node.x + 72}V${node.y + 46}H${node.x - 72}Z`;
+    }
+    if (presentationIntensity === "deranged") {
+      return `M${node.x - 72} ${node.y - 44}H${node.x + 38}L${node.x + 72} ${node.y - 12}V${node.y + 24}L${node.x + 50} ${node.y + 48}H${node.x - 56}L${node.x - 72} ${node.y + 30}Z`;
+    }
+    return `M${node.x - 72} ${node.y - 48}H${node.x + 49}L${node.x + 72} ${node.y - 25}V${node.y + 36}L${node.x + 60} ${node.y + 48}H${node.x - 72}Z`;
+  }
+
+  function nodeChassisPath(node: RitualLayoutNode): string {
+    if (presentationIntensity === "subdued") {
+      return `M${node.x - 70} ${node.y - 44}H${node.x + 70}V${node.y + 44}H${node.x - 70}Z`;
+    }
+    if (presentationIntensity === "deranged") {
+      return `M${node.x - 68} ${node.y - 42}H${node.x + 36}L${node.x + 68} ${node.y - 10}V${node.y + 22}L${node.x + 48} ${node.y + 44}H${node.x - 54}L${node.x - 68} ${node.y + 28}Z`;
+    }
+    return `M${node.x - 68} ${node.y - 44}H${node.x + 46}L${node.x + 68} ${node.y - 22}V${node.y + 34}L${node.x + 58} ${node.y + 44}H${node.x - 68}Z`;
+  }
+
+  function nodePlatePath(node: RitualLayoutNode): string {
+    if (presentationIntensity === "subdued") {
+      return `M${node.x - 64} ${node.y - 38}H${node.x + 64}V${node.y + 38}H${node.x - 64}Z`;
+    }
+    if (presentationIntensity === "deranged") {
+      return `M${node.x - 62} ${node.y - 36}H${node.x + 32}L${node.x + 62} ${node.y - 7}V${node.y + 18}L${node.x + 44} ${node.y + 38}H${node.x - 48}L${node.x - 62} ${node.y + 25}Z`;
+    }
+    return `M${node.x - 62} ${node.y - 38}H${node.x + 42}L${node.x + 62} ${node.y - 18}V${node.y + 30}L${node.x + 54} ${node.y + 38}H${node.x - 62}Z`;
+  }
+
+  function nodeEngravingPath(node: RitualLayoutNode): string {
+    if (presentationIntensity === "subdued") {
+      return `M${node.x - 52} ${node.y - 25}H${node.x + 52}M${node.x - 52} ${node.y + 25}H${node.x + 52}`;
+    }
+    if (presentationIntensity === "deranged") {
+      return `M${node.x - 52} ${node.y - 26}H${node.x + 26}l10 10M${node.x - 44} ${node.y + 27}H${node.x + 38}l9 -9`;
+    }
+    return `M${node.x - 53} ${node.y - 27}H${node.x + 32}l11 11M${node.x - 53} ${node.y + 26}H${node.x + 46}`;
   }
 
   function nodeRole(node: RitualDefinitionNode): string {
@@ -270,7 +409,66 @@
   function activateMode(nextMode: ViewMode) {
     mode = nextMode;
     focusedRank = undefined;
-    if (nextMode === "schema") schemaLensVisible = true;
+    if (nextMode === "schema") {
+      schemaLensVisible = true;
+      hypillaryVisible = false;
+      legendVisible = false;
+    }
+  }
+
+  // Pinning or deepening can move inspection between the field and the
+  // instrument rail, which re-creates it. Keep keyboard focus on the action
+  // the operator used instead of dropping it to the document.
+  async function toggleInspector(
+    action: "pin" | "depth",
+    button: HTMLButtonElement,
+  ) {
+    const hadFocus = document.activeElement === button;
+    if (action === "pin") inspectorPinned = !inspectorPinned;
+    else inspectorExpanded = !inspectorExpanded;
+    if (!hadFocus) return;
+    await tick();
+    document
+      .querySelector<HTMLButtonElement>(
+        `.local-inspector [data-inspector-action="${action}"]`,
+      )
+      ?.focus();
+  }
+
+  // One lens slot: summoning a lens dismisses the others.
+  function toggleSchemaLens(event: MouseEvent) {
+    schemaLensVisible = !schemaLensVisible;
+    if (schemaLensVisible) {
+      hypillaryVisible = false;
+      legendVisible = false;
+      void focusSummonedLens(event.currentTarget, ".schema-lens");
+    }
+  }
+
+  function toggleLegend(event: MouseEvent) {
+    legendVisible = !legendVisible;
+    if (legendVisible) {
+      schemaLensVisible = false;
+      hypillaryVisible = false;
+      void focusSummonedLens(event.currentTarget, ".legend");
+    }
+  }
+
+  // A summoned lens appears in the rail slot above its seal, which is earlier
+  // in tab order. When the seal had focus, move it to the lens's first control
+  // so a keyboard user is not left behind the lens they just opened.
+  async function focusSummonedLens(seal: EventTarget | null, lens: string) {
+    if (document.activeElement !== seal) return;
+    await tick();
+    document.querySelector<HTMLElement>(`${lens} button`)?.focus();
+  }
+
+  function toggleHypillary() {
+    hypillaryVisible = !hypillaryVisible;
+    if (hypillaryVisible) {
+      schemaLensVisible = false;
+      legendVisible = false;
+    }
   }
 
   function focusRankFromStaticPlan(rank: number) {
@@ -357,11 +555,135 @@
   <title>GIWRI Desktop</title>
 </svelte:head>
 
+{#snippet inspectorPanel(node: RitualLayoutNode, placement: string)}
+  <div
+    class="local-inspector instrument motif-rail-host"
+    class:expanded={inspectorExpanded}
+    class:pinned={inspectorPinned}
+    data-pinned={inspectorPinned ? "true" : "false"}
+    data-expanded={inspectorExpanded ? "true" : "false"}
+    style={placement}
+  >
+    <FrameMotif kind="rail" />
+    <div class="instrument-heading">
+      <span class="eyebrow">STATIC DEFINITION / RANK {node.rank}</span>
+      <div class="inspector-actions">
+        <button
+          class:active={inspectorPinned}
+          type="button"
+          aria-pressed={inspectorPinned}
+          aria-label={inspectorPinned
+            ? "Return inspector to local node registration"
+            : "Pin inspector to the right instrument rail"}
+          title={inspectorPinned
+            ? "Return to local node registration"
+            : "Pin to instrument rail"}
+          data-inspector-action="pin"
+          onclick={(event) => toggleInspector("pin", event.currentTarget)}
+          >{inspectorPinned ? "PINNED" : "PIN"}</button
+        >
+        <button
+          type="button"
+          data-inspector-action="depth"
+          onclick={(event) => toggleInspector("depth", event.currentTarget)}
+          >{inspectorExpanded ? "CONDENSE" : "DEEPEN"}</button
+        >
+        <button
+          class="inspector-dismiss"
+          type="button"
+          aria-label="Dismiss inspector"
+          onclick={() => (inspectorVisible = false)}>×</button
+        >
+      </div>
+    </div>
+    <strong>{node.name}</strong>
+    <p>
+      {nodeRole(node)} · {node.is_entry ? "entry" : "non-entry"} ·
+      {node.is_template ? "template" : "ordinary plan node"}
+    </p>
+    {#if inspectorExpanded}
+      <nav class="inspector-tabs" aria-label="Node inspection depth">
+        <button
+          class:active={inspectorTab === "why"}
+          type="button"
+          onclick={() => (inspectorTab = "why")}>WHY</button
+        >
+        <button
+          class:active={inspectorTab === "values"}
+          type="button"
+          onclick={() => (inspectorTab = "values")}>VALUES</button
+        >
+        <button
+          class:active={inspectorTab === "history"}
+          type="button"
+          onclick={() => (inspectorTab = "history")}>HISTORY</button
+        >
+      </nav>
+      <div class="static-readout inspector-detail">
+        {#if inspectorTab === "why"}
+          <span>STRUCTURAL CAUSE</span>
+          <dl>
+            <dt>RANK</dt>
+            <dd>{node.rank}</dd>
+            <dt>INBOUND</dt>
+            <dd>{incomingCount(node.name)}</dd>
+            <dt>OUTBOUND</dt>
+            <dd>{outgoingCount(node.name)}</dd>
+            <dt>ROLE</dt>
+            <dd>{nodeRole(node)}</dd>
+          </dl>
+          <small>
+            Position follows the analyzer-derived topological rank. The node
+            plate is registered to the canonical static plan.
+          </small>
+        {:else if inspectorTab === "values"}
+          <span>DECLARED BINDINGS</span>
+          <div class="binding-list">
+            {#if selectedIncomingEdges.length === 0 && selectedOutgoingEdges.length === 0 && selectedRelations.length === 0}
+              <small>No incident bindings are exposed for this node.</small>
+            {/if}
+            {#each selectedIncomingEdges as edge (`in:${edge.producer}:${edge.order_only}`)}
+              <p>
+                <b>IN</b><span>{edge.producer}</span><i
+                  >{edge.order_only ? "ORDER" : "VALUE"}</i
+                >
+              </p>
+            {/each}
+            {#each selectedOutgoingEdges as edge (`out:${edge.consumer}:${edge.order_only}`)}
+              <p>
+                <b>OUT</b><span>{edge.consumer}</span><i
+                  >{edge.order_only ? "ORDER" : "VALUE"}</i
+                >
+              </p>
+            {/each}
+            {#each selectedRelations as relation (`relation:${relation.producer}:${relation.consumer}:${relation.kind}`)}
+              <p>
+                <b>REL</b><span>{relation.producer} → {relation.consumer}</span
+                ><i>{relation.kind}</i>
+              </p>
+            {/each}
+          </div>
+          <small
+            >Binding values themselves are outside this static projection.</small
+          >
+        {:else}
+          <span>HISTORY CHANNEL LATENT</span>
+          <small>
+            The current host contract exposes no execution, retry, reuse,
+            revenance, or longitudinal history for this node.
+          </small>
+        {/if}
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
 <main
   class="workstation"
   class:selection-surface={surface === "select"}
   data-materialization={renderPolicy.transitionMaterialization}
   data-edge-treatment={renderPolicy.activeEdgeTreatment}
+  data-edge-routing={resolvedEdgeStyle}
 >
   <div class="ambient-grid" aria-hidden="true"></div>
   <div class="orbit orbit-a" aria-hidden="true"></div>
@@ -370,7 +692,8 @@
   <div class="axis-mark axis-bottom" aria-hidden="true">◇</div>
 
   {#if surface === "select"}
-    <header class="brand-anchor instrument">
+    <header class="brand-anchor instrument motif-host">
+      <FrameMotif kind="corner" />
       <span class="sigil" aria-hidden="true">△</span>
       <div>
         <strong>GIWRI</strong>
@@ -404,6 +727,7 @@
     </nav>
 
     <section class="selection-field" aria-labelledby="selection-title">
+      <span class="surface-watermark" aria-hidden="true">RESOLVE</span>
       <div class="selection-sigil" aria-hidden="true">
         <span class="triangle">△</span>
         <span class="core">◇</span>
@@ -430,12 +754,16 @@
       </span>
 
       <div class="choice-row">
+        <span class="choice-row-label" aria-hidden="true"
+          >HOST / PROJECT REGISTER</span
+        >
         <div
-          class="choice project project-readout"
+          class="choice project project-readout motif-rail-host"
           class:chosen={projectResolved}
           class:locked={!projectResolved}
           aria-label="Canonical host project resolution"
         >
+          <FrameMotif kind="rail" />
           <span class="choice-icon">▱</span>
           <span class="choice-copy">
             <small>
@@ -471,13 +799,14 @@
         </div>
 
         <div
-          class="choice ritual ritual-readout"
+          class="choice ritual ritual-readout motif-rail-host motif-right"
           class:chosen={ritualReady}
           class:locked={!projectResolved || !ritualCatalog?.available}
           aria-label={groundedVocabulary
             ? "Selected tracked workflow"
             : "Selected tracked Ritual"}
         >
+          <FrameMotif kind="rail" />
           <span class="choice-icon">◇</span>
           <span class="choice-copy">
             <small>
@@ -577,9 +906,11 @@
             {#each ritualCatalog.rituals as ritual (ritual.alias)}
               <button
                 type="button"
+                class="motif-rule-host"
                 class:selected={ritual.alias === selectedRitualAlias}
                 onclick={() => chooseRitual(ritual)}
               >
+                <FrameMotif kind="rule" />
                 <span>{ritual.alias}</span>
                 <small>{ritual.path}</small>
                 <b>{ritual.alias === selectedRitualAlias ? "◇" : "›"}</b>
@@ -612,26 +943,34 @@
         </p>
       </section>
 
-      <details class="host-link instrument">
+      <details class="host-link instrument motif-rail-host motif-right">
+        <FrameMotif kind="rail" />
         <summary>HOST LINKAGE</summary>
         <SubstrateProbe />
       </details>
     </aside>
 
-    <aside class="selection-footnote instrument">
+    <aside class="selection-footnote instrument motif-rail-host">
+      <FrameMotif kind="rail" />
       <span class="eyebrow">RESOLUTION LAW</span>
       <p><strong>Implicit:</strong> nearest initialized ancestor wins.</p>
       <p><strong>Explicit:</strong> verify the named directory itself.</p>
       <p>Nothing is founded implicitly.</p>
     </aside>
   {:else}
-    <header class="identity-anchor instrument">
+    <header class="identity-anchor instrument frame-rail motif-host">
+      <FrameMotif kind="corner" />
       <button
         class="back-seal"
         type="button"
-        onclick={() => (surface = "select")}>‹</button
+        onclick={() => (surface = "select")}
+        ><i class="seal-tick upper" aria-hidden="true"></i>‹<i
+          class="seal-tick lower"
+          aria-hidden="true"
+        ></i></button
       >
-      <div>
+      <i class="identity-locus" aria-hidden="true"></i>
+      <div class="identity-copy">
         <span class="eyebrow">
           {groundedVocabulary ? "PROJECT / WORKFLOW" : "PROJECT / RITUAL"}
         </span>
@@ -644,40 +983,20 @@
             selectedRitual?.path ??
             "definition unavailable"}</span
         >
+        {#if ritualDefinition?.available}
+          <span class="ritual-identity-serial">
+            STATIC · {graphNodes.length} SUMMONS · {rankColumns.length} RANKS · TRACE
+            {resolvedEdgeStyle.toUpperCase()}
+            {#if !groundedVocabulary}<span class="identity-serial-suffix"
+                >// RITUAL / STATIC / AUTHORED</span
+              >{/if}
+          </span>
+        {/if}
+        <span class="ritual-overprint surface-watermark" aria-hidden="true">
+          {groundedVocabulary ? "WORKFLOW" : "RITUAL"}
+        </span>
       </div>
     </header>
-
-    <section
-      class="mode-anchor instrument"
-      aria-label={groundedVocabulary
-        ? "Workflow view mode"
-        : "Ritual view mode"}
-    >
-      <span class="eyebrow">PROJECTION</span>
-      <div class="mode-switch">
-        <button
-          class:active={mode === "structure"}
-          type="button"
-          onclick={() => activateMode("structure")}>STRUCTURE</button
-        >
-        <button
-          class:active={mode === "schema"}
-          type="button"
-          onclick={() => activateMode("schema")}>SCHEMA</button
-        >
-        <button
-          type="button"
-          disabled
-          title="Requires authoritative execution state">REALIZED</button
-        >
-        <button
-          type="button"
-          disabled
-          title="Requires authoritative empirical measurements"
-          >EMPIRICAL</button
-        >
-      </div>
-    </section>
 
     <section
       class="ritual-field"
@@ -718,6 +1037,7 @@
         <svg
           class="graph"
           class:dragging={graphDrag !== undefined}
+          data-edge-style={resolvedEdgeStyle}
           viewBox={`${cameraViewport.x} ${cameraViewport.y} ${cameraViewport.width} ${cameraViewport.height}`}
           role="img"
           aria-label={`Static authored structure for ${ritualDefinition.alias}`}
@@ -748,6 +1068,166 @@
             fill="url(#micro-grid)"
             class="micro-grid"
           />
+          <g class="subdued-registration" aria-hidden="true">
+            <path
+              class="technical-frame"
+              d={`M72 106H${graphLayout.width - 72}V${graphLayout.height - 106}H72Z`}
+            />
+            <path
+              class="technical-datum"
+              d={`M72 ${graphLayout.height / 2}H${graphLayout.width - 72}`}
+            />
+            {#each rankColumns as column (column.rank)}
+              <g class="technical-rank">
+                <path d={`M${column.x} 88V${graphLayout.height - 88}`} />
+                <!-- Below the frame: the top edge sits under the instrument rail. -->
+                <text x={column.x + 8} y={graphLayout.height - 106 + 16}
+                  >R{column.rank}</text
+                >
+              </g>
+            {/each}
+          </g>
+          <g class="deranged-containment" aria-hidden="true">
+            <ellipse
+              cx={graphLayout.width / 2}
+              cy={graphLayout.height / 2}
+              rx={graphLayout.width * 0.43}
+              ry={graphLayout.height * 0.34}
+              transform={`rotate(-8 ${graphLayout.width / 2} ${graphLayout.height / 2})`}
+            />
+            <ellipse
+              class="counter-orbit"
+              cx={graphLayout.width / 2}
+              cy={graphLayout.height / 2}
+              rx={graphLayout.width * 0.31}
+              ry={graphLayout.height * 0.42}
+              transform={`rotate(23 ${graphLayout.width / 2} ${graphLayout.height / 2})`}
+            />
+            <path
+              class="broken-axis"
+              d={`M48 ${graphLayout.height * 0.73}L${graphLayout.width * 0.37} ${graphLayout.height * 0.32}M${graphLayout.width * 0.54} ${graphLayout.height * 0.66}L${graphLayout.width - 38} ${graphLayout.height * 0.2}`}
+            />
+          </g>
+          <g class="ritual-machine" aria-hidden="true">
+            <!-- The ghost word sits right of the heading, never behind it. -->
+            <text
+              class="ritual-machine-monument surface-watermark"
+              x={graphLayout.width - 72}
+              y="142"
+              text-anchor="end"
+            >
+              {mode === "schema" ? "SCHEMA" : "STRUCTURE"}
+            </text>
+            <text class="ritual-machine-kicker" x="76" y="72">
+              {ritualDefinition.alias.toUpperCase()} · AUTHORED RITUAL
+            </text>
+            <text class="ritual-machine-title" x="76" y="96">
+              {mode === "schema" ? "SCHEMA MAP" : "STATIC PLAN"}
+            </text>
+            <text class="ritual-machine-subtitle" x="77" y="110">
+              {graphNodes.length} SUMMONS · {rankColumns.length} RANKS · TRACE
+              {resolvedEdgeStyle.toUpperCase()}
+            </text>
+            <text
+              class="ritual-rail-inscription ingress-copy"
+              x="26"
+              y={graphLayout.height * 0.69}
+              transform={`rotate(-90 26 ${graphLayout.height * 0.69})`}
+            >
+              AUTHORING SURFACE · STATIC PROJECTION
+            </text>
+            <text
+              class="ritual-rail-inscription egress-copy"
+              x={graphLayout.width - 20}
+              y={graphLayout.height * 0.29}
+              transform={`rotate(90 ${graphLayout.width - 20} ${graphLayout.height * 0.29})`}
+            >
+              TRACE {resolvedEdgeStyle.toUpperCase()} · NOT EXECUTION
+            </text>
+
+            <path
+              class="machine-spine upper"
+              d={`M48 148H${graphLayout.width * 0.2}l24 -24H${graphLayout.width * 0.44}l18 -18H${graphLayout.width * 0.7}l22 20H${graphLayout.width - 52}`}
+            />
+            <path
+              class="machine-spine lower"
+              d={`M86 ${graphLayout.height - 122}H${graphLayout.width * 0.31}l26 20H${graphLayout.width * 0.55}l18 -14H${graphLayout.width * 0.78}l24 -24H${graphLayout.width - 74}`}
+            />
+            <path
+              class="machine-ingress"
+              d={`M48 148v82l18 18v${graphLayout.height * 0.18}l-18 18v74`}
+            />
+            <path
+              class="machine-egress"
+              d={`M${graphLayout.width - 52} 126v66l18 18v${graphLayout.height * 0.24}l-18 18v84`}
+            />
+
+            <g class="machine-aperture">
+              <circle
+                cx={graphLayout.width / 2}
+                cy={graphLayout.height / 2}
+                r={Math.min(graphLayout.width, graphLayout.height) * 0.19}
+              />
+              <circle
+                class="aperture-inner"
+                cx={graphLayout.width / 2}
+                cy={graphLayout.height / 2}
+                r={Math.min(graphLayout.width, graphLayout.height) * 0.115}
+              />
+              <path
+                class="aperture-diamond"
+                d={`M${graphLayout.width / 2} ${graphLayout.height / 2 - 62}l62 62l-62 62l-62 -62Z`}
+              />
+              <circle
+                class="aperture-core"
+                cx={graphLayout.width / 2}
+                cy={graphLayout.height / 2}
+                r="6"
+              />
+            </g>
+
+            {#each rankColumns as column (column.rank)}
+              <g class="machine-rank-bus">
+                <text
+                  class="rank-monument"
+                  x={column.x - 54}
+                  y={graphLayout.height - 138}
+                >
+                  {String(column.rank).padStart(2, "0")}
+                </text>
+                <text
+                  class="rank-inscription"
+                  x={column.x + 9}
+                  y="150"
+                  transform={`rotate(90 ${column.x + 9} 150)`}
+                >
+                  <!-- The summon count lives in the Static Plan lens; at the
+                       readable size the longer inscription reached the plates. -->
+                  RANK {column.rank}
+                </text>
+                <path d={`M${column.x} 132V${graphLayout.height - 116}`} />
+                <path
+                  class="bus-cap"
+                  d={`M${column.x - 18} 132h10l8 -8l8 8h10M${column.x - 14} ${graphLayout.height - 116}h28`}
+                />
+                <circle cx={column.x} cy="124" r="3.5" />
+              </g>
+            {/each}
+
+            {#each graphNodes as node (node.name)}
+              <g class="machine-node-cradle">
+                <path
+                  d={`M${node.x - 82} ${node.y - 34}h-12v68h12M${node.x + 82} ${node.y - 34}h12v68h-12`}
+                />
+                <path
+                  class="cradle-crown"
+                  d={`M${node.x - 38} ${node.y - 54}v-9h76v9M${node.x - 28} ${node.y + 54}v9h56v-9`}
+                />
+                <circle cx={node.x} cy={node.y - 63} r="2.5" />
+              </g>
+            {/each}
+          </g>
+
           <g class="field-chassis" aria-hidden="true">
             <path
               class="chassis-outline"
@@ -877,320 +1357,309 @@
             >
               {#if selectedNodeName === node.name}<path
                   class="outer-contour"
-                  d={`M${node.x - 72} ${node.y - 48}H${node.x + 49}L${node.x + 72} ${node.y - 25}V${node.y + 36}L${node.x + 60} ${node.y + 48}H${node.x - 72}Z`}
+                  d={nodeOuterPath(node)}
                 />{/if}
-              <path
-                class="node-chassis"
-                d={`M${node.x - 68} ${node.y - 44}H${node.x + 46}L${node.x + 68} ${node.y - 22}V${node.y + 34}L${node.x + 58} ${node.y + 44}H${node.x - 68}Z`}
-              />
-              <path
-                class="node-plate"
-                d={`M${node.x - 62} ${node.y - 38}H${node.x + 42}L${node.x + 62} ${node.y - 18}V${node.y + 30}L${node.x + 54} ${node.y + 38}H${node.x - 62}Z`}
-              />
-              <path
-                class="node-engraving"
-                d={`M${node.x - 53} ${node.y - 27}H${node.x + 32}l11 11M${node.x - 53} ${node.y + 26}H${node.x + 46}`}
-              />
+              <path class="node-chassis" d={nodeChassisPath(node)} />
+              <path class="node-plate" d={nodePlatePath(node)} />
+              <path class="node-engraving" d={nodeEngravingPath(node)} />
               <g
                 class="node-port input"
                 class:occupied={incomingCount(node.name) > 0}
               >
-                <circle cx={node.x - 62} cy={node.y} r="4" />
-                <path d={`M${node.x - 74} ${node.y}h8`} />
+                <circle cx={node.x - nodePortX} cy={node.y} r="4" />
+                <path d={`M${node.x - nodePortX - 12} ${node.y}h8`} />
               </g>
               <g
                 class="node-port output"
                 class:occupied={outgoingCount(node.name) > 0}
               >
-                <circle cx={node.x + 62} cy={node.y} r="4" />
-                <path d={`M${node.x + 66} ${node.y}h8`} />
+                <circle cx={node.x + nodePortX} cy={node.y} r="4" />
+                <path d={`M${node.x + nodePortX + 4} ${node.y}h8`} />
               </g>
-              <text class="node-label" x={node.x} y={node.y - 2}
+              <text class="node-label" x={node.x} y={node.y - 4}
                 >{node.name}</text
               >
-              <text class="node-role" x={node.x} y={node.y + 16}
+              <text class="node-role" x={node.x} y={node.y + 10}
                 >{nodeRole(node)} · RANK {node.rank}</text
               >
-              <text class="node-ports" x={node.x} y={node.y + 30}
+              <text class="node-ports" x={node.x} y={node.y + 21}
                 >IN {incomingCount(node.name)} · OUT {outgoingCount(
                   node.name,
                 )}</text
               >
-              {#if node.is_entry}<path
+              {#if node.is_entry}
+                <path
+                  class="entry-ward"
+                  d={`M${node.x - 82} ${node.y - 42}h-12v84h12M${node.x - 94} ${node.y - 18}h-10v36h10`}
+                />
+                <path
                   class="entry-mark"
                   d={`M${node.x - 52} ${node.y - 29}h8v8h-8z`}
-                />{/if}
+                />
+              {/if}
             </g>
           {/each}
         </svg>
 
-        {#if selected && selectedViewportPosition && inspectorVisible}
-          <div
-            class="local-inspector instrument"
-            class:expanded={inspectorExpanded}
-            style={`--node-x: ${selectedViewportPosition.x}%; --node-y: ${selectedViewportPosition.y}%;`}
-          >
-            <div class="instrument-heading">
-              <span class="eyebrow"
-                >STATIC DEFINITION / RANK {selected.rank}</span
-              >
-              <div class="inspector-actions">
-                <button
-                  type="button"
-                  onclick={() => (inspectorExpanded = !inspectorExpanded)}
-                  >{inspectorExpanded ? "CONDENSE" : "DEEPEN"}</button
-                >
-                <button
-                  class="inspector-dismiss"
-                  type="button"
-                  aria-label="Dismiss inspector"
-                  onclick={() => (inspectorVisible = false)}>×</button
-                >
-              </div>
-            </div>
-            <strong>{selected.name}</strong>
-            <p>
-              {nodeRole(selected)} · {selected.is_entry ? "entry" : "non-entry"} ·
-              {selected.is_template ? "template" : "ordinary plan node"}
-            </p>
-            {#if inspectorExpanded}
-              <nav class="inspector-tabs" aria-label="Node inspection depth">
-                <button
-                  class:active={inspectorTab === "why"}
-                  type="button"
-                  onclick={() => (inspectorTab = "why")}>WHY</button
-                >
-                <button
-                  class:active={inspectorTab === "values"}
-                  type="button"
-                  onclick={() => (inspectorTab = "values")}>VALUES</button
-                >
-                <button
-                  class:active={inspectorTab === "history"}
-                  type="button"
-                  onclick={() => (inspectorTab = "history")}>HISTORY</button
-                >
-              </nav>
-              <div class="static-readout inspector-detail">
-                {#if inspectorTab === "why"}
-                  <span>STRUCTURAL CAUSE</span>
-                  <dl>
-                    <dt>RANK</dt>
-                    <dd>{selected.rank}</dd>
-                    <dt>INBOUND</dt>
-                    <dd>{incomingCount(selected.name)}</dd>
-                    <dt>OUTBOUND</dt>
-                    <dd>{outgoingCount(selected.name)}</dd>
-                    <dt>ROLE</dt>
-                    <dd>{nodeRole(selected)}</dd>
-                  </dl>
-                  <small>
-                    Position follows the analyzer-derived topological rank. The
-                    selected plate is registered to the canonical static plan.
-                  </small>
-                {:else if inspectorTab === "values"}
-                  <span>DECLARED BINDINGS</span>
-                  <div class="binding-list">
-                    {#if selectedIncomingEdges.length === 0 && selectedOutgoingEdges.length === 0 && selectedRelations.length === 0}
-                      <small
-                        >No incident bindings are exposed for this node.</small
-                      >
-                    {/if}
-                    {#each selectedIncomingEdges as edge (`in:${edge.producer}:${edge.order_only}`)}
-                      <p>
-                        <b>IN</b><span>{edge.producer}</span><i
-                          >{edge.order_only ? "ORDER" : "VALUE"}</i
-                        >
-                      </p>
-                    {/each}
-                    {#each selectedOutgoingEdges as edge (`out:${edge.consumer}:${edge.order_only}`)}
-                      <p>
-                        <b>OUT</b><span>{edge.consumer}</span><i
-                          >{edge.order_only ? "ORDER" : "VALUE"}</i
-                        >
-                      </p>
-                    {/each}
-                    {#each selectedRelations as relation (`relation:${relation.producer}:${relation.consumer}:${relation.kind}`)}
-                      <p>
-                        <b>REL</b><span
-                          >{relation.producer} → {relation.consumer}</span
-                        ><i>{relation.kind}</i>
-                      </p>
-                    {/each}
-                  </div>
-                  <small
-                    >Binding values themselves are outside this static
-                    projection.</small
-                  >
-                {:else}
-                  <span>HISTORY CHANNEL LATENT</span>
-                  <small>
-                    The current host contract exposes no execution, retry,
-                    reuse, revenance, or longitudinal history for this node.
-                  </small>
-                {/if}
-              </div>
-            {/if}
-          </div>
+        {#if selected && selectedViewportPosition && inspectorVisible && !inspectorWard}
+          {@render inspectorPanel(
+            selected,
+            `--node-x: ${selectedViewportPosition.x}%; --node-y: ${selectedViewportPosition.y}%; --node-top: ${selectedViewportTop}%;`,
+          )}
         {/if}
       {/if}
     </section>
 
-    <aside
-      class="camera-instrument instrument"
-      aria-label={groundedVocabulary
-        ? "Workflow graph camera"
-        : "Ritual graph camera"}
-    >
-      <span class="eyebrow">FIELD CAMERA</span>
-      <div>
-        <button
-          type="button"
-          onclick={() => zoomGraphBy(1 / 1.25)}
-          aria-label="Zoom out">−</button
-        >
-        <strong>{graphCamera.zoom.toFixed(2)}×</strong>
-        <button
-          type="button"
-          onclick={() => zoomGraphBy(1.25)}
-          aria-label="Zoom in">+</button
-        >
-        <button class="fit-camera" type="button" onclick={resetGraphCamera}
-          >FIT</button
-        >
+    <!--
+      The instrument rail: Projection, Field Camera, one ward slot (pinned or
+      expanded inspection, or one summoned lens) and the seals. Its flex
+      layout places every instrument, so none can overlap another.
+    -->
+    <div class="instrument-rail">
+      <div class="viewer-peripheral-rail" aria-hidden="true">
+        <i class="rail-spine"></i>
+        <i class="rail-locus locus-camera"></i>
+        <i class="rail-locus locus-plan"></i>
+        <i class="rail-locus locus-key"></i>
       </div>
-      <small>WHEEL TO ZOOM · DRAG FIELD TO PAN</small>
-    </aside>
-
-    <button
-      type="button"
-      class="legend-seal"
-      class:active={legendVisible}
-      aria-expanded={legendVisible}
-      onclick={() => (legendVisible = !legendVisible)}><span>◇</span>KEY</button
-    >
-    {#if legendVisible}
-      <aside class="legend instrument">
-        <div class="instrument-heading">
-          <span class="eyebrow">
-            {groundedVocabulary
-              ? "WORKFLOW KEY / STATIC"
-              : "RITUAL KEY / STATIC"}
-          </span><button type="button" onclick={() => (legendVisible = false)}
-            >DISMISS</button
+      <section
+        class="mode-anchor instrument frame-temple motif-rail-host motif-right"
+        aria-label={groundedVocabulary
+          ? "Workflow view mode"
+          : "Ritual view mode"}
+      >
+        <FrameMotif kind="rail" />
+        <span class="eyebrow">PROJECTION</span>
+        <div class="mode-switch">
+          <button
+            class:active={mode === "structure"}
+            type="button"
+            onclick={() => activateMode("structure")}>STRUCTURE</button
+          >
+          <button
+            class:active={mode === "schema"}
+            type="button"
+            onclick={() => activateMode("schema")}>SCHEMA</button
+          >
+          <button
+            type="button"
+            disabled
+            title="Requires authoritative execution state">REALIZED</button
+          >
+          <button
+            type="button"
+            disabled
+            title="Requires authoritative empirical measurements"
+            >EMPIRICAL</button
           >
         </div>
+      </section>
+      <aside
+        class="camera-instrument instrument frame-rail motif-rail-host motif-right"
+        aria-label={groundedVocabulary
+          ? "Workflow graph camera"
+          : "Ritual graph camera"}
+      >
+        <FrameMotif kind="rail" />
+        <span class="eyebrow">FIELD CAMERA</span>
         <div>
-          <i class="sample cyan"></i><span>derived value-carrying edge</span>
-        </div>
-        <div>
-          <i class="sample gold dashed"></i><span>derived order-only edge</span>
-        </div>
-        <div>
-          <i class="sample structural"></i><span>expansion wiring relation</span
+          <button
+            type="button"
+            onclick={() => zoomGraphBy(1 / 1.25)}
+            aria-label="Zoom out">−</button
+          >
+          <strong>{graphCamera.zoom.toFixed(2)}×</strong>
+          <button
+            type="button"
+            onclick={() => zoomGraphBy(1.25)}
+            aria-label="Zoom in">+</button
+          >
+          <button class="fit-camera" type="button" onclick={resetGraphCamera}
+            >FIT</button
           >
         </div>
-        <div>
-          <i class="sample green box"></i><span>current UI selection</span>
-        </div>
-        {#if mode === "schema"}
-          <div>
-            <i class="sample rank"></i><span
-              >analyzer-derived topological rank</span
-            >
+        <small>WHEEL TO ZOOM · DRAG FIELD TO PAN</small>
+        <div class="trace-control">
+          <span>TRACE</span>
+          <div role="radiogroup" aria-label="Connector routing style">
+            {#each edgeRoutingChoices as choice (choice.id)}
+              <button
+                type="button"
+                role="radio"
+                title={choice.label}
+                aria-label={choice.label}
+                aria-checked={edgeRouting === choice.id}
+                class:active={edgeRouting === choice.id}
+                onclick={() => setEdgeRouting(choice.id)}>{choice.short}</button
+              >
+            {/each}
           </div>
-          {#if expansionBasin}
-            <div>
-              <i class="sample basin"></i><span
-                >derived Expansion / Gather basin</span
+          <small>
+            {edgeRouting === "auto"
+              ? `AUTO → ${resolvedEdgeStyle.toUpperCase()}`
+              : "VIEW OVERRIDE"}
+            · {edgeRoutingPersistence === "local" ? "LOCAL" : "SESSION"}
+          </small>
+        </div>
+      </aside>
+      <div class="rail-slot">
+        {#if selected && inspectorVisible && inspectorWard}
+          {@render inspectorPanel(selected, "")}
+        {/if}
+        {#if legendVisible}
+          <aside class="legend instrument frame-ward">
+            <div class="instrument-heading">
+              <span class="eyebrow">
+                {groundedVocabulary
+                  ? "WORKFLOW KEY / STATIC"
+                  : "RITUAL KEY / STATIC"}
+              </span><button
+                type="button"
+                onclick={() => (legendVisible = false)}>DISMISS</button
               >
             </div>
-          {/if}
-        {/if}
-        <p>
-          {groundedVocabulary
-            ? "All graph structure comes from the host's validated static workflow projection."
-            : "All graph structure comes from the host's validated static Ritual projection."}
-        </p>
-      </aside>
-    {/if}
-
-    <button
-      type="button"
-      class="schema-lens-seal"
-      class:active={schemaLensVisible}
-      aria-expanded={schemaLensVisible}
-      aria-controls="static-plan-lens"
-      onclick={() => (schemaLensVisible = !schemaLensVisible)}
-    >
-      <span aria-hidden="true">◇</span>
-      <strong>STATIC PLAN</strong>
-      <small>{mode === "schema" ? "RANKS" : "STRUCTURE"}</small>
-    </button>
-    {#if schemaLensVisible}
-      <aside class="schema-lens instrument" id="static-plan-lens">
-        <div class="instrument-heading">
-          <span class="eyebrow">LENS / STATIC PLAN</span>
-          <button type="button" onclick={() => (schemaLensVisible = false)}
-            >DISMISS</button
-          >
-        </div>
-        <strong
-          >{mode === "schema" ? "STRUCTURAL PROJECTION" : "STRUCTURE"}</strong
-        >
-        <span>
-          {graphNodes.length}
-          {groundedVocabulary ? "operations" : "summons"}
-          · {rankColumns.length} ranks · {ritualDefinition?.expansions.length ??
-            0}
-          expansions · {ritualDefinition?.gathers.length ?? 0} gathers
-        </span>
-        <div class="rank-register" aria-label="Topological rank isolation">
-          {#each rankColumns as column (column.rank)}
-            <button
-              type="button"
-              class:active={focusedRank === column.rank}
-              aria-pressed={mode === "schema" && focusedRank === column.rank}
-              onclick={() => focusRankFromStaticPlan(column.rank)}
-            >
-              <b>R{column.rank}</b>
-              <small
-                >{graphNodes.filter((node) => node.rank === column.rank)
-                  .length}</small
+            <div>
+              <i class="sample cyan"></i><span>derived value-carrying edge</span
               >
-            </button>
-          {/each}
-        </div>
-        <p>
-          Rank strata and Expansion / Gather geometry are rebuilt from the
-          validated plan. Select a rank to enter Schema projection and isolate
-          its plates.
-        </p>
-      </aside>
+            </div>
+            <div>
+              <i class="sample gold dashed"></i><span
+                >derived order-only edge</span
+              >
+            </div>
+            <div>
+              <i class="sample structural"></i><span
+                >expansion wiring relation</span
+              >
+            </div>
+            <div>
+              <i class="sample green box"></i><span>current UI selection</span>
+            </div>
+            {#if mode === "schema"}
+              <div>
+                <i class="sample rank"></i><span
+                  >analyzer-derived topological rank</span
+                >
+              </div>
+              {#if expansionBasin}
+                <div>
+                  <i class="sample basin"></i><span
+                    >derived Expansion / Gather basin</span
+                  >
+                </div>
+              {/if}
+            {/if}
+            <p>
+              {groundedVocabulary
+                ? "All graph structure comes from the host's validated static workflow projection."
+                : "All graph structure comes from the host's validated static Ritual projection."}
+            </p>
+          </aside>
+        {/if}
+        {#if schemaLensVisible}
+          <aside
+            class="schema-lens instrument frame-ward"
+            id="static-plan-lens"
+          >
+            <div class="instrument-heading">
+              <span class="eyebrow">LENS / STATIC PLAN</span>
+              <button type="button" onclick={() => (schemaLensVisible = false)}
+                >DISMISS</button
+              >
+            </div>
+            <strong
+              >{mode === "schema"
+                ? "STRUCTURAL PROJECTION"
+                : "STRUCTURE"}</strong
+            >
+            <span>
+              {graphNodes.length}
+              {groundedVocabulary ? "operations" : "summons"}
+              · {rankColumns.length} ranks · {ritualDefinition?.expansions
+                .length ?? 0}
+              expansions · {ritualDefinition?.gathers.length ?? 0} gathers
+            </span>
+            <div class="rank-register" aria-label="Topological rank isolation">
+              {#each rankColumns as column (column.rank)}
+                <button
+                  type="button"
+                  class:active={focusedRank === column.rank}
+                  aria-pressed={mode === "schema" &&
+                    focusedRank === column.rank}
+                  onclick={() => focusRankFromStaticPlan(column.rank)}
+                >
+                  <b>R{column.rank}</b>
+                  <small
+                    >{graphNodes.filter((node) => node.rank === column.rank)
+                      .length}</small
+                  >
+                </button>
+              {/each}
+            </div>
+            <p>
+              Rank strata and Expansion / Gather geometry are rebuilt from the
+              validated plan. Select a rank to enter Schema projection and
+              isolate its plates.
+            </p>
+          </aside>
+        {/if}
+      </div>
+      <div class="rail-seals">
+        <button
+          type="button"
+          class="hypillary-seal"
+          class:active={hypillaryVisible}
+          data-renderer={renderPolicy.instrumentGpu}
+          aria-expanded={hypillaryVisible}
+          aria-controls="hypillary-instrument"
+          title="Whole-machine resource telemetry"
+          aria-label={`${groundedVocabulary ? "Resource sphere" : "Hypillary"} live host resource telemetry instrument`}
+          onclick={toggleHypillary}
+        >
+          <span class="hypillary-glyph" aria-hidden="true">
+            <i class="ring ring-a"></i>
+            <i class="ring ring-b"></i>
+            <i class="ring ring-c"></i>
+            <i class="hypillary-core"></i>
+          </span>
+          <span class="hypillary-copy">
+            <strong
+              >{groundedVocabulary ? "RESOURCE SPHERE" : "HYPILLARY"}</strong
+            >
+            <small>HOST RESOURCE TELEMETRY</small>
+          </span>
+          <b>{hypillaryVisible ? "LIVE" : "HOST"}</b>
+        </button>
+        <button
+          type="button"
+          class="schema-lens-seal"
+          class:active={schemaLensVisible}
+          aria-expanded={schemaLensVisible}
+          aria-controls="static-plan-lens"
+          onclick={toggleSchemaLens}
+        >
+          <span aria-hidden="true">◇</span>
+          <strong>STATIC PLAN</strong>
+          <small>{mode === "schema" ? "RANKS" : "STRUCTURE"}</small>
+        </button>
+        <button
+          type="button"
+          class="legend-seal"
+          class:active={legendVisible}
+          aria-expanded={legendVisible}
+          onclick={toggleLegend}><span>◇</span>KEY</button
+        >
+      </div>
+    </div>
+    {#if hypillaryVisible}
+      <HypillaryInstrument
+        {groundedVocabulary}
+        onDismiss={() => (hypillaryVisible = false)}
+      />
     {/if}
-    <button
-      type="button"
-      class="hypillary-seal"
-      data-renderer={renderPolicy.instrumentGpu}
-      disabled
-      title="Requires authoritative execution resource telemetry"
-      aria-label={`${groundedVocabulary ? "Resource sphere" : "Hypillary"} resource telemetry instrument unavailable in static projection`}
-    >
-      <span class="hypillary-glyph" aria-hidden="true">
-        <i class="ring ring-a"></i>
-        <i class="ring ring-b"></i>
-        <i class="ring ring-c"></i>
-        <i class="hypillary-core"></i>
-      </span>
-      <span class="hypillary-copy">
-        <strong>{groundedVocabulary ? "RESOURCE SPHERE" : "HYPILLARY"}</strong>
-        <small>RESOURCE TELEMETRY</small>
-      </span>
-      <b>LATENT</b>
-    </button>
-    <aside class="attention-rail">
+    <aside class="attention-rail frame-split">
       <span class="status-gem"></span><strong>AUTHORED STRUCTURE</strong><span
-        >execution + empirical state intentionally absent</span
+        >workflow execution + empirical state absent · host telemetry separate</span
       >
     </aside>
   {/if}
@@ -1239,7 +1708,7 @@
         transparent 25%
       ),
       var(--field);
-    font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+    font-family: var(--font-display);
     letter-spacing: 0.045em;
   }
   .ambient-grid {
@@ -1317,11 +1786,7 @@
   }
   .machine {
     color: var(--muted);
-    font:
-      0.59rem ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      monospace;
+    font: 0.59rem var(--font-mono);
     letter-spacing: 0.06em;
   }
   .instrument-heading {
@@ -1377,7 +1842,7 @@
     gap: 2px;
   }
   .brand-anchor strong {
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-weight: 400;
     font-size: 1.65rem;
     letter-spacing: 0.23em;
@@ -1477,7 +1942,7 @@
   }
   .selection-field h1 {
     margin: 8px 0 5px;
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-weight: 400;
     font-size: clamp(2rem, 3.4vw, 3.7rem);
     letter-spacing: 0.015em;
@@ -1487,16 +1952,14 @@
     max-width: 640px;
     margin: 0;
     color: #b8a7d7;
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-size: 0.92rem;
     line-height: 1.55;
   }
   .fixture-disclaimer {
     margin-top: 9px;
     color: #626c69;
-    font:
-      0.54rem ui-monospace,
-      monospace;
+    font: 0.54rem var(--font-mono);
     letter-spacing: 0.14em;
   }
   .choice-row {
@@ -1572,7 +2035,7 @@
     letter-spacing: 0.16em;
   }
   .choice-copy strong {
-    font-family: Georgia, serif;
+    font-family: var(--font-serif);
     font-weight: 400;
     font-size: 1.25rem;
     letter-spacing: 0.02em;
@@ -1586,7 +2049,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--font-mono);
     letter-spacing: 0.025em;
   }
   .choice b {
@@ -1615,7 +2078,8 @@
     );
   }
   .enter-workstation:disabled {
-    opacity: 0.27;
+    /* Dimmed but legible: its caption says what entry still needs. */
+    opacity: 0.72;
     cursor: not-allowed;
     border-color: rgba(232, 226, 207, 0.2);
     color: #858b88;
@@ -1644,9 +2108,7 @@
   .ritual-availability p {
     margin: 8px 0 0;
     color: #8d9692;
-    font:
-      0.59rem/1.5 ui-monospace,
-      monospace;
+    font: 0.59rem/1.5 var(--font-mono);
     letter-spacing: 0.025em;
   }
   .readout-row {
@@ -1695,9 +2157,7 @@
     box-shadow: inset 2px 0 var(--green);
   }
   .ritual-catalog button span {
-    font:
-      0.66rem Georgia,
-      serif;
+    font: 0.66rem var(--font-serif);
     color: #ddd7c8;
   }
   .ritual-catalog button small {
@@ -1706,9 +2166,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: #727c78;
-    font:
-      0.49rem ui-monospace,
-      monospace;
+    font: 0.49rem var(--font-mono);
   }
   .ritual-catalog button b {
     grid-column: 2;
@@ -1735,9 +2193,7 @@
   }
   .empty-catalog span {
     color: #7e8783;
-    font:
-      0.54rem/1.4 ui-monospace,
-      monospace;
+    font: 0.54rem/1.4 var(--font-mono);
   }
   .host-link {
     padding: 8px 10px;
@@ -1759,9 +2215,7 @@
   .selection-footnote p {
     margin: 6px 0 0;
     color: #7d8783;
-    font:
-      0.56rem/1.35 ui-monospace,
-      monospace;
+    font: 0.56rem/1.35 var(--font-mono);
   }
   .selection-footnote strong {
     color: #b3bbb7;
@@ -1801,12 +2255,8 @@
     cursor: pointer;
   }
   .mode-anchor {
-    position: absolute;
     z-index: 10;
-    top: 24px;
-    right: 28px;
     padding: 10px 12px;
-    min-width: 390px;
   }
   .mode-switch {
     display: flex;
@@ -1871,9 +2321,7 @@
   }
   .schema-geometry text {
     fill: rgba(213, 184, 107, 0.6);
-    font:
-      11px ui-monospace,
-      monospace;
+    font: 11px var(--font-mono);
     letter-spacing: 2px;
   }
   .edges path {
@@ -1912,17 +2360,13 @@
   .node-label {
     fill: #d7d4c8;
     text-anchor: middle;
-    font:
-      12px ui-monospace,
-      monospace;
+    font: 12px var(--font-mono);
     letter-spacing: 1px;
   }
   .node-role {
     fill: #737d79;
     text-anchor: middle;
-    font:
-      7px ui-monospace,
-      monospace;
+    font: var(--graph-label-size) var(--font-mono);
     letter-spacing: 1.2px;
   }
   .entry-mark {
@@ -1942,23 +2386,16 @@
     padding: 10px 12px;
     z-index: 8;
   }
-  .local-inspector.expanded {
-    width: 340px;
-  }
   .local-inspector > strong {
     display: block;
     margin: 9px 0 4px;
-    font:
-      1rem Georgia,
-      serif;
+    font: 1rem var(--font-serif);
     font-weight: 400;
   }
   .local-inspector p {
     margin: 0;
     color: #89928e;
-    font:
-      0.57rem/1.5 ui-monospace,
-      monospace;
+    font: 0.57rem/1.5 var(--font-mono);
   }
   .static-readout {
     margin-top: 8px;
@@ -1984,18 +2421,14 @@
     gap: 8px;
   }
   .definition-state strong {
-    font:
-      1rem Georgia,
-      serif;
+    font: 1rem var(--font-serif);
     font-weight: 400;
     color: #d8d3c6;
   }
   .definition-state p {
     margin: 0;
     color: #84908b;
-    font:
-      0.63rem/1.55 ui-monospace,
-      monospace;
+    font: 0.63rem/1.55 var(--font-mono);
   }
   .definition-state.refusal {
     border-color: rgba(255, 95, 104, 0.5);
@@ -2004,11 +2437,7 @@
     color: var(--refusal);
   }
   .camera-instrument {
-    position: absolute;
     z-index: 10;
-    right: 30px;
-    top: 112px;
-    width: 188px;
     padding: 9px 10px;
   }
   .camera-instrument > div {
@@ -2028,9 +2457,7 @@
   .camera-instrument strong {
     color: var(--green);
     text-align: center;
-    font:
-      0.62rem ui-monospace,
-      monospace;
+    font: 0.62rem var(--font-mono);
     font-weight: 500;
   }
   .camera-instrument .fit-camera {
@@ -2043,16 +2470,11 @@
     display: block;
     margin-top: 6px;
     color: #66706c;
-    font:
-      0.46rem ui-monospace,
-      monospace;
+    font: 0.46rem var(--font-mono);
     letter-spacing: 0.08em;
   }
   .legend-seal {
-    position: absolute;
     z-index: 10;
-    right: 30px;
-    bottom: 30px;
     border: 1px solid rgba(170, 124, 255, 0.42);
     background: #090c0e;
     color: var(--violet);
@@ -2064,11 +2486,7 @@
     margin-right: 7px;
   }
   .legend {
-    position: absolute;
     z-index: 12;
-    right: 30px;
-    bottom: 76px;
-    width: 280px;
     padding: 12px;
   }
   .legend > div:not(.instrument-heading) {
@@ -2082,9 +2500,7 @@
   }
   .legend p {
     color: #68716e;
-    font:
-      0.53rem/1.45 ui-monospace,
-      monospace;
+    font: 0.53rem/1.45 var(--font-mono);
   }
   .sample {
     display: block;
@@ -2109,11 +2525,7 @@
     border: 1px solid var(--green);
   }
   .schema-lens-seal {
-    position: absolute;
     z-index: 11;
-    left: 286px;
-    bottom: 30px;
-    min-width: 118px;
     min-height: 35px;
     display: grid;
     grid-template-columns: 18px 1fr;
@@ -2151,9 +2563,7 @@
   .schema-lens-seal small {
     align-self: start;
     color: #68716e;
-    font:
-      0.43rem ui-monospace,
-      monospace;
+    font: 0.43rem var(--font-mono);
     letter-spacing: 0.08em;
   }
   .schema-lens-seal.active {
@@ -2162,10 +2572,6 @@
     box-shadow: inset 0 1px rgba(101, 217, 223, 0.08);
   }
   .schema-lens {
-    position: absolute;
-    left: 29px;
-    bottom: 30px;
-    width: 255px;
     padding: 10px 12px;
     display: grid;
     gap: 4px;
@@ -2220,13 +2626,6 @@
     }
     .selection-footnote {
       display: none;
-    }
-    .mode-anchor {
-      min-width: 350px;
-    }
-    .camera-instrument {
-      top: 108px;
-      right: 24px;
     }
   }
 </style>

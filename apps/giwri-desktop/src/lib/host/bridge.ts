@@ -18,6 +18,28 @@ export interface SubstrateProbe {
 }
 
 /**
+ * Read-only whole-machine resource telemetry. Raw host measurements cross this
+ * boundary; visualization-specific normalization belongs to instruments such
+ * as the Hypillary. Optional channels mean "not measured", never zero.
+ */
+export interface HostTelemetryProbe {
+  available: boolean;
+  scope: "host";
+  sampled_at_ms: number;
+  sample_interval_ms: number;
+  cpu_utilization_pct: number | null;
+  memory_total_bytes: number | null;
+  memory_available_bytes: number | null;
+  network_rx_bytes_per_sec: number | null;
+  network_tx_bytes_per_sec: number | null;
+  gpu_utilization_pct: number | null;
+  gpu_source: string | null;
+  workers: number | null;
+  message: string | null;
+  transport: "tauri" | "browser-mock";
+}
+
+/**
  * Read-only implicit project-resolution facts. In Tauri this is produced by
  * the canonical `giwri_cli::resolve_project(None)` operation; browser mode
  * reports that host resolution is unavailable rather than fabricating state.
@@ -92,6 +114,7 @@ export interface RitualDefinitionProbe {
 /** The one place the frontend reaches the host: request/result today, events later. */
 export interface HostBridge {
   substrateProbe(): Promise<SubstrateProbe>;
+  hostTelemetryProbe(): Promise<HostTelemetryProbe>;
   projectResolutionProbe(): Promise<ProjectResolutionProbe>;
   ritualCatalogProbe(): Promise<RitualCatalogProbe>;
   ritualDefinitionProbe(alias: string): Promise<RitualDefinitionProbe>;

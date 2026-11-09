@@ -1,0 +1,863 @@
+/*
+ * inspector: the single owner of this base component's global rules, in
+ * their original cascade order. Profile differences are variants here, not
+ * later overrides elsewhere (agent-plans/2026-10-04-desktop-base-component-repair.md).
+ */
+
+/* --- originally in viewer-registration.css --- */
+
+.ritual-field .local-inspector {
+  left: clamp(125px, var(--node-x), calc(100% - 125px));
+  top: clamp(10%, calc(var(--node-y) - 26%), 54%);
+  translate: -50% 0;
+}
+
+.local-inspector::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  height: min(7.5vh, 72px);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 58%, transparent);
+  box-shadow: 0 0 8px
+    color-mix(in srgb, var(--giwri-color-selected) 8%, transparent);
+  pointer-events: none;
+}
+
+.local-inspector::after {
+  content: "";
+  position: absolute;
+  left: calc(50% - 3.5px);
+  top: calc(100% + min(7.5vh, 72px) - 4px);
+  width: 7px;
+  height: 7px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 76%, transparent);
+  background: var(--giwri-color-field);
+  transform: rotate(45deg);
+  box-shadow: 0 0 7px
+    color-mix(in srgb, var(--giwri-color-selected) 12%, transparent);
+  pointer-events: none;
+}
+
+.local-inspector.expanded::before {
+  height: min(6vh, 58px);
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 62%,
+    transparent
+  );
+}
+
+.local-inspector.expanded::after {
+  top: calc(100% + min(6vh, 58px) - 4px);
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 80%,
+    transparent
+  );
+  box-shadow: 0 0 7px
+    color-mix(in srgb, var(--giwri-color-inspection) 14%, transparent);
+}
+
+.profile-host .local-inspector {
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 44%,
+    transparent
+  );
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--giwri-color-plate) 98%, transparent),
+    color-mix(in srgb, var(--giwri-color-field) 96%, transparent)
+  );
+  box-shadow:
+    inset 2px 0 color-mix(in srgb, var(--giwri-color-selected) 20%, transparent),
+    0 18px 38px rgb(0 0 0 / var(--giwri-instrument-shadow-alpha));
+}
+
+/* --- originally in viewer-inspector-registration.css --- */
+
+.profile-host .ritual-field .local-inspector:not([data-pinned="true"]) {
+  top: clamp(84px, calc(var(--node-y) - 158px), calc(100% - 150px));
+  overflow: visible;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--giwri-color-plate) 88%, transparent),
+    color-mix(in srgb, var(--giwri-color-field) 82%, transparent)
+  );
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector.expanded:not([data-pinned="true"]) {
+  --expanded-registration-corridor: 64px;
+  padding-bottom: calc(10px + var(--expanded-registration-corridor));
+  background:
+    linear-gradient(
+        color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent),
+        color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent)
+      )
+      0 0 / 226px 1px no-repeat,
+    linear-gradient(
+        135deg,
+        color-mix(in srgb, var(--giwri-color-plate) 92%, transparent),
+        color-mix(in srgb, var(--giwri-color-field) 86%, transparent)
+      )
+      0 0 / 226px calc(100% - var(--expanded-registration-corridor)) no-repeat;
+}
+
+.profile-host .ritual-field .local-inspector.expanded > .instrument-heading,
+.profile-host .ritual-field .local-inspector.expanded > strong,
+.profile-host .ritual-field .local-inspector.expanded > p {
+  width: 202px;
+}
+
+.profile-host .ritual-field .local-inspector.expanded .static-readout {
+  position: absolute;
+  z-index: 22;
+  top: 30px;
+  left: 238px;
+  width: 182px;
+  min-height: 92px;
+  margin: 0;
+  padding: 11px 12px 12px;
+}
+
+.profile-host .ritual-field .local-inspector.expanded .static-readout::before {
+  content: "";
+  position: absolute;
+  top: 13px;
+  right: 100%;
+  width: 13px;
+  height: 1px;
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 64%,
+    transparent
+  );
+}
+
+.profile-host .ritual-field .local-inspector.expanded .static-readout::after {
+  content: "";
+  position: absolute;
+  top: 9px;
+  right: calc(100% + 9px);
+  width: 7px;
+  height: 7px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 76%, transparent);
+  background: var(--giwri-color-field);
+  rotate: 45deg;
+}
+
+.profile-host .local-inspector::before {
+  display: block;
+  z-index: 20;
+  top: 100%;
+  left: calc(50% - 1px);
+  width: 1px;
+  height: 18px;
+  border: 0;
+  background: color-mix(in srgb, var(--giwri-color-selected) 64%, transparent);
+}
+
+.profile-host .local-inspector::after {
+  display: block;
+  z-index: 21;
+  top: calc(100% + 15px);
+  left: calc(50% - 3px);
+  width: 6px;
+  height: 6px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 78%, transparent);
+  background: var(--giwri-color-field);
+}
+
+.profile-host .local-inspector.expanded::before {
+  top: calc(100% - var(--expanded-registration-corridor));
+  left: 112px;
+  height: calc(var(--expanded-registration-corridor) - 8px);
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 66%,
+    transparent
+  );
+}
+
+.profile-host .local-inspector.expanded::after {
+  top: calc(100% - 10px);
+  left: 109px;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 78%,
+    transparent
+  );
+}
+
+.profile-host[data-intensity="subdued"] .local-inspector,
+.profile-host[data-intensity="subdued"]
+  .local-inspector.expanded
+  .static-readout {
+  box-shadow: none;
+}
+
+/* --- originally in viewer-inspector-materiality.css --- */
+
+.profile-host
+  .ritual-field
+  .local-inspector:not(.expanded):not([data-pinned="true"]) {
+  padding: 9px 12px 11px 15px;
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-selected) 7%, transparent),
+      transparent 17%
+    ),
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--giwri-color-plate) 98%, transparent),
+      color-mix(in srgb, var(--giwri-color-field) 96%, transparent)
+    );
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector:not(.expanded):not([data-pinned="true"])::after {
+  content: "";
+  position: absolute;
+  left: 18px;
+  top: 100%;
+  width: 28px;
+  height: 24px;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 52%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 38%, transparent);
+  pointer-events: none;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector:not(.expanded)
+  > .instrument-heading {
+  position: relative;
+  min-height: 27px;
+  padding-bottom: 7px;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector:not(.expanded)
+  > .instrument-heading::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: -18px;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-authority) 54%, transparent) 0 48%,
+    color-mix(in srgb, var(--giwri-color-inspection) 48%, transparent) 74%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector:not(.expanded)
+  > .instrument-heading::before {
+  content: "";
+  position: absolute;
+  right: -21px;
+  bottom: -3px;
+  width: 7px;
+  height: 7px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 76%, transparent);
+  background: var(--giwri-color-field);
+  rotate: 45deg;
+  pointer-events: none;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector:not(.expanded)
+  > .instrument-heading
+  button {
+  border: 0;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 16%, transparent);
+  padding: 4px 7px 4px 9px;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 72%,
+    var(--giwri-color-text-muted)
+  );
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector:not(.expanded):not([data-pinned="true"])
+  > strong {
+  margin-top: 8px;
+}
+
+.profile-host .ritual-field .local-inspector.expanded > .instrument-heading {
+  position: relative;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 34%,
+    transparent
+  );
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector.expanded
+  > .instrument-heading::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 100%;
+  width: 250px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-authority) 58%, transparent),
+    color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent) 76%,
+    transparent
+  );
+  pointer-events: none;
+}
+
+.profile-host .ritual-field .local-inspector.expanded .inspector-tabs {
+  position: relative;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 26%, transparent);
+}
+
+.profile-host .ritual-field .local-inspector.expanded .inspector-tabs::after {
+  content: "";
+  position: absolute;
+  left: 100%;
+  top: -1px;
+  width: 36px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 38%, transparent);
+  pointer-events: none;
+}
+
+.profile-host .ritual-field .local-inspector.expanded .static-readout {
+  border: 0;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 44%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 78%, transparent);
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--giwri-color-inspection) 6%, transparent),
+      transparent 64%
+    ),
+    color-mix(in srgb, var(--giwri-color-field) 78%, transparent);
+  box-shadow: inset 3px 0
+    color-mix(in srgb, var(--giwri-color-inspection) 10%, transparent);
+}
+
+.profile-host .ritual-field .local-inspector.expanded .static-readout::after {
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 12%,
+    var(--giwri-color-field)
+  );
+}
+
+.profile-host[data-intensity="subdued"]
+  .ritual-field
+  .local-inspector:not(.expanded)
+  > .instrument-heading::before {
+  box-shadow: none;
+}
+
+.profile-host[data-intensity="subdued"]
+  .ritual-field
+  .local-inspector.expanded
+  .static-readout {
+  background: var(--giwri-color-field);
+  box-shadow: inset 2px 0
+    color-mix(in srgb, var(--giwri-color-inspection) 8%, transparent);
+}
+
+.profile-host[data-intensity="subdued"] .local-inspector::before,
+.profile-host[data-intensity="subdued"] .local-inspector::after {
+  box-shadow: none;
+}
+
+/* --- originally in viewer-inspector-positioning.css --- */
+
+/* --- originally in subdued-operational-art-direction.css --- */
+
+.profile-host[data-intensity="subdued"] .local-inspector > strong {
+  font-family: var(--font-display);
+}
+
+.profile-host[data-intensity="subdued"] .local-inspector {
+  border-color: rgba(143, 199, 202, 0.22);
+}
+
+/* --- originally in workstation-materiality.css --- */
+
+.profile-host .local-inspector {
+  background-color: rgb(7 10 11 / var(--giwri-plate-opacity));
+}
+
+/* --- originally in viewer-workflow-instruments.css --- */
+
+.profile-host .local-inspector .inspector-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+}
+
+.profile-host .local-inspector .inspector-actions .inspector-dismiss {
+  min-width: 25px;
+  padding-inline: 6px;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 30%,
+    transparent
+  );
+  color: var(--giwri-color-authority);
+}
+
+.profile-host .ritual-field .local-inspector.expanded {
+  min-height: 262px;
+}
+
+.profile-host .local-inspector.expanded .inspector-tabs {
+  width: 226px;
+}
+
+.profile-host .ritual-field .local-inspector.expanded .static-readout {
+  width: 260px;
+}
+
+.profile-host .local-inspector .inspector-detail {
+  min-height: 120px;
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 56%,
+    transparent
+  );
+}
+
+.profile-host .local-inspector {
+  transform-origin: 16% 100%;
+  animation: giwri-instrument-apparition var(--giwri-apparition-duration) ease
+    both;
+}
+
+.profile-host .workstation[data-materialization="particles"] .local-inspector {
+  filter: drop-shadow(
+    0 0 calc(5px + 8px * var(--giwri-active-edge-energy))
+      color-mix(in srgb, var(--giwri-color-inspection) 16%, transparent)
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .profile-host .local-inspector {
+    animation: none;
+  }
+}
+
+@media (max-width: 1180px) {
+}
+
+/* --- originally in frame-system.css --- */
+
+.profile-host
+  .ritual-field
+  .local-inspector.instrument:not(.expanded):not([data-pinned="true"]) {
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 82%,
+    transparent
+  );
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 28%,
+    transparent
+  );
+}
+
+/* --- originally in prototype-convergence.css --- */
+
+.profile-host .ritual-field .local-inspector {
+  z-index: 24;
+  max-width: calc(100% - 36px);
+  transition:
+    left 150ms ease,
+    right 150ms ease,
+    top 150ms ease,
+    width 150ms ease,
+    opacity var(--giwri-apparition-duration) ease;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="false"]:not(.expanded) {
+  /* Compact inspection stands a fixed gap above its node's top edge and
+     grows upward, so a taller header can never cover the node. */
+  --inspector-gap: 28px;
+  left: clamp(18px, calc(var(--node-x) - 110px), calc(100% - 238px));
+  top: auto;
+  bottom: calc(100% - var(--node-top) + var(--inspector-gap));
+  max-height: calc(var(--node-top) - var(--inspector-gap) - 12px);
+  width: 220px;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="false"]:not(.expanded)::before {
+  height: var(--inspector-gap);
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="false"]:not(.expanded)
+  > .instrument-heading {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="false"]:not(.expanded)
+  > .instrument-heading
+  > .eyebrow {
+  flex: 1 0 100%;
+}
+
+.profile-host .ritual-field .local-inspector[data-pinned="true"] {
+  max-height: calc(100% - 190px);
+  overflow: auto;
+  padding: 12px 14px 14px 18px;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 52%,
+    transparent
+  );
+  box-shadow:
+    inset 3px 0
+      color-mix(in srgb, var(--giwri-color-inspection) 22%, transparent),
+    inset 0 0 0 1px
+      color-mix(in srgb, var(--giwri-color-authority) 10%, transparent),
+    -18px 24px 46px rgb(0 0 0 / 0.28);
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"] {
+  min-height: 268px;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  > .instrument-heading,
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  > strong,
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  > p {
+  width: 200px;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  .static-readout {
+  left: 226px;
+  width: calc(100% - 226px);
+}
+
+.profile-host .local-inspector .inspector-actions button.active {
+  color: var(--giwri-color-selected);
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 58%,
+    transparent
+  );
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 6%,
+    var(--giwri-color-field)
+  );
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="false"]:not(.expanded)::before {
+  top: 100%;
+  left: calc(50% - 1px);
+  width: 1px;
+  height: 18px;
+  border: 0;
+  background: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 62%,
+    var(--giwri-color-inspection)
+  );
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector[data-pinned="false"]:not(.expanded)::after {
+  top: calc(100% + 15px);
+  left: calc(50% - 3px);
+  width: 6px;
+  height: 6px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 74%, transparent);
+  background: var(--giwri-color-field);
+}
+
+.profile-host .ritual-field .local-inspector[data-pinned="true"]::before {
+  top: 16px;
+  right: -15px;
+  left: auto;
+  width: 15px;
+  height: calc(100% - 32px);
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 36%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 30%, transparent);
+  background: transparent;
+}
+
+.profile-host .ritual-field .local-inspector[data-pinned="true"]::after {
+  top: calc(50% - 4px);
+  right: -20px;
+  left: auto;
+  width: 8px;
+  height: 8px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 68%, transparent);
+  background: var(--giwri-color-field);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .profile-host .ritual-field .local-inspector {
+    animation: none;
+    transition: none;
+  }
+}
+
+@media (max-width: 1180px) {
+}
+
+/* --- originally in ritual-operational-art-direction.css --- */
+
+.profile-host[data-intensity="ritual"] .local-inspector > strong {
+  font-family: var(--font-display);
+  font-weight: 900;
+  letter-spacing: 0.035em;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"] {
+  min-height: 202px;
+  max-height: 226px;
+  padding: 11px 12px 12px 16px;
+  overflow: hidden;
+  border-right: 0;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 58%,
+    transparent
+  );
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 26%,
+    transparent
+  );
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-plate) 95%, transparent) 0 49%,
+    color-mix(in srgb, var(--giwri-color-field) 90%, transparent) 49% 100%
+  );
+  box-shadow:
+    inset 3px 0
+      color-mix(in srgb, var(--giwri-color-inspection) 28%, transparent),
+    -12px 18px 34px rgb(0 0 0 / 0.22);
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - 14px),
+    calc(100% - 14px) 100%,
+    18px 100%,
+    0 calc(100% - 18px)
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  > .instrument-heading,
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  > strong,
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  > p {
+  width: 184px;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  > strong {
+  margin-top: 8px;
+  font-size: 1.02rem;
+  letter-spacing: 0.035em;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  > p {
+  font-size: 0.51rem;
+  line-height: 1.35;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  .inspector-tabs {
+  width: 184px;
+  margin-top: 8px;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  .static-readout {
+  top: 48px;
+  left: 205px;
+  width: calc(100% - 217px);
+  min-height: 122px;
+  max-height: 142px;
+  padding: 8px 9px 9px;
+  overflow: auto;
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 46%,
+    transparent
+  );
+  background: color-mix(in srgb, var(--giwri-color-field) 86%, transparent);
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  .static-readout::before {
+  width: 10px;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"]
+  .static-readout::after {
+  right: calc(100% + 7px);
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .local-inspector
+  .inspector-actions
+  button.active {
+  color: var(--giwri-color-selected);
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 54%,
+    transparent
+  );
+  background: color-mix(in srgb, var(--giwri-color-selected) 5%, transparent);
+}
+
+/* --- originally in deranged-operational-art-direction.css --- */
+
+.profile-host[data-intensity="deranged"] .local-inspector {
+  backdrop-filter: blur(2px);
+  box-shadow:
+    inset 0 0 0 1px rgba(232, 226, 207, 0.035),
+    0 18px 42px rgba(0, 0, 0, 0.38),
+    0 0 22px rgba(170, 124, 255, 0.045);
+}
+
+.profile-host[data-intensity="deranged"] .local-inspector > strong {
+  font-family: var(--font-display);
+}
+
+.profile-host[data-intensity="deranged"] .local-inspector > strong {
+  font-weight: 900;
+}
+
+.profile-host[data-intensity="deranged"]
+  .ritual-field
+  .local-inspector[data-pinned="true"][data-expanded="true"] {
+  border-top-color: rgba(213, 184, 107, 0.44);
+  border-bottom-color: rgba(170, 124, 255, 0.22);
+  background: linear-gradient(
+    90deg,
+    rgba(9, 8, 16, 0.94) 0 48%,
+    rgba(5, 10, 13, 0.84) 48% 100%
+  );
+  box-shadow:
+    inset 3px 0 rgba(101, 217, 223, 0.17),
+    -12px 18px 34px rgba(0, 0, 0, 0.26);
+}
+
+.profile-host[data-intensity="deranged"]
+  .ritual-field
+  .local-inspector[data-pinned="true"]::before {
+  border-top-color: rgba(101, 217, 223, 0.24);
+  border-bottom-color: rgba(170, 124, 255, 0.28);
+}
+
+/* --- originally in frame-motifs.css --- */
+
+.profile-host
+  .ritual-field
+  .local-inspector.motif-rail-host:not(.expanded):not([data-pinned="true"]) {
+  box-shadow: none;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector.motif-rail-host:not(.expanded):not([data-pinned="true"]) {
+  border: 0;
+  clip-path: none;
+}
+
+.profile-host
+  .ritual-field
+  .local-inspector.motif-rail-host.expanded
+  > .frame-motif--rail,
+.profile-host
+  .ritual-field
+  .local-inspector.motif-rail-host[data-pinned="true"]
+  > .frame-motif--rail {
+  display: none;
+}

@@ -1,0 +1,179 @@
+/*
+ * Prototype convergence pass.
+ *
+ * This layer deliberately restores the strongest functional composition from
+ * the interactive desktop specimens without changing GIWRI semantics. The
+ * graph remains canonical host-backed structure. All rails, apertures, frame
+ * choices, pinning, and materialization below are presentation / local UI state.
+ */
+
+/* ---- Graph first ------------------------------------------------------- */
+
+.profile-host .workstation:not(.selection-surface) {
+  background:
+    radial-gradient(
+      ellipse at 50% 48%,
+      color-mix(in srgb, var(--giwri-color-historical) 7%, transparent),
+      transparent 35%
+    ),
+    radial-gradient(
+      ellipse at 50% 50%,
+      color-mix(in srgb, var(--giwri-color-inspection) 3.5%, transparent),
+      transparent 24%
+    ),
+    var(--giwri-surface-background);
+}
+
+.profile-host .workstation:not(.selection-surface) .ambient-grid {
+  opacity: calc(var(--giwri-ambient-grid-opacity) * 0.28);
+}
+
+.profile-host .workstation:not(.selection-surface) .orbit {
+  opacity: calc(var(--giwri-orbit-opacity) * 0.52);
+}
+
+.profile-host .workstation:not(.selection-surface) .orbit-b {
+  opacity: calc(var(--giwri-orbit-opacity) * 0.28);
+}
+
+.profile-host .ritual-field {
+  inset: 72px 56px 58px;
+  filter: drop-shadow(0 26px 64px rgb(0 0 0 / 0.38));
+}
+
+.profile-host .graph .micro-grid {
+  opacity: 0.34;
+}
+
+.profile-host .graph .scaffold {
+  opacity: 0.34;
+}
+
+.profile-host .graph .scaffold.ring {
+  opacity: 0.22;
+}
+
+.profile-host .graph .field-chassis {
+  opacity: 0.72;
+}
+
+.profile-host .graph .node-chassis {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-field) 88%,
+    var(--giwri-color-plate)
+  );
+  stroke-width: 1.05;
+}
+
+.profile-host .graph .node-plate {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-plate) 98%,
+    var(--giwri-color-field)
+  );
+  stroke-width: 1.65;
+}
+
+.profile-host .graph .node:hover .node-plate,
+.profile-host .graph .node:focus .node-plate {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 64%,
+    var(--giwri-color-structure)
+  );
+}
+
+.profile-host .graph .node.selected .node-plate {
+  stroke-width: 2.1;
+}
+
+.profile-host .graph .node-label {
+  font-size: 10.8px;
+}
+
+.profile-host .graph .edges .edge-channel {
+  stroke-width: 8;
+}
+
+.profile-host .graph .edges .value-edge {
+  stroke-width: 2.6;
+}
+
+.profile-host .graph .edges .order-only {
+  stroke-width: 2.3;
+}
+
+/* ---- Frame families should read differently --------------------------- */
+
+.profile-host .workstation:not(.selection-surface) .frame-rail {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-field) 93%, transparent),
+    color-mix(in srgb, var(--giwri-color-plate) 56%, transparent) 68%,
+    transparent
+  );
+  box-shadow: none;
+}
+
+/* ---- Top workstation registration ------------------------------------- */
+
+/* ---- One coherent right-side instrument rail -------------------------- */
+
+/* The prototype's edge seals were better than persistent secondary panels:
+ * tools stay findable at the rail but materialize only when invoked. */
+
+/* ---- Selected-node inspection: local apparition -> durable pin -------- */
+
+/* Compact local inspection sits above the selected plate. A short, motionless
+ * mast registers the apparition to the selected object; it is UI relation
+ * geometry only and never encodes execution flow. */
+
+/* ---- Lower analytical register ---------------------------------------- */
+
+/* Disabled future telemetry stays visually latent rather than competing with
+ * controls that can actually be used in the static Viewer. */
+
+/* ---- Materialization --------------------------------------------------- */
+
+@keyframes giwri-prototype-unfold {
+  from {
+    opacity: 0;
+    transform: translateX(12px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@media (max-width: 1180px) {
+  .profile-host .ritual-field {
+    inset: 72px 48px 58px;
+  }
+}
+
+/* ---- Mode silhouette + connector preference instrumentation ----------- */
+
+.profile-host .subdued-registration,
+.profile-host .deranged-containment {
+  display: none;
+  pointer-events: none;
+}
+
+.profile-host .graph[data-edge-style="bevel"] .edge-channel,
+.profile-host .graph[data-edge-style="hard"] .edge-channel {
+  stroke-linejoin: miter;
+}
+
+.profile-host .graph[data-edge-style="round"] .edge-channel,
+.profile-host .graph[data-edge-style="free"] .edge-channel {
+  stroke-linejoin: round;
+}
+
+/* Entry wards are opt-in presentation geometry. Without an intensity-specific
+ * stroke they must remain invisible rather than inheriting SVG's black fill. */
+.profile-host .graph .entry-ward {
+  fill: none;
+  stroke: none;
+}

@@ -172,6 +172,71 @@ For example, a project-resolution instrument might use a physical index arm for 
 
 The usual inspectability rule still applies: if an ambient visual channel derives from real state, the operator must be able to inspect its source and mapping.
 
+### 4.1 Hypillary as a reference live instrument
+
+The **Hypillary Sphere** is the canonical example of a conjured mathematical
+instrument whose strangeness is itself the data display rather than ornamental
+animation. Its current desktop projection consumes whole-machine host telemetry,
+not GIWRI workflow execution state:
+
+- CPU utilization drives the ordinary XY/XZ/YZ rotational family and contributes
+  to line weight;
+- physical-memory capacity load drives XW/YW rotation, 4D perspective, expansion,
+  and crossing of the fixed memory envelope;
+- aggregate receive/transmit activity drives a documented logarithmic network
+  channel and travelling deformation;
+- measured GPU utilization, when a trustworthy provider exists, drives ZW
+  rotation, fiber twist, and the canonical CPU/GPU OKLab colour field;
+- active GIWRI workers remain explicitly unbound until the execution runtime
+  supplies that fact, so the live renderer uses neutral structural density
+  instead of an invented count.
+
+The host boundary should transport raw measurements. Normalization into the
+Hypillary's visual channels belongs to the instrument and must remain documented
+and inspectable. An unavailable source is not zero: in particular, an absent GPU
+counter must produce an explicitly unbound colour/composition channel rather
+than a false CPU-dominant reading.
+
+Host-scope telemetry is also not evidence that a particular Ritual or Waking
+caused the observed load. A later GIWRI-scoped telemetry source may provide
+worker counts and attributable resource use, but it must remain distinguishable
+from the whole-machine instrument.
+
+The Hypillary is therefore a useful review standard for future visual machinery:
+
+> **The strange object may be compressed and initially unfamiliar; every stateful deformation must still have a recoverable measurement and transform.**
+
+Its housing should reinforce that principle. The mathematical field is the
+conjured core; durable registration, interaction affordances, channel readouts,
+sampling facts, and source/refusal state belong to a constructed chassis around
+that core. In Ritual presentation the result should read as a hybrid optical /
+mathematical apparatus rather than a canvas placed above a telemetry dashboard.
+Subdued may flatten the same apparatus into a technical scope, while Deranged
+may displace its containment and registration geometry without changing the
+underlying measurements or channel mappings.
+
+Channel readouts should register directly against the geometry they explain
+where practical. Conventional equal-width dashboard rows are a fallback, not the
+default composition for a signature instrument. For the Hypillary specifically,
+the normalized channels belong as marginal instruments around the projection
+aperture: CPU beside the ordinary rotation family, memory at the fixed envelope,
+network beside the travelling deformation register, GPU beside the ZW/twist
+register when bound, and workers beside the fibre-density register. A narrow
+secondary ledger may carry exact host/source facts such as available memory,
+raw byte rate, provider identity, worker binding, and sample interval. This
+keeps the mathematical projection dominant while preserving inspectable values
+and provenance.
+
+The stage around the Hypillary must be stricter than ordinary ornament. The
+projected 4D object is the primary instrument; surrounding geometry must identify
+a documented transform, measurement boundary, or interaction reference. The
+fixed memory envelope may remain visible because memory expansion is defined
+against it. Projection axes and interaction registration may remain because they
+orient the operator. A ZW/GPU reference may appear only while the GPU channel is
+actually bound. Unlabelled concentric circles, ellipses, orbital rings, and
+decorative stage indices should not surround the object merely to make it look
+more occult or mathematical.
+
 ---
 
 ## 5. Identity seals and instrument families

@@ -111,7 +111,7 @@
 }
 
 .profile-host .graph .node-role {
-  font-size: 7.4px;
+  font-size: var(--graph-label-size);
   letter-spacing: 1px;
 }
 

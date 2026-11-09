@@ -10,6 +10,11 @@
  * should not independently invent missing perimeter edges. Existing surfaces
  * are aliased into the same family selectors below so the canonical geometry is
  * literally shared rather than reimplemented per screen.
+ *
+ * Decorative corner turns and edge terminals are a separate layer owned by
+ * frame-motifs.css. Frame families answer "what is contained?"; motifs answer
+ * "how does an authored edge begin, turn, and end?" Open frames should use a
+ * motif or an explicit rail terminal rather than looking like clipped boxes.
  */
 
 :where(
@@ -44,72 +49,16 @@
 
 /* TEMPLE — closed durable apparatus. Use where the housing itself establishes
  * trust and continuity. There are no unexplained edge gaps. */
-:where(
-  .frame-temple,
-  .intensity-shell .profile:first-child,
-  .profile-host .mode-anchor.instrument
-) {
-  border: 1px solid var(--frame-authority);
-  clip-path: polygon(
-    var(--giwri-chamfer-size) 0,
-    calc(100% - var(--giwri-chamfer-size)) 0,
-    100% var(--giwri-chamfer-size),
-    100% calc(100% - var(--giwri-chamfer-size)),
-    calc(100% - var(--giwri-chamfer-size)) 100%,
-    var(--giwri-chamfer-size) 100%,
-    0 calc(100% - var(--giwri-chamfer-size)),
-    0 var(--giwri-chamfer-size)
-  );
-  box-shadow: inset 0 0 0 1px
-    color-mix(in srgb, var(--giwri-color-authority) 12%, transparent);
-}
 
 /* SPLIT RAIL — complete outer registration with a second inset rail. The split
  * is between rails, not a random hole in the perimeter. Deranged's preview uses
  * this family because the field is contained by visibly redundant structure. */
-:where(.frame-split, .intensity-shell .profile:nth-child(3)) {
-  border: 1px solid var(--frame-authority);
-  clip-path: polygon(
-    0 0,
-    calc(100% - var(--giwri-chamfer-size)) 0,
-    100% var(--giwri-chamfer-size),
-    100% 100%,
-    var(--giwri-chamfer-size) 100%,
-    0 calc(100% - var(--giwri-chamfer-size))
-  );
-  box-shadow:
-    inset 0 0 0 max(1px, calc(var(--giwri-contour-gap) / 3))
-      color-mix(in srgb, var(--giwri-color-structure) 24%, transparent),
-    inset 0 0 0 var(--giwri-contour-gap)
-      color-mix(in srgb, var(--giwri-color-authority) 8%, transparent);
-}
 
 /* WARD — closed containment frame with an inspection register inside it.
  * Warnings/refusals and summoned analytical lenses use this family: attention
  * changes the register, not the integrity of the housing. Ritual's preview uses
  * it as the native hybrid construction between plain Temple and field-heavy
  * Split Rail. */
-:where(
-  .frame-ward,
-  .intensity-shell .profile:nth-child(2),
-  .selection-surface .choice.project.locked,
-  .profile-host .definition-state.instrument,
-  .profile-host .schema-lens,
-  .profile-host .legend,
-  .profile-host .ritual-field .local-inspector.instrument.expanded
-) {
-  border: 1px solid var(--frame-authority);
-  clip-path: polygon(
-    0 0,
-    calc(100% - var(--giwri-chamfer-size)) 0,
-    100% var(--giwri-chamfer-size),
-    100% 100%,
-    0 100%
-  );
-  box-shadow:
-    inset 3px 0 var(--frame-authority),
-    inset 0 0 0 1px var(--frame-inspection);
-}
 
 /* OPEN RAIL — intentionally unhoused instrumentation. Only the two vertical
  * registration rails are structural; the open top/bottom are symmetrical and
@@ -118,7 +67,9 @@
  * to a graph object rather than a durable housing. */
 :where(
   .frame-rail,
-  .profile-host .ritual-field .local-inspector.instrument:not(.expanded)
+  .profile-host
+    .ritual-field
+    .local-inspector.instrument:not(.expanded):not([data-pinned="true"])
 ) {
   border-width: 0 1px;
   border-style: solid;
@@ -129,6 +80,56 @@
       color-mix(in srgb, var(--giwri-color-inspection) 22%, transparent),
     inset -3px 0
       color-mix(in srgb, var(--giwri-color-authority) 14%, transparent);
+}
+
+/* Open rails terminate visibly instead of ending as unexplained vertical
+ * strokes. The caps are deliberately short so the family remains open rather
+ * than becoming a nearly-closed box. */
+:where(
+  .frame-rail,
+  .profile-host
+    .ritual-field
+    .local-inspector.instrument:not(.expanded):not([data-pinned="true"])
+)::before,
+:where(
+  .frame-rail,
+  .profile-host
+    .ritual-field
+    .local-inspector.instrument:not(.expanded):not([data-pinned="true"])
+)::after {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  left: -1px;
+  right: -1px;
+  height: 8px;
+  pointer-events: none;
+  background: linear-gradient(
+      90deg,
+      var(--frame-inspection) 0 12px,
+      transparent 12px calc(100% - 12px),
+      var(--frame-authority) calc(100% - 12px) 100%
+    )
+    top / 100% 1px no-repeat;
+}
+
+:where(
+  .frame-rail,
+  .profile-host
+    .ritual-field
+    .local-inspector.instrument:not(.expanded):not([data-pinned="true"])
+)::before {
+  top: 0;
+}
+
+:where(
+  .frame-rail,
+  .profile-host
+    .ritual-field
+    .local-inspector.instrument:not(.expanded):not([data-pinned="true"])
+)::after {
+  bottom: 0;
+  transform: scaleY(-1);
 }
 
 /* Semantic accents modify a family's material without changing its geometry. */
@@ -148,35 +149,6 @@
   content: "HOST RESOLUTION";
 }
 
-.profile-host .schema-lens {
-  --frame-authority: color-mix(
-    in srgb,
-    var(--giwri-color-inspection) 44%,
-    transparent
-  );
-}
-
-.profile-host .legend {
-  --frame-authority: color-mix(
-    in srgb,
-    var(--giwri-color-historical) 42%,
-    transparent
-  );
-}
-
-.profile-host .ritual-field .local-inspector.instrument:not(.expanded) {
-  border-left-color: color-mix(
-    in srgb,
-    var(--giwri-color-selected) 82%,
-    transparent
-  );
-  border-right-color: color-mix(
-    in srgb,
-    var(--giwri-color-authority) 28%,
-    transparent
-  );
-}
-
 /* Subdued removes chamfers/effect richness through tokens but keeps whichever
  * frame family the surface selected. Intentional Open Rail geometry therefore
  * survives while closed families become quieter rectilinear apparatus. */
@@ -191,7 +163,8 @@
     .profile-host .definition-state.instrument,
     .profile-host .schema-lens,
     .profile-host .legend,
-    .profile-host .ritual-field .local-inspector.instrument.expanded
+    .profile-host .ritual-field .local-inspector.instrument.expanded,
+    .profile-host .ritual-field .local-inspector.instrument[data-pinned="true"]
   ) {
   clip-path: none;
 }

@@ -1,0 +1,370 @@
+/*
+ * projection: the single owner of this base component's global rules, in
+ * their original cascade order. Profile differences are variants here, not
+ * later overrides elsewhere (agent-plans/2026-10-04-desktop-base-component-repair.md).
+ */
+
+/* --- originally in viewer-registration.css --- */
+
+.profile-host .mode-anchor {
+  clip-path: none;
+  box-shadow: none;
+  border: 0;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 46%, transparent);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-plate) 96%, transparent) 0%,
+    color-mix(in srgb, var(--giwri-color-plate) 82%, transparent) 68%,
+    transparent 100%
+  );
+}
+
+.profile-host .mode-anchor {
+  padding: 9px 0 10px 44px;
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 34%, transparent);
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-plate) 94%, transparent) 0%,
+    color-mix(in srgb, var(--giwri-color-plate) 70%, transparent) 70%,
+    transparent 100%
+  );
+}
+
+.profile-host .mode-anchor::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 82%;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent);
+}
+
+.profile-host .mode-switch {
+  gap: 2px;
+}
+
+.profile-host .mode-switch button {
+  border-color: color-mix(in srgb, var(--giwri-color-text) 10%, transparent);
+  background: color-mix(in srgb, var(--giwri-color-field) 54%, transparent);
+}
+
+.profile-host .mode-switch button.active {
+  background: color-mix(in srgb, var(--giwri-color-selected) 3.5%, transparent);
+  box-shadow:
+    inset 0 -1px var(--giwri-color-selected),
+    0 4px 0 -3px
+      color-mix(in srgb, var(--giwri-color-selected) 35%, transparent);
+}
+
+.profile-host[data-intensity="subdued"] .mode-anchor {
+  background: color-mix(in srgb, var(--giwri-color-plate) 82%, transparent);
+}
+
+/* --- originally in viewer-periphery-focus.css --- */
+
+.profile-host .mode-anchor {
+  padding: 7px 0 8px 34px;
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-plate) 88%, transparent) 0%,
+    color-mix(in srgb, var(--giwri-color-plate) 52%, transparent) 72%,
+    transparent 100%
+  );
+}
+
+.profile-host .mode-anchor::after {
+  width: 70%;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 9%,
+    transparent
+  );
+}
+
+.profile-host .mode-switch button {
+  padding-block: 5px;
+  font-size: 0.5rem;
+}
+
+.profile-host[data-intensity="subdued"] .mode-anchor {
+  background: color-mix(in srgb, var(--giwri-color-plate) 72%, transparent);
+}
+
+.profile-host .mode-anchor {
+  padding-left: 38px;
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 42%,
+    transparent
+  );
+}
+
+.profile-host .mode-anchor::before {
+  content: "";
+  position: absolute;
+  right: 13px;
+  top: calc(100% - 1px);
+  width: 1px;
+  height: 22px;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--giwri-color-inspection) 48%, transparent),
+    color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent)
+  );
+  pointer-events: none;
+}
+
+.profile-host[data-intensity="subdued"] .mode-anchor::before {
+  opacity: 0.52;
+}
+
+/* --- originally in workstation-materiality.css --- */
+
+.profile-host .mode-anchor {
+  background-color: rgb(7 10 11 / var(--giwri-plate-opacity));
+}
+
+.profile-host .mode-anchor::after {
+  box-shadow: 0 5px 0 -4px
+    rgb(213 184 107 / calc(var(--giwri-structural-rail-alpha) * 0.5));
+}
+
+/* --- originally in frame-system.css --- */
+
+:where(
+  .frame-temple,
+  .intensity-shell .profile:first-child,
+  .profile-host .mode-anchor.instrument
+) {
+  border: 1px solid var(--frame-authority);
+  clip-path: polygon(
+    var(--giwri-chamfer-size) 0,
+    calc(100% - var(--giwri-chamfer-size)) 0,
+    100% var(--giwri-chamfer-size),
+    100% calc(100% - var(--giwri-chamfer-size)),
+    calc(100% - var(--giwri-chamfer-size)) 100%,
+    var(--giwri-chamfer-size) 100%,
+    0 calc(100% - var(--giwri-chamfer-size)),
+    0 var(--giwri-chamfer-size)
+  );
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--giwri-color-authority) 12%, transparent);
+}
+
+/* --- originally in prototype-convergence.css --- */
+
+.profile-host .workstation:not(.selection-surface) .frame-temple {
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--giwri-color-plate) 94%, transparent),
+    color-mix(in srgb, var(--giwri-color-field) 95%, transparent)
+  );
+  box-shadow:
+    inset 0 0 0 1px
+      color-mix(in srgb, var(--giwri-color-authority) 7%, transparent),
+    0 8px 24px rgb(0 0 0 / 0.18);
+}
+
+.profile-host .mode-anchor {
+  min-height: 52px;
+  padding: 6px 18px 7px 34px;
+}
+
+.profile-host .mode-switch button {
+  min-height: 25px;
+  padding: 4px 6px;
+}
+
+@media (max-width: 1180px) {
+}
+
+/* --- originally in ritual-operational-art-direction.css --- */
+
+.profile-host[data-intensity="ritual"] .mode-anchor::after {
+  content: "";
+  position: absolute;
+  right: 18px;
+  top: 100%;
+  height: 17px;
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 30%, transparent);
+}
+
+.profile-host[data-intensity="ritual"] .mode-anchor {
+  min-height: 72px;
+  padding-left: 29px;
+}
+
+.profile-host[data-intensity="ritual"] .mode-anchor > .eyebrow {
+  position: absolute;
+  left: 7px;
+  top: 9px;
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 72%,
+    var(--giwri-color-authority)
+  );
+  font-size: 0.42rem;
+  font-weight: 700;
+  letter-spacing: 0.26em;
+}
+
+.profile-host[data-intensity="ritual"] .mode-switch button {
+  font-family: var(--font-display);
+  font-size: 0.48rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .mode-anchor {
+  min-height: 78px;
+  padding: 9px 14px 12px 34px;
+  overflow: visible;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .mode-switch {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0;
+  margin-top: 8px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 18%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 13%, transparent);
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .mode-switch
+  button {
+  min-height: 28px;
+  border: 0;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent);
+  padding: 5px 5px 4px;
+  background: transparent;
+  font-family: var(--font-display);
+  font-size: 0.5rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .mode-switch
+  button:first-child {
+  border-left: 0;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .mode-switch
+  button.active {
+  border-color: transparent;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--giwri-color-selected) 8%, transparent),
+    transparent
+  );
+  box-shadow: inset 0 -2px var(--giwri-color-selected);
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .mode-anchor {
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 18%,
+    transparent
+  );
+  border-right-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 48%,
+    var(--giwri-color-authority)
+  );
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 30%,
+    transparent
+  );
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-plate) 92%, transparent),
+    color-mix(in srgb, var(--giwri-color-plate) 50%, transparent) 74%,
+    transparent
+  );
+  box-shadow: none;
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .mode-anchor::before {
+  right: 16px;
+  top: calc(100% - 1px);
+  height: 18px;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--giwri-color-inspection) 58%, transparent),
+    color-mix(in srgb, var(--giwri-color-authority) 18%, transparent)
+  );
+}
+
+.profile-host:is([data-intensity="ritual"], [data-intensity="deranged"])
+  .mode-anchor::after {
+  right: 16px;
+  bottom: -1px;
+  width: calc(100% - 50px);
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 20%,
+    transparent
+  );
+}
+
+/* --- originally in deranged-operational-art-direction.css --- */
+
+.profile-host[data-intensity="deranged"] .mode-anchor {
+  border-left-color: rgba(170, 124, 255, 0.2);
+  border-bottom-color: rgba(101, 217, 223, 0.12);
+  background: linear-gradient(
+    270deg,
+    rgba(9, 8, 16, 0.9),
+    rgba(5, 8, 11, 0.46) 72%,
+    transparent
+  );
+}
+
+.profile-host[data-intensity="deranged"] .mode-switch {
+  border-top-color: rgba(170, 124, 255, 0.24);
+  border-bottom-color: rgba(101, 217, 223, 0.11);
+}
+
+.profile-host[data-intensity="deranged"] .mode-switch button {
+  border-left-color: rgba(170, 124, 255, 0.14);
+}
+
+.profile-host[data-intensity="deranged"] .mode-anchor {
+  border-right-color: rgba(170, 124, 255, 0.34);
+  border-bottom-color: rgba(101, 217, 223, 0.16);
+}
+
+.profile-host[data-intensity="deranged"] .mode-anchor::before {
+  background: linear-gradient(
+    to bottom,
+    rgba(101, 217, 223, 0.44),
+    rgba(170, 124, 255, 0.12)
+  );
+}
+
+/* --- originally in frame-motifs.css --- */
+
+.profile-host .mode-anchor.motif-rail-host {
+  border: 0;
+  clip-path: none;
+}
+
+.profile-host .mode-anchor.motif-rail-host {
+  box-shadow: none;
+}

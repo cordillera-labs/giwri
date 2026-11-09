@@ -70,7 +70,8 @@
     z-index: 9;
     left: 28px;
     bottom: 28px;
-    width: 244px;
+    /* The left instrument column's width: never into the calibration frame. */
+    width: 165px;
     padding: 13px 18px 13px 20px;
     color: var(--ink);
     background: linear-gradient(
@@ -85,7 +86,7 @@
     box-shadow:
       inset 3px 0 rgba(170, 124, 255, 0.07),
       0 -1px rgba(213, 184, 107, 0.05);
-    font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+    font-family: var(--font-display);
     letter-spacing: 0.045em;
     pointer-events: none;
   }
@@ -168,15 +169,13 @@
     padding-top: 9px;
     border-top: 1px solid rgba(101, 217, 223, 0.12);
     color: #69736f;
-    font:
-      0.5rem/1.5 ui-monospace,
-      monospace;
+    font: 0.5rem/1.5 var(--font-mono);
     letter-spacing: 0.025em;
   }
 
   @media (max-width: 1180px) {
     .capability-instrument {
-      width: 205px;
+      width: 165px;
     }
     .capability-row {
       grid-template-columns: 1fr;

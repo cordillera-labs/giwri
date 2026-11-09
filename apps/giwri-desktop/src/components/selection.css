@@ -1,0 +1,1039 @@
+/*
+ * selection: the single owner of this base component's global rules, in
+ * their original cascade order. Profile differences are variants here, not
+ * later overrides elsewhere (agent-plans/2026-10-04-desktop-base-component-repair.md).
+ */
+
+/* --- originally in selection-surface-art-direction.css --- */
+
+.selection-surface .brand-anchor {
+  width: 286px;
+  clip-path: none;
+  box-shadow: none;
+  border: 0;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 44%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 32%, transparent);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-plate) 94%, transparent),
+    color-mix(in srgb, var(--giwri-color-plate) 54%, transparent) 74%,
+    transparent
+  );
+}
+
+.selection-surface .brand-anchor .sigil {
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 38%,
+    transparent
+  );
+  color: var(--giwri-color-selected);
+}
+
+.selection-surface .selection-field {
+  position: fixed;
+  left: 64px;
+  top: 112px;
+  width: min(44vw, 510px);
+  text-align: left;
+}
+
+.selection-surface .selection-field > .surface-watermark {
+  /* Below the choice row, in the surface's open lower field: never behind
+     the GIWRI plate or the headline. */
+  position: absolute;
+  z-index: -1;
+  left: -18px;
+  top: calc(100% + 28px);
+  color: color-mix(in srgb, var(--giwri-color-authority) 5%, transparent);
+  font-family: var(--font-display);
+  font-size: clamp(5.4rem, 9.5vw, 9.2rem);
+  font-weight: 950;
+  letter-spacing: -0.065em;
+  line-height: 0.82;
+  pointer-events: none;
+  user-select: none;
+}
+
+.selection-surface .selection-field::after {
+  content: "";
+  position: absolute;
+  left: -18px;
+  top: 112px;
+  height: 126px;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 20%, transparent);
+  pointer-events: none;
+}
+
+.selection-surface .selection-sigil {
+  position: absolute;
+  left: -2px;
+  top: -30px;
+  width: 54px;
+  height: 42px;
+  margin: 0;
+  opacity: 0.68;
+  color: var(--giwri-color-authority);
+}
+
+.selection-surface .selection-sigil::before {
+  width: 40px;
+  height: 40px;
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 24%,
+    transparent
+  );
+}
+
+.selection-surface .selection-sigil .triangle {
+  font-size: 1.65rem;
+}
+
+.selection-surface .selection-sigil .core {
+  color: var(--giwri-color-selected);
+}
+
+.selection-surface .selection-field > .eyebrow {
+  display: block;
+  margin-left: 64px;
+  color: var(--giwri-color-authority);
+  font-weight: 800;
+}
+
+.selection-surface .selection-field h1 {
+  max-width: 510px;
+  margin: 9px 0 8px;
+  color: var(--giwri-color-text);
+  font-family: var(--font-display);
+  font-size: clamp(2.8rem, 5.3vw, 5.2rem);
+  font-weight: 950;
+  letter-spacing: -0.05em;
+  line-height: 0.84;
+  text-transform: uppercase;
+  text-shadow: none;
+}
+
+.selection-surface .lede {
+  max-width: 470px;
+  margin: 12px 0 0;
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-text-muted) 78%,
+    var(--giwri-color-historical) 22%
+  );
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 550;
+  letter-spacing: 0.035em;
+  line-height: 1.45;
+}
+
+.selection-surface .fixture-disclaimer {
+  display: block;
+  margin-top: 10px;
+  color: color-mix(in srgb, var(--giwri-color-text-muted) 78%, transparent);
+  font-size: 0.45rem;
+  letter-spacing: 0.14em;
+}
+
+.selection-surface .choice-row {
+  /* In flow beneath the copy, never pinned to the viewport: longer copy
+     pushes the row down instead of running into it. */
+  position: relative;
+  width: min(43vw, 500px);
+  margin: 30px 0 0;
+  grid-template-columns: 1fr;
+}
+
+.selection-surface .choice-row > .choice-row-label {
+  position: absolute;
+  left: 10px;
+  top: -16px;
+  padding: 1px 6px;
+  background: var(--giwri-color-field);
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 62%,
+    var(--giwri-color-text-muted)
+  );
+  font: 0.42rem/1.2 var(--font-mono);
+  letter-spacing: 0.14em;
+  pointer-events: none;
+}
+
+.selection-surface .choice.ritual {
+  display: none;
+}
+
+.selection-surface .choice.project {
+  min-height: 94px;
+  grid-template-columns: 48px 1fr 24px;
+  gap: 12px;
+  padding: 13px 14px;
+  clip-path: none;
+  border: 0;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 42%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 54%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-structure) 22%, transparent);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-plate) 92%, transparent),
+    color-mix(in srgb, var(--giwri-color-plate) 56%, transparent) 78%,
+    transparent
+  );
+  box-shadow: none;
+}
+
+.selection-surface .choice.project.chosen {
+  border-left-color: var(--giwri-color-selected);
+}
+
+.selection-surface .choice-icon {
+  width: 40px;
+  height: 40px;
+  font-size: 1.3rem;
+  color: var(--giwri-color-selected);
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 48%,
+    transparent
+  );
+}
+
+.selection-surface .choice-copy small {
+  color: var(--giwri-color-inspection);
+}
+
+.selection-surface .choice-copy strong {
+  font-family: var(--font-display);
+  font-weight: 900;
+  letter-spacing: 0.025em;
+}
+
+.selection-surface .choice-copy span {
+  color: var(--giwri-color-text-muted);
+}
+
+.selection-surface .resolution-stack {
+  position: fixed;
+  left: 55%;
+  right: 58px;
+  top: 302px;
+  width: auto;
+  translate: none;
+  gap: 8px;
+}
+
+.selection-surface .resolution-stack::after {
+  pointer-events: none;
+}
+
+.selection-surface .ritual-availability {
+  position: relative;
+  min-height: 214px;
+  padding: 18px 16px 15px;
+  clip-path: none;
+  border: 0;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 38%, transparent);
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 22%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 34%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 13%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--giwri-color-plate) 90%, transparent),
+    color-mix(in srgb, var(--giwri-color-field) 80%, transparent)
+  );
+  box-shadow: 0 18px 42px
+    color-mix(in srgb, var(--giwri-color-field) 56%, transparent);
+}
+
+.selection-surface .ritual-availability::after {
+  content: "";
+  position: absolute;
+  right: 11px;
+  top: 14px;
+  width: 34px;
+  height: 34px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 26%, transparent);
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 22%, transparent);
+  pointer-events: none;
+}
+
+.selection-surface .ritual-availability .instrument-heading {
+  padding-right: 48px;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 18%,
+    transparent
+  );
+}
+
+.selection-surface .ritual-availability .instrument-heading strong {
+  color: var(--giwri-color-authority);
+}
+
+.selection-surface .ritual-availability .instrument-heading strong.ok,
+.selection-surface .readout-row b.good {
+  color: var(--giwri-color-selected);
+}
+
+.selection-surface .readout-row {
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-text) 8%,
+    transparent
+  );
+}
+
+.selection-surface .readout-row span,
+.selection-surface .ritual-availability p {
+  color: var(--giwri-color-text-muted);
+}
+
+.selection-surface .readout-row b {
+  color: var(--giwri-color-authority);
+}
+
+.selection-surface .ritual-catalog {
+  grid-template-columns: 1fr;
+  gap: 5px;
+  max-height: 164px;
+  padding-right: 2px;
+}
+
+.selection-surface .ritual-catalog button {
+  min-height: 50px;
+  grid-template-columns: 1fr auto;
+  border: 0;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 24%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-historical) 18%, transparent);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-field) 76%, transparent),
+    transparent
+  );
+  color: var(--giwri-color-text-muted);
+  transition:
+    opacity 120ms ease-out,
+    border-color 120ms ease-out,
+    box-shadow 120ms ease-out,
+    background 120ms ease-out,
+    transform 120ms ease-out;
+}
+
+.selection-surface .ritual-catalog button:hover {
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-historical) 56%,
+    transparent
+  );
+}
+
+.selection-surface .ritual-catalog button.selected {
+  position: relative;
+  transform: translateX(-3px);
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 48%,
+    transparent
+  );
+  border-left-color: var(--giwri-color-selected);
+  outline: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 34%, transparent);
+  outline-offset: -5px;
+  background: linear-gradient(
+    90deg,
+    color-mix(
+      in srgb,
+      var(--giwri-color-selected) 10%,
+      var(--giwri-color-field)
+    ),
+    color-mix(
+      in srgb,
+      var(--giwri-color-authority) 4%,
+      var(--giwri-color-field)
+    )
+  );
+  box-shadow: inset 3px 0
+    color-mix(in srgb, var(--giwri-color-selected) 28%, transparent);
+}
+
+.selection-surface .ritual-catalog button span {
+  color: var(--giwri-color-text);
+}
+
+.selection-surface .ritual-catalog button small {
+  color: var(--giwri-color-text-muted);
+}
+
+.selection-surface .ritual-catalog button b {
+  color: var(--giwri-color-historical);
+}
+
+.selection-surface .ritual-catalog button.selected b {
+  color: var(--giwri-color-selected);
+}
+
+.selection-surface .host-link {
+  /* In the resolution stack's flow, directly under the tracked-binding
+     catalog it explains, instead of floating alone at the top right. */
+  position: relative;
+  inset: auto;
+  width: auto;
+  margin-top: 12px;
+  max-height: 132px;
+  overflow: auto;
+  padding: 8px 10px;
+  clip-path: none;
+  border: 0;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent);
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 30%, transparent);
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-plate) 68%, transparent),
+    transparent
+  );
+  box-shadow: none;
+}
+
+.selection-surface .host-link summary {
+  color: var(--giwri-color-inspection);
+}
+
+.selection-surface .selection-footnote {
+  position: fixed;
+  left: 64px;
+  bottom: 28px;
+  width: min(39vw, 390px);
+  padding: 10px 12px;
+  clip-path: none;
+  border: 0;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 24%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 20%, transparent);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-plate) 68%, transparent),
+    transparent
+  );
+  box-shadow: none;
+}
+
+.selection-surface .selection-footnote p {
+  color: var(--giwri-color-text-muted);
+}
+
+.selection-surface .selection-footnote strong {
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-text) 76%,
+    var(--giwri-color-authority) 24%
+  );
+}
+
+.selection-surface .enter-workstation {
+  position: fixed;
+  z-index: 8;
+  left: 55%;
+  right: 58px;
+  bottom: 30px;
+  width: auto;
+  min-width: 0;
+  margin: 0;
+  translate: none;
+  border: 0;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 56%, transparent);
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 34%, transparent);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 20%, transparent);
+  clip-path: none;
+  background: linear-gradient(
+    270deg,
+    color-mix(
+      in srgb,
+      var(--giwri-color-selected) 8%,
+      var(--giwri-color-field)
+    ),
+    transparent
+  );
+  color: var(--giwri-color-selected);
+  box-shadow: none;
+}
+
+.selection-surface .enter-workstation:not(:disabled) {
+  outline: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 30%, transparent);
+  outline-offset: -5px;
+}
+
+.selection-surface .enter-workstation:disabled {
+  border-color: color-mix(
+    in srgb,
+    var(--giwri-color-structure) 28%,
+    transparent
+  );
+  background: linear-gradient(
+    270deg,
+    color-mix(in srgb, var(--giwri-color-field) 88%, transparent),
+    transparent
+  );
+  color: var(--giwri-color-text-muted);
+}
+
+.profile-host[data-intensity="subdued"]
+  .selection-surface
+  .selection-field::before {
+  color: color-mix(in srgb, var(--giwri-color-inspection) 4%, transparent);
+}
+
+.profile-host[data-intensity="subdued"] .selection-surface .ritual-availability,
+.profile-host[data-intensity="subdued"] .selection-surface .choice.project {
+  box-shadow: none;
+}
+
+.profile-host[data-intensity="subdued"]
+  .selection-surface
+  .ritual-catalog
+  button.selected {
+  box-shadow: inset 2px 0
+    color-mix(in srgb, var(--giwri-color-selected) 20%, transparent);
+}
+
+.profile-host[data-intensity="deranged"]
+  .selection-surface
+  .selection-field::before {
+  left: -28px;
+  top: -56px;
+  transform: rotate(-3deg);
+  color: color-mix(in srgb, var(--giwri-color-historical) 7%, transparent);
+}
+
+.profile-host[data-intensity="deranged"]
+  .selection-surface
+  .ritual-availability {
+  transform: translateY(5px) rotate(0.35deg);
+}
+
+@media (max-width: 1120px) {
+  .selection-surface .selection-field {
+    left: 52px;
+    top: 106px;
+    width: 43vw;
+  }
+}
+
+@media (max-width: 1120px) {
+  .selection-surface .choice-row {
+    width: 43vw;
+  }
+}
+
+@media (max-width: 1120px) {
+  .selection-surface .resolution-stack,
+  .selection-surface .enter-workstation {
+    left: 54%;
+    right: 42px;
+  }
+}
+
+@media (max-width: 1120px) {
+  .selection-surface .resolution-stack {
+    top: 302px;
+  }
+}
+
+@media (max-width: 1120px) {
+  .selection-surface .selection-footnote {
+    left: 52px;
+    width: 40vw;
+  }
+}
+
+@media (max-width: 1120px) {
+  .selection-surface .selection-field h1 {
+    font-size: clamp(2.6rem, 5vw, 4.4rem);
+  }
+}
+
+@media (max-width: 1120px) {
+  .selection-surface .ritual-availability {
+    min-height: 208px;
+  }
+}
+
+/* --- originally in selection-surface-registration.css --- */
+
+.selection-surface .selection-field {
+  left: 64px;
+  right: auto;
+  top: 112px;
+  width: min(44vw, 510px);
+  translate: none;
+}
+
+.selection-surface .choice-row {
+  width: min(43vw, 500px);
+}
+
+.selection-surface .resolution-stack {
+  position: fixed;
+  left: 55%;
+  right: 58px;
+  top: 302px;
+  width: auto;
+  translate: none;
+}
+
+.selection-surface .choice-row::after {
+  content: "";
+  position: absolute;
+  left: 100%;
+  top: 47px;
+  width: clamp(24px, 5vw, 70px);
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 24%, transparent);
+  pointer-events: none;
+}
+
+.selection-surface .resolution-stack::before {
+  content: "";
+  position: absolute;
+  right: 100%;
+  top: 47px;
+  width: 22px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 22%, transparent);
+  pointer-events: none;
+}
+
+@media (max-width: 1120px) {
+  .selection-surface .selection-field {
+    left: 52px;
+    top: 106px;
+    width: 43vw;
+  }
+}
+
+@media (max-width: 1120px) {
+  .selection-surface .choice-row {
+    width: 43vw;
+  }
+}
+
+@media (max-width: 1120px) {
+  .selection-surface .resolution-stack {
+    left: 54%;
+    right: 42px;
+    top: 302px;
+  }
+}
+
+@media (max-width: 1120px) {
+  .selection-surface .choice-row::after {
+    width: clamp(22px, 5vw, 62px);
+  }
+}
+
+/* --- originally in selection-resolution-warning.css --- */
+
+.selection-surface:has(.choice.project.locked) .selection-footnote {
+  position: relative;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 48%,
+    transparent
+  );
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 34%,
+    transparent
+  );
+  background: linear-gradient(
+    90deg,
+    color-mix(
+      in srgb,
+      var(--giwri-color-authority) 5%,
+      var(--giwri-color-plate)
+    ),
+    color-mix(in srgb, var(--giwri-color-plate) 54%, transparent) 72%,
+    transparent
+  );
+}
+
+.selection-surface:has(.choice.project.locked) .selection-footnote::before {
+  content: "";
+  position: absolute;
+  left: -24px;
+  top: 15px;
+  width: 24px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
+  pointer-events: none;
+}
+
+.selection-surface:has(.choice.project.locked) .selection-footnote::after {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 12px;
+  width: 5px;
+  height: 5px;
+  border: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 62%, transparent);
+  background: var(--giwri-color-field);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.selection-surface:has(.choice.project.locked) .selection-footnote .eyebrow {
+  color: var(--giwri-color-authority);
+}
+
+.selection-surface:has(.choice.project.locked) .selection-footnote p {
+  padding-left: 8px;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 12%, transparent);
+}
+
+.profile-host[data-intensity="subdued"]
+  .selection-surface:has(.choice.project.locked)
+  .selection-footnote::before,
+.profile-host[data-intensity="subdued"]
+  .selection-surface:has(.choice.project.locked)
+  .selection-footnote::after {
+  opacity: 0.55;
+}
+
+@media (max-width: 1180px) {
+  .selection-surface:has(.choice.project.locked) .selection-footnote {
+    display: block;
+    position: absolute;
+    left: 28px;
+    bottom: 28px;
+    width: 300px;
+  }
+}
+
+/* --- originally in selection-ready-handoff.css --- */
+
+.selection-surface:has(.choice.project.chosen) .choice.project {
+  position: relative;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 28%,
+    transparent
+  );
+}
+
+.selection-surface:has(.choice.project.chosen) .choice.project::after {
+  content: "";
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  width: clamp(22px, 5vw, 70px);
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--giwri-color-selected) 60%, transparent),
+    color-mix(in srgb, var(--giwri-color-inspection) 54%, transparent),
+    transparent
+  );
+  box-shadow: none;
+  pointer-events: none;
+}
+
+.selection-surface:has(.choice.project.chosen) .resolution-stack {
+  position: fixed;
+}
+
+.selection-surface:has(.choice.project.chosen) .resolution-stack::before {
+  content: "";
+  position: absolute;
+  right: 100%;
+  left: auto;
+  top: 47px;
+  bottom: auto;
+  width: clamp(18px, 3vw, 44px);
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--giwri-color-inspection) 48%, transparent),
+    color-mix(in srgb, var(--giwri-color-authority) 54%, transparent)
+  );
+  pointer-events: none;
+}
+
+.selection-surface:has(.choice.project.chosen) .ritual-availability {
+  position: relative;
+  padding-top: 22px;
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 30%,
+    transparent
+  );
+}
+
+.selection-surface:has(.choice.project.chosen) .ritual-availability::before {
+  content: "RESOLVED PROJECT · AUTHORED BINDINGS";
+  position: absolute;
+  top: 2px;
+  left: 18px;
+  padding: 1px 7px 2px;
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 58%, transparent);
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 28%, transparent);
+  background: var(--giwri-color-field);
+  color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 76%,
+    var(--giwri-color-text-muted) 24%
+  );
+  font: 0.46rem/1.3 var(--font-mono);
+  letter-spacing: 0.14em;
+  pointer-events: none;
+}
+
+.selection-surface:has(.choice.project.chosen)
+  .ritual-availability:has(.ritual-catalog button.selected) {
+  border-top-color: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 38%,
+    transparent
+  );
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-authority) 36%,
+    transparent
+  );
+}
+
+.selection-surface:has(.choice.project.chosen) .ritual-catalog button.selected {
+  border-left-color: color-mix(
+    in srgb,
+    var(--giwri-color-inspection) 72%,
+    transparent
+  );
+  box-shadow:
+    inset 3px 0 color-mix(in srgb, var(--giwri-color-selected) 24%, transparent),
+    inset 0 1px
+      color-mix(in srgb, var(--giwri-color-authority) 16%, transparent);
+}
+
+.selection-surface
+  .resolution-stack:has(.ritual-catalog button.selected)::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: calc(100% - 2px);
+  width: 1px;
+  height: clamp(118px, 20vh, 160px);
+  background: linear-gradient(
+    to bottom,
+    var(--giwri-color-selected),
+    color-mix(in srgb, var(--giwri-color-authority) 50%, transparent),
+    transparent
+  );
+  box-shadow: 0 0 calc(var(--giwri-selection-halo-radius) * 0.28)
+    color-mix(
+      in srgb,
+      var(--giwri-color-selected) calc(var(--giwri-selection-halo-alpha) * 38%),
+      transparent
+    );
+  pointer-events: none;
+}
+
+.selection-surface .enter-workstation:not(:disabled)::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  width: 13px;
+  height: 7px;
+  translate: -50% 0;
+  border-right: 1px solid
+    color-mix(in srgb, var(--giwri-color-selected) 68%, transparent);
+  border-left: 1px solid
+    color-mix(in srgb, var(--giwri-color-authority) 46%, transparent);
+  border-top: 1px solid
+    color-mix(in srgb, var(--giwri-color-inspection) 42%, transparent);
+  background: var(--giwri-color-field);
+  pointer-events: none;
+}
+
+.profile-host[data-intensity="subdued"]
+  .selection-surface:has(.choice.project.chosen)
+  .choice.project::after,
+.profile-host[data-intensity="subdued"]
+  .selection-surface:has(.choice.project.chosen)
+  .resolution-stack::before,
+.profile-host[data-intensity="subdued"]
+  .selection-surface
+  .resolution-stack:has(.ritual-catalog button.selected)::after {
+  box-shadow: none;
+}
+
+.profile-host[data-intensity="subdued"]
+  .selection-surface:has(.choice.project.chosen)
+  .ritual-catalog
+  button.selected {
+  box-shadow: inset 2px 0
+    color-mix(in srgb, var(--giwri-color-selected) 18%, transparent);
+}
+
+/* --- originally in subdued-operational-art-direction.css --- */
+
+.profile-host[data-intensity="subdued"] .brand-anchor .sigil,
+.profile-host[data-intensity="subdued"] .choice-icon {
+  transform: none;
+}
+
+.profile-host[data-intensity="subdued"] .selection-field h1,
+.profile-host[data-intensity="subdued"] .choice-copy strong,
+.profile-host[data-intensity="subdued"] .ritual-catalog button span {
+  font-family: var(--font-display);
+}
+
+.profile-host[data-intensity="subdued"] .selection-field h1 {
+  letter-spacing: 0.035em;
+}
+
+.profile-host[data-intensity="subdued"] .lede {
+  color: #98a4a0;
+  font-family: var(--font-display);
+}
+
+/* --- originally in ritual-operational-art-direction.css --- */
+
+.profile-host[data-intensity="ritual"] .selection-field h1,
+.profile-host[data-intensity="ritual"] .choice-copy strong,
+.profile-host[data-intensity="ritual"] .ritual-catalog button span,
+.profile-host[data-intensity="ritual"] .brand-anchor strong,
+.profile-host[data-intensity="ritual"] .instrument-heading > strong {
+  font-family: var(--font-display);
+}
+
+.profile-host[data-intensity="ritual"] .selection-field h1,
+.profile-host[data-intensity="ritual"] .brand-anchor strong {
+  font-weight: 900;
+  text-shadow: none;
+}
+
+.profile-host[data-intensity="ritual"] .selection-field h1 {
+  letter-spacing: -0.015em;
+  transform: scaleX(0.9);
+}
+
+.profile-host[data-intensity="ritual"] .choice-copy strong {
+  font-weight: 800;
+  letter-spacing: 0.025em;
+}
+
+.profile-host[data-intensity="ritual"] .instrument-heading > strong {
+  font-weight: 800;
+  letter-spacing: 0.15em;
+}
+
+/* --- originally in deranged-operational-art-direction.css --- */
+
+.profile-host[data-intensity="deranged"] .selection-field h1,
+.profile-host[data-intensity="deranged"] .choice-copy strong,
+.profile-host[data-intensity="deranged"] .ritual-catalog button span,
+.profile-host[data-intensity="deranged"] .instrument-heading > strong {
+  font-family: var(--font-display);
+}
+
+.profile-host[data-intensity="deranged"] .selection-field h1 {
+  font-weight: 900;
+  text-shadow: none;
+}
+
+/* --- originally in frame-motifs.css --- */
+
+.selection-surface .brand-anchor.motif-host {
+  border: 0;
+  clip-path: none;
+}
+
+.selection-surface .brand-anchor.motif-host {
+  padding-top: 14px;
+  padding-left: 17px;
+}
+
+.selection-surface .brand-anchor.motif-host::before {
+  display: none;
+}
+
+.selection-surface .choice.motif-rail-host,
+.selection-surface .host-link.motif-rail-host,
+.selection-surface .selection-footnote.motif-rail-host {
+  border: 0;
+  clip-path: none;
+}
+
+.selection-surface .ritual-catalog button.motif-rule-host {
+  overflow: visible;
+  border-top: 0;
+  border-left: 0;
+  padding-top: 12px;
+}
+
+.selection-surface .ritual-catalog button.motif-rule-host .frame-motif--rule {
+  top: -1px;
+  height: 28px;
+  opacity: 0.78;
+}
+
+.selection-surface
+  .ritual-catalog
+  button.motif-rule-host.selected
+  .frame-motif
+  .motif-primary {
+  stroke: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 82%,
+    var(--giwri-color-authority)
+  );
+}
+
+.selection-surface
+  .ritual-catalog
+  button.motif-rule-host.selected
+  .frame-motif
+  .motif-locus {
+  fill: color-mix(
+    in srgb,
+    var(--giwri-color-selected) 24%,
+    var(--giwri-color-field)
+  );
+  stroke: var(--giwri-color-selected);
+}
+
+.selection-surface .host-link.motif-rail-host::before,
+.selection-surface .host-link.motif-rail-host::after,
+.selection-surface .selection-footnote.motif-rail-host::before,
+.selection-surface .selection-footnote.motif-rail-host::after {
+  display: none;
+}
