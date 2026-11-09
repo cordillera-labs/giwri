@@ -1,0 +1,15 @@
+giwri_schema = "0.6.0"
+
+[ritual]
+name = "exit-outcome-exclusivity"
+entries = ["gate"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.summon.gate]
+command = ["scripts/gate"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.result = { kind = "file", path = "/out/result" }
+outcomes.pass = { exit = 0 }
+outcomes.retry = { exit = 75 }

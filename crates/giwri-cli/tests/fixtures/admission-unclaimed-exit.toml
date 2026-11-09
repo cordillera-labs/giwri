@@ -1,0 +1,13 @@
+giwri_schema = "0.6.0"
+
+[ritual]
+name = "unclaimed-exit"
+entries = ["gate"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.summon.gate]
+command = ["/bin/sh", "-c", "exit 0"]
+outcomes.fail = { exit = 1 }
+outcomes.retry = { exit = 75 }
