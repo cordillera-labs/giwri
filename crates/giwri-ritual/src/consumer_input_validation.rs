@@ -160,12 +160,27 @@ pub(crate) fn input_contract(
     let mut contract = match &path.source {
         AdmissionValueSource::ExpansionItem => return Ok(None),
         AdmissionValueSource::Disposition(producer) => {
-            if !(ritual.summons.contains_key(producer)
-                || ritual.groups.contains_key(producer)
-                || ritual.gathers.contains_key(producer)
-                || ritual.expansions.contains_key(producer))
-            {
+            let summon = ritual.summons.contains_key(producer);
+            let cohort =
+                ritual.groups.contains_key(producer) || ritual.gathers.contains_key(producer);
+            let expansion = ritual.expansions.contains_key(producer);
+            if !(summon || cohort || expansion) {
                 return Err("unknown disposition producer");
+            }
+            if let Some(field) = path.fields.first() {
+                let exists = if expansion {
+                    // Expansion disposition contents are not pinned yet.
+                    true
+                } else if cohort {
+                    matches!(field.as_str(), "outcome" | "n")
+                } else if summon {
+                    matches!(field.as_str(), "disposition" | "outcome" | "detail")
+                } else {
+                    false
+                };
+                if !exists {
+                    return Err("unknown disposition field");
+                }
             }
             return Ok(None);
         }

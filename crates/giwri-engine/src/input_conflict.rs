@@ -1156,6 +1156,7 @@ mod tests {
             (Disposition::Abandoned, true),
             (Disposition::Skipped, false),
             (Disposition::PublishAmbiguous, false),
+            (Disposition::Cancelled, false),
         ] {
             let other = TerminalDisposition::new(
                 RecordId::generate(RecordKind::TerminalDisposition),
@@ -1173,7 +1174,7 @@ mod tests {
                     .contains(disposition.key())
             );
         }
-        assert_eq!(Disposition::ALL.len(), 7);
+        assert_eq!(Disposition::ALL.len(), 8);
     }
 
     #[test]

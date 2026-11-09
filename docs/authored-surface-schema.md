@@ -1,5 +1,55 @@
 # Authored surface schema — V1 settlement
 
+**Version boundary:** The 0.5.1 surface below is the current implemented
+grammar. The owner-approved [consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md)
+specifies the replacement 0.6 surface; it is not yet active in the CLI.
+
+In that surface, a consumer's required inputs and optional `when` predicate
+declare admission. A loop entry declares `max_visits`, `again`, and optional
+`state.<name>` with `initial` and `previous` sources. Previous-visit inputs
+use the ordinary reference syntax and must be optional. State and iteration
+references use `<entry>.state.<name>` and `<entry>.iteration.<name>`; `state`,
+`iteration`, and `disposition` are reserved slot names, while `expansion`
+joins `invocation` and `project` as a reserved producer name.
+
+Summons may declare outcomes. A `[ritual.group.<name>]` declares its members,
+optional fail-fast behavior, and count outcomes; Gathers use the same count
+vocabulary. An Expansion template declares its item as an ordinary input from
+`expansion.item`. The 0.6 surface removes `route`, `policy`, `otherwise`,
+`carry`, `visit.*`, a site's `item` key, and Gather `member-outcome`. The full
+grammar, validation rules, and examples are in the plan's §§2 and 4.
+
+### Planned 0.6 admission and outcome forms
+
+An omitted `when` admits a Summon when its required inputs resolve. The
+existing `after = ["producer"]` is shorthand for a resolved-disposition
+condition. `when` and `again` can also use these forms, composed with `all`
+and `any`:
+
+```toml
+when = { producer = "review", outcome = "changes" }
+# Other atoms include { producer = "build", disposition = "execution_failed" },
+# { value = "review.verdict.ok", eq = true }, and { exhausted = "review" }.
+```
+
+Each alternative must be exclusive in reachable states. An optional input is
+not awaited; when its source is absent, the target file or environment variable
+is absent as well. A producer's `.disposition` is an engine-provided JSON fact,
+not a written slot. For a group or Gather it exposes the cohort result.
+
+An outcome gate declares at least two named, disjoint selectors of one kind:
+exit codes or JSON value comparisons. A slot listed under an outcome is
+required for that outcome and is not resolved under the others. A slot listed
+under no outcome is required for every outcome. An unclaimed exit, including
+exit zero, is `execution_failed`; a claimed exit can resolve even when its code
+is nonzero.
+
+Group and Gather count outcomes use `at-least`, `fewer-than`, `all`, `any`,
+and `empty`; `stopped` is available only to a fail-fast group. Percentages
+compare exactly against the full cohort membership, including cancelled
+members, and `fewer-than` is the complement of the same `at-least` threshold.
+The plan defines precedence, empty-population handling, and coverage checks.
+
 This document settles the V1 TOML authoring surface for GIWRI project configuration and Ritual root documents. It is a surface over already-settled semantics: nothing here introduces execution behavior, and where this document and a semantic document disagree, the semantic document wins.
 
 The shapes below were validated by a naive-author reconstruction exercise: independent weaker models from two model families authored candidate surfaces from the semantic documents alone, and the shapes adopted here are those the authors converged on independently, with divergences resolved by explicit decision. Prior art informed the edge model: consumer-side input declaration (CWL/WDL/Bazel/GitHub Actions tradition) combined with producer-side outcome routing (Step Functions tradition), matching GIWRI's settled producer-side output policy.

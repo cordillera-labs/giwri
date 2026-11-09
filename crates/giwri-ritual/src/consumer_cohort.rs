@@ -136,53 +136,77 @@ pub(crate) fn validate_fenceable(
 
 pub(crate) fn member_alphabet(summon: &ConsumerSummon, can_cancel: bool) -> BTreeSet<Name> {
     let mut results = BTreeSet::new();
-    let mut add = |value: &str| {
-        results.insert(Name::new(value).expect("fixed result is a name"));
-    };
-    add("execution_failed");
     match &summon.boundary {
-        Some(BoundarySummon::Capture(_)) => add("resolved"),
+        Some(BoundarySummon::Capture(_)) => {
+            add_member_result(&mut results, "execution_failed");
+            add_member_result(&mut results, "resolved");
+        }
         Some(BoundarySummon::Publish(_)) => {
-            add("resolved");
-            add("publish_ambiguous");
+            add_member_result(&mut results, "execution_failed");
+            add_member_result(&mut results, "resolved");
+            add_member_result(&mut results, "publish_ambiguous");
         }
         None => {
             if summon.control.outcomes.is_none() {
-                add("resolved");
+                add_member_result(&mut results, "resolved");
             }
-            if !summon.slots.is_empty()
-                || summon.control.outcomes.as_ref().is_some_and(|outcomes| {
-                    outcomes
-                        .values()
-                        .any(|outcome| matches!(outcome.selector, GateSelector::Value { .. }))
-                })
-            {
-                add("contract_failed");
-            }
-            let targets: Vec<_> = summon
-                .control
-                .inputs
-                .iter()
-                .filter_map(|input| match &input.delivery {
-                    InputDelivery::Materialized { target, .. } => Some(target),
-                    InputDelivery::Environment(_) => None,
-                })
-                .collect();
-            if targets.iter().enumerate().any(|(i, target)| {
-                targets
-                    .iter()
-                    .skip(i + 1)
-                    .any(|other| containment(target, other).is_some())
-            }) {
-                add("input_conflicted");
-            }
+            results.extend(
+                command_failure_dispositions(summon)
+                    .into_iter()
+                    .map(|disposition| {
+                        Name::new(disposition.key()).expect("fixed result is a name")
+                    }),
+            );
         }
     }
     if can_cancel {
-        add("cancelled");
+        add_member_result(&mut results, "cancelled");
     }
     if let Some(outcomes) = &summon.control.outcomes {
         results.extend(outcomes.keys().cloned());
+    }
+    results
+}
+
+fn add_member_result(results: &mut BTreeSet<Name>, value: &str) {
+    results.insert(Name::new(value).expect("fixed result is a name"));
+}
+
+/// Static disposition classes for an ordinary command Summon. These are the
+/// plan's abstraction classes, not predictions about a particular process
+/// attempt. Input conflicts are possible only when materialized targets
+/// overlap; environment deliveries do not have view targets.
+pub(crate) fn command_failure_dispositions(
+    summon: &ConsumerSummon,
+) -> BTreeSet<giwri_domain::Disposition> {
+    use giwri_domain::Disposition;
+
+    let mut results = BTreeSet::from([Disposition::ExecutionFailed]);
+    if !summon.slots.is_empty()
+        || summon.control.outcomes.as_ref().is_some_and(|outcomes| {
+            outcomes
+                .values()
+                .any(|outcome| matches!(outcome.selector, GateSelector::Value { .. }))
+        })
+    {
+        results.insert(Disposition::ContractFailed);
+    }
+    let targets: Vec<_> = summon
+        .control
+        .inputs
+        .iter()
+        .filter_map(|input| match &input.delivery {
+            InputDelivery::Materialized { target, .. } => Some(target),
+            InputDelivery::Environment(_) => None,
+        })
+        .collect();
+    if targets.iter().enumerate().any(|(i, target)| {
+        targets
+            .iter()
+            .skip(i + 1)
+            .any(|other| containment(target, other).is_some())
+    }) {
+        results.insert(Disposition::InputConflicted);
     }
     results
 }

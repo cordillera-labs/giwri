@@ -3,7 +3,7 @@ use crate::activation::{ActivationPlan, AttemptCoordinates};
 use crate::attribution_fixture::fixture_project;
 use crate::dataflow_fixture as fixture;
 use crate::exec_records::{
-    ActivationResolution, CleanupOutcome, EvidenceRetention, WakingAdmissions, WakingResult,
+    ActivationResolution, Basis, CleanupOutcome, EvidenceRetention, WakingAdmissions, WakingResult,
     record_terminal,
 };
 use crate::execution_specimen::{Project, ambiguously, name, runtime_of, shell, summon};
@@ -2001,6 +2001,146 @@ impl BranchFixture {
     }
 }
 
+fn admit_attempt_resolution(
+    fixture: &BranchFixture,
+    activation_record: RecordId,
+    continuation: RecordId,
+    physical_outcome: TerminalOutcome,
+    selection: crate::OutcomeSelectionEvidence,
+) -> (WakingId, Vec<RecordId>, RecordId, RecordId) {
+    let activation = ActivationId::from_uuid(activation_record.as_uuid()).unwrap();
+    let ritual = crate::runtime_fixture::shared_graph();
+    let summon_name = crate::runtime_fixture::name("only");
+    let input_set = RecordId::generate(RecordKind::ResolvedInputSet);
+    let plan = ActivationPlan::of_summon(
+        activation,
+        execution_continuation_id(continuation),
+        summon_name.clone(),
+        &ritual.ritual().summons[&summon_name],
+        ritual
+            .runtime(&summon_name)
+            .expect("the shared graph resolves its Runtime"),
+        None,
+        input_set,
+        ViewSpec::new([]),
+    );
+    fixture.admit(
+        input_set,
+        ResolvedInputSet::DOMAIN,
+        &input_set_body(input_set, activation, Some(continuation)),
+    );
+    let executor = ExecutorInstanceId::generate();
+    let runtime_resolution_id = RecordId::generate(RecordKind::RuntimeResolution);
+    let runtime_request = crate::runtime_resolution::ResolutionRequest::new(
+        crate::runtime_fixture::any_effective_runtime(),
+        execution_continuation_id(continuation),
+        executor,
+    );
+    let runtime_resolution = crate::runtime_resolution::RuntimeResolution::new(
+        runtime_resolution_id,
+        &runtime_request,
+        crate::runtime_fixture::name("fixture-provider"),
+        ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Unknown),
+    );
+    fixture.admit(
+        runtime_resolution_id,
+        crate::runtime_resolution::RuntimeResolution::DOMAIN,
+        &runtime_resolution.to_canonical_bytes(),
+    );
+    let runtime_result = crate::runtime_resolution::RuntimeResolutionResult::resolved(
+        RecordId::generate(RecordKind::RuntimeResolutionResult),
+        runtime_resolution_id,
+        crate::runtime_realization::RealizationFacts::of(
+            &crate::runtime_fixture::WholeTreeRuntime::exactly("sha256:fixture", "/runtime"),
+        ),
+        ObservationTimestamp::new(1_724_700_001_000, ClockQuality::Unknown),
+    );
+    fixture.admit(
+        runtime_result.id(),
+        crate::runtime_resolution::RuntimeResolutionResult::DOMAIN,
+        &runtime_result.to_canonical_bytes(),
+    );
+    let waking_id = WakingId::generate();
+    let waking = Waking::new(
+        RecordId::generate(RecordKind::Waking),
+        waking_id,
+        &plan,
+        crate::activation::ReuseOutcome::Miss,
+        None,
+        &crate::exec_records::ObtainedRuntimeReference::new(
+            runtime_result.id(),
+            &crate::process_environment::EffectiveEnvironment::default(),
+        ),
+        crate::exec_records::EnvelopeSummary::new(
+            Vec::new(),
+            giwri_sandbox::NetworkAuthority::Denied,
+            crate::resource_ceilings::EffectiveResourceCeilings::sandboxed(
+                std::time::Duration::from_secs(1),
+            ),
+        ),
+        giwri_sandbox::SandboxKind::Unsandboxed,
+        executor,
+        ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Unknown),
+    );
+    let waking_record = Waking::id(&waking);
+    fixture.admit(waking_record, Waking::DOMAIN, &waking.to_canonical_bytes());
+
+    let waking_result = WakingResult::new(
+        RecordId::generate(RecordKind::WakingResult),
+        waking_id,
+        activation,
+        TerminalClassification::resolved(),
+        AttemptOutcome::Ended(physical_outcome),
+        Vec::new(),
+        crate::StdioFacts::undrained(),
+        EvidenceRetention::Always,
+        Vec::new(),
+        CleanupOutcome::Removed,
+        crate::secret_resolution::SecretDeliveryProvenance::default(),
+        ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Unknown),
+        ObservationDuration::from_millis(9_000),
+    );
+    let result_id = waking_result.id();
+    fixture.admit(
+        result_id,
+        WakingResult::DOMAIN,
+        &waking_result.to_canonical_bytes(),
+    );
+
+    let resolution = ActivationResolution::new(
+        RecordId::generate(RecordKind::ActivationResolution),
+        activation,
+        Basis::Waking(waking_id),
+        Vec::new(),
+    );
+    let resolution = match selection {
+        crate::OutcomeSelectionEvidence::Value => {
+            resolution.with_value_outcome(crate::execution_specimen::name("selected"))
+        }
+        crate::OutcomeSelectionEvidence::Exit { exit_code } => {
+            resolution.with_exit_outcome(crate::execution_specimen::name("selected"), exit_code)
+        }
+    }
+    .in_continuation(execution_continuation_id(continuation));
+    let resolution_id = resolution.id();
+    fixture.admit(
+        resolution_id,
+        ActivationResolution::DOMAIN,
+        &resolution.to_canonical_bytes(),
+    );
+    (
+        waking_id,
+        vec![
+            input_set,
+            runtime_resolution_id,
+            runtime_result.id(),
+            waking_record,
+        ],
+        result_id,
+        resolution_id,
+    )
+}
+
 #[test]
 fn branch_recovery_accessors_expose_the_selected_lineage_without_reenumeration() {
     let fixture = BranchFixture::new();
@@ -2298,6 +2438,57 @@ fn branch_ownership_propagates_malformed_admitted_family_records() {
             Err(RecoveryFailure::Undecodable { record, .. }) if record == malformed
         ));
     }
+}
+
+#[test]
+fn branch_ownership_refuses_admission_decisions_until_typed_recovery_exists() {
+    let fixture = BranchFixture::new();
+    let (_graph, _root) = fixture.graph_and_root();
+    let decision = RecordId::generate(RecordKind::AdmissionDecision);
+    fixture.admit(decision, DigestDomain::AdmissionDecision, b"{}");
+    let admissions = fixture
+        .registry
+        .enumerate(None)
+        .expect("the fixture registry enumerates all admitted records");
+
+    assert!(matches!(
+        BranchOwnership::read(&fixture.content, &admissions),
+        Err(RecoveryFailure::InvalidBranch { detail }) if detail.contains("cannot be recovered")
+    ));
+}
+
+#[test]
+fn branch_ownership_refuses_exhaustions_until_typed_recovery_exists() {
+    let fixture = BranchFixture::new();
+    let (_graph, _root) = fixture.graph_and_root();
+    let exhaustion = RecordId::generate(RecordKind::Exhaustion);
+    fixture.admit(exhaustion, DigestDomain::Exhaustion, b"{}");
+    let admissions = fixture
+        .registry
+        .enumerate(None)
+        .expect("the fixture registry enumerates all admitted records");
+
+    assert!(matches!(
+        BranchOwnership::read(&fixture.content, &admissions),
+        Err(RecoveryFailure::InvalidBranch { detail }) if detail.contains("cannot be recovered")
+    ));
+}
+
+#[test]
+fn branch_ownership_refuses_group_stops_until_y1_lineage_recovery_exists() {
+    let fixture = BranchFixture::new();
+    let (_graph, _root) = fixture.graph_and_root();
+    let stop = RecordId::generate(RecordKind::GroupStop);
+    fixture.admit(stop, DigestDomain::GroupStop, b"{}");
+    let admissions = fixture
+        .registry
+        .enumerate(None)
+        .expect("the fixture registry enumerates all admitted records");
+
+    assert!(matches!(
+        BranchOwnership::read(&fixture.content, &admissions),
+        Err(RecoveryFailure::InvalidBranch { detail }) if detail.contains("cannot be recovered")
+    ));
 }
 
 #[test]
@@ -2846,6 +3037,30 @@ fn loop_visit_chain_refuses_missing_predecessor_and_back_edge_decision() {
         validate_loop_visit_chain(&[first, next], &[], &continuations),
         Err(RecoveryFailure::InvalidBranch { detail })
             if detail.contains("references missing back-edge RouteDecision")
+    ));
+}
+
+#[test]
+fn loop_visit_chain_refuses_parent_qualified_schema_until_lineage_is_checked() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    let recovered = fixture.recover(root).unwrap();
+    let visit = crate::LoopVisitRecord::first_at_with_parent(
+        RecordId::generate(RecordKind::LoopVisit),
+        recovered.graph_instance_record(),
+        recovered.root_continuation_record(),
+        Name::new("review").unwrap(),
+        None,
+        2,
+        Vec::new(),
+        ObservationTimestamp::new(1_759_500_000_123, ClockQuality::Unknown),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        validate_loop_visit_chain(&[visit], &[], &HashMap::new()),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("parent-qualified schema-2 identity")
     ));
 }
 
@@ -6264,6 +6479,155 @@ fn branch_recovery_rejects_a_resolution_with_a_missing_basis_waking() {
 }
 
 #[test]
+fn branch_recovery_rejects_exit_selection_evidence_that_disagrees_with_its_waking_result() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    let activation = fixture.activation_named(root, "only");
+    admit_attempt_resolution(
+        &fixture,
+        activation,
+        root,
+        TerminalOutcome::Exited { code: 8 },
+        crate::OutcomeSelectionEvidence::Exit { exit_code: 7 },
+    );
+
+    let error = fixture
+        .recover(root)
+        .expect_err("the selected resolution's exit code must match the attempt");
+    assert!(
+        error.to_string().contains("selected exit code 7"),
+        "unexpected recovery refusal: {error}"
+    );
+}
+
+#[test]
+fn branch_recovery_rejects_exit_selection_when_the_attempt_did_not_exit() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    let activation = fixture.activation_named(root, "only");
+    admit_attempt_resolution(
+        &fixture,
+        activation,
+        root,
+        TerminalOutcome::Signalled { signal: 9 },
+        crate::OutcomeSelectionEvidence::Exit { exit_code: 7 },
+    );
+
+    let error = fixture
+        .recover(root)
+        .expect_err("a signal is not an exit-selected gate result");
+    assert!(error.to_string().contains("not a physical exit"));
+}
+
+#[test]
+fn branch_recovery_requires_value_selected_resolution_to_follow_exit_zero() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    let activation = fixture.activation_named(root, "only");
+    admit_attempt_resolution(
+        &fixture,
+        activation,
+        root,
+        TerminalOutcome::Exited { code: 7 },
+        crate::OutcomeSelectionEvidence::Value,
+    );
+
+    let error = fixture
+        .recover(root)
+        .expect_err("value selection cannot contradict a nonzero exit");
+    assert!(error.to_string().contains("requires exit code 0"));
+}
+
+#[test]
+fn a_bad_attempt_resolution_in_a_sibling_does_not_block_recovery() {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let selected = fixture.child(graph, root, Vec::new());
+    let sibling = fixture.child(graph, root, Vec::new());
+    let selected_activation = fixture.activation_named(selected, "only");
+    let sibling_activation = fixture.activation_named(sibling, "only");
+    let (_waking_id, waking_dependencies, result, resolution) = admit_attempt_resolution(
+        &fixture,
+        sibling_activation,
+        sibling,
+        TerminalOutcome::Exited { code: 8 },
+        crate::OutcomeSelectionEvidence::Exit { exit_code: 7 },
+    );
+    let _sibling_leaf = fixture.child(
+        graph,
+        sibling,
+        waking_dependencies
+            .iter()
+            .copied()
+            .chain([result, resolution])
+            .collect(),
+    );
+
+    let branch = fixture
+        .recover(selected)
+        .expect("unselected sibling selection evidence is not validated here");
+    assert!(branch.contains(selected_activation));
+    assert!(!branch.contains(resolution));
+}
+
+#[test]
+fn sibling_cut_waking_results_do_not_count_as_selected_attempt_evidence() {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let activation = fixture.activation_named(root, "only");
+    let (waking_id, waking_dependencies, result, resolution) = admit_attempt_resolution(
+        &fixture,
+        activation,
+        root,
+        TerminalOutcome::Exited { code: 7 },
+        crate::OutcomeSelectionEvidence::Exit { exit_code: 7 },
+    );
+
+    // Freeze a valid result in one sibling's root cut.
+    let mut selected_frontier = vec![activation, result, resolution];
+    selected_frontier.extend(waking_dependencies.iter().copied());
+    let selected = fixture.child(graph, root, selected_frontier);
+
+    // A later root-owned terminal record for the same Waking is visible only
+    // through the other sibling's cut and must not affect selected recovery.
+    let duplicate = WakingResult::new(
+        RecordId::generate(RecordKind::WakingResult),
+        waking_id,
+        ActivationId::from_uuid(activation.as_uuid()).unwrap(),
+        TerminalClassification::resolved(),
+        AttemptOutcome::Ended(TerminalOutcome::Exited { code: 8 }),
+        Vec::new(),
+        crate::StdioFacts::undrained(),
+        EvidenceRetention::Always,
+        Vec::new(),
+        CleanupOutcome::Removed,
+        crate::secret_resolution::SecretDeliveryProvenance::default(),
+        ObservationTimestamp::new(1_724_700_010_000, ClockQuality::Unknown),
+        ObservationDuration::from_millis(10_000),
+    );
+    fixture.admit(
+        duplicate.id(),
+        WakingResult::DOMAIN,
+        &duplicate.to_canonical_bytes(),
+    );
+    let _sibling = fixture.child(
+        graph,
+        root,
+        waking_dependencies
+            .iter()
+            .copied()
+            .chain([activation, result, resolution, duplicate.id()])
+            .collect(),
+    );
+
+    let branch = fixture
+        .recover(selected)
+        .expect("the sibling's extra result is outside the selected cut");
+    assert!(branch.contains(resolution));
+    assert!(!branch.contains(duplicate.id()));
+}
+
+#[test]
 fn branch_recovery_rejects_a_waking_result_for_a_different_activation() {
     let fixture = BranchFixture::new();
     let (_graph, root) = fixture.graph_and_root();
@@ -6899,6 +7263,41 @@ fn a_sibling_owned_activation_is_not_part_of_the_selected_branch() {
     assert!(!right_branch.contains(left_activation));
 }
 
+/// Y1 regression, intentionally red until GroupStop ownership is wired into
+/// BranchOwnership. A shared scope-continuation key must not make a stop
+/// written by one resumed child appear in its sibling's lineage.
+#[test]
+fn sibling_resumes_do_not_share_a_group_stop_owned_by_one_child() {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let common_anchor = fixture.activation(root);
+    let left = fixture.child(graph, root, vec![common_anchor]);
+    let right = fixture.child(graph, root, vec![common_anchor]);
+
+    let key = crate::GroupStopKey::new(
+        root,
+        Name::new("test_shards").unwrap(),
+        Vec::new(),
+        vec![common_anchor],
+    )
+    .expect("the static group occurrence key is locally valid");
+    let stop = crate::GroupStopRecord::new(RecordId::generate(RecordKind::GroupStop), left, key)
+        .expect("the stop is written by the left resumed continuation");
+    let stop_id = stop.id();
+    fixture.admit(
+        stop_id,
+        crate::GroupStopRecord::DOMAIN,
+        &stop.to_canonical_bytes(),
+    );
+
+    let left_branch = fixture.recover(left).expect("the owning sibling recovers");
+    let right_branch = fixture.recover(right).expect("the other sibling recovers");
+    assert!(left_branch.contains(stop_id));
+    assert!(!right_branch.contains(stop_id));
+    assert!(left_branch.contains(common_anchor));
+    assert!(right_branch.contains(common_anchor));
+}
+
 #[test]
 fn all_leaf_projections_share_one_snapshot_without_merging_siblings() {
     let fixture = BranchFixture::new();
@@ -6933,6 +7332,102 @@ fn all_leaf_projections_share_one_snapshot_without_merging_siblings() {
     assert!(!left_branch.contains(right_activation));
     assert!(right_branch.contains(right_activation));
     assert!(!right_branch.contains(left_activation));
+}
+
+#[test]
+fn a_malformed_outcome_substitution_in_a_sibling_does_not_block_recovery() {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let target_activation = fixture.activation(root);
+    let left = fixture.child(graph, root, vec![target_activation]);
+    let right = fixture.child(graph, root, Vec::new());
+    let left_continuation = execution_continuation_id(left);
+
+    let source_id = RecordId::generate(RecordKind::ActivationResolution);
+    let source = ActivationResolution::new(
+        source_id,
+        ActivationId::generate(),
+        Basis::Substitution(RecordId::generate(RecordKind::ActivationResolution)),
+        Vec::new(),
+    )
+    .with_outcome(Name::new("accepted").unwrap());
+    fixture.admit(
+        source_id,
+        ActivationResolution::DOMAIN,
+        &source.to_canonical_bytes(),
+    );
+
+    let activation = ActivationId::from_uuid(target_activation.as_uuid()).unwrap();
+    let reuse_id = RecordId::generate(RecordKind::ReuseDecision);
+    let key_digest = ContentDigest::compute(DigestDomain::ReuseKey, b"sibling reuse key");
+    let decision = ReuseDecision::new(
+        reuse_id,
+        activation,
+        Some(ReuseKey::of_recorded(&key_digest.to_string()).unwrap()),
+        ReuseAnswer::Hit {
+            source: source_id,
+            witnesses: 1,
+        },
+    )
+    .in_continuation(left_continuation);
+    fixture.admit(
+        reuse_id,
+        ReuseDecision::DOMAIN,
+        &decision.to_canonical_bytes(),
+    );
+
+    let resolution_id = RecordId::generate(RecordKind::ActivationResolution);
+    let substituted =
+        ActivationResolution::of_substitution(resolution_id, activation, source_id, Vec::new())
+            .with_outcome(Name::new("rejected").unwrap())
+            .in_continuation(left_continuation);
+    fixture.admit(
+        resolution_id,
+        ActivationResolution::DOMAIN,
+        &substituted.to_canonical_bytes(),
+    );
+    let _left_leaf = fixture.child(graph, left, vec![reuse_id, resolution_id]);
+
+    let branch = fixture
+        .recover(right)
+        .expect("the sibling's selected lineage is independent");
+    assert!(!branch.contains(target_activation));
+    assert!(!branch.contains(reuse_id));
+    assert!(!branch.contains(resolution_id));
+}
+
+#[test]
+fn an_outcome_substitution_without_a_matching_hit_decision_fails_closed() {
+    let source = RecordId::generate(RecordKind::ActivationResolution);
+    let resolution = ActivationResolution::of_substitution(
+        RecordId::generate(RecordKind::ActivationResolution),
+        ActivationId::generate(),
+        source,
+        Vec::new(),
+    )
+    .with_outcome(Name::new("accepted").unwrap());
+    let facts = ActivationResolutionFacts::decode(&resolution.to_canonical_bytes())
+        .expect("the outcome substitution is a valid record");
+    let selected = SelectedControlRecords {
+        loop_visits: Vec::new(),
+        route_decisions: Vec::new(),
+        edge_obligations: Vec::new(),
+        join_decisions: Vec::new(),
+        terminal_occurrences: Vec::new(),
+        resolution_facts: vec![facts],
+        waking_results: Vec::new(),
+        reuse_decisions: Vec::new(),
+        terminal_dispositions: Vec::new(),
+        capture_records: Vec::new(),
+    };
+
+    let failure = validate_selected_substitution_outcomes(&selected, &HashMap::new())
+        .expect_err("an outcome substitution requires a matching hit decision");
+    assert!(
+        failure
+            .to_string()
+            .contains("no matching admitted hit decision")
+    );
 }
 
 #[test]
@@ -7010,6 +7505,68 @@ fn child_reuse_and_substitution_resolution_enter_the_next_cut_under_child_owners
         &FrontierState::SubstitutionResolved {
             source: source_resolution_id,
         }
+    );
+}
+
+#[test]
+fn branch_recovery_rejects_a_substitution_that_changes_its_sources_outcome() {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let activation = fixture.activation(root);
+    let child = fixture.child(graph, root, vec![activation]);
+    let child_typed = execution_continuation_id(child);
+
+    let source_activation = ActivationId::generate();
+    let source_id = RecordId::generate(RecordKind::ActivationResolution);
+    let source_resolution = ActivationResolution::new(
+        source_id,
+        source_activation,
+        Basis::Substitution(RecordId::generate(RecordKind::ActivationResolution)),
+        Vec::new(),
+    )
+    .with_outcome(Name::new("accepted").unwrap());
+    fixture.admit(
+        source_id,
+        ActivationResolution::DOMAIN,
+        &source_resolution.to_canonical_bytes(),
+    );
+
+    let reuse_id = RecordId::generate(RecordKind::ReuseDecision);
+    let key_digest = ContentDigest::compute(DigestDomain::ReuseKey, b"branch reuse key");
+    let reuse = ReuseDecision::new(
+        reuse_id,
+        ActivationId::from_uuid(activation.as_uuid()).unwrap(),
+        Some(ReuseKey::of_recorded(&key_digest.to_string()).unwrap()),
+        ReuseAnswer::Hit {
+            source: source_id,
+            witnesses: 1,
+        },
+    )
+    .in_continuation(child_typed);
+    fixture.admit(reuse_id, ReuseDecision::DOMAIN, &reuse.to_canonical_bytes());
+
+    let resolution_id = RecordId::generate(RecordKind::ActivationResolution);
+    let substituted = ActivationResolution::of_substitution(
+        resolution_id,
+        ActivationId::from_uuid(activation.as_uuid()).unwrap(),
+        source_id,
+        Vec::new(),
+    )
+    .with_outcome(Name::new("rejected").unwrap())
+    .in_continuation(child_typed);
+    fixture.admit(
+        resolution_id,
+        ActivationResolution::DOMAIN,
+        &substituted.to_canonical_bytes(),
+    );
+    let grandchild = fixture.child(graph, child, vec![reuse_id, resolution_id]);
+
+    let failure = fixture
+        .recover(grandchild)
+        .expect_err("recovery cannot trust a substituted outcome that differs from its source");
+    assert!(
+        failure.to_string().contains("changes selected outcome"),
+        "unexpected recovery refusal: {failure}"
     );
 }
 

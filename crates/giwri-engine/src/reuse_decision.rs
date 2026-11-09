@@ -38,8 +38,8 @@
 use crate::activation::ReuseOutcome;
 use crate::exec_records::{ActivationResolution, first_absent};
 use crate::record_encoding::{
-    BodyReader, RecordDecodeError, activation_observation_members, body, current_timestamp, member,
-    optional_timestamp, parsed, record_identity,
+    BodyReader, RecordDecodeError, activation_observation_members, body_with_schema,
+    current_timestamp, member, optional_timestamp, parsed, record_identity,
 };
 use crate::reuse_key::ReuseKey;
 use giwri_domain::CanonicalJson;
@@ -125,8 +125,8 @@ impl fmt::Display for MissReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReuseAnswer {
     /// `source` is the prior `ActivationResolution` whose values were
-    /// substituted, and `witnesses` is how many *distinct* slot-value vectors
-    /// the eligible sources held.
+    /// substituted. The schema-1 `witnesses` count distinct slot-value vectors;
+    /// schema 2 counts distinct selected-outcome-and-slot vectors.
     ///
     /// `witnesses > 1` is recorded evidence that an `exact` assertion was
     /// false: one program produced more than one answer. It is not an
@@ -137,7 +137,8 @@ pub enum ReuseAnswer {
     Hit {
         /// The prior resolution the values came from.
         source: RecordId,
-        /// How many distinct slot-value vectors the eligible sources held.
+        /// How many distinct witnesses the eligible sources held, as defined
+        /// by this decision's record schema.
         witnesses: u32,
     },
     /// Planning did not substitute, for this reason.
@@ -197,11 +198,16 @@ pub struct ReuseDecision {
     observed_at: Option<ObservationTimestamp>,
     key: Option<ReuseKey>,
     answer: ReuseAnswer,
+    outcome_witnesses: bool,
 }
 
 impl ReuseDecision {
     /// The identity domain this family's canonical bodies are digested in.
     pub const DOMAIN: DigestDomain = DigestDomain::ReuseDecision;
+    /// The legacy layout, whose hit witness count compares slot values.
+    pub const SCHEMA: i32 = 1;
+    /// The layout whose hit witness count compares selected outcomes and slots.
+    pub const SCHEMA_WITH_OUTCOME_WITNESSES: i32 = 2;
 
     /// The decision `answer` reached for `activation`, against `key`.
     ///
@@ -234,6 +240,7 @@ impl ReuseDecision {
             observed_at: Some(observed_at),
             key,
             answer,
+            outcome_witnesses: false,
         }
     }
 
@@ -242,6 +249,26 @@ impl ReuseDecision {
     pub fn in_continuation(mut self, continuation: ExecutionContinuationId) -> Self {
         self.continuation = Some(continuation);
         self
+    }
+
+    /// Creates a hit whose witness count includes selected outcomes.
+    #[must_use]
+    pub fn hit_with_outcome_witnesses(
+        id: RecordId,
+        activation: ActivationId,
+        key: Option<ReuseKey>,
+        source: RecordId,
+        witnesses: u32,
+    ) -> Self {
+        let mut decision = Self::new(id, activation, key, ReuseAnswer::Hit { source, witnesses });
+        decision.outcome_witnesses = true;
+        decision
+    }
+
+    /// Whether this hit counts selected outcomes as part of each witness.
+    #[must_use]
+    pub const fn uses_outcome_witnesses(&self) -> bool {
+        self.outcome_witnesses
     }
 
     /// This record's own identity, which is never the Activation's.
@@ -312,7 +339,12 @@ impl ReuseDecision {
                 members.push(member("reason", CanonicalJson::string(reason.keyword())));
             }
         }
-        body(members)
+        let schema = if self.outcome_witnesses {
+            Self::SCHEMA_WITH_OUTCOME_WITNESSES
+        } else {
+            Self::SCHEMA
+        };
+        body_with_schema(schema, members)
     }
 
     /// The decision one recorded body states.
@@ -330,7 +362,8 @@ impl ReuseDecision {
     /// included — or is a member this family never wrote.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let parsed_body = parsed(bytes)?;
-        BodyReader::of_record(&parsed_body, |reader| {
+        let schema = reuse_decision_schema(&parsed_body)?;
+        BodyReader::of_record_schema(&parsed_body, schema, |reader| {
             let outcome = reader.named("outcome", ReuseOutcome::from_keyword)?;
             let answer = match outcome {
                 ReuseOutcome::Hit => ReuseAnswer::Hit {
@@ -346,6 +379,13 @@ impl ReuseDecision {
                     reason: reader.named("reason", MissReason::of_keyword)?,
                 },
             };
+            if schema == Self::SCHEMA_WITH_OUTCOME_WITNESSES
+                && !matches!(answer, ReuseAnswer::Hit { .. })
+            {
+                return Err(RecordDecodeError::Malformed(
+                    "schema 2 ReuseDecision must be a hit".to_owned(),
+                ));
+            }
             Ok(Self {
                 id: record_identity(reader, RecordKind::ReuseDecision)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
@@ -363,8 +403,30 @@ impl ReuseDecision {
                     })
                     .transpose()?,
                 answer,
+                outcome_witnesses: schema == Self::SCHEMA_WITH_OUTCOME_WITNESSES,
             })
         })
+    }
+}
+
+fn reuse_decision_schema(body: &CanonicalJson) -> Result<i32, RecordDecodeError> {
+    let members = body.members().ok_or(RecordDecodeError::NotARecordBody)?;
+    let schema = members
+        .iter()
+        .find(|(name, _)| name == "schema")
+        .map(|(_, value)| value)
+        .ok_or_else(|| RecordDecodeError::MissingMember("schema".to_owned()))?
+        .integral()
+        .ok_or_else(|| RecordDecodeError::UnexpectedShape {
+            member: "schema".to_owned(),
+            expected: "an integer",
+        })?;
+    match schema {
+        value if value == i64::from(ReuseDecision::SCHEMA) => Ok(ReuseDecision::SCHEMA),
+        value if value == i64::from(ReuseDecision::SCHEMA_WITH_OUTCOME_WITNESSES) => {
+            Ok(ReuseDecision::SCHEMA_WITH_OUTCOME_WITNESSES)
+        }
+        _ => Err(RecordDecodeError::UnsupportedSchema(schema)),
     }
 }
 
@@ -404,6 +466,24 @@ pub enum SubstitutionGroupError {
     /// unreadable authority, whatever its bytes say.
     SourceNotAdmitted {
         /// The source that could not be found.
+        source: RecordId,
+    },
+    /// The admitted source cannot be read as an attempt-based resolution.
+    SourceUnreadable {
+        /// The source that could not be decoded.
+        source: RecordId,
+        /// Why its bytes could not establish provenance.
+        detail: String,
+    },
+    /// Outcome-only records do not carry enough selector evidence to prove
+    /// that an exit-selected outcome is reusable.
+    OutcomeEvidenceUnavailable {
+        /// The source whose selected outcome lacks exit-code evidence.
+        source: RecordId,
+    },
+    /// The substituted outcome differs from the admitted source outcome.
+    SelectedOutcomeMismatch {
+        /// The source whose outcome was selected.
         source: RecordId,
     },
     /// A slot value this resolution exposes is no longer present. Residency was
@@ -452,6 +532,20 @@ impl fmt::Display for SubstitutionGroupError {
                 f,
                 "no admitted record is {source}; a substitution cannot precede the resolution it \
                  copies"
+            ),
+            Self::SourceUnreadable { source, detail } => {
+                write!(
+                    f,
+                    "admitted source {source} is not a readable attempt resolution: {detail}"
+                )
+            }
+            Self::OutcomeEvidenceUnavailable { source } => write!(
+                f,
+                "source {source} has a selected outcome but no recorded selector evidence, so exact reuse cannot prove an exit-selected outcome"
+            ),
+            Self::SelectedOutcomeMismatch { source } => write!(
+                f,
+                "the substituted resolution changes the selected outcome of source {source}"
             ),
             Self::ValueAbsent { value } => write!(
                 f,
@@ -535,8 +629,29 @@ where
     // The source must be admitted history here: a resolution copying values
     // from a record this store never accepted would be a fact with no
     // provenance, and the projection that found it read this same registry.
-    if registry.lookup(source)?.is_none() {
-        return Err(SubstitutionGroupError::SourceNotAdmitted { source }.into());
+    let registered = registry
+        .lookup(source)?
+        .ok_or(SubstitutionGroupError::SourceNotAdmitted { source })?;
+    let source_bytes = content.load(&registered.digest())?;
+    let source_facts = crate::exec_records::ActivationResolutionFacts::decode(&source_bytes)
+        .map_err(|error| SubstitutionGroupError::SourceUnreadable {
+            source,
+            detail: error.to_string(),
+        })?;
+    if source_facts.id() != source || source_facts.basis().waking().is_none() {
+        return Err(SubstitutionGroupError::SourceUnreadable {
+            source,
+            detail: "the source is not an attempt-based resolution with this identity".to_owned(),
+        }
+        .into());
+    }
+    if source_facts.outcome() != resolution.outcome() {
+        return Err(SubstitutionGroupError::SelectedOutcomeMismatch { source }.into());
+    }
+    // Schema 2 carries only a name. Without the selector and, for exit gates,
+    // the observed exit code, reusing it could select a different gate answer.
+    if source_facts.outcome().is_some() {
+        return Err(SubstitutionGroupError::OutcomeEvidenceUnavailable { source }.into());
     }
     if let Some(value) = first_absent(content, resolution.referenced_values())? {
         return Err(SubstitutionGroupError::ValueAbsent { value }.into());
@@ -595,7 +710,7 @@ mod tests {
     use super::*;
     use crate::exec_records::Basis;
     use crate::slot_observation::SlotCandidate;
-    use giwri_domain::{ContentDigest, DigestDomain};
+    use giwri_domain::{ContentDigest, DigestDomain, WakingId};
     use giwri_grammar::{Name, SlotKind};
     use giwri_store::{LocalObjectStore, MemoryRecordRegistry};
     use tempfile::TempDir;
@@ -667,6 +782,8 @@ mod tests {
         let source = source();
         let decided = hit(activation, source);
         let rendered = String::from_utf8(decided.to_canonical_bytes()).expect("canonical JSON");
+        assert!(rendered.contains(r#""schema":1"#));
+        assert!(!decided.uses_outcome_witnesses());
         assert_eq!(
             decided
                 .observed_at()
@@ -767,6 +884,38 @@ mod tests {
         assert!(missed.answer().to_string().contains("no substitution"));
     }
 
+    #[test]
+    fn outcome_witness_schema_round_trips_and_refuses_invalid_versions() {
+        let decision = ReuseDecision::hit_with_outcome_witnesses(
+            RecordId::generate(RecordKind::ReuseDecision),
+            ActivationId::generate(),
+            Some(key()),
+            source(),
+            2,
+        );
+        let bytes = decision.to_canonical_bytes();
+        let rendered = String::from_utf8(bytes.clone()).expect("canonical JSON");
+        assert!(rendered.contains(r#""schema":2"#));
+        let decoded = ReuseDecision::decode(&bytes).expect("schema-2 hit reads back");
+        assert!(decoded.uses_outcome_witnesses());
+        assert_eq!(decoded.answer(), decision.answer());
+
+        let invalid_schema = rendered.replace(r#""schema":2"#, r#""schema":3"#);
+        assert!(ReuseDecision::decode(invalid_schema.as_bytes()).is_err());
+        let schema_one_miss = ReuseDecision::new(
+            RecordId::generate(RecordKind::ReuseDecision),
+            ActivationId::generate(),
+            Some(key()),
+            ReuseAnswer::Miss {
+                reason: MissReason::NoSource,
+            },
+        );
+        let schema_two_miss = String::from_utf8(schema_one_miss.to_canonical_bytes())
+            .expect("canonical JSON")
+            .replace(r#""schema":1"#, r#""schema":2"#);
+        assert!(ReuseDecision::decode(schema_two_miss.as_bytes()).is_err());
+    }
+
     /// A body naming something this build cannot honour is refused rather than
     /// carried: the values a substitution copies are another *resolution's*.
     #[test]
@@ -855,9 +1004,18 @@ mod tests {
         assert!(refused.to_string().contains(&prior.to_string()));
         assert!(std::error::Error::source(&refused).is_some());
 
+        let source_resolution = ActivationResolution::new(
+            prior,
+            ActivationId::generate(),
+            Basis::Waking(WakingId::generate()),
+            Vec::new(),
+        );
         let admitted = store
-            .preserve(ActivationResolution::DOMAIN, b"{}")
-            .expect("a body preserves");
+            .preserve(
+                ActivationResolution::DOMAIN,
+                &source_resolution.to_canonical_bytes(),
+            )
+            .expect("a valid source resolution preserves");
         let mut transaction = registry.begin().expect("a transaction");
         transaction
             .admit(prior, admitted)
@@ -892,6 +1050,65 @@ mod tests {
                 .len(),
             0,
             "a substitution records no attempt"
+        );
+    }
+
+    #[test]
+    fn a_substitution_cannot_change_its_admitted_sources_selected_outcome() {
+        let root = TempDir::new().expect("a temporary root");
+        let store =
+            ContentStore::new(LocalObjectStore::create(root.path()).expect("an object store"));
+        let registry = MemoryRecordRegistry::new();
+        let activation = ActivationId::generate();
+        let source_id = source();
+        let source_value = store
+            .preserve(DigestDomain::FileContent, b"the substituted value")
+            .expect("the value preserves")
+            .digest();
+        let source_resolution = ActivationResolution::new(
+            source_id,
+            ActivationId::generate(),
+            Basis::Waking(WakingId::generate()),
+            vec![SlotCandidate::new(
+                Name::new("report").unwrap(),
+                SlotKind::File,
+                source_value,
+            )],
+        )
+        .with_outcome(Name::new("accepted").unwrap());
+        let source_body = store
+            .preserve(
+                ActivationResolution::DOMAIN,
+                &source_resolution.to_canonical_bytes(),
+            )
+            .expect("source resolution preserves");
+        let mut transaction = registry.begin().expect("a transaction");
+        transaction
+            .admit(source_id, source_body)
+            .expect("source admits");
+        transaction.finalize().expect("source finalizes");
+
+        let decision = ReuseDecision::hit_with_outcome_witnesses(
+            RecordId::generate(RecordKind::ReuseDecision),
+            activation,
+            Some(key()),
+            source_id,
+            1,
+        );
+        let substituted =
+            resolution(activation, source_id).with_outcome(Name::new("rejected").unwrap());
+        let refused = record_substitution(&store, &registry, &decision, &substituted)
+            .expect_err("a hit cannot rewrite its source outcome");
+        assert!(
+            refused.to_string().contains("selected outcome"),
+            "the refusal names the mismatched outcome: {refused}"
+        );
+        assert!(registry.lookup(decision.id()).expect("a lookup").is_none());
+        assert!(
+            registry
+                .lookup(substituted.id())
+                .expect("a lookup")
+                .is_none()
         );
     }
 

@@ -126,6 +126,114 @@ fn first_visit_has_a_closed_canonical_v1_encoding() {
 }
 
 #[test]
+fn schema_two_visits_persist_root_and_parent_and_round_trip() {
+    let instance = graph_instance();
+    let continuation = continuation(instance.id());
+    let root = LoopVisitRecord::first_at_with_parent(
+        record_id(RecordKind::LoopVisit, "31"),
+        &instance,
+        &continuation,
+        Name::new("review").unwrap(),
+        None,
+        4,
+        vec![first_carry(
+            instance.id(),
+            instance.admission_capture(),
+            instance.admission_tree(),
+        )],
+        ObservationTimestamp::new(1_759_500_000_123, ClockQuality::Unknown),
+    )
+    .unwrap();
+    let parent_id = record_id(RecordKind::LoopVisit, "30");
+    let nested = LoopVisitRecord::first_at_with_parent(
+        record_id(RecordKind::LoopVisit, "32"),
+        &instance,
+        &continuation,
+        Name::new("review").unwrap(),
+        Some(parent_id),
+        4,
+        vec![first_carry(
+            instance.id(),
+            instance.admission_capture(),
+            instance.admission_tree(),
+        )],
+        ObservationTimestamp::new(1_759_500_000_124, ClockQuality::Unknown),
+    )
+    .unwrap();
+
+    assert!(
+        String::from_utf8(root.to_canonical_bytes())
+            .unwrap()
+            .contains(r#""parent":null"#)
+    );
+    assert!(
+        String::from_utf8(nested.to_canonical_bytes())
+            .unwrap()
+            .contains(&format!(r#""parent":"{parent_id}""#))
+    );
+    assert_eq!(
+        LoopVisitRecord::decode(&root.to_canonical_bytes()).unwrap(),
+        root
+    );
+    assert_eq!(
+        LoopVisitRecord::decode(&nested.to_canonical_bytes()).unwrap(),
+        nested
+    );
+    assert_ne!(root.causal_key(), nested.causal_key());
+    assert!(first_visit().causal_key().is_legacy_unqualified());
+    assert_ne!(first_visit().causal_key(), root.causal_key());
+
+    let next_carry = LoopCarryValueReference::new(
+        Name::new("plan").unwrap(),
+        ContentDigest::compute(DigestDomain::Tree, b"parent-qualified next plan"),
+        LoopCarryOrigin::next(LoopCarryValueOrigin::ActivationResolution {
+            resolution: record_id(RecordKind::ActivationResolution, "33"),
+            slot: Name::new("plan").unwrap(),
+            visit: nested.id(),
+        }),
+    );
+    let next = LoopVisitRecord::next_at(
+        record_id(RecordKind::LoopVisit, "34"),
+        &nested,
+        record_id(RecordKind::RouteDecision, "35"),
+        vec![next_carry],
+        ObservationTimestamp::new(1_759_500_000_125, ClockQuality::Unknown),
+    )
+    .unwrap();
+    assert_eq!(next.parent(), nested.parent());
+    assert_eq!(next.causal_key().parent_visit(), Some(parent_id));
+    assert_eq!(
+        LoopVisitRecord::decode(&next.to_canonical_bytes()).unwrap(),
+        next
+    );
+}
+
+#[test]
+fn schema_two_decoder_rejects_a_visit_as_its_own_parent() {
+    let instance = graph_instance();
+    let continuation = continuation(instance.id());
+    let id = record_id(RecordKind::LoopVisit, "36");
+    let record = LoopVisitRecord::first_at_with_parent(
+        id,
+        &instance,
+        &continuation,
+        Name::new("review").unwrap(),
+        None,
+        2,
+        Vec::new(),
+        ObservationTimestamp::new(1_759_500_000_126, ClockQuality::Unknown),
+    )
+    .unwrap();
+    let body = CanonicalJson::parse(&record.to_canonical_bytes()).unwrap();
+    let tampered = replace_member(&body, "parent", CanonicalJson::string(id.to_string()));
+
+    assert!(matches!(
+        LoopVisitRecord::decode(&tampered.to_canonical_bytes()),
+        Err(RecordDecodeError::UnexpectedShape { member, .. }) if member == "parent"
+    ));
+}
+
+#[test]
 fn loop_visit_causal_key_excludes_uuid_and_timestamp() {
     let original = first_visit();
     let instance = graph_instance();

@@ -116,6 +116,9 @@ fn every_record_family_refuses_malformed_bodies_at_its_typed_decoder() {
         RecordKind::Promotion,
         RecordKind::Interment,
         RecordKind::Resurrection,
+        RecordKind::AdmissionDecision,
+        RecordKind::Exhaustion,
+        RecordKind::GroupStop,
     ] {
         let id = RecordId::generate(kind);
         assert!(matches!(
@@ -1044,6 +1047,48 @@ fn unsupported_families_and_decoder_fallback_guards_fail_closed() {
             "{kind}: {error}"
         );
     }
+
+    let admission_id = RecordId::generate(RecordKind::AdmissionDecision);
+    let admission_body = content
+        .preserve(DigestDomain::AdmissionDecision, b"not yet a typed decision")
+        .expect("stores a malformed staged-family body");
+    let error = decode_record_references(
+        &content,
+        RegisteredRecord::new(admission_id, admission_body.digest()),
+    )
+    .expect_err("an undecoded admission decision blocks reclamation");
+    assert!(matches!(
+        error,
+        LocalCasReclamationError::UnsupportedRecordFamily(RecordKind::AdmissionDecision)
+    ));
+
+    let exhaustion_id = RecordId::generate(RecordKind::Exhaustion);
+    let exhaustion_body = content
+        .preserve(DigestDomain::Exhaustion, b"not yet a typed exhaustion")
+        .expect("stores a malformed staged-family body");
+    let error = decode_record_references(
+        &content,
+        RegisteredRecord::new(exhaustion_id, exhaustion_body.digest()),
+    )
+    .expect_err("an undecoded exhaustion blocks reclamation");
+    assert!(matches!(
+        error,
+        LocalCasReclamationError::UnsupportedRecordFamily(RecordKind::Exhaustion)
+    ));
+
+    let group_stop_id = RecordId::generate(RecordKind::GroupStop);
+    let group_stop_body = content
+        .preserve(DigestDomain::GroupStop, b"not yet an owned group stop")
+        .expect("stores a malformed staged-family body");
+    let error = decode_record_references(
+        &content,
+        RegisteredRecord::new(group_stop_id, group_stop_body.digest()),
+    )
+    .expect_err("an undecoded group stop blocks reclamation");
+    assert!(matches!(
+        error,
+        LocalCasReclamationError::UnsupportedRecordFamily(RecordKind::GroupStop)
+    ));
 
     let id = RecordId::generate(RecordKind::GraphInstance);
     for error in [

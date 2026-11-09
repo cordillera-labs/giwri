@@ -63,10 +63,24 @@ fn push_policy_is_rejected_after_the_new_surface_is_accepted() {
 }
 
 #[test]
-fn static_topology_is_byte_identical_across_runs() {
+fn repair_topology_is_byte_identical_across_runs() {
+    assert_static_topology_is_stable(include_str!("fixtures/admission-repair.toml"));
+}
+
+#[test]
+fn review_loop_topology_is_byte_identical_across_runs() {
+    assert_static_topology_is_stable(include_str!("fixtures/admission-review-loop.toml"));
+}
+
+#[test]
+fn feature_loop_topology_is_byte_identical_across_runs() {
+    assert_static_topology_is_stable(include_str!("fixtures/admission-feature-loop.toml"));
+}
+
+fn assert_static_topology_is_stable(source: &str) {
     let directory = TempDir::new().expect("temporary specimen directory");
     let ritual = directory.path().join("ritual.toml");
-    fs::write(&ritual, include_str!("fixtures/admission-repair.toml")).expect("write the specimen");
+    fs::write(&ritual, source).expect("write the specimen");
     let graph = || {
         let output = Command::cargo_bin("giwri")
             .expect("CLI binary")

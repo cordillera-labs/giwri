@@ -640,6 +640,19 @@ impl Drop for GroupLeader {
 pub struct ProcessGroup<'unreaped>(&'unreaped Child);
 
 impl ProcessGroup<'_> {
+    /// Requests graceful termination of every process in the group.
+    ///
+    /// This sends `SIGTERM` to the negated group identifier, so descendants a
+    /// child forked away from its parent receive the request too. The caller
+    /// keeps the group borrow — and therefore its unreaped leader — across any
+    /// grace period, then may use [`Self::end`] as the forced-kill step. A
+    /// group that has already ended is not reported: an ending race is
+    /// ordinary, and the caller decides how to classify it.
+    pub fn terminate(&self) {
+        let group = identifier(self.0);
+        let _ = kill(Pid::from_raw(-group.as_raw()), Signal::SIGTERM);
+    }
+
     /// Kills everything in the group.
     ///
     /// Addressed to the negated group identifier rather than to the child, so a

@@ -1553,11 +1553,19 @@ mod tests {
             DispositionDetail::secret_unresolved(),
             DispositionDetail::stdio_capture_limit_exceeded(),
             DispositionDetail::capture_unenforceable(),
+            DispositionDetail::outcome_unmatched(),
+            DispositionDetail::group_outcome_unmatched(),
+            DispositionDetail::gather_outcome_unmatched(),
+            DispositionDetail::unclaimed_exit(0),
         ];
 
-        assert_eq!(details.len(), DetailCode::ALL.len());
+        let generic_codes: Vec<_> = DetailCode::ALL
+            .into_iter()
+            .filter(|code| *code != DetailCode::GroupStop)
+            .collect();
+        assert_eq!(details.len(), generic_codes.len());
         for (index, detail) in details.iter().enumerate() {
-            let code = DetailCode::ALL[index];
+            let code = generic_codes[index];
             assert_eq!(detail.code(), code);
             assert_eq!(
                 detail.evidence().shape(),
@@ -1575,6 +1583,22 @@ mod tests {
         assert_eq!(
             TerminalEvidence::Bindings(Vec::new()).shape(),
             EvidenceShape::Bindings
+        );
+        assert_eq!(DetailCode::GroupStop.disposition(), Disposition::Cancelled);
+        assert_eq!(
+            DetailCode::GroupStop.evidence_shape(),
+            EvidenceShape::GroupStop
+        );
+        assert!(
+            matches!(
+                TerminalEvidence::decode(
+                    EvidenceShape::GroupStop,
+                    "terminal_evidence",
+                    &CanonicalJson::null(),
+                ),
+                Err(RecordDecodeError::Malformed(_))
+            ),
+            "GroupStop evidence belongs to its group-specific record schema"
         );
         assert!(EvidenceShape::Absent < EvidenceShape::Bindings);
     }

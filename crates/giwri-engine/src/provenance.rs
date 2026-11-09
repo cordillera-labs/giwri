@@ -2183,6 +2183,9 @@ pub(crate) const fn is_execution_segment_family(kind: RecordKind) -> bool {
         kind,
         RecordKind::Activation
             | RecordKind::ResolvedInputSet
+            | RecordKind::AdmissionDecision
+            | RecordKind::Exhaustion
+            | RecordKind::GroupStop
             | RecordKind::InputConflict
             | RecordKind::RuntimeResolution
             | RecordKind::RuntimeResolutionResult
@@ -2417,6 +2420,9 @@ mod tests {
     fn join_decision_is_a_resumable_execution_segment_family() {
         assert!(is_execution_segment_family(RecordKind::JoinDecision));
         assert!(is_execution_segment_family(RecordKind::TerminalOccurrence));
+        assert!(is_execution_segment_family(RecordKind::AdmissionDecision));
+        assert!(is_execution_segment_family(RecordKind::Exhaustion));
+        assert!(is_execution_segment_family(RecordKind::GroupStop));
     }
 
     #[test]

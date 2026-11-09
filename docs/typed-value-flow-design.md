@@ -1,6 +1,8 @@
 # Typed value flow across invocation, control, and Summons
 
 **Status:** Historical design rationale, 2026-10-02. Its open proposals are superseded by the owner-approved [bounded-recurrence-v1-contract.md](bounded-recurrence-v1-contract.md), which specifies the first-slice syntax, value shapes, admission, delivery, and records. The current working branch implements this surface and runtime; conformance work remains in progress, and no public release has been made.
+
+For the planned 0.6 surface, the [consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md) supersedes this document's producer-directed routing and binding-derived edge admission. The existing 0.5.1 implementation and recorded histories retain their meaning until cutover.
 **Scope:** Extend the existing slot and consumer input-binding model to typed invocation and loop sources and to author-declared bindings across joins, with environment, filesystem-view, or stdin delivery to a Summon.
 **Motivation:** Bounded recurrence needs values from an invocation, values produced by work, and values produced by the control engine itself. Those sources should compose through one typed dataflow model.
 

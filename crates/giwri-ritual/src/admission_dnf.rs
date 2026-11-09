@@ -42,11 +42,13 @@ pub fn normalize_admission<A: Clone>(
             Ok(output)
         }
         AdmissionPredicate::All(children) => {
-            if limit == 0 {
-                return Err(AlternativeLimitExceeded);
-            }
             let mut output = vec![Vec::new()];
             for child in children {
+                // An empty factor makes the whole product empty, regardless
+                // of the remaining factors or the alternative budget.
+                if output.is_empty() {
+                    return Ok(output);
+                }
                 let alternatives = normalize_admission(child, limit)?;
                 let count = output
                     .len()
@@ -62,6 +64,9 @@ pub fn normalize_admission<A: Clone>(
                     }
                 }
                 output = product;
+            }
+            if output.len() > limit {
+                return Err(AlternativeLimitExceeded);
             }
             Ok(output)
         }

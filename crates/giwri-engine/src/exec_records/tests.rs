@@ -3,7 +3,7 @@ use crate::activation::ReuseOutcome;
 use crate::materialization_cache::{CopyMechanism, MaterializationCache};
 use crate::runtime_fixture::any_obtained_runtime;
 use crate::slot_observation::SlotFailure;
-use crate::terminal::{DispositionDetail, TerminalClassification};
+use crate::terminal::{DispositionDetail, RecordedAttempt, TerminalClassification};
 use crate::view_assembly::{BoundScope, MaterializationSource, ViewSpec, assemble};
 use giwri_domain::{ClockQuality, ExecutionContinuationId, TreeEntry, TreeRecord};
 use giwri_grammar::{RitualDocument, RuntimeDefinition, Summon};
@@ -806,6 +806,481 @@ fn a_resolution_states_whether_it_was_attempted_or_substituted() {
         RecordDecodeError::UnreadableValue { .. }
     ));
     assert!(recorded_slot_values(b"{").is_err());
+}
+
+#[test]
+fn a_resolution_preserves_its_selected_gate_outcome_and_reads_legacy_absence() {
+    let plan = planned();
+    let resolution = ActivationResolution::of_candidates(
+        plan.mint_record(RecordKind::ActivationResolution),
+        plan.activation(),
+        WakingId::generate(),
+        &[candidate("report", b"an answer")],
+    )
+    .with_outcome(name("pass"));
+    let bytes = resolution.to_canonical_bytes();
+    assert!(encoded(bytes.clone()).contains(r#""schema":2"#));
+    let facts = ActivationResolutionFacts::decode(&bytes)
+        .expect("selected outcome is part of the resolution projection");
+    assert_eq!(facts.outcome().map(Name::as_str), Some("pass"));
+    assert_eq!(
+        facts.outcome_selection(),
+        None,
+        "schema 2 lacks selector evidence"
+    );
+    assert!(encoded(bytes.clone()).contains(r#""outcome":"pass""#));
+    assert_eq!(
+        recorded_slot_values(&bytes).expect("reuse lookup reads schema 2"),
+        vec![(name("report"), digest(b"an answer"))]
+    );
+    let malformed =
+        encoded(bytes.clone()).replace(r#""outcome":"pass""#, r#""outcome":"bad name""#);
+    assert!(
+        ActivationResolutionFacts::decode(malformed.as_bytes()).is_err(),
+        "an outcome outside the authored Name vocabulary is rejected"
+    );
+    assert!(recorded_slot_values(malformed.as_bytes()).is_err());
+    let wrong_shape = encoded(bytes.clone()).replace(r#""outcome":"pass""#, r#""outcome":7"#);
+    assert!(ActivationResolutionFacts::decode(wrong_shape.as_bytes()).is_err());
+    assert!(recorded_slot_values(wrong_shape.as_bytes()).is_err());
+    assert!(ActivationResolution::content_references_from_body(wrong_shape.as_bytes()).is_err());
+    assert!(
+        ActivationResolution::content_references_from_body(&bytes).is_ok(),
+        "the CAS-reference walk accepts schema 2"
+    );
+
+    let legacy_resolution = ActivationResolution::of_candidates(
+        plan.mint_record(RecordKind::ActivationResolution),
+        plan.activation(),
+        WakingId::generate(),
+        &[candidate("report", b"legacy answer")],
+    );
+    let legacy = legacy_resolution.to_canonical_bytes();
+    assert!(encoded(legacy.clone()).contains(r#""schema":1"#));
+    assert_eq!(
+        ActivationResolutionFacts::decode(&legacy)
+            .expect("legacy resolutions have no selected outcome")
+            .outcome(),
+        None
+    );
+    assert!(ActivationResolution::content_references_from_body(&legacy).is_ok());
+
+    let schema_one_with_outcome = encoded(bytes.clone()).replace(r#""schema":2"#, r#""schema":1"#);
+    assert!(ActivationResolutionFacts::decode(schema_one_with_outcome.as_bytes()).is_err());
+    assert!(recorded_slot_values(schema_one_with_outcome.as_bytes()).is_err());
+    assert!(
+        ActivationResolution::content_references_from_body(schema_one_with_outcome.as_bytes())
+            .is_err()
+    );
+
+    let schema_two_without_outcome = without_record_member(&bytes, "outcome");
+    assert!(ActivationResolutionFacts::decode(&schema_two_without_outcome).is_err());
+    assert!(recorded_slot_values(&schema_two_without_outcome).is_err());
+
+    let unsupported_schema = encoded(bytes.clone()).replace(r#""schema":2"#, r#""schema":3"#);
+    assert!(ActivationResolutionFacts::decode(unsupported_schema.as_bytes()).is_err());
+    assert!(
+        ActivationResolution::content_references_from_body(unsupported_schema.as_bytes()).is_err()
+    );
+}
+
+#[test]
+fn schema_three_resolution_round_trips_typed_selection_evidence() {
+    let plan = planned();
+    let exit = ActivationResolution::of_candidates(
+        plan.mint_record(RecordKind::ActivationResolution),
+        plan.activation(),
+        WakingId::generate(),
+        &[candidate("report", b"an answer")],
+    )
+    .with_exit_outcome(name("partial"), 7);
+    let exit_bytes = exit.to_canonical_bytes();
+    assert!(encoded(exit_bytes.clone()).contains(r#""schema":3"#));
+    assert!(encoded(exit_bytes.clone()).contains(r#""exit_code":7"#));
+    let facts =
+        ActivationResolutionFacts::decode(&exit_bytes).expect("schema 3 exit evidence decodes");
+    assert_eq!(facts.outcome().map(Name::as_str), Some("partial"));
+    assert_eq!(
+        facts.outcome_selection(),
+        Some(OutcomeSelectionEvidence::Exit { exit_code: 7 })
+    );
+    assert_eq!(
+        recorded_slot_values(&exit_bytes).expect("schema 3 slots remain readable"),
+        vec![(name("report"), digest(b"an answer"))]
+    );
+    assert!(ActivationResolution::content_references_from_body(&exit_bytes).is_ok());
+
+    let outcome_only = exit.clone().with_outcome(name("unproven"));
+    assert!(encoded(outcome_only.to_canonical_bytes()).contains(r#""schema":2"#));
+    assert_eq!(outcome_only.outcome_selection(), None);
+    assert_eq!(
+        ActivationResolutionFacts::decode(&outcome_only.to_canonical_bytes())
+            .expect("the outcome-only compatibility form remains readable")
+            .outcome_selection(),
+        None,
+        "with_outcome must clear selector evidence from an earlier builder"
+    );
+
+    let value = ActivationResolution::of_candidates(
+        plan.mint_record(RecordKind::ActivationResolution),
+        plan.activation(),
+        WakingId::generate(),
+        &[candidate("report", b"a value answer")],
+    )
+    .with_value_outcome(name("value_pass"));
+    let value_bytes = value.to_canonical_bytes();
+    let value_facts =
+        ActivationResolutionFacts::decode(&value_bytes).expect("schema 3 value evidence decodes");
+    assert_eq!(
+        value_facts.outcome_selection(),
+        Some(OutcomeSelectionEvidence::Value)
+    );
+
+    let missing_evidence = without_record_member(&exit_bytes, "outcome_selection");
+    assert!(ActivationResolutionFacts::decode(&missing_evidence).is_err());
+    assert!(recorded_slot_values(&missing_evidence).is_err());
+    let schema_two_with_evidence =
+        encoded(exit_bytes.clone()).replace(r#""schema":3"#, r#""schema":2"#);
+    assert!(ActivationResolutionFacts::decode(schema_two_with_evidence.as_bytes()).is_err());
+
+    let missing_exit_code =
+        encoded(exit_bytes.clone()).replace(r#""exit_code":7,"kind":"exit""#, r#""kind":"exit""#);
+    assert!(
+        ActivationResolutionFacts::decode(missing_exit_code.as_bytes()).is_err(),
+        "an exit-selected outcome requires the physical exit code"
+    );
+    let too_wide =
+        encoded(exit_bytes.clone()).replace(r#""exit_code":7"#, r#""exit_code":2147483648"#);
+    assert!(ActivationResolutionFacts::decode(too_wide.as_bytes()).is_err());
+    let value_with_exit_code =
+        encoded(value_bytes).replace(r#""kind":"value""#, r#""kind":"value","exit_code":0"#);
+    assert!(ActivationResolutionFacts::decode(value_with_exit_code.as_bytes()).is_err());
+}
+
+#[test]
+fn an_exit_selected_resolution_requires_matching_admitted_attempt_evidence() {
+    let plan = planned();
+    let store = store();
+    let registry = MemoryRecordRegistry::new();
+    let waking = WakingId::generate();
+    let resolution = ActivationResolution::of_candidates(
+        plan.mint_record(RecordKind::ActivationResolution),
+        plan.activation(),
+        waking,
+        &[candidate("report", b"an answer")],
+    )
+    .with_exit_outcome(name("partial"), 7);
+    let facts = ActivationResolutionFacts::decode(&resolution.to_canonical_bytes())
+        .expect("the schema 3 source resolution decodes");
+
+    admit_attempt_result(
+        &store,
+        &registry,
+        result_for_attempt(
+            RecordId::generate(RecordKind::WakingResult),
+            waking,
+            plan.activation(),
+            TerminalClassification::resolved(),
+            AttemptOutcome::Ended(TerminalOutcome::Exited { code: 7 }),
+        ),
+    );
+    verify_exit_selection_against_admitted_waking_result(&store, &registry, &facts)
+        .expect("the admitted WakingResult proves both identity and code");
+    let outcome_only = ActivationResolution::of_candidates(
+        plan.mint_record(RecordKind::ActivationResolution),
+        plan.activation(),
+        waking,
+        &[candidate("report", b"an answer")],
+    )
+    .with_outcome(name("partial"));
+    let outcome_only_facts = ActivationResolutionFacts::decode(&outcome_only.to_canonical_bytes())
+        .expect("schema 2 remains readable");
+    assert!(matches!(
+        verify_exit_selection_against_admitted_waking_result(
+            &store,
+            &registry,
+            &outcome_only_facts
+        ),
+        Err(ExitSelectionVerificationError::NotExitSelected)
+    ));
+
+    let mismatched_code_registry = MemoryRecordRegistry::new();
+    admit_attempt_result(
+        &store,
+        &mismatched_code_registry,
+        result_for_attempt(
+            RecordId::generate(RecordKind::WakingResult),
+            waking,
+            plan.activation(),
+            TerminalClassification::resolved(),
+            AttemptOutcome::Ended(TerminalOutcome::Exited { code: 8 }),
+        ),
+    );
+    assert!(matches!(
+        verify_exit_selection_against_admitted_waking_result(
+            &store,
+            &mismatched_code_registry,
+            &facts
+        ),
+        Err(ExitSelectionVerificationError::ExitCodeMismatch {
+            expected: 7,
+            actual: 8
+        })
+    ));
+
+    let missing_registry = MemoryRecordRegistry::new();
+    assert!(matches!(
+        verify_exit_selection_against_admitted_waking_result(&store, &missing_registry, &facts),
+        Err(ExitSelectionVerificationError::MissingWakingResult { .. })
+    ));
+
+    let wrong_waking_registry = MemoryRecordRegistry::new();
+    admit_attempt_result(
+        &store,
+        &wrong_waking_registry,
+        result_for_attempt(
+            RecordId::generate(RecordKind::WakingResult),
+            WakingId::generate(),
+            plan.activation(),
+            TerminalClassification::resolved(),
+            AttemptOutcome::Ended(TerminalOutcome::Exited { code: 7 }),
+        ),
+    );
+    assert!(matches!(
+        verify_exit_selection_against_admitted_waking_result(
+            &store,
+            &wrong_waking_registry,
+            &facts
+        ),
+        Err(ExitSelectionVerificationError::MissingWakingResult { .. })
+    ));
+
+    let wrong_activation_registry = MemoryRecordRegistry::new();
+    admit_attempt_result(
+        &store,
+        &wrong_activation_registry,
+        result_for_attempt(
+            RecordId::generate(RecordKind::WakingResult),
+            waking,
+            ActivationId::generate(),
+            TerminalClassification::resolved(),
+            AttemptOutcome::Ended(TerminalOutcome::Exited { code: 7 }),
+        ),
+    );
+    assert!(matches!(
+        verify_exit_selection_against_admitted_waking_result(
+            &store,
+            &wrong_activation_registry,
+            &facts
+        ),
+        Err(ExitSelectionVerificationError::ActivationMismatch { .. })
+    ));
+
+    let physical_failure_registry = MemoryRecordRegistry::new();
+    admit_attempt_result(
+        &store,
+        &physical_failure_registry,
+        result_for_attempt(
+            RecordId::generate(RecordKind::WakingResult),
+            waking,
+            plan.activation(),
+            TerminalClassification::detailed(DispositionDetail::signalled(9)),
+            AttemptOutcome::Ended(TerminalOutcome::Signalled { signal: 9 }),
+        ),
+    );
+    assert!(matches!(
+        verify_exit_selection_against_admitted_waking_result(
+            &store,
+            &physical_failure_registry,
+            &facts
+        ),
+        Err(ExitSelectionVerificationError::PhysicalAttemptNotExit { .. })
+    ));
+
+    let unresolved_registry = MemoryRecordRegistry::new();
+    admit_attempt_result(
+        &store,
+        &unresolved_registry,
+        result_for_attempt(
+            RecordId::generate(RecordKind::WakingResult),
+            waking,
+            plan.activation(),
+            TerminalClassification::detailed(DispositionDetail::nonzero_exit(7)),
+            AttemptOutcome::Ended(TerminalOutcome::Exited { code: 7 }),
+        ),
+    );
+    assert!(matches!(
+        verify_exit_selection_against_admitted_waking_result(&store, &unresolved_registry, &facts),
+        Err(ExitSelectionVerificationError::SourceNotResolved { .. })
+    ));
+}
+
+#[test]
+fn record_terminal_accepts_a_resolved_nonzero_exit_gate_outcome() {
+    let store = store();
+    let registry = MemoryRecordRegistry::new();
+    let admissions = WakingAdmissions::new();
+    let plan = planned();
+    let waking_id = WakingId::generate();
+    let waking = waking_of(&plan, waking_id);
+    record_waking(&store, &registry, &admissions, &waking, None)
+        .expect("the attempt is authorized");
+
+    let result = result_for_attempt(
+        plan.mint_record(RecordKind::WakingResult),
+        waking_id,
+        plan.activation(),
+        TerminalClassification::resolved(),
+        AttemptOutcome::Ended(TerminalOutcome::Exited { code: 7 }),
+    );
+    let resolution = ActivationResolution::of_candidates(
+        plan.mint_record(RecordKind::ActivationResolution),
+        plan.activation(),
+        waking_id,
+        &[],
+    )
+    .with_exit_outcome(name("partial"), 7);
+    let fate = ActivationFate::Resolved(resolution);
+
+    record_terminal(&store, &registry, &admissions, &result, Some(&fate))
+        .expect("a claimed nonzero exit can be a resolved terminal result");
+    let admitted = registry
+        .lookup(result.id())
+        .expect("the result lookup answers")
+        .expect("the terminal result is admitted");
+    let bytes = store
+        .load(&admitted.digest())
+        .expect("the WakingResult body loads");
+    WakingResult::validate_body(&bytes)
+        .expect("the canonical body validator accepts resolved plus nonzero exit");
+    assert_eq!(
+        WakingResultRoutingFacts::decode(&bytes)
+            .expect("routing facts decode")
+            .attempt(),
+        RecordedAttempt::Exited(7)
+    );
+}
+
+#[test]
+fn terminal_writer_binds_schema_three_selection_to_the_physical_exit() {
+    let mismatched = record_terminal_with_selection(
+        AttemptOutcome::Ended(TerminalOutcome::Exited { code: 8 }),
+        Some(OutcomeSelectionEvidence::Exit { exit_code: 7 }),
+        false,
+    )
+    .expect_err("an exit selection cannot disagree with the attempt");
+    assert!(mismatched.to_string().contains("exit code"));
+
+    let signalled = record_terminal_with_selection(
+        AttemptOutcome::Ended(TerminalOutcome::Signalled { signal: 9 }),
+        Some(OutcomeSelectionEvidence::Exit { exit_code: 7 }),
+        false,
+    )
+    .expect_err("a signal cannot prove an exit-selected gate outcome");
+    assert!(signalled.to_string().contains("did not exit"));
+
+    let value_on_nonzero = record_terminal_with_selection(
+        AttemptOutcome::Ended(TerminalOutcome::Exited { code: 7 }),
+        Some(OutcomeSelectionEvidence::Value),
+        false,
+    )
+    .expect_err("value selection is defined only for physical exit zero");
+    assert!(value_on_nonzero.to_string().contains("exit code 0"));
+
+    record_terminal_with_selection(
+        AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
+        Some(OutcomeSelectionEvidence::Value),
+        false,
+    )
+    .expect("a value-selected outcome may resolve after physical exit zero");
+
+    record_terminal_with_selection(
+        AttemptOutcome::Ended(TerminalOutcome::Exited { code: 7 }),
+        None,
+        true,
+    )
+    .expect("schema-2 outcome-only records retain their historical writer behavior");
+}
+
+fn record_terminal_with_selection(
+    outcome: AttemptOutcome,
+    selection: Option<OutcomeSelectionEvidence>,
+    legacy_outcome_only: bool,
+) -> Result<(), ExecutionRecordError> {
+    let store = store();
+    let registry = MemoryRecordRegistry::new();
+    let admissions = WakingAdmissions::new();
+    let plan = planned();
+    let waking_id = WakingId::generate();
+    let waking = waking_of(&plan, waking_id);
+    record_waking(&store, &registry, &admissions, &waking, None)
+        .expect("the attempt is authorized");
+    let result = result_for_attempt(
+        plan.mint_record(RecordKind::WakingResult),
+        waking_id,
+        plan.activation(),
+        TerminalClassification::resolved(),
+        outcome,
+    );
+    let resolution = ActivationResolution::of_candidates(
+        plan.mint_record(RecordKind::ActivationResolution),
+        plan.activation(),
+        waking_id,
+        &[],
+    );
+    let resolution = match selection {
+        Some(OutcomeSelectionEvidence::Value) => resolution.with_value_outcome(name("selected")),
+        Some(OutcomeSelectionEvidence::Exit { exit_code }) => {
+            resolution.with_exit_outcome(name("selected"), exit_code)
+        }
+        None if legacy_outcome_only => resolution.with_outcome(name("selected")),
+        None => resolution,
+    };
+    record_terminal(
+        &store,
+        &registry,
+        &admissions,
+        &result,
+        Some(&ActivationFate::Resolved(resolution)),
+    )
+    .map(|_| ())
+}
+
+fn result_for_attempt(
+    id: RecordId,
+    waking: WakingId,
+    activation: ActivationId,
+    classification: TerminalClassification,
+    outcome: AttemptOutcome,
+) -> WakingResult {
+    WakingResult::new(
+        id,
+        waking,
+        activation,
+        classification,
+        outcome,
+        Vec::new(),
+        StdioFacts::undrained(),
+        EvidenceRetention::Always,
+        Vec::new(),
+        CleanupOutcome::Removed,
+        SecretDeliveryProvenance::default(),
+        ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+        ObservationDuration::from_millis(9_000),
+    )
+}
+
+fn admit_attempt_result(store: &Store, registry: &MemoryRecordRegistry, result: WakingResult) {
+    let body = store
+        .preserve(WakingResult::DOMAIN, &result.to_canonical_bytes())
+        .expect("the attempt result is preserved");
+    let mut transaction = registry.begin().expect("the result admission starts");
+    transaction
+        .admit(result.id(), body)
+        .expect("the WakingResult is admitted");
+    transaction
+        .finalize()
+        .expect("the result admission finalizes");
 }
 
 /// A resolution reached without any attempt has no place in a terminal

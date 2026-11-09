@@ -2,10 +2,13 @@
 
 use crate::{
     AdmissionLoop, AdmissionSkeleton, ConsumerDependencySource, ConsumerDependencyUse,
-    LoopDeclaration, LoopForestError, SkeletonError, compute_loop_forest_from_skeletons,
+    LoopDeclaration, LoopForestError, SkeletonError, UndeliverableAnalysisInputs,
+    UndeliverableCandidate, UndeliverableEdge, compute_loop_forest_from_skeletons,
     consumer_dependencies,
 };
-use giwri_grammar::{ConsumerControl, ConsumerGroup, Name};
+use giwri_grammar::{
+    AdmissionValueSource, ConsumerControl, ConsumerGroup, ConsumerInput, ConsumerInputSource, Name,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A named producer or a loop's virtual exhaustion fact.
@@ -56,6 +59,11 @@ pub enum ConsumerGraphError {
     InvalidPreviousInput {
         consumer: Name,
         index: usize,
+    },
+    UndeliverableInput {
+        consumer: Name,
+        index: usize,
+        producer: ConsumerGraphNode,
     },
     Skeleton(SkeletonError<ConsumerGraphNode>),
 }
@@ -148,6 +156,183 @@ fn validate_authored_cohorts(
         }
     }
     Ok(())
+}
+
+fn undeliverable_input_producer(input: &ConsumerInput) -> Option<Name> {
+    match &input.source {
+        ConsumerInputSource::Evidence(slot) => Some(slot.producer.clone()),
+        ConsumerInputSource::Semantic(path) => match &path.source {
+            AdmissionValueSource::Slot(slot) => Some(slot.producer.clone()),
+            AdmissionValueSource::Disposition(producer) => Some(producer.clone()),
+            AdmissionValueSource::Invocation(_)
+            | AdmissionValueSource::ProjectCapture
+            | AdmissionValueSource::ExpansionItem
+            | AdmissionValueSource::State { .. }
+            | AdmissionValueSource::Iteration { .. } => None,
+        },
+    }
+}
+
+fn required_reader_anchor(usage: &ConsumerDependencyUse) -> bool {
+    match usage {
+        ConsumerDependencyUse::Input { optional, .. } => !optional,
+        ConsumerDependencyUse::Again | ConsumerDependencyUse::Previous(_) => false,
+        ConsumerDependencyUse::Stdin
+        | ConsumerDependencyUse::When
+        | ConsumerDependencyUse::Initial(_)
+        | ConsumerDependencyUse::Collection
+        | ConsumerDependencyUse::Template
+        | ConsumerDependencyUse::CohortMember
+        | ConsumerDependencyUse::GatherSite
+        | ConsumerDependencyUse::Exhaustion => true,
+    }
+}
+
+#[derive(Debug, Clone)]
+struct UndeliverableInputMetadata {
+    id: usize,
+    consumer: Name,
+    index: usize,
+    producer: Name,
+}
+
+fn collect_undeliverable_candidates(
+    controls: &BTreeMap<Name, ConsumerControl>,
+    templates: &BTreeSet<Name>,
+) -> Vec<UndeliverableInputMetadata> {
+    let mut candidates = Vec::new();
+    for (consumer, control) in controls {
+        if templates.contains(consumer) {
+            continue;
+        }
+        for (index, input) in control.inputs.iter().enumerate() {
+            if input.optional()
+                && let Some(producer) = undeliverable_input_producer(input)
+            {
+                candidates.push(UndeliverableInputMetadata {
+                    id: candidates.len(),
+                    consumer: consumer.clone(),
+                    index,
+                    producer,
+                });
+            }
+        }
+    }
+    candidates
+}
+
+fn project_undeliverable_edges(
+    edges: &[Edge],
+    metadata: &[UndeliverableInputMetadata],
+) -> Vec<UndeliverableEdge<ConsumerGraphNode>> {
+    let ids: BTreeMap<_, _> = metadata
+        .iter()
+        .map(|candidate| ((candidate.consumer.clone(), candidate.index), candidate.id))
+        .collect();
+    let mut projected: Vec<_> = edges
+        .iter()
+        .map(|edge| {
+            let candidate = match (&edge.target, &edge.usage) {
+                (
+                    ConsumerGraphNode::Named(consumer),
+                    ConsumerDependencyUse::Input { index, .. },
+                ) => ids.get(&(consumer.clone(), *index)).copied(),
+                _ => None,
+            };
+            UndeliverableEdge {
+                source: edge.source.clone(),
+                target: edge.target.clone(),
+                candidate,
+            }
+        })
+        .collect();
+    // Self input edges are omitted by graph construction but belong in the U5
+    // adjacency. Restore each from its authored input projection.
+    for candidate in metadata {
+        let source = ConsumerGraphNode::Named(candidate.producer.clone());
+        let target = ConsumerGraphNode::Named(candidate.consumer.clone());
+        if source == target
+            && !projected
+                .iter()
+                .any(|edge| edge.candidate == Some(candidate.id))
+        {
+            projected.push(UndeliverableEdge {
+                source,
+                target,
+                candidate: Some(candidate.id),
+            });
+        }
+    }
+    projected
+}
+
+fn project_undeliverable_candidate(
+    graph: &ConsumerGraph,
+    analysis: &ConsumerLoopAnalysis,
+    scopes: &BTreeMap<Name, Name>,
+    bypassed: &BTreeSet<(Name, usize)>,
+    required: &AdmissionSkeleton<ConsumerGraphNode>,
+    candidate: &UndeliverableInputMetadata,
+) -> UndeliverableCandidate<ConsumerGraphNode> {
+    let producer = ConsumerGraphNode::Named(candidate.producer.clone());
+    let reader = ConsumerGraphNode::Named(candidate.consumer.clone());
+    let previous = analysis
+        .previous_inputs
+        .contains(&(candidate.consumer.clone(), candidate.index));
+    let anchors = if previous {
+        let scope_entry = scopes.get(&candidate.consumer);
+        analysis
+            .loops
+            .iter()
+            // Match `classify_previous_inputs`: a reader can be held by loop
+            // membership alone, and an explicit side-branch scope can also
+            // place it in a loop. The producer must belong to the same loop;
+            // the innermost common owner determines its previous-visit anchors.
+            .filter(|loop_| {
+                loop_.members.contains(&producer)
+                    && (loop_.members.contains(&reader)
+                        || scope_entry.is_some_and(|entry| {
+                            loop_
+                                .members
+                                .contains(&ConsumerGraphNode::Named(entry.clone()))
+                        }))
+            })
+            .min_by_key(|loop_| loop_.members.len())
+            .into_iter()
+            .flat_map(|loop_| {
+                graph
+                    .edges
+                    .iter()
+                    .filter(|edge| {
+                        edge.target == loop_.entry
+                            && matches!(
+                                edge.usage,
+                                ConsumerDependencyUse::Again | ConsumerDependencyUse::Previous(_)
+                            )
+                    })
+                    .map(|edge| edge.source.clone())
+            })
+            .collect()
+    } else {
+        graph
+            .edges
+            .iter()
+            .filter(|edge| edge.target == reader && required_reader_anchor(&edge.usage))
+            .map(|edge| edge.source.clone())
+            .collect()
+    };
+    let deliverable_in_current_visit = previous
+        && bypassed.contains(&(candidate.consumer.clone(), candidate.index))
+        && required
+            .descendants
+            .get(&producer)
+            .is_some_and(|descendants| descendants.contains(&reader));
+    UndeliverableCandidate {
+        edge: candidate.id,
+        producer,
+        anchors,
+        deliverable_in_current_visit,
+    }
 }
 
 impl ConsumerGraph {
@@ -481,6 +666,10 @@ impl ConsumerGraph {
                 .iter()
                 .filter(|(_, members)| members.contains(producer) && holds(members))
                 .min_by_key(|(_, members)| members.len());
+            let is_template = self
+                .edges
+                .iter()
+                .any(|edge| edge.target == reader && edge.usage == ConsumerDependencyUse::Template);
             if let Some((owner_entry, owner_members)) = owner {
                 if let Some((inner_entry, _)) = innermost
                     && owner_entry != inner_entry
@@ -496,9 +685,59 @@ impl ConsumerGraph {
                     });
                 }
                 previous.insert((consumer.clone(), *index));
+            } else if !upstream && producer == &reader && innermost.is_none() && !is_template {
+                // A non-template self-read outside any loop has no current
+                // causal producer and no earlier visit to resolve from.
+                return Err(ConsumerGraphError::UndeliverableInput {
+                    consumer: consumer.clone(),
+                    index: *index,
+                    producer: producer.clone(),
+                });
             }
         }
         Ok(previous)
+    }
+
+    /// Project this dependency graph into the candidates and causal anchors
+    /// consumed by the staged U5 optional-input fixpoint.
+    ///
+    /// This helper does not change active validation. `controls` and `sites`
+    /// must be the same authored maps used to build `self`; the other inputs
+    /// must come from previous-input, scope, bypass, and required-skeleton
+    /// analyses. A malformed combination can produce a different projection.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a cyclic required skeleton.
+    pub fn derive_undeliverable_analysis_inputs(
+        &self,
+        controls: &BTreeMap<Name, ConsumerControl>,
+        sites: &BTreeMap<Name, ConsumerGraphSite>,
+        analysis: &ConsumerLoopAnalysis,
+        scopes: &BTreeMap<Name, Name>,
+        bypassed: &BTreeSet<(Name, usize)>,
+    ) -> Result<UndeliverableAnalysisInputs, ConsumerGraphError> {
+        let required = self.required_skeleton()?;
+        let templates: BTreeSet<_> = sites.values().map(|site| site.template.clone()).collect();
+        let metadata = collect_undeliverable_candidates(controls, &templates);
+        let candidate_locations = metadata
+            .iter()
+            .map(|candidate| (candidate.id, (candidate.consumer.clone(), candidate.index)))
+            .collect();
+        let edges = project_undeliverable_edges(&self.edges, &metadata);
+        let candidates = metadata
+            .iter()
+            .map(|candidate| {
+                project_undeliverable_candidate(
+                    self, analysis, scopes, bypassed, &required, candidate,
+                )
+            })
+            .collect();
+        Ok(UndeliverableAnalysisInputs {
+            edges,
+            candidates,
+            candidate_locations,
+        })
     }
 
     fn required_memberships(

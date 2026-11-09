@@ -10,6 +10,24 @@ The companion [typed-value-flow design](typed-value-flow-design.md) explains the
 
 The consumer-declared admission design is specified by [the implementation plan](../agent-plans/2026-11-07-consumer-declared-admission.md); the 0.5.1 contract below remains the current implemented behavior until the schema cutover. For the new design, loop nesting is limited to **8** levels and a GraphInstance is limited to **100,000** worst-case Summon Activations. The worst case uses each enclosing loop's declared maximum budget and the computed scope of each admission. An Expansion template contributes its site's maximum population for every site using it; a template shared by sites contributes the sum of those sites' bounds. Analysis refuses missing bounds, arithmetic overflow, and totals above the ceiling. These limits are implementation constraints, not a claim that 0.6 execution is available.
 
+### Planned 0.6 execution semantics
+
+The consumer declares its admission requirements; producers do not route to
+successors. An unadmitted Summon has no Activation. For each input, resolution
+walks the recorded causal history within the reader's enclosing visit and
+selects the causally latest Activation of the named producer. If that Activation
+did not write the slot, the input is absent; resolution does not fall back to an
+older writer. A previous-visit read is optional and has no special marker.
+Declared loop `state` provides memory across enclosing rounds.
+
+Loops may be nested or sequential, and budget exhaustion is a fact that a
+consumer can handle. Groups may stop their members on specified results; a
+stopped member settles as `cancelled`. Groups and Gathers both support count
+outcomes, including quorum. The precise admission, history, cohort, recovery,
+and validation rules are in the plan; these paragraphs do not replace them.
+The versioned topology documents describe the computed structure without layout
+coordinates, leaving layout to each renderer.
+
 ## 1. Authoring surface
 
 The example below is owner-approved TOML accepted by the current working parser. Names use the existing producer namespace; `invocation` and `visit` are reserved source prefixes and cannot be Summon names. Invocation and slot names are unique in their respective scopes. Authoring order is not semantic.

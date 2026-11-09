@@ -231,9 +231,19 @@ impl<'body> BodyReader<'body> {
         body: &'body CanonicalJson,
         read: impl FnOnce(&mut Self) -> Result<T, RecordDecodeError>,
     ) -> Result<T, RecordDecodeError> {
+        Self::of_record_projection_schema(body, CANONICAL_RECORD_SCHEMA, read)
+    }
+
+    /// Reads a projection of a family-versioned body without requiring a
+    /// complete-member close.
+    pub(crate) fn of_record_projection_schema<T>(
+        body: &'body CanonicalJson,
+        expected_schema: i32,
+        read: impl FnOnce(&mut Self) -> Result<T, RecordDecodeError>,
+    ) -> Result<T, RecordDecodeError> {
         let mut reader = Self::new(body.members().ok_or(RecordDecodeError::NotARecordBody)?);
         let schema = reader.integral("schema")?;
-        if schema != i64::from(CANONICAL_RECORD_SCHEMA) {
+        if schema != i64::from(expected_schema) {
             return Err(RecordDecodeError::UnsupportedSchema(schema));
         }
         read(&mut reader)

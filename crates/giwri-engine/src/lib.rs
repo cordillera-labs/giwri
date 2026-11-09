@@ -194,16 +194,21 @@
 //! and the Summon's `ambiguous_retry` policy has no jurisdiction over it.
 
 mod activation;
+pub mod admission_decision_semantics;
 mod ambiguous;
 mod bootstrap_runtime;
 mod boundary_failure;
+mod bounded_causal_walk;
 mod capture;
 mod capture_walk;
 mod edge_obligation_record;
 mod engine_private_location;
 mod exec_records;
 mod execution_view;
+mod exhaustion_record;
+mod exit_gate_classification;
 mod git_provenance;
+mod group_stop_record;
 mod harvest;
 mod history_payload_refs;
 mod input_conflict;
@@ -374,16 +379,19 @@ pub use engine_private_location::EnginePrivateLocation;
 pub use exec_records::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, Basis, CaptureRetention,
     CleanupOutcome, EnvelopeScope, EnvelopeSummary, EvidenceRetention, ExecutionRecordError,
-    HarvestEvidenceError, HarvestedChange, HarvestedValue, ObtainedRuntimeReference, RecordedSlot,
-    StdioFacts, StreamEnvelope, StreamFact, TerminalGroupError, WAKING_RECORD_SCHEMA, Waking,
-    WakingAdmissions, WakingResult, WakingResultEvidence, WakingResultFacts,
-    WakingResultRoutingFacts, harvest_evidence, record_terminal, record_waking,
-    recorded_slot_values,
+    ExitSelectionVerificationError, HarvestEvidenceError, HarvestedChange, HarvestedValue,
+    ObtainedRuntimeReference, OutcomeSelectionEvidence, RecordedSlot, StdioFacts, StreamEnvelope,
+    StreamFact, TerminalGroupError, WAKING_RECORD_SCHEMA, Waking, WakingAdmissions, WakingResult,
+    WakingResultEvidence, WakingResultFacts, WakingResultRoutingFacts, harvest_evidence,
+    record_terminal, record_waking, recorded_slot_values,
+    verify_exit_selection_against_admitted_waking_result,
 };
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope, discard_tree,
 };
+pub use exhaustion_record::ExhaustionRecord;
 pub use git_provenance::{DirtySummary, GitProvenance, HeadState, observe_git};
+pub use group_stop_record::{GroupStopKey, GroupStopRecord};
 pub use harvest::{
     CandidateChange, HarvestCandidate, HarvestError, harvest_candidates, harvestable_roots,
 };
@@ -417,7 +425,7 @@ pub use local_cas_reclamation::{
 };
 pub use loop_visit_record::{
     LoopCarryOrigin, LoopCarryStage, LoopCarryValueOrigin, LoopCarryValueReference, LoopVisitKey,
-    LoopVisitRecord, MAX_LOOP_VISITS, PreviousLoopVisit,
+    LoopVisitParent, LoopVisitRecord, MAX_LOOP_VISITS, PreviousLoopVisit,
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
 pub use process_environment::{
@@ -492,6 +500,12 @@ pub use runtime_cache_reclamation::{
     provider_cache_root_anchored, stage_reclamation,
 };
 
+pub use bounded_causal_walk::{
+    CausalFact, CausalSlotResolution, CausalWalkError, VisitStep, resolve_bounded_causal_slot,
+};
+pub use exit_gate_classification::{
+    ExitGateClassification, ExitGateClassificationError, classify_exit_gate,
+};
 pub use projection::{
     Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,
     relation_keyword,

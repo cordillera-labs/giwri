@@ -166,10 +166,45 @@ pub struct PreviousLoopVisit {
 pub struct LoopVisitKey {
     scope_continuation: RecordId,
     cycle_entry: Name,
+    parent: LoopVisitParent,
     ordinal: u32,
 }
 
+/// Parent identity in a causal loop-visit key.
+///
+/// `LegacyUnqualified` is reserved for schema-1 records, whose encoding did
+/// not persist enough information to distinguish a root visit from a nested
+/// visit. It is deliberately distinct from `Root`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LoopVisitParent {
+    /// A schema-2 root visit.
+    Root,
+    /// The immediately enclosing `LoopVisit` identity.
+    Visit(RecordId),
+    /// A schema-1 visit with no persisted parent qualification.
+    LegacyUnqualified,
+}
+
 impl LoopVisitKey {
+    /// Builds a schema-2 causal key from its parent visit (or root).
+    #[must_use]
+    pub const fn new(
+        scope_continuation: RecordId,
+        cycle_entry: Name,
+        parent_visit: Option<RecordId>,
+        ordinal: u32,
+    ) -> Self {
+        Self {
+            scope_continuation,
+            cycle_entry,
+            parent: match parent_visit {
+                Some(visit) => LoopVisitParent::Visit(visit),
+                None => LoopVisitParent::Root,
+            },
+            ordinal,
+        }
+    }
+
     /// The first continuation in this cycle lineage, retained across resume.
     #[must_use]
     pub const fn scope_continuation(&self) -> RecordId {
@@ -186,6 +221,21 @@ impl LoopVisitKey {
     #[must_use]
     pub const fn ordinal(&self) -> u32 {
         self.ordinal
+    }
+
+    /// The persisted enclosing visit, or `None` for root and legacy keys.
+    #[must_use]
+    pub const fn parent_visit(&self) -> Option<RecordId> {
+        match self.parent {
+            LoopVisitParent::Visit(visit) => Some(visit),
+            LoopVisitParent::Root | LoopVisitParent::LegacyUnqualified => None,
+        }
+    }
+
+    /// Whether this key came from a schema-1 record without parent data.
+    #[must_use]
+    pub const fn is_legacy_unqualified(&self) -> bool {
+        matches!(self.parent, LoopVisitParent::LegacyUnqualified)
     }
 }
 
@@ -212,6 +262,8 @@ pub struct LoopVisitRecord {
     /// The first continuation in this cycle lineage; stable across resume.
     scope_continuation: RecordId,
     cycle_entry: Name,
+    parent: LoopVisitParent,
+    schema: i32,
     ordinal: u32,
     previous: Option<PreviousLoopVisit>,
     budget: u32,
@@ -223,7 +275,9 @@ impl LoopVisitRecord {
     /// The digest domain for canonical `LoopVisit` bodies.
     pub const DOMAIN: DigestDomain = DigestDomain::LoopVisit;
     /// This family's closed canonical body schema.
-    pub const SCHEMA: i32 = 1;
+    pub const SCHEMA: i32 = 2;
+    /// The legacy body schema, which did not record a parent visit.
+    pub const LEGACY_SCHEMA: i32 = 1;
 
     /// Creates ordinal one from the continuation that owns the visit.
     ///
@@ -294,12 +348,59 @@ impl LoopVisitRecord {
             continuation: continuation.id(),
             scope_continuation: continuation.id(),
             cycle_entry,
+            parent: LoopVisitParent::LegacyUnqualified,
+            schema: Self::LEGACY_SCHEMA,
             ordinal: 1,
             previous: None,
             budget,
             carries,
             observed_at,
         })
+    }
+
+    /// Creates a schema-2 root or parent-qualified ordinal-one visit.
+    ///
+    /// This is an explicit opt-in alongside [`Self::first_at`], which retains
+    /// schema-1 encoding for existing callers.
+    ///
+    /// # Errors
+    ///
+    /// Has the validation of [`Self::first_at`] and also refuses a parent
+    /// identity that is not a distinct `LoopVisit` record.
+    #[allow(clippy::too_many_arguments)] // Mirrors first_at while adding the explicit parent.
+    pub fn first_at_with_parent(
+        id: RecordId,
+        instance: &GraphInstanceRecord,
+        continuation: &ExecutionContinuationRecord,
+        cycle_entry: Name,
+        parent_visit: Option<RecordId>,
+        budget: u32,
+        carries: Vec<LoopCarryValueReference>,
+        observed_at: ObservationTimestamp,
+    ) -> Result<Self, RecordDecodeError> {
+        let mut record = Self::first_at(
+            id,
+            instance,
+            continuation,
+            cycle_entry,
+            budget,
+            carries,
+            observed_at,
+        )?;
+        if let Some(parent) = parent_visit {
+            validate_record_kind(parent, RecordKind::LoopVisit, "parent_visit")?;
+            if parent == id {
+                return Err(BodyReader::wrong_shape(
+                    "parent_visit",
+                    "a distinct enclosing LoopVisit",
+                ));
+            }
+            record.parent = LoopVisitParent::Visit(parent);
+        } else {
+            record.parent = LoopVisitParent::Root;
+        }
+        record.schema = Self::SCHEMA;
+        Ok(record)
     }
 
     /// Creates the next visit from the exact prior visit and back-edge choice.
@@ -417,6 +518,8 @@ impl LoopVisitRecord {
             continuation,
             scope_continuation: previous.scope_continuation,
             cycle_entry: previous.cycle_entry.clone(),
+            parent: previous.parent,
+            schema: previous.schema,
             ordinal,
             previous: Some(previous_ref),
             budget: previous.budget,
@@ -447,6 +550,12 @@ impl LoopVisitRecord {
     #[must_use]
     pub const fn cycle_entry(&self) -> &Name {
         &self.cycle_entry
+    }
+
+    /// The persisted parent qualification for this visit.
+    #[must_use]
+    pub const fn parent(&self) -> LoopVisitParent {
+        self.parent
     }
 
     /// The one-based ordinal of this visit.
@@ -485,6 +594,7 @@ impl LoopVisitRecord {
         LoopVisitKey {
             scope_continuation: self.scope_continuation,
             cycle_entry: self.cycle_entry.clone(),
+            parent: self.parent,
             ordinal: self.ordinal,
         }
     }
@@ -494,7 +604,7 @@ impl LoopVisitRecord {
         self.carries.iter().map(LoopCarryValueReference::value)
     }
 
-    /// The one closed canonical V1 body for this visit.
+    /// The closed canonical body for this visit's persisted schema.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
         let mut members = vec![
@@ -525,55 +635,47 @@ impl LoopVisitRecord {
                 CanonicalJson::saturating_integer(i128::from(self.ordinal)),
             ),
         ];
+        if self.schema == Self::SCHEMA {
+            let parent = match self.parent {
+                LoopVisitParent::Root | LoopVisitParent::LegacyUnqualified => CanonicalJson::null(),
+                LoopVisitParent::Visit(visit) => CanonicalJson::string(visit.to_string()),
+            };
+            members.push(member("parent", parent));
+        }
         if let Some(previous) = self.previous {
             members.push(member("previous", previous_value(previous)));
         }
-        body_with_schema(Self::SCHEMA, members)
+        body_with_schema(self.schema, members)
     }
 
-    /// Decodes one complete, canonical, closed `LoopVisit` V1 body.
+    /// Decodes one complete, canonical, closed schema-1 or schema-2 body.
     ///
     /// # Errors
+    ///
+    /// Schema 1 decodes to the distinct `LegacyUnqualified` parent marker;
+    /// schema 2 preserves either a root marker or its parent `LoopVisit` ID.
+    /// Recovery must not treat schema-2 parent data as validated lineage until
+    /// it performs the parent-chain checks.
     ///
     /// Refuses noncanonical bytes, unknown members or schemas, wrong typed
     /// references, unsupported digest domains, invalid ordinal/budget pairs,
     /// and malformed carry lineage.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let value = parsed(bytes)?;
-        let record = BodyReader::of_record_schema(&value, Self::SCHEMA, |reader| {
-            let id = record_identity(reader, RecordKind::LoopVisit)?;
-            let continuation =
-                typed_reference(reader, "continuation", RecordKind::ExecutionContinuation)?;
-            let scope_continuation = typed_reference(
-                reader,
-                "scope_continuation",
-                RecordKind::ExecutionContinuation,
-            )?;
-            let cycle_entry = reader.named("cycle_entry", |value| value.parse::<Name>().ok())?;
-            let ordinal = read_u32(reader, "ordinal")?;
-            let budget = read_u32(reader, "budget")?;
-            let previous = match reader.optional_member("previous") {
-                None => None,
-                Some(_) => Some(reader.object("previous", decode_previous)?),
-            };
-            let carries = reader
-                .array("carries")?
-                .iter()
-                .map(|item| BodyReader::item("carries", item, decode_carry))
-                .collect::<Result<Vec<_>, _>>()?;
-            let observed_at = reader.object("observed_at", decode_timestamp)?;
-            Ok(Self {
-                id,
-                continuation,
-                scope_continuation,
-                cycle_entry,
-                ordinal,
-                previous,
-                budget,
-                carries,
-                observed_at,
-            })
-        })?;
+        let legacy = BodyReader::of_record_schema(&value, Self::LEGACY_SCHEMA, |reader| {
+            decode_loop_visit_body(reader, Self::LEGACY_SCHEMA)
+        });
+        let record = match legacy {
+            Ok(record) => record,
+            Err(RecordDecodeError::UnsupportedSchema(schema))
+                if schema == i64::from(Self::SCHEMA) =>
+            {
+                BodyReader::of_record_schema(&value, Self::SCHEMA, |reader| {
+                    decode_loop_visit_body(reader, Self::SCHEMA)
+                })?
+            }
+            Err(error) => return Err(error),
+        };
         validate_budget(record.budget)?;
         validate_ordinal(record.ordinal, record.budget, record.previous)?;
         if record.ordinal == 1 && record.scope_continuation != record.continuation {
@@ -589,10 +691,78 @@ impl LoopVisitRecord {
             record.previous,
         )?;
         if record.to_canonical_bytes() != bytes {
-            return Err(BodyReader::wrong_shape("loop_visit", "canonical V1 bytes"));
+            return Err(BodyReader::wrong_shape(
+                "loop_visit",
+                "canonical bytes for its schema",
+            ));
         }
         Ok(record)
     }
+}
+
+fn decode_loop_visit_body(
+    reader: &BodyReader<'_>,
+    schema: i32,
+) -> Result<LoopVisitRecord, RecordDecodeError> {
+    let id = record_identity(reader, RecordKind::LoopVisit)?;
+    let continuation = typed_reference(reader, "continuation", RecordKind::ExecutionContinuation)?;
+    let scope_continuation = typed_reference(
+        reader,
+        "scope_continuation",
+        RecordKind::ExecutionContinuation,
+    )?;
+    let cycle_entry = reader.named("cycle_entry", |value| value.parse::<Name>().ok())?;
+    let parent = if schema == LoopVisitRecord::LEGACY_SCHEMA {
+        LoopVisitParent::LegacyUnqualified
+    } else {
+        let stated = reader.required_member("parent")?;
+        if *stated == CanonicalJson::null() {
+            LoopVisitParent::Root
+        } else {
+            let text = stated.text().ok_or_else(|| {
+                BodyReader::wrong_shape("parent", "null or a LoopVisit id string")
+            })?;
+            let visit =
+                text.parse::<RecordId>()
+                    .map_err(|_| RecordDecodeError::UnreadableValue {
+                        member: "parent".to_owned(),
+                        value: text.to_owned(),
+                    })?;
+            validate_record_kind(visit, RecordKind::LoopVisit, "parent")?;
+            LoopVisitParent::Visit(visit)
+        }
+    };
+    if matches!(parent, LoopVisitParent::Visit(parent_id) if parent_id == id) {
+        return Err(BodyReader::wrong_shape(
+            "parent",
+            "a distinct enclosing LoopVisit",
+        ));
+    }
+    let ordinal = read_u32(reader, "ordinal")?;
+    let budget = read_u32(reader, "budget")?;
+    let previous = match reader.optional_member("previous") {
+        None => None,
+        Some(_) => Some(reader.object("previous", decode_previous)?),
+    };
+    let carries = reader
+        .array("carries")?
+        .iter()
+        .map(|item| BodyReader::item("carries", item, decode_carry))
+        .collect::<Result<Vec<_>, _>>()?;
+    let observed_at = reader.object("observed_at", decode_timestamp)?;
+    Ok(LoopVisitRecord {
+        id,
+        continuation,
+        scope_continuation,
+        cycle_entry,
+        parent,
+        schema,
+        ordinal,
+        previous,
+        budget,
+        carries,
+        observed_at,
+    })
 }
 
 fn validate_budget(budget: u32) -> Result<(), RecordDecodeError> {

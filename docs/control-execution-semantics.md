@@ -1,5 +1,12 @@
 # Control and execution semantic commitments
 
+**Version boundary:** The producer-directed control and routing described here
+are historical for consumer-declared admission. The owner-approved
+[consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md)
+supersedes those rules for the planned 0.6 surface. The currently implemented
+0.5.1 surface and its historical records retain their existing meaning until
+the cutover; the plan is not a claim that 0.6 execution is available today.
+
 This document records semantic decisions that should survive independent of eventual Ritual authoring syntax. It is intentionally **pre-format**: field names and TOML representation remain open, but these behaviors should not be re-decided accidentally as surface-syntax questions.
 
 These commitments complement [`technical-spec.md`](technical-spec.md), [`causal-history-and-convergence-semantics.md`](causal-history-and-convergence-semantics.md), [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), [`decentralized-project-state.md`](decentralized-project-state.md), [`effect-authority-semantics.md`](effect-authority-semantics.md), and [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).

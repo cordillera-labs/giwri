@@ -370,9 +370,17 @@ declared kind in [`authored-surface-schema.md`](authored-surface-schema.md):
 | `tree` | `tree` |
 | `collection` | `collection-value` |
 
-**[Settled 2026-08-25]** A value whose rendered domain does not match its slot's declared
-kind is a malformed record, not a record with a surprising value. Encoders must
-refuse it and readers must reject it.
+That table is frozen for schema 1. Schema 2 additionally permits a declared
+`json` slot, whose selected value reference uses the existing `json-value`
+digest domain:
+
+| Schema-2 slot kind | Legal digest domain |
+| --- | --- |
+| `json` | `json-value` |
+
+This additive schema-2 mapping does not admit JSON slots into schema 1. A value
+whose rendered domain does not match its slot's declared kind is a malformed
+record; encoders must refuse it and readers must reject it.
 
 **[Derived]** A digest in this record is engine-side durable history and does
 not weaken the rule that workflow code never dereferences CAS identities. That
@@ -723,41 +731,122 @@ preserved as **S1**–**S8** so earlier references stay traceable.
 The accepted freeze above describes **schema 1 only**. Its bytes, six-member
 vocabulary, sort rule, and `giwri:v1:gather-population` derivation context remain
 unchanged and must remain readable. The owner-authorized consumer-admission
-plan (§4.9 and phase 2.3) requires a separately versioned schema 2 and a distinct
-digest derivation context. No schema-2 bytes or digest context are frozen by
-this draft yet.
+plan (revision 8.7, §§4.7–4.9, 5.5; phase 2.3) requires an independently
+versioned schema 2. This section normatively specifies the schema-2 bytes and
+provenance boundary; it does not claim that a schema-2 encoder, verifier,
+digest-domain wiring, or runtime execution path exists.
 
-The schema-2 encoder and verifier must meet these requirements:
+### Root and member layout
 
-- Enumerate the complete authoritative population after every member has its
-  final record, including a zero-member population. Each member has its mapped
-  key, terminal disposition, declared outcome when resolved as a gate,
-  cancellation detail where applicable, and selected `member-slot` value or an
-  explicit absence. The population also carries the Gather's cohort result.
-- Evaluate a Gather's count outcomes over complete results. The cohort result
-  is order-free; an unmatched outcome is `contract_failed` with
-  `gather_outcome_unmatched`. A Gather with no authored count outcomes still
-  materializes its population. A Gather whose expansion is a fail-fast group
-  member cannot declare count outcomes.
-- Preserve the established semantic/provenance boundary: content-identical
-  populations converge, while site, visit, Activation, Waking, timestamps, and
-  other observation identities remain in the manifest and its authoritative
-  record closure. The manifest-to-population association is atomic and the
-  population is reproducible from that closure. A group stop does not authorize
-  partial output into the CAS.
-- Use the workspace's single canonical JSON encoder, deterministic
-  order-independent membership, an independently versioned layout, and a new
-  digest context. Schema 1 must never acquire `cancelled`, a declared outcome,
-  or a changed detail shape under its existing context.
+Schema 2 has a root object with exactly three always-present members:
 
-### Encoding decision still required
+| Member | Type | Meaning |
+| --- | --- | --- |
+| `cohort` | object or `null` | Gather gate result; `null` when no count outcomes were authored |
+| `member` | array | exhaustive authoritative membership, including `[]` |
+| `schema` | integer `2` | record-layout version |
 
-The new `group_stop` detail must identify the group, whether the member started,
-and the stop key (consumer-admission plan §4.8). That key includes a scope
-continuation and group occurrence, which are execution-specific. Embedding it
-in the semantic population would conflict with the established exclusion of
-observation identity and could change a content digest between semantically
-identical runs. The record layout must specify exactly which cancellation facts
-belong to semantic content and how the manifest retains the authoritative stop
-key, while still satisfying the plan's detail requirement. Until that is
-resolved and tested, schema-2 encoding and digest fixtures are not complete.
+JCS orders these members `cohort`, `member`, `schema`. When present, `cohort`
+has exactly `disposition`, `disposition_detail`, `n`, and `outcome`. `n` is the
+exact member count. A matched declared cohort outcome has `disposition:
+"resolved"`, `disposition_detail: null`, and `outcome` equal to its declared
+outcome name. An unmatched cohort has `disposition: "contract_failed"`, the
+registered `gather_outcome_unmatched` detail with `terminal_evidence: null`,
+and `outcome: null`. A no-outcomes Gather has `cohort: null`, but still
+materializes its population. The cohort object's JCS order is `disposition`,
+`disposition_detail`, `n`, `outcome`.
+
+Every schema-2 member has exactly these eight members, always present:
+
+| Member | Type | Meaning |
+| --- | --- | --- |
+| `disposition` | string | terminal class, schema-2 vocabulary |
+| `disposition_detail` | object or `null` | registered typed terminal detail |
+| `evidence` | object | retained candidate value per declared template slot |
+| `item` | any canonical JSON value | mapped semantic collection element |
+| `key` | string or `null` | mapped key, or `null` when none was declared |
+| `outcome` | string or `null` | declared gate outcome when resolved as a gate; otherwise `null` |
+| `resolution` | object | authoritative value per declared template slot |
+| `selected` | canonical semantic value reference or `null` | the Gather `member-slot` value when present in `resolution` |
+
+`selected` uses the schema-1 semantic value reference representation, not an
+inlined payload: a non-null value is the canonical `ContentDigest` string
+allowed by the selected slot's declared kind, and the reference must equal the
+corresponding `resolution` entry. This keeps the slot-kind/domain validation in
+[How values are referenced](#how-values-are-referenced) applicable unchanged.
+
+Member JCS order is `disposition`, `disposition_detail`, `evidence`, `item`,
+`key`, `outcome`, `resolution`, `selected`. `selected` is `null` when the
+member did not resolve the declared slot; it is never sourced from retained
+candidate `evidence`. With no declared template slots, `resolution` and
+`evidence` are `{}`; otherwise both are exhaustive over the pinned template
+slot set with explicit `null` values, as schema 1 specifies. Schema 2 sorts
+complete member encodings by canonical JSON bytes ascending, retaining
+duplicates. No ordinal or source collection position is added.
+
+The schema-2 terminal vocabulary is the schema-1 set plus `cancelled`; schema 1
+itself remains unchanged. `pending` remains invalid. Schema 2 reuses schema-1
+detail shapes for existing codes and registers the plan's added codes plus the
+already registered `unclaimed_exit` code (decision log §16; `terminal.rs`).
+Their schema-2 semantic detail shapes are:
+
+| Disposition | Code | `terminal_evidence` |
+| --- | --- | --- |
+| `execution_failed` | `unclaimed_exit` | `{"exit_code": <integer>}` (including `0`) |
+| `contract_failed` | `outcome_unmatched` | `null` |
+| `contract_failed` | `group_outcome_unmatched` | `null` |
+| `contract_failed` | `gather_outcome_unmatched` | `null` |
+| `cancelled` | `group_stop` | `{"group": <authored group name>, "started": <boolean>}` |
+
+For schema-2 `cancelled`, the `group_stop` detail envelope is exactly an object
+with `code` equal to `group_stop` and `terminal_evidence` equal to the table's
+typed object. JCS orders that evidence `group`, `started`. The `started`
+boolean is copied from the finalized cancellation classification; it is not
+defined as a claim that a Waking record exists. For an observed
+pre-Waking cancellation it is `false`. For a member that started and was
+stopped it is `true`. Under §4.8 recovery, a launched member after `GroupStop`
+with unknown outcome is also recorded as `started: true`, even when its Waking
+was never recorded: this is the prescribed fenced-launch classification, not
+evidence of an observed Waking. The execution-specific stop key is not repeated
+in semantic bytes.
+
+### Cohort evaluation, identity, and verification
+
+The plan's count-outcome rules (§4.7) apply to complete results using exact
+rational comparisons against full membership. The cohort result body is exactly
+`{outcome, n}` as specified in §4.7, with `disposition` and
+`disposition_detail` wrapping its terminal status. It is order-free. An `empty`
+outcome, if declared, takes precedence at `n = 0`; otherwise the plan's count
+precedence applies. A Gather used as a fail-fast group member
+cannot declare count outcomes. A group stop never authorizes cancelled
+member partial artifacts to enter the CAS.
+
+The `group_stop` projection deliberately includes the authored group name and
+member `started` flag in semantic content. They identify the authored cancellation group and the recorded cancellation
+classification, including the fenced-launch unknown-outcome case prescribed by
+§4.8. They do not assert that a Waking was observed. The complete stop key
+`(scope continuation, group, group occurrence)` and owning continuation remain
+exclusively in the authoritative GroupStop/terminal records referenced by the
+provenance manifest. Those runtime identities can differ across observations
+of otherwise equal semantic member facts and therefore must not enter the
+population digest. The population commits to the semantic cancellation
+classification; the manifest plus authoritative record closure proves which
+exact stop record caused it.
+
+Verification starts from the manifest and referenced authoritative closure.
+It checks every occurrence has exactly one final record and that each
+`cancelled` record's GroupStop key resolves in the same owning lineage; derives
+`group` and `started` for its semantic detail; checks declared outcomes and the
+selected slot against each final resolution; recomputes the cohort result from
+the complete member-result multiset; sorts full member encodings; JCS-encodes
+and compares byte-for-byte with the stored schema-2 record. No caller-supplied
+or partial population is authoritative. The association is recorded atomically
+only after reconstruction succeeds and referenced content is durable.
+
+Schema 2 uses `DigestDomain::GatherPopulationV2` with the distinct context
+`giwri:v2:gather-population` and domain token `gather-population-v2`; its
+record-family schema constant is independently set to `2`. The schema-1
+encoder and verifier remain available under `DigestDomain::GatherPopulation`,
+context `giwri:v1:gather-population`, and domain token `gather-population`; no
+schema-1 byte or detail shape changes. This is an encoding specification, not a claim that its encoder,
+verifier, digest-domain wiring, or runtime execution path has been implemented.
