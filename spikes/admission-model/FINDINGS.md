@@ -2030,3 +2030,60 @@ The `rev8.1:` rows reproduce §12.4's V1, V2, V3, H2 and H4 rows exactly. The fu
 - Round 4 should read §4.4 "Feeds" together with X1.
 
 **Run.** 173 tests in 5 min 46 s of wall time, including the build. The survey takes 208 s. Peak RSS is 1.9 GB, up from 646 MB because `rev83_findings`' 80-specimen sweeps run alongside the survey.
+
+
+---
+
+## 15. Alternative: generic CAS slot projection (2026-11-09)
+
+**Branch:** `spike/generic-cas-slot-projection`, derived from the unchanged owner-reference branch `spike/admission-reference-model` at `11681037727944136b128c9a57e6f8cc424a8df7`.
+
+**Motivation:** The owner rejected recurrence-special `state.*` in favor of a general immutable CAS slot projection adapter. Revised authoring specimens reside on [`design/generic-cas-slot-projection-specimens`](https://github.com/cordillera-labs/giwri/tree/design/generic-cas-slot-projection-specimens), with a documented proof matrix in [the state-free specimen analysis](https://github.com/cordillera-labs/giwri/blob/design/generic-cas-slot-projection-specimens/agent-plans/2026-11-09-generic-cas-slot-projection-specimens.md).
+
+**This is a candidate reference-model extension, not a new approved schema or an implemented CAS storage protocol.** The original tests and legacy authored-state fixtures remain available on the original spike branch for differential comparison.
+
+### Authored-model delta
+
+- `SummonDecl::project(name, from)` declares a **generic admission-phase** slot alias from an already-authoritative semantic value; the producer need not be a loop member.
+- `SummonDecl::project_visits(name, first, previous)` declares an admission-phase alias whose source is chosen by the **owning** loop visit and parent path, not global "latest". On visit 1 use `first`; on visit n>1 require exactly the immediate prior visit's `previous` output. It fails closed if that output did not resolve. Only a genuine output slot may be the previous source.
+- Consumers read both forms as normal `producer.slot`, **never** `producer.state.slot`. All `Source::State` references are absent from the new authored specimens.
+- A projection has its own admission authority and source evidence. It does **not** imply that the owning command has run or succeeded. The fact-level spike represents the projection selection on the admitted Activation, preserving its exact source fact.
+- Ordinary `path`/`stream` Waking outputs remain authoritative only on successful resolution. Inputs and stdout are never live pipes between Summons; their bytes must pass through the CAS in the eventual engine. The spike models only fact identities, not bytes or storage.
+- Optional self-reads continue to use the existing bounded causal walk, including most recent older producer and explicitly recorded absence on the first visit. **Do not** apply the strict immediate-previous selector to them.
+- A direct alias of a constant input does **not** count as guaranteed variation for `reuse = "exact"`.
+
+### Differential and new cases
+
+| Test in `tests/cas_projection.rs` | Expected proof |
+| --- | --- |
+| `review_loop_projection_matches_legacy_traces_for_success_exhaustion_and_failure` | Same terminal admissions, exact selected source facts, inputs, outcome and exhaustion across review budgets 1–2, with and without check failure |
+| `nested_feature_projection_matches_original_parent_qualified_traces` | Same source histories and parent-qualified nested restart for the restricted two-feature-round model |
+| `optional_self_reads_need_no_projection_or_state` | No recurrence-state or projection declaration for coding-agent and transcript first-visit absence / second-visit prior outputs |
+| `direct_projection_is_available_before_command_settlement_and_survives_failure` | A consumer may be admitted while a projecting Summon's command is pending, using the already-authoritative source; later command failure does not retract that projection |
+| `failed_immediate_previous_never_falls_back_to_an_older_cas_fact` | A failed fold on visit 2 cannot be bypassed by fold 1 to admit visit 3 |
+| `constant_direct_projection_does_not_satisfy_exact_reuse_variation_guard` | Constant CAS aliases do not falsely satisfy the exact-reuse guard |
+| `rejected_projection_shapes_fail_closed` | Reject visit selector without a loop, projected/ordinary output name collision, and `previous` naming a non-output source |
+
+**Implementation approach:** The spike's compiled `StateC` and `Act.states` arrays are reused as *internal selected-admission-value storage* to allow direct trace comparison with revision 8.3/8.4; the generic projection is separately typed with `projection`/`direct` flags. A projected slot's normal `Source::Slot` is lowered to the selected-admission-value reference. This proves an alternative authored contract can reuse the existing causal/admission machinery; **it is not evidence that the production schema should reuse state-specific records or names**. A production codec should encode a normal projected slot and its independent admission authority, not a recurrence state cell.
+
+**Critical semantics:** The standalone ref model requires terminal settlement for ordinary producers; a projected-slot-only frontier may additionally use a pending but already admitted producer. The candidate compiler/engine and abstract checker implement this distinction explicitly. For first/previous aliases, the projected `previous` path is resolved with an immediate prior visit lookup, rather than the ordinary causal walk that may skip missing intermediate occurrences.
+
+### Verification status and limits
+
+**Code and tests are committed, but compilation and test execution are not verified here.** The environment used for this update has no `cargo` or `rustc` and cannot contact GitHub to clone locally. Static source checks established balanced Rust delimiters and tracked the changed files; they are not a substitute for compilation or reference-model execution.
+
+Run from `spikes/admission-model` on this branch:
+
+```bash
+CARGO_TARGET_DIR=$HOME/.cache/giwri-spike-target cargo test --test cas_projection
+CARGO_TARGET_DIR=$HOME/.cache/giwri-spike-target cargo test
+```
+
+Remaining proof and production work:
+1. Compile/test and fix any model/checker mismatches; compare the full existing 173-test baseline and the new alternatives.
+2. Add explicit crash/resume and sibling-continuation differential cases for independent projection authority, plus a sound provenance encoding of a projected slot.
+3. Verify real immutable CAS digest equality/deduplication and retrieval/materialization separately; the pure graph model has no actual CAS.
+4. Decide whether `first/previous` is essential authoring syntax or can be a generic causal selector plus an exact predecessor constraint. Avoid widening optional-read semantics to do this.
+5. Before production schema freeze, specify the durable admission/projection record boundary, idempotent replay, and its relation to `ActivationResolution` and failure outcomes.
+
+**Architectural result (provisional):** No use case in the rewritten review, feature, self-read or transcript specimens inherently needs an ambient recurrence state namespace. Direct admission-phase projection exposes one genuinely generic extension, while immediately preceding visit selection remains a stricter contract than ordinary causal-latest optional input resolution.
