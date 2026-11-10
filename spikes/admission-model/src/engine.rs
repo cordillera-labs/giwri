@@ -1222,7 +1222,7 @@ impl<'m> Engine<'m> {
         };
         let v = self.facts_at(st, p, local_scope);
         let name = self.m.nodes[p].name.clone();
-        self.pick(v, || name)
+        self.pick(v, || name.clone())
     }
 
     fn atom_holds(a: &AtomC, sp: &ResultSpec) -> bool {
