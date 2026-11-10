@@ -30,18 +30,41 @@ impl Disp {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResultSpec {
     pub disp: Disp,
+    /// Legacy singleton spelling used by the original spike's specimens.
     pub outcome: Option<String>,
+    /// Additional simultaneous ritual-authored labels. A resolved result may
+    /// have any number of these; a failure has none.
+    pub outcomes: Vec<String>,
     pub detail: Option<String>,
     pub slots: Vec<String>,
     pub evidence: Vec<String>,
 }
 
 impl ResultSpec {
+    /// A label is true only on an authoritative completed Activation.
+    #[must_use]
+    pub fn has_outcome(&self, label: &str) -> bool {
+        self.disp == Disp::Resolved
+            && (self.outcome.as_deref() == Some(label)
+                || self.outcomes.iter().any(|value| value == label))
+    }
+
+    #[must_use]
+    pub fn is_gate(&self) -> bool {
+        self.outcome.is_some() || !self.outcomes.is_empty()
+    }
+
     /// The member result counted by cohort outcomes (§4.7).
     #[must_use]
     pub fn member_result(&self) -> String {
         match (&self.disp, &self.outcome) {
             (Disp::Resolved, Some(o)) => o.clone(),
+            (Disp::Resolved, None) if !self.outcomes.is_empty() => {
+                // The existing cohort evaluator has a scalar alphabet. Keep
+                // a stable display only; multi-label cohort membership needs
+                // its own explicit member-set semantics before use.
+                self.outcomes.join("+")
+            }
             (d, _) => d.name().to_string(),
         }
     }
@@ -81,6 +104,11 @@ pub fn src(s: &str) -> Source {
 pub struct Input {
     pub source: Source,
     pub optional: bool,
+    /// A current-occurrence input is required exactly when this completed
+    /// classifier contains the named label. If not selected, it is pinned
+    /// absent (without searching previous visits). Unlike an ordinary
+    /// optional input, a selected missing producer blocks admission.
+    pub selected_by: Option<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,6 +194,7 @@ impl SummonDecl {
         self.inputs.push(Input {
             source: src(s),
             optional: false,
+            selected_by: None,
         });
         self
     }
@@ -173,9 +202,21 @@ impl SummonDecl {
         self.inputs.push(Input {
             source: src(s),
             optional: true,
+            selected_by: None,
         });
         self
     }
+    /// A pull-based conditional requirement. The result must come from
+    /// this visit, not from the last earlier visit of its producer.
+    pub fn require_if(&mut self, source: &str, classifier: &str, label: &str) -> &mut Self {
+        self.inputs.push(Input {
+            source: src(source),
+            optional: false,
+            selected_by: Some((classifier.into(), label.into())),
+        });
+        self
+    }
+
     /// `evidence-from = s`, `optional = true`.
     pub fn evidence_opt(&mut self, s: &str) -> &mut Self {
         let Source::Slot(p, slot) = src(s) else {
@@ -184,6 +225,7 @@ impl SummonDecl {
         self.inputs.push(Input {
             source: Source::Evidence(p, slot),
             optional: true,
+            selected_by: None,
         });
         self
     }
@@ -233,17 +275,36 @@ impl SummonDecl {
         self.alphabet.push(ResultSpec {
             disp: Disp::Resolved,
             outcome: None,
+            outcomes: vec![],
             detail: None,
             slots: slots.iter().map(|s| (*s).to_string()).collect(),
             evidence: vec![],
         });
         self
     }
+    /// One successful result carrying a set of simultaneously true labels.
+    /// The empty set is a valid classification result.
+    pub fn out_set(&mut self, labels: &[&str], slots: &[&str]) -> &mut Self {
+        let mut outcomes: Vec<String> = labels.iter().map(|s| (*s).to_string()).collect();
+        outcomes.sort();
+        outcomes.dedup();
+        self.alphabet.push(ResultSpec {
+            disp: Disp::Resolved,
+            outcome: None,
+            outcomes,
+            detail: None,
+            slots: slots.iter().map(|s| (*s).to_string()).collect(),
+            evidence: vec![],
+        });
+        self
+    }
+
     /// A `resolved` result with a declared outcome.
     pub fn out(&mut self, o: &str, slots: &[&str]) -> &mut Self {
         self.alphabet.push(ResultSpec {
             disp: Disp::Resolved,
             outcome: Some(o.into()),
+            outcomes: vec![],
             detail: None,
             slots: slots.iter().map(|s| (*s).to_string()).collect(),
             evidence: vec![],
@@ -254,6 +315,7 @@ impl SummonDecl {
         self.alphabet.push(ResultSpec {
             disp: Disp::ExecutionFailed,
             outcome: None,
+            outcomes: vec![],
             detail: None,
             slots: vec![],
             evidence: vec![],
@@ -264,6 +326,7 @@ impl SummonDecl {
         self.alphabet.push(ResultSpec {
             disp: Disp::ContractFailed,
             outcome: None,
+            outcomes: vec![],
             detail: Some(detail.into()),
             slots: vec![],
             evidence: evidence.iter().map(|s| (*s).to_string()).collect(),
@@ -274,6 +337,7 @@ impl SummonDecl {
         self.alphabet.push(ResultSpec {
             disp: Disp::InputConflicted,
             outcome: None,
+            outcomes: vec![],
             detail: None,
             slots: vec![],
             evidence: vec![],
