@@ -1183,6 +1183,11 @@ impl Model {
         let mut out = vec![];
         for (i, &(p, x, k)) in self.edges.iter().enumerate() {
             let EdgeKind::Input(k) = k else { continue };
+            if self.nodes[x].inputs[k].selected_by.is_some() {
+                // Guarded inputs explicitly bind the current occurrence;
+                // they cannot be rewritten into historical back-edge reads.
+                continue;
+            }
             if self.cfg.prev_visit == PrevVisitRule::MembersOptional
                 && !self.nodes[x].inputs[k].optional
             {
