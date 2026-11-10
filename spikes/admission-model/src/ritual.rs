@@ -114,6 +114,8 @@ pub struct Input {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Atom {
     Outcome(String, String),
+    /// Same-producer OR over labels, decided atomically by one settled result.
+    OutcomeAny(String, Vec<String>),
     Disp(String, Disp, Option<String>),
     /// `after = [p]` sugar.
     Resolved(String),
