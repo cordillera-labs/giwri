@@ -166,7 +166,9 @@ fn exact_reuse(m: &Model, conditional: &BTreeSet<(usize, usize)>, rep: &mut Chec
         }
         let varying = node.inputs.iter().enumerate().any(|(i, inp)| {
             (inp.back_edge && !(m.cfg.reuse_previous_every_again && conditional.contains(&(x, i))))
-                || matches!(inp.src, SrcC::IterNumber(q) | SrcC::State(q, _) if q == e)
+                || matches!(inp.src, SrcC::IterNumber(q) if q == e)
+                || matches!(inp.src, SrcC::State(q, k)
+                    if q == e && !m.nodes[q].states[k].direct)
         });
         if feeds_again && !varying {
             let why = if node.inputs.iter().any(|i| i.back_edge) {
