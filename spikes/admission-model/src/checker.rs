@@ -1203,7 +1203,11 @@ impl<'m> Analyzer<'m> {
     /// true, non-optional requirements present).
     fn holds(&self, sc: &ScopeAn, s: &AState, x: usize, alt: &AltC, visit1: bool) -> bool {
         let m = self.m;
-        if !alt.frontier.iter().all(|&f| self.settled(sc, s, f)) {
+        if !alt.frontier.iter().all(|&f| {
+            self.settled(sc, s, f)
+                || (matches!(self.status(sc, s, f, None), AS::Pending)
+                    && m.pending_projection_requirement(x, alt, f))
+        }) {
             return false;
         }
         if !alt.atoms.iter().all(|a| self.atom_true(sc, s, a)) {
@@ -1217,7 +1221,13 @@ impl<'m> Analyzer<'m> {
                         .is_some_and(|sp| sp.slots.contains(slot)),
                     _ => false,
                 },
-                SrcC::Disp(p) | SrcC::State(p, _) | SrcC::IterNumber(p) => {
+                SrcC::State(p, k) => {
+                    *p == x
+                        || matches!(self.status(sc, s, *p, None), AS::Settled(_))
+                        || (m.nodes[*p].states[*k].projection
+                            && matches!(self.status(sc, s, *p, None), AS::Pending))
+                }
+                SrcC::Disp(p) | SrcC::IterNumber(p) => {
                     *p == x || matches!(self.status(sc, s, *p, None), AS::Settled(_))
                 }
                 _ => true,
@@ -1236,11 +1246,9 @@ impl<'m> Analyzer<'m> {
                 return false;
             }
         }
-        if visit1 {
-            for st in &m.nodes[x].states {
-                if !present(&st.initial) {
-                    return false;
-                }
+        for st in &m.nodes[x].states {
+            if (visit1 || (st.projection && st.direct)) && !present(&st.initial) {
+                return false;
             }
         }
         if m.co_skip[x] {
