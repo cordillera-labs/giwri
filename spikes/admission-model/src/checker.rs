@@ -197,6 +197,7 @@ fn results(m: &Model, x: usize) -> Vec<ResultSpec> {
     let plain = |slots: &[&str]| ResultSpec {
         disp: Disp::Resolved,
         outcome: None,
+        outcomes: vec![],
         detail: None,
         slots: slots.iter().map(|s| (*s).to_string()).collect(),
         evidence: vec![],
@@ -225,6 +226,7 @@ fn results(m: &Model, x: usize) -> Vec<ResultSpec> {
             v.push(ResultSpec {
                 disp: Disp::ContractFailed,
                 outcome: None,
+                outcomes: vec![],
                 detail: Some("outcome_unmatched".into()),
                 slots: vec![],
                 evidence: vec![],
@@ -274,7 +276,7 @@ fn all_failures(m: &Model, x: usize) -> Vec<ResultSpec> {
 
 fn atom_ok(a: &AtomC, sp: &ResultSpec) -> bool {
     match a {
-        AtomC::Outcome(_, o) => sp.disp == Disp::Resolved && sp.outcome.as_deref() == Some(o),
+        AtomC::Outcome(_, o) => sp.has_outcome(o),
         AtomC::Disp(_, d, det) => {
             sp.disp == *d && det.as_ref().is_none_or(|x| sp.detail.as_ref() == Some(x))
         }
@@ -412,7 +414,7 @@ fn structural(m: &Model, rep: &mut CheckReport) {
                 for a in &alt.atoms {
                     let p = a.producer();
                     let is_gate = m.nodes[p].cohort.is_some()
-                        || m.nodes[p].alphabet.iter().any(|r| r.outcome.is_some());
+                        || m.nodes[p].alphabet.iter().any(|r| r.is_gate());
                     if m.cfg.again_rule == AgainRule::OwnLevel {
                         // §7.2 rule 1, revision 5: the loop's own level only.
                         let own_gate =
@@ -937,7 +939,7 @@ impl<'m> Analyzer<'m> {
                 for (r, sp) in self.res[f].iter().enumerate() {
                     let r = u16::try_from(r).unwrap();
                     if sp.disp == Disp::Resolved
-                        && sp.outcome.as_deref() == Some(o)
+                        && sp.has_outcome(o)
                         && once.is_some_and(|s| s.contains(&(f, r)))
                     {
                         out.insert((f, r));
@@ -1482,7 +1484,7 @@ impl<'m> Analyzer<'m> {
             let mut once = BTreeSet::new();
             for &g in &locals {
                 for (r, sp) in self.res[g].iter().enumerate() {
-                    if sp.disp != Disp::Resolved || sp.outcome.is_none() {
+                    if sp.disp != Disp::Resolved || !sp.is_gate() {
                         continue;
                     }
                     let r = u16::try_from(r).unwrap();
@@ -2355,7 +2357,7 @@ pub fn computed_scopes(m: &Model) -> (Vec<Option<usize>>, ScopeInfo) {
                     let gate = match a {
                         AtomC::Outcome(..) => {
                             m.nodes[p].cohort.is_some()
-                                || m.nodes[p].alphabet.iter().any(|r| r.outcome.is_some())
+                                || m.nodes[p].alphabet.iter().any(|r| r.is_gate())
                         }
                         AtomC::Exhausted(_) => true,
                         _ => false,
