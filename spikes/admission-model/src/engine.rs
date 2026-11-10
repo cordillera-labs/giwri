@@ -1199,7 +1199,7 @@ impl<'m> Engine<'m> {
 
     fn atom_holds(a: &AtomC, sp: &ResultSpec) -> bool {
         match a {
-            AtomC::Outcome(_, o) => sp.disp == Disp::Resolved && sp.outcome.as_deref() == Some(o),
+            AtomC::Outcome(_, o) => sp.has_outcome(o),
             AtomC::Disp(_, d, det) => {
                 sp.disp == *d && det.as_ref().is_none_or(|x| sp.detail.as_ref() == Some(x))
             }
