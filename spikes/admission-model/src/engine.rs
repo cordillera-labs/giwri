@@ -109,13 +109,22 @@ pub enum Val {
     External,
 }
 
+/// Authoritative negative or positive eligibility evidence. It references
+/// the completed classifier occurrence, not a skipped Activation.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct GuardProof {
+    pub classifier: u32,
+    pub selected: bool,
+}
+
 /// The `AdmissionDecision` body (matched alternative) plus the pinned
-/// `ResolvedInputSet` and selected state.
+/// `ResolvedInputSet`, branch eligibility and selected projection values.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Act {
     pub alt: u8,
     pub again: bool,
     pub inputs: Vec<Val>,
+    pub guards: Vec<Option<GuardProof>>,
     pub states: Vec<Val>,
 }
 
@@ -1198,6 +1207,19 @@ impl<'m> Engine<'m> {
         }
     }
 
+    /// Resolve a producer strictly within the reader's current visit (or
+    /// its owning ancestor scope). Unlike the bounded historical walk this
+    /// never searches a previous visit, so a gate's explicit "not selected"
+    /// cannot be replaced by stale output.
+    fn current_occurrence(&mut self, st: &St, p: usize, scope: u32) -> R {
+        let Some(local_scope) = self.prefix_for(self.m.scope[p], scope) else {
+            return R::Missing;
+        };
+        let v = self.facts_at(st, p, local_scope);
+        let name = self.m.nodes[p].name.clone();
+        self.pick(v, || name)
+    }
+
     fn atom_holds(a: &AtomC, sp: &ResultSpec) -> bool {
         match a {
             AtomC::Outcome(_, o) => sp.has_outcome(o),
@@ -1548,7 +1570,61 @@ impl<'m> Engine<'m> {
             }
         }
         let mut inputs = vec![];
+        let mut guards = vec![];
         for (i, inp) in self.m.nodes[x].inputs.clone().iter().enumerate() {
+            if let Some(AtomC::Outcome(gate, label)) = &inp.selected_by {
+                // Classification itself must be resolved and completed.
+                // A failed classification is not a negative outcome set.
+                let R::Found(gate_fact) = self.current_occurrence(st, *gate, s_new) else {
+                    return None;
+                };
+                let Some(fs) = st.facts.get(&gate_fact) else {
+                    return None;
+                };
+                let Some(result) = self.spec(gate_fact, fs) else {
+                    return None;
+                };
+                if result.disp != Disp::Resolved {
+                    return None;
+                }
+                let selected = result.has_outcome(label);
+                guards.push(Some(GuardProof {
+                    classifier: gate_fact,
+                    selected,
+                }));
+                if !selected {
+                    inputs.push(Val::Absent);
+                    continue;
+                }
+                // Selected producers are mandatory **in this occurrence**.
+                // A failed, pending, absent or slotless producer cannot fall
+                // back to a prior iteration. An unselected source above
+                // records an explicit absent input and its negative basis.
+                let Some(p) = inp.src.producer() else {
+                    return None;
+                };
+                let R::Found(f) = self.current_occurrence(st, p, s_new) else {
+                    return None;
+                };
+                let Some(fs) = st.facts.get(&f) else {
+                    return None;
+                };
+                let Some(sp) = self.spec(f, fs) else {
+                    return None;
+                };
+                let present = match &inp.src {
+                    SrcC::Slot(_, slot) => sp.disp == Disp::Resolved && sp.slots.contains(slot),
+                    SrcC::Disp(_) => true,
+                    SrcC::State(_, k) => self.m.nodes[p].states[*k].projection,
+                    _ => false,
+                };
+                if !present {
+                    return None;
+                }
+                inputs.push(Val::Fact(f));
+                continue;
+            }
+            guards.push(None);
             let anchored = match &inp.src {
                 SrcC::Slot(p, slot) | SrcC::Evidence(p, slot)
                     if self.cases_anchor_rule() && !inp.back_edge =>
@@ -1611,6 +1687,7 @@ impl<'m> Engine<'m> {
             alt: 0,
             again: adm == Adm::Again,
             inputs,
+            guards,
             states,
         })
     }
@@ -1883,6 +1960,7 @@ impl<'m> Engine<'m> {
                     Act {
                         alt: 0,
                         again: false,
+                        guards: vec![None; inputs.len()],
                         inputs,
                         states: vec![],
                     },
