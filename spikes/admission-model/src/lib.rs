@@ -1,6 +1,8 @@
 //! Executable, fact-level reference model of
-//! `agent-plans/2026-11-07-consumer-declared-admission.md`: revision 8.1 by
-//! default (`Config::default()`), earlier revisions via `Config::rev8()`,
+//! `agent-plans/2026-11-07-consumer-declared-admission.md`: revision 8.3 by
+//! default (`Config::default()`), with the 8.4 X1 refinement available via
+//! `Config::rev8_3_refined()`. Generic CAS projection is an alternative
+//! tested by `tests/cas_projection.rs`; earlier revisions via `Config::rev8()`,
 //! `Config::rev7()`, … `Config::rev3()`.
 //!
 //! Throwaway spike. See `FINDINGS.md`.
