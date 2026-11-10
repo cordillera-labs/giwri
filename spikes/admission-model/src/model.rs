@@ -55,6 +55,12 @@ pub struct StateC {
     pub name: String,
     pub initial: SrcC,
     pub previous: SrcC,
+    /// An ordinary admission-time output projection, not legacy state.
+    /// It uses the existing value-selection machinery in the spike, but is
+    /// externally referenced as `producer.slot` and has independent authority.
+    pub projection: bool,
+    /// Direct aliases have the same source on every admission; no back edge.
+    pub direct: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -429,16 +435,65 @@ impl Model {
         }
         let n = m.nodes.len();
         // Compile sources, atoms, cohorts, sites.
+        // Allocate every admission-time value before parsing any source:
+        // forward references to a projection on a later-declared Summon work.
+        // Legacy states stay readable for differential regression tests.
         for s in &r.summons {
             let x = m.idx[&s.name];
             for st in &s.states {
-                let initial = m.src(&st.initial, x);
-                let previous = m.src(&st.previous, x);
                 m.nodes[x].states.push(StateC {
                     name: st.name.clone(),
-                    initial,
-                    previous,
+                    initial: SrcC::External,
+                    previous: SrcC::External,
+                    projection: false,
+                    direct: false,
                 });
+            }
+            for pr in &s.projections {
+                if s.states.iter().any(|st| st.name == pr.name)
+                    || m.nodes[x].states.iter().any(|st| st.name == pr.name)
+                    || s.alphabet.iter().any(|a| a.slots.contains(&pr.name))
+                {
+                    m.refuse(
+                        "ProjectionSlotCollision",
+                        format!("{} projects an already declared slot {}", s.name, pr.name),
+                    );
+                }
+                if pr.previous.is_some() && s.max_visits.is_none() {
+                    m.refuse(
+                        "ProjectionVisitsWithoutLoop",
+                        format!("{} selects visits without max_visits", s.name),
+                    );
+                }
+                m.nodes[x].states.push(StateC {
+                    name: pr.name.clone(),
+                    initial: SrcC::External,
+                    previous: SrcC::External,
+                    projection: true,
+                    direct: pr.previous.is_none(),
+                });
+            }
+        }
+        for s in &r.summons {
+            let x = m.idx[&s.name];
+            for (k, st) in s.states.iter().enumerate() {
+                let initial = m.src(&st.initial, x);
+                let previous = m.src(&st.previous, x);
+                m.nodes[x].states[k].initial = initial;
+                m.nodes[x].states[k].previous = previous;
+            }
+            for (j, pr) in s.projections.iter().enumerate() {
+                let k = s.states.len() + j;
+                let first = m.src(&pr.first, x);
+                let previous = pr.previous.as_ref().map(|p| m.src(p, x));
+                if previous.is_none() && first.producer() == Some(x) {
+                    m.refuse(
+                        "ProjectionSelfCycle",
+                        format!("{} directly projects its own slot {}", s.name, pr.name),
+                    );
+                }
+                m.nodes[x].states[k].initial = first.clone();
+                m.nodes[x].states[k].previous = previous.unwrap_or(first);
             }
         }
         for s in &r.summons {
@@ -530,8 +585,10 @@ impl Model {
                 if let Some(p) = st.initial.producer() {
                     edges.push((p, x, EdgeKind::Initial));
                 }
-                if let Some(p) = st.previous.producer() {
-                    edges.push((p, x, EdgeKind::Previous));
+                if !st.direct {
+                    if let Some(p) = st.previous.producer() {
+                        edges.push((p, x, EdgeKind::Previous));
+                    }
                 }
             }
         }
@@ -1714,7 +1771,17 @@ impl Model {
         use crate::ritual::Source as S;
         let at_name = self.nodes[at].name.clone();
         match s {
-            S::Slot(p, slot) => SrcC::Slot(self.lookup(p, &at_name), slot.clone()),
+            S::Slot(p, slot) => {
+                let owner = self.lookup(p, &at_name);
+                match self.nodes[owner]
+                    .states
+                    .iter()
+                    .position(|v| v.projection && v.name == *slot)
+                {
+                    Some(k) => SrcC::State(owner, k),
+                    None => SrcC::Slot(owner, slot.clone()),
+                }
+            },
             S::Disposition(p) => SrcC::Disp(self.lookup(p, &at_name)),
             S::Evidence(p, slot) => SrcC::Evidence(self.lookup(p, &at_name), slot.clone()),
             S::State(e, name) => {
@@ -1758,6 +1825,7 @@ impl Model {
             let s = match kind {
                 AltKind::Visit1 => &st.initial,
                 AltKind::Again => &st.previous,
+                AltKind::When if st.projection && st.direct => &st.initial,
                 AltKind::When => continue,
             };
             if let Some(p) = s.producer() {
@@ -1786,6 +1854,40 @@ impl Model {
             frontier,
             dp,
         }
+    }
+
+    /// A pending Summon is an eligible admission anchor only when this
+    /// consumer requires *solely* its independently-authoritative projected
+    /// CAS slot(s). Outcomes, ordinary Waking outputs and other requirements
+    /// still wait for terminal settlement. This is generic; no loop is needed.
+    #[must_use]
+    pub fn pending_projection_requirement(&self, x: usize, alt: &AltC, p: usize) -> bool {
+        if alt.atoms.iter().any(|a| a.producer() == p) {
+            return false;
+        }
+        // The consumer's own projected source must be resolved from an
+        // authoritative producer result, not a speculative pending Waking.
+        if self.nodes[x].states.iter().any(|st| {
+            st.initial.producer() == Some(p) || st.previous.producer() == Some(p)
+        }) {
+            return false;
+        }
+        let mut required_projection = false;
+        for input in self.nodes[x]
+            .inputs
+            .iter()
+            .filter(|inp| !inp.optional && inp.src.producer() == Some(p))
+        {
+            match &input.src {
+                SrcC::State(owner, slot)
+                    if *owner == p && self.nodes[*owner].states[*slot].projection =>
+                {
+                    required_projection = true;
+                }
+                _ => return false,
+            }
+        }
+        required_projection
     }
 
     /// Requirements that are not strict skeleton ancestors of another requirement.
