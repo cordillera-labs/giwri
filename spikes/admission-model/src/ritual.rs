@@ -131,6 +131,18 @@ pub struct StateDecl {
     pub previous: Source,
 }
 
+/// An ordinary semantic output slot whose value is a CAS reference selected
+/// at admission. It is not a successful command result, and requires no Waking.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectionDecl {
+    pub name: String,
+    /// The source used on visit 1, or on every admission for a direct alias.
+    pub first: Source,
+    /// The source in the immediately preceding visit of this loop.
+    /// None means a direct alias, regardless of recurrence.
+    pub previous: Option<Source>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SummonDecl {
     pub name: String,
@@ -140,6 +152,8 @@ pub struct SummonDecl {
     /// The declared maximum of the `max_visits` budget argument.
     pub max_visits: Option<u32>,
     pub states: Vec<StateDecl>,
+    /// State-free alternative to the legacy recurrence-specific namespace.
+    pub projections: Vec<ProjectionDecl>,
     pub alphabet: Vec<ResultSpec>,
     pub reuse_exact: bool,
     pub effects: bool,
@@ -190,6 +204,27 @@ impl SummonDecl {
             name: name.into(),
             initial: src(initial),
             previous: src(previous),
+        });
+        self
+    }
+    /// Project an already-authoritative CAS value on every admission.
+    /// Consumers address the value as `summon.slot`, even while the command runs.
+    pub fn project(&mut self, name: &str, from: &str) -> &mut Self {
+        self.projections.push(ProjectionDecl {
+            name: name.into(),
+            first: src(from),
+            previous: None,
+        });
+        self
+    }
+    /// Select a CAS value by the **owning** loop visit: the initial source on
+    /// visit one and the exact preceding visit's source thereafter.
+    /// This is not a "latest available" search or mutable recurrence state.
+    pub fn project_visits(&mut self, name: &str, first: &str, previous: &str) -> &mut Self {
+        self.projections.push(ProjectionDecl {
+            name: name.into(),
+            first: src(first),
+            previous: Some(src(previous)),
         });
         self
     }
