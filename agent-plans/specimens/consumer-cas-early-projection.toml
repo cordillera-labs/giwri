@@ -1,0 +1,28 @@
+# PROPOSED 0.6 SPECIMEN: a generic CAS projection available before command completion.
+# This is a schema design test, not executable by the current CLI.
+giwri_schema = "0.6.0"
+
+[ritual]
+name = "early-projection"
+entries = ["prepare"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.summon.prepare]
+command = ["scripts/select-plan"]
+input = [{ from = "project.capture", target = "/in/project", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.plan = { path = "/out/plan", kind = "tree" }
+
+[ritual.summon.audit]
+command = ["scripts/slow-audit"]
+# This slot exists as an admission fact before audit's Waking finishes.
+slots.source_plan = { kind = "tree", from = "prepare.plan" }
+input = [{ from = "audit.source_plan", target = "/in/plan", access = "read" }]
+
+[ritual.summon.preview]
+command = ["scripts/preview"]
+# Must be eligible as soon as audit.source_plan's projection fact is recorded,
+# even if audit is still running, or if audit later fails.
+input = [{ from = "audit.source_plan", target = "/in/plan", access = "read" }]
