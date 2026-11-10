@@ -1517,7 +1517,12 @@ impl<'m> Engine<'m> {
                     self.resolve_src(st, x, &stc.initial, None, s_new, &anchors, &[], 0)
                 }
                 Adm::Again => match &stc.previous {
-                    SrcC::Slot(p, slot) => match if self.cfg.resolution == ResolutionRule::Walk {
+                    SrcC::Slot(p, slot) => match if stc.projection {
+                        // Explicit 'previous' is the **immediately preceding**
+                        // visit of this entry, never an unbounded/latest walk
+                        // that might silently skip an omitted visit.
+                        self.lookup_in_visit(st, *p, s_eval, &anchors)
+                    } else if self.cfg.resolution == ResolutionRule::Walk {
                         self.walk(st, *p, s_new, &anchors)
                     } else {
                         self.lookup_in_visit(st, *p, s_eval, &anchors)
