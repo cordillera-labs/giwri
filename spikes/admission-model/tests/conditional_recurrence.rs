@@ -182,3 +182,65 @@ fn failure_of_classifier_is_not_authoritative_empty_selection() {
     }
     assert!(state.viol.is_empty(), "{:?}", state.viol);
 }
+
+
+#[test]
+fn inner_loop_eligibility_resets_when_outer_visit_changes() {
+    let m = model(&s::conditional_nested_recurrence());
+    let (mut e, mut state) = boot(&m);
+    settle(&mut e, &mut state, "outer", "outer#1", 0);
+    settle(&mut e, &mut state, "inner", "outer#1/inner#1", 0);
+    settle(&mut e, &mut state, "classify", "outer#1/inner#1", 0);
+    let sec1 = settle(&mut e, &mut state, "security", "outer#1/inner#1", 0);
+    let join1 = one(&e, &state, "join", "outer#1/inner#1");
+    assert_eq!(state.acts[&join1].inputs[1], Val::Fact(sec1));
+    settle(&mut e, &mut state, "join", "outer#1/inner#1", 0);
+    settle(&mut e, &mut state, "inner_decide", "outer#1/inner#1", 0); // next
+
+    settle(&mut e, &mut state, "inner", "outer#1/inner#2", 0);
+    settle(&mut e, &mut state, "classify", "outer#1/inner#2", 1); // no auth
+    let join2 = one(&e, &state, "join", "outer#1/inner#2");
+    assert_eq!(state.acts[&join2].inputs[1], Val::Absent);
+    settle(&mut e, &mut state, "join", "outer#1/inner#2", 0);
+    settle(&mut e, &mut state, "inner_decide", "outer#1/inner#2", 1); // exit
+    settle(&mut e, &mut state, "outer_decide", "outer#1", 0); // more
+
+    settle(&mut e, &mut state, "outer", "outer#2", 0);
+    settle(&mut e, &mut state, "inner", "outer#2/inner#1", 0);
+    let classifier = settle(&mut e, &mut state, "classify", "outer#2/inner#1", 1);
+    assert!(facts(&e, &state, "security", "outer#2/inner#1").is_empty());
+    let join = one(&e, &state, "join", "outer#2/inner#1");
+    assert_eq!(state.acts[&join].inputs[1], Val::Absent);
+    assert_eq!(state.acts[&join].guards[1], Some(GuardProof {
+        classifier,
+        selected: false,
+    }));
+    assert_ne!(state.acts[&join1].guards[1], state.acts[&join].guards[1]);
+}
+
+/// Two labels from one completed classifier may both be true, but a single
+/// downstream consumer with an OR is still admitted once, with one anchor.
+#[test]
+fn overlapping_same_classifier_outcomes_do_not_double_admit_one_consumer() {
+    use admission_model::ritual::{any, outcome, Ritual};
+    let mut r = Ritual::new("atomic-outcome-any");
+    r.summon("classify")
+        .input("project.capture")
+        .out_set(&["auth_changed", "api_changed"], &["flags"]);
+    r.summon("deep_review")
+        .when(any(vec![
+            outcome("classify", "auth_changed"),
+            outcome("classify", "api_changed"),
+        ]))
+        .input("classify.flags")
+        .ok(&["report"]);
+    let m = model(&r);
+    assert_eq!(m.alts[m.id("deep_review")].len(), 1,
+        "same-fact outcome OR must be one atomic alternative");
+    let (mut e, mut state) = boot(&m);
+    let classifier = settle(&mut e, &mut state, "classify", "", 0);
+    assert_eq!(facts(&e, &state, "deep_review", "").len(), 1);
+    let review = one(&e, &state, "deep_review", "");
+    assert_eq!(state.acts[&review].inputs[0], Val::Fact(classifier));
+    assert!(state.viol.is_empty(), "{:?}", state.viol);
+}
