@@ -914,6 +914,11 @@ impl<'m> Engine<'m> {
                             v.push(*f);
                         }
                     }
+                    // A proven non-selection is causal evidence too. It
+                    // survives without creating a fictitious Activation.
+                    for proof in a.guards.iter().flatten() {
+                        v.push(proof.classifier);
+                    }
                 }
             }
             FKind::Cohort => {
