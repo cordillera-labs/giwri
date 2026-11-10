@@ -216,4 +216,57 @@ fn rejected_projection_shapes_fail_closed() {
         .ok(&["out"]);
     let m = model(&collision, current());
     assert!(m.refusals.iter().any(|r| r.code == "ProjectionSlotCollision"));
+
+    let mut invalid_previous = Ritual::new("bad-previous");
+    invalid_previous
+        .summon("p")
+        .max(2)
+        .again(admission_model::ritual::outcome("p", "retry"))
+        .project_visits("alias", "project.capture", "invocation.missing")
+        .out("retry", &[]);
+    let m = model(&invalid_previous, current());
+    assert!(
+        m.refusals
+            .iter()
+            .any(|r| r.code == "ProjectionPreviousNotOutput")
+    );
+}
+
+/// A successful fold in visit 1 cannot substitute for a failed fold in visit
+/// 2. This distinguishes an explicit immediate predecessor projection from
+/// the deliberately "latest causal producer" semantics of optional self-reads.
+#[test]
+fn failed_immediate_previous_never_falls_back_to_an_older_cas_fact() {
+    let mut ritual = s::review_loop_projected(false);
+    let fold = ritual
+        .summons
+        .iter_mut()
+        .find(|s| s.name == "fold")
+        .expect("fold exists");
+    fold.crash();
+    let m = model(&ritual, current());
+    let (check, e, props) = run(&m, &[("review", 3)]);
+    assert!(check.accepted(), "{:?}", check.refusals);
+    assert_holds(&props);
+
+    let mut observed = false;
+    for t in &e.terminals {
+        let folds = e.acts(t, "fold");
+        let had_first_success = folds.iter().any(|&f| {
+            e.describe(f).contains("review#1:") && e.result(t, f) == "resolved"
+        });
+        let had_second_failure = folds.iter().any(|&f| {
+            e.describe(f).contains("review#2:") && e.result(t, f) == "execution_failed"
+        });
+        if had_first_success && had_second_failure {
+            observed = true;
+            assert!(
+                e.acts(t, "review")
+                    .iter()
+                    .all(|&f| !e.describe(f).contains("review#3:")),
+                "no third visit may run with fold#1 when fold#2 failed"
+            );
+        }
+    }
+    assert!(observed, "a failed second fold is reachable");
 }
