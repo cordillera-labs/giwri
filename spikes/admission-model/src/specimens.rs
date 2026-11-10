@@ -2029,3 +2029,33 @@ pub fn conditional_nested_recurrence() -> Ritual {
         .out("done", &["decision"]);
     r
 }
+
+
+/// Graph C11: independent classifiers settle in any order. The join's
+/// frontier consists of both classifier facts; each selected branch
+/// produces an occurrence-local required input. No first-writer-wins.
+#[must_use]
+pub fn conditional_independent_classifiers() -> Ritual {
+    let mut r = Ritual::new("independent-conditional-classifiers");
+    r.summon("auth_classify")
+        .input("project.capture")
+        .out_set(&["auth_changed"], &["flags"])
+        .out_set(&[], &["flags"]);
+    r.summon("docs_classify")
+        .input("project.capture")
+        .out_set(&["docs_changed"], &["flags"])
+        .out_set(&[], &["flags"]);
+    r.summon("security")
+        .when(outcome("auth_classify", "auth_changed"))
+        .input("auth_classify.flags")
+        .ok(&["report"]);
+    r.summon("docs")
+        .when(outcome("docs_classify", "docs_changed"))
+        .input("docs_classify.flags")
+        .ok(&["report"]);
+    r.summon("join")
+        .require_if("security.report", "auth_classify", "auth_changed")
+        .require_if("docs.report", "docs_classify", "docs_changed")
+        .ok(&["combined"]);
+    r
+}
