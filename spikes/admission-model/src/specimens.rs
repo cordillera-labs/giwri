@@ -1746,3 +1746,130 @@ pub fn side_reads_gate() -> Ritual {
     r.summon("s").input("e.w").opt("q.disposition").ok(&[]);
     r
 }
+
+
+// ── State-free CAS-backed slot-projection alternatives (2026-11-09) ──────
+
+/// Rewrites only the §2.2 state declaration and its consumers. This leaves
+/// every gate, control edge, budget, Waking alphabet and exit path unchanged,
+/// making the two admission traces directly comparable.
+#[must_use]
+pub fn review_loop_projected(check_crash: bool) -> Ritual {
+    let mut r = review_loop(check_crash);
+    for s in &mut r.summons {
+        if s.name == "review" {
+            s.states.clear();
+            s.project_visits("plan", "prepare.plan", "fold.plan");
+        }
+        for input in &mut s.inputs {
+            if input.source == crate::ritual::Source::State("review".into(), "plan".into()) {
+                input.source = crate::ritual::src("review.plan");
+            }
+        }
+    }
+    r
+}
+
+/// §2.3 with three ordinary slots for selected CAS values instead of a
+/// recurrence-only namespace. In particular, plan.seed does not conflict
+/// with the Waking-produced plan.draft.
+#[must_use]
+pub fn feature_loop_projected(o: &FeatureOpts) -> Ritual {
+    let mut r = feature_loop(o);
+    for s in &mut r.summons {
+        match s.name.as_str() {
+            "prep" => {
+                s.states.clear();
+                s.project_visits("feedback", "invocation.brief", "review.feedback");
+            }
+            "plan" => {
+                s.states.clear();
+                s.project_visits("seed", "prep.brief", "plan.draft");
+            }
+            "implement" => {
+                s.states.clear();
+                s.project_visits("seed", "project.capture", "implement.work");
+            }
+            _ => {}
+        }
+        for input in &mut s.inputs {
+            let path = match &input.source {
+                crate::ritual::Source::State(e, v) if e == "prep" && v == "feedback" => {
+                    Some("prep.feedback")
+                }
+                crate::ritual::Source::State(e, v) if e == "plan" && v == "draft" => {
+                    Some("plan.seed")
+                }
+                crate::ritual::Source::State(e, v) if e == "implement" && v == "work" => {
+                    Some("implement.seed")
+                }
+                _ => None,
+            };
+            if let Some(path) = path {
+                input.source = crate::ritual::src(path);
+            }
+        }
+    }
+    r
+}
+
+/// Ordinary optional CAS self-reads, no projection or state at all. Standalone
+/// equivalent of the §2.5 coding-agent fragment with Capture as the seed.
+#[must_use]
+pub fn coding_agent_self_read() -> Ritual {
+    let mut r = Ritual::new("coding-agent-retry");
+    r.summon("attempt")
+        .max(3)
+        .again(outcome("review", "changes"))
+        .input("project.capture")
+        .input("attempt.iteration.number")
+        .ok(&["context"]);
+    r.summon("code")
+        .input("attempt.context")
+        .opt("code.work")
+        .opt("review.notes")
+        .input("attempt.iteration.number")
+        .ok(&["work"]);
+    r.summon("review")
+        .input("code.work")
+        .out("done", &["verdict", "notes"])
+        .out("changes", &["verdict", "notes"]);
+    r
+}
+
+/// First-visit absence for a transcript; later inputs are exact immutable CAS
+/// output facts. No pipes between nodes and no mutable transcript state.
+#[must_use]
+pub fn transcript_self_read() -> Ritual {
+    let mut r = Ritual::new("transcript");
+    r.summon("review")
+        .max(3)
+        .again(outcome("judge", "revise"))
+        .input("project.capture")
+        .opt("review.transcript")
+        .input("review.iteration.number")
+        .ok(&["transcript"]);
+    r.summon("judge")
+        .input("review.transcript")
+        .out("done", &["verdict"])
+        .out("revise", &["verdict"]);
+    r
+}
+
+/// Generic projection from an already resolved slot, with an independently
+/// running command on the projecting Summon. A required consumer may be
+/// admitted while that command is pending, and survives its later failure.
+#[must_use]
+pub fn early_cas_projection() -> Ritual {
+    let mut r = Ritual::new("early-projection");
+    r.summon("prepare").input("project.capture").ok(&["plan"]);
+    r.summon("audit")
+        .project("source_plan", "prepare.plan")
+        .input("audit.source_plan")
+        .ok(&[])
+        .crash();
+    r.summon("preview")
+        .input("audit.source_plan")
+        .ok(&[]);
+    r
+}
