@@ -69,6 +69,7 @@ pub struct StateC {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AtomC {
     Outcome(usize, String),
+    OutcomeAny(usize, Vec<String>),
     Disp(usize, Disp, Option<String>),
     Resolved(usize),
     Exhausted(usize),
@@ -79,6 +80,7 @@ impl AtomC {
     pub fn producer(&self) -> usize {
         match self {
             AtomC::Outcome(p, _)
+            | AtomC::OutcomeAny(p, _)
             | AtomC::Disp(p, _, _)
             | AtomC::Resolved(p)
             | AtomC::Exhausted(p) => *p,
@@ -292,7 +294,33 @@ pub struct Model {
 pub fn dnf(p: &Pred) -> Vec<Vec<Atom>> {
     match p {
         Pred::Atom(a) => vec![vec![a.clone()]],
-        Pred::Any(v) => v.iter().flat_map(dnf).collect(),
+        Pred::Any(v) => {
+            // A disjunction of outcome labels from one classifier is one
+            // atomic membership test against its completed outcome set.
+            // It cannot create multiple competing admissions when labels
+            // co-hold on the very same authoritative result.
+            let same: Option<(String, Vec<String>)> = v
+                .iter()
+                .map(|q| match q {
+                    Pred::Atom(Atom::Outcome(p, label)) => Some((p.clone(), label.clone())),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
+                .and_then(|terms| {
+                    let (producer, _) = terms.first()?;
+                    terms.iter().all(|(p, _)| p == producer).then(|| {
+                        let mut labels: Vec<String> = terms.iter().map(|(_, l)| l.clone()).collect();
+                        labels.sort();
+                        labels.dedup();
+                        (producer.clone(), labels)
+                    })
+                });
+            if let Some((producer, labels)) = same {
+                vec![vec![Atom::OutcomeAny(producer, labels)]]
+            } else {
+                v.iter().flat_map(dnf).collect()
+            }
+        },
         Pred::All(v) => v.iter().fold(vec![vec![]], |acc, q| {
             let d = dnf(q);
             let mut out = vec![];
@@ -1828,6 +1856,9 @@ impl Model {
     fn atom(&mut self, a: &Atom, at: &str) -> AtomC {
         match a {
             Atom::Outcome(p, o) => AtomC::Outcome(self.lookup(p, at), o.clone()),
+            Atom::OutcomeAny(p, labels) => {
+                AtomC::OutcomeAny(self.lookup(p, at), labels.clone())
+            }
             Atom::Disp(p, d, det) => AtomC::Disp(self.lookup(p, at), *d, det.clone()),
             Atom::Resolved(p) => AtomC::Resolved(self.lookup(p, at)),
             Atom::Exhausted(l) => AtomC::Exhausted(self.lookup(&format!("exhausted:{l}"), at)),
