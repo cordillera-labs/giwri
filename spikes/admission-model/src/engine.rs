@@ -311,6 +311,7 @@ fn spec(disp: Disp, outcome: Option<&str>, detail: Option<&str>, slots: &[&str])
     ResultSpec {
         disp,
         outcome: outcome.map(Into::into),
+        outcomes: vec![],
         detail: detail.map(Into::into),
         slots: slots.iter().map(|s| (*s).to_string()).collect(),
         evidence: vec![],
