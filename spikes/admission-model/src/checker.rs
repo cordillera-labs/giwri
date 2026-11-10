@@ -249,6 +249,7 @@ fn all_failures(m: &Model, x: usize) -> Vec<ResultSpec> {
     let fail = |disp: Disp, detail: Option<String>| ResultSpec {
         disp,
         outcome: None,
+        outcomes: vec![],
         detail,
         slots: vec![],
         evidence: vec![],
