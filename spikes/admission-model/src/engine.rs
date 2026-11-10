@@ -1209,14 +1209,18 @@ impl<'m> Engine<'m> {
     }
 
     /// Candidate frontier facts of node `p` for evaluation scope `s`.
-    fn candidates(&mut self, st: &St, p: usize, s: u32) -> Vec<u32> {
+    /// Pending facts may anchor a generic CAS projection consumer. Ordinary
+    /// output and outcome dependencies still require terminal settlement.
+    fn candidates(&mut self, st: &St, p: usize, s: u32, permit_pending: bool) -> Vec<u32> {
         let v = if let Some(pre) = self.prefix_for(self.m.scope[p], s) {
             self.facts_at(st, p, pre)
         } else {
             let v = self.deepest_enclosing(s, self.m.scope[p].unwrap());
             self.facts_under(st, p, v)
         };
-        v.into_iter().filter(|&f| Self::settled(st, f)).collect()
+        v.into_iter()
+            .filter(|&f| permit_pending || Self::settled(st, f))
+            .collect()
     }
 
     fn atoms_hold(
@@ -1271,7 +1275,7 @@ impl<'m> Engine<'m> {
         }
         let e = self.m.loops[l].entry;
         for alt in self.m.again_alts[e].clone() {
-            let cands: Vec<Vec<u32>> = alt.dp.iter().map(|&p| self.candidates(st, p, s)).collect();
+            let cands: Vec<Vec<u32>> = alt.dp.iter().map(|&p| self.candidates(st, p, s, false)).collect();
             if cands.iter().any(Vec::is_empty) {
                 continue;
             }
@@ -1622,7 +1626,10 @@ impl<'m> Engine<'m> {
         let cands: Vec<Vec<u32>> = alt
             .frontier
             .iter()
-            .map(|&p| self.candidates(st, p, s_eval))
+            .map(|&p| {
+                let projected = self.m.pending_projection_requirement(x, &alt, p);
+                self.candidates(st, p, s_eval, projected)
+            })
             .collect();
         if cands.iter().any(Vec::is_empty) {
             return false;
@@ -2161,7 +2168,7 @@ impl<'m> Engine<'m> {
                 }
                 for alt in self.m.again_alts[e].clone() {
                     let cands: Vec<Vec<u32>> =
-                        alt.dp.iter().map(|&p| self.candidates(st, p, s)).collect();
+                        alt.dp.iter().map(|&p| self.candidates(st, p, s, false)).collect();
                     if cands.iter().any(Vec::is_empty) {
                         continue;
                     }
