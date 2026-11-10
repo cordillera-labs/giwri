@@ -8,7 +8,7 @@ mod common;
 use admission_model::checker::check;
 use admission_model::config::Config;
 use admission_model::engine::{Engine, Ev, St, Val, FS};
-use admission_model::explore::{explore, Exploration};
+use admission_model::explore::Exploration;
 use admission_model::ritual::Ritual;
 use admission_model::specimens as s;
 use common::{assert_holds, model, run};
