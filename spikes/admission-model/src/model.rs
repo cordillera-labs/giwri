@@ -44,6 +44,9 @@ impl SrcC {
 pub struct InputC {
     pub src: SrcC,
     pub optional: bool,
+    /// Conditional current-occurrence read. The predicate producer must
+    /// have a completed Activation in the reader's current visit.
+    pub selected_by: Option<AtomC>,
     /// §4.4: a previous-visit input (revisions 3–7: of an entry only).
     pub back_edge: bool,
     /// The loop whose previous visit a previous-visit input reads.
@@ -511,9 +514,13 @@ impl Model {
             let x = m.idx[&s.name];
             for i in &s.inputs {
                 let src = m.src(&i.source, x);
+                let selected_by = i.selected_by.as_ref().map(|(producer, label)| {
+                    AtomC::Outcome(m.lookup(producer, &s.name), label.clone())
+                });
                 m.nodes[x].inputs.push(InputC {
                     src,
                     optional: i.optional,
+                    selected_by,
                     back_edge: false,
                     be_loop: None,
                 });
@@ -574,6 +581,9 @@ impl Model {
                     if p != x {
                         edges.push((p, x, EdgeKind::Input(i)));
                     }
+                }
+                if let Some(guard) = &inp.selected_by {
+                    edges.push((guard.producer(), x, EdgeKind::Atom));
                 }
             }
             if let Some(w) = &s.when {
@@ -1823,6 +1833,13 @@ impl Model {
     fn alt(&self, x: usize, atoms: Vec<AtomC>, kind: AltKind) -> AltC {
         let mut reqs: Vec<usize> = atoms.iter().map(AtomC::producer).collect();
         for inp in &self.nodes[x].inputs {
+            // Conditional sources are dynamic requirements: their complete
+            // selected subset is decided by the classifier fact at admission.
+            // Only the classifier belongs to the unconditional frontier.
+            if let Some(guard) = &inp.selected_by {
+                reqs.push(guard.producer());
+                continue;
+            }
             if inp.optional || inp.back_edge {
                 continue;
             }
