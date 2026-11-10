@@ -17,6 +17,8 @@
 
 **These are proposed TOML specimens**, not currently accepted by GIWRI's 0.6 parser: ordinary command slots do not yet support a 'from' adapter, and the production CLI still uses the landed 0.5.1 grammar. No code or reference-model pass is claimed by adding these files. The two larger specimens were derived from the corresponding real-binary fixtures, retaining their other declarations; existing fixtures remain unchanged.
 
+**Reference-model implementation:** The isolated [`spike/generic-cas-slot-projection`](https://github.com/cordillera-labs/giwri/tree/spike/generic-cas-slot-projection) branch extends the existing std-only admission spike with `project` / `project_visits`, independently authoritative admission-time aliases, state-free review/feature/self-read specimens, and differential regression cases in [`tests/cas_projection.rs`](https://github.com/cordillera-labs/giwri/blob/spike/generic-cas-slot-projection/spikes/admission-model/tests/cas_projection.rs). See [spike findings §15](https://github.com/cordillera-labs/giwri/blob/spike/generic-cas-slot-projection/spikes/admission-model/FINDINGS.md). **Compilation and test execution remain unverified** because the execution environment did not provide Rust tooling. This is a fact-level model extension, not a CAS storage implementation.
+
 ## Architectural hypotheses under test
 
 1. Every cross-Summon value is an **already-preserved, authoritative CAS value**. No live producer-to-consumer pipe and no ambient mutable workspace lookup. Stdout may be preserved into a CAS file/collection slot; a downstream Waking may receive CAS bytes on stdin or in its private view.
