@@ -945,6 +945,23 @@ impl Exploration<'_> {
         }
     }
 
+    /// The source fact of an admission-phase CAS projection. This is an
+    /// ordinary named slot; its provenance is retained even when its command
+    /// is still pending or ultimately fails.
+    #[must_use]
+    pub fn projected(&self, t: &St, act: u32, name: &str) -> String {
+        let node = self.eng.it.key(act).node;
+        let index = self.eng.m.nodes[node]
+            .states
+            .iter()
+            .position(|v| v.projection && v.name == name)
+            .expect("declared projection");
+        match &t.acts[&act].states[index] {
+            Val::Fact(f) => self.eng.describe(*f),
+            v => format!("{v:?}"),
+        }
+    }
+
     /// The matched alternative of an Activation's `AdmissionDecision`.
     #[must_use]
     pub fn alt(&self, t: &St, act: u32) -> u8 {
