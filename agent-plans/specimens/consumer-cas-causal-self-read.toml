@@ -1,0 +1,46 @@
+# PROPOSED 0.6 SPECIMEN (ordinary optional causal inputs, no projected slots needed).
+# This makes the source plan's §2.5 coding-agent fragment standalone.
+giwri_schema = "0.6.0"
+
+[ritual]
+name = "coding-agent-retry"
+entries = ["attempt"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.argument.attempts]
+kind = "json"
+shape = { type = "integer", min = 1, max = 10 }
+default = 3
+
+[ritual.summon.attempt]
+command = ["scripts/prepare-attempt"]
+max_visits = { from = "invocation.attempts" }
+again = { producer = "review", outcome = "changes" }
+input = [
+  { from = "project.capture", target = "/in/source", access = "read" },
+  { from = "attempt.iteration.number", env = "ATTEMPT" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.context = { path = "/out/context", kind = "tree" }
+
+[ritual.summon.code]
+command = ["agents/code"]
+input = [
+  { from = "attempt.context", target = "/in/context", access = "read" },
+  { from = "code.work", target = "/in/last-work", access = "read", optional = true },
+  { from = "review.notes", target = "/in/last-review.md", access = "read", optional = true },
+  { from = "attempt.iteration.number", env = "ATTEMPT" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.work = { path = "/out/work", kind = "tree" }
+
+[ritual.summon.review]
+command = ["agents/review"]
+input = [{ from = "code.work", target = "/in/work", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.verdict = { path = "/out/verdict.json", kind = "json", shape = { type = "object", fields = { ok = { type = "boolean" } } } }
+slots.notes = { path = "/out/notes.md", kind = "file" }
+outcomes.done = { value = "verdict.ok", eq = true }
+outcomes.changes = { value = "verdict.ok", eq = false }
