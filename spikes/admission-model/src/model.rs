@@ -486,6 +486,17 @@ impl Model {
                 let k = s.states.len() + j;
                 let first = m.src(&pr.first, x);
                 let previous = pr.previous.as_ref().map(|p| m.src(p, x));
+                if pr.previous.is_some()
+                    && !matches!(previous.as_ref(), Some(SrcC::Slot(..)))
+                {
+                    m.refuse(
+                        "ProjectionPreviousNotOutput",
+                        format!(
+                            "{}.{} previous must name a Waking-produced output slot",
+                            s.name, pr.name
+                        ),
+                    );
+                }
                 if previous.is_none() && first.producer() == Some(x) {
                     m.refuse(
                         "ProjectionSelfCycle",
