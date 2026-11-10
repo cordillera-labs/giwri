@@ -755,7 +755,7 @@ impl Exploration<'_> {
                         let atoms_ok = atoms.iter().all(|a| match a {
                             AtomC::Outcome(_, o) => {
                                 sp.disp == Disp::Resolved
-                                    && sp.outcome.as_deref() == Some(o.as_str())
+                                    && sp.has_outcome(o)
                             }
                             AtomC::Disp(_, d, det) => {
                                 sp.disp == *d
