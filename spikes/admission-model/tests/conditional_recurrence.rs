@@ -253,6 +253,7 @@ fn static_guardrails_accept_conditional_current_visit_graphs() {
         s::conditional_three_way_fanin(1),
         s::conditional_three_way_fanin(2),
         s::conditional_nested_recurrence(),
+        s::conditional_independent_classifiers(),
     ] {
         let m = model(&ritual);
         let report = check(&m);
@@ -263,4 +264,70 @@ fn static_guardrails_accept_conditional_current_visit_graphs() {
             report.refusals,
         );
     }
+}
+
+
+fn independent_join(reverse: bool) -> Vec<(bool, String, String)> {
+    let m = model(&s::conditional_independent_classifiers());
+    let (mut e, mut state) = boot(&m);
+    let order = if reverse {
+        ["docs_classify", "auth_classify"]
+    } else {
+        ["auth_classify", "docs_classify"]
+    };
+    settle(&mut e, &mut state, order[0], "", 0); // selected
+    assert!(facts(&e, &state, "join", "").is_empty(),
+        "join must not run after only the first classifier has settled");
+    settle(&mut e, &mut state, order[1], "", 0);
+    let branch_order = if reverse {
+        ["docs", "security"]
+    } else {
+        ["security", "docs"]
+    };
+    settle(&mut e, &mut state, branch_order[0], "", 0);
+    assert!(facts(&e, &state, "join", "").is_empty(),
+        "join must not run after only one selected branch completes");
+    settle(&mut e, &mut state, branch_order[1], "", 0);
+    let join = one(&e, &state, "join", "");
+    assert_eq!(state.acts[&join].inputs.len(), 2);
+    assert!(state.viol.is_empty(), "{:?}", state.viol);
+    state.acts[&join]
+        .guards
+        .iter()
+        .zip(&state.acts[&join].inputs)
+        .map(|(guard, value)| {
+            let proof = guard.as_ref().expect("completed classifier proof");
+            let selected = proof.selected;
+            let classifier = e.describe(proof.classifier);
+            let source = match value {
+                Val::Fact(f) => e.describe(*f),
+                v => format!("{v:?}"),
+            };
+            (selected, classifier, source)
+        })
+        .collect()
+}
+
+#[test]
+fn independent_classifier_and_branch_completion_orders_commute() {
+    let first = independent_join(false);
+    let second = independent_join(true);
+    assert_eq!(first, second,
+        "the same immutable classifier facts and selected outputs must produce the same join");
+    assert!(first.iter().all(|(selected, _, _)| *selected));
+}
+
+#[test]
+fn independent_classifier_can_prove_one_branch_excluded() {
+    let m = model(&s::conditional_independent_classifiers());
+    let (mut e, mut state) = boot(&m);
+    settle(&mut e, &mut state, "auth_classify", "", 1); // auth absent
+    settle(&mut e, &mut state, "docs_classify", "", 0); // docs selected
+    assert!(facts(&e, &state, "security", "").is_empty());
+    assert!(facts(&e, &state, "join", "").is_empty());
+    let docs = settle(&mut e, &mut state, "docs", "", 0);
+    let join = one(&e, &state, "join", "");
+    assert_eq!(state.acts[&join].inputs, vec![Val::Absent, Val::Fact(docs)]);
+    assert!(!state.acts[&join].guards[0].as_ref().unwrap().selected);
+    assert!(state.acts[&join].guards[1].as_ref().unwrap().selected);
 }
