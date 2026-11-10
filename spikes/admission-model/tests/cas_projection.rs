@@ -270,3 +270,21 @@ fn failed_immediate_previous_never_falls_back_to_an_older_cas_fact() {
     }
     assert!(observed, "a failed second fold is reachable");
 }
+
+#[test]
+fn constant_direct_projection_does_not_satisfy_exact_reuse_variation_guard() {
+    let mut r = Ritual::new("constant-alias");
+    r.summon("job")
+        .max(3)
+        .again(admission_model::ritual::outcome("job", "retry"))
+        .project("seed", "project.capture")
+        .input("job.seed")
+        .reuse()
+        .out("retry", &[]);
+    let m = model(&r, current());
+    let c = check(&m);
+    assert!(
+        c.refusals.iter().any(|r| r.code == "ExactReuseWithoutVaryingInput"),
+        "an admission-phase alias to a constant CAS fact does not vary by visit"
+    );
+}
