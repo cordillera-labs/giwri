@@ -1,0 +1,184 @@
+//! Adversarial reference graphs for outcome-set driven pull admission.
+//! Every test checks occurrence-qualified dataflow, not scheduler wall-clock
+//! order. The source definitions are in src/specimens.rs and
+//! CONDITIONAL-EDGE-CASES.md; no TOML parser or CAS bytes exist in the spike.
+mod common;
+
+use admission_model::checker::check;
+use admission_model::config::Config;
+use admission_model::engine::{Engine, Ev, GuardProof, St, Val, FS};
+use admission_model::model::Model;
+use admission_model::ritual::Disp;
+use admission_model::specimens as s;
+
+fn model(r: &admission_model::ritual::Ritual) -> Model {
+    Model::compile(r, &Config::rev8_3_refined())
+}
+
+/// A fact is identified by the logical node and exact loop visit. No
+/// timestamp, completion order or "nearest CAS digest" participates.
+fn facts(e: &Engine<'_>, s: &St, node: &str, visit: &str) -> Vec<u32> {
+    s.facts
+        .keys()
+        .copied()
+        .filter(|&f| {
+            e.m.nodes[e.it.key(f).node].name == node
+                && (visit.is_empty() || e.render_scope(e.it.key(f).scope) == visit)
+        })
+        .collect()
+}
+
+fn one(e: &Engine<'_>, s: &St, node: &str, visit: &str) -> u32 {
+    let v = facts(e, s, node, visit);
+    assert_eq!(v.len(), 1, "{node} in {visit}: expected one, found {v:?}");
+    v[0]
+}
+
+fn settle(e: &mut Engine<'_>, s: &mut St, node: &str, visit: &str, result: u8) -> u32 {
+    let f = one(e, s, node, visit);
+    assert!(matches!(s.facts[&f], FS::Pending(_)), "{node} already settled");
+    s.facts.insert(f, FS::Pending(result));
+    *s = e.apply_raw(s, Ev::Settle(f));
+    f
+}
+
+fn boot<'a>(model: &'a Model) -> (Engine<'a>, St) {
+    let mut e = Engine::new(model, &[]);
+    let mut s = St::default();
+    e.step(&mut s);
+    (e, s)
+}
+
+#[test]
+fn disposition_is_single_and_simultaneous_labels_do_not_imply_extra_activations() {
+    let m = model(&s::conditional_three_way_fanin(1));
+    let (mut e, mut state) = boot(&m);
+    settle(&mut e, &mut state, "round", "round#1", 0);
+    // All three authored labels in one successful classifier result.
+    let classify = settle(&mut e, &mut state, "classify", "round#1", 7);
+    let chosen = e.spec(classify, &state.facts[&classify]).unwrap();
+    assert_eq!(chosen.disp, Disp::Resolved);
+    for name in ["auth_changed", "api_changed", "docs_changed"] {
+        assert!(chosen.has_outcome(name));
+    }
+    for branch in ["security", "api_review", "docs_review"] {
+        assert_eq!(facts(&e, &state, branch, "round#1").len(), 1);
+    }
+    assert!(facts(&e, &state, "join", "round#1").is_empty());
+}
+
+#[test]
+fn three_visits_selected_excluded_selected_failure_never_reuses_stale_current_report() {
+    let ritual = s::conditional_recurrence_security();
+    let m = model(&ritual);
+    let (mut e, mut state) = boot(&m);
+    settle(&mut e, &mut state, "round", "round#1", 0);
+    let class1 = settle(&mut e, &mut state, "classify", "round#1", 0);
+    let sec1 = settle(&mut e, &mut state, "security", "round#1", 0);
+    let join1 = one(&e, &state, "join", "round#1");
+    assert_eq!(state.acts[&join1].inputs[1], Val::Fact(sec1));
+    assert_eq!(state.acts[&join1].guards[1], Some(GuardProof { classifier: class1, selected: true }));
+    settle(&mut e, &mut state, "join", "round#1", 0);
+    let history1 = one(&e, &state, "history", "round#1");
+    assert_eq!(state.acts[&history1].inputs[1], Val::Fact(sec1));
+    settle(&mut e, &mut state, "decide", "round#1", 0); // again
+
+    settle(&mut e, &mut state, "round", "round#2", 0);
+    let class2 = settle(&mut e, &mut state, "classify", "round#2", 1); // none
+    assert!(facts(&e, &state, "security", "round#2").is_empty());
+    let join2 = one(&e, &state, "join", "round#2");
+    assert_eq!(state.acts[&join2].inputs[1], Val::Absent);
+    assert_eq!(state.acts[&join2].guards[1], Some(GuardProof { classifier: class2, selected: false }));
+    // This is authoritative negative eligibility, not a skipped Activation.
+    assert!(facts(&e, &state, "security", "round#2").is_empty());
+    settle(&mut e, &mut state, "join", "round#2", 0);
+    let historical = one(&e, &state, "history", "round#2");
+    assert_eq!(state.acts[&historical].inputs[1], Val::Fact(sec1),
+        "a separately declared historical causal-latest read may look back");
+    settle(&mut e, &mut state, "decide", "round#2", 0); // again
+
+    settle(&mut e, &mut state, "round", "round#3", 0);
+    let class3 = settle(&mut e, &mut state, "classify", "round#3", 0);
+    let sec3 = one(&e, &state, "security", "round#3");
+    assert!(facts(&e, &state, "join", "round#3").is_empty(),
+        "selected branch still running, not decided absent");
+    settle(&mut e, &mut state, "security", "round#3", 1); // execution_failed
+    assert!(matches!(state.facts[&sec3], FS::Settled(1)));
+    assert_eq!(e.spec(sec3, &state.facts[&sec3]).unwrap().disp, Disp::ExecutionFailed);
+    assert!(facts(&e, &state, "join", "round#3").is_empty(),
+        "the current selected failure must never fall back to sec1");
+    assert!(facts(&e, &state, "decide", "round#3").is_empty());
+    assert!(state.acts[&join2].guards[1].as_ref().unwrap().classifier != class3);
+    // A scheduler fixpoint after recovery must not create spurious work.
+    let mut resumed = state.clone();
+    e.step(&mut resumed);
+    assert_eq!(resumed, state);
+}
+
+#[test]
+fn all_eight_subsets_have_exact_selected_mandatory_inputs() {
+    let m = model(&s::conditional_three_way_fanin(1));
+    for mask in 0u8..8 {
+        let (mut e, mut state) = boot(&m);
+        settle(&mut e, &mut state, "round", "round#1", 0);
+        let classifier = settle(&mut e, &mut state, "classify", "round#1", mask);
+        let nodes = ["security", "api_review", "docs_review"];
+        for (i, &node) in nodes.iter().enumerate() {
+            let selected = mask & (1 << i) != 0;
+            assert_eq!(facts(&e, &state, node, "round#1").len(), usize::from(selected));
+            if selected {
+                assert!(facts(&e, &state, "join", "round#1").is_empty());
+                settle(&mut e, &mut state, node, "round#1", 0);
+            }
+        }
+        let join = one(&e, &state, "join", "round#1");
+        assert_eq!(state.acts[&join].inputs.len(), 4);
+        for (i, &node) in nodes.iter().enumerate() {
+            let selected = mask & (1 << i) != 0;
+            let guard = state.acts[&join].guards[i + 1].as_ref().expect("pinned eligibility proof");
+            assert_eq!(guard.classifier, classifier);
+            assert_eq!(guard.selected, selected);
+            match &state.acts[&join].inputs[i + 1] {
+                Val::Fact(f) if selected => assert_eq!(*f, one(&e, &state, node, "round#1")),
+                Val::Absent if !selected => {}
+                other => panic!("mask {mask}, {node}: incorrect value {other:?}"),
+            }
+        }
+        assert!(state.viol.is_empty(), "mask {mask}: {:?}", state.viol);
+    }
+}
+
+#[test]
+fn changing_subsets_per_round_requires_this_rounds_reports() {
+    let m = model(&s::conditional_three_way_fanin(2));
+    let (mut e, mut state) = boot(&m);
+    settle(&mut e, &mut state, "round", "round#1", 0);
+    settle(&mut e, &mut state, "classify", "round#1", 5); // auth + docs
+    let sec1 = settle(&mut e, &mut state, "security", "round#1", 0);
+    settle(&mut e, &mut state, "docs_review", "round#1", 0);
+    let join1 = settle(&mut e, &mut state, "join", "round#1", 0);
+    assert_eq!(state.acts[&join1].inputs[1], Val::Fact(sec1));
+    settle(&mut e, &mut state, "decide", "round#1", 0);
+    settle(&mut e, &mut state, "round", "round#2", 0);
+    settle(&mut e, &mut state, "classify", "round#2", 2); // api alone
+    assert!(facts(&e, &state, "join", "round#2").is_empty());
+    assert!(facts(&e, &state, "security", "round#2").is_empty());
+    let api2 = settle(&mut e, &mut state, "api_review", "round#2", 0);
+    let join2 = one(&e, &state, "join", "round#2");
+    assert_eq!(state.acts[&join2].inputs[1], Val::Absent);
+    assert_eq!(state.acts[&join2].inputs[2], Val::Fact(api2));
+    assert_eq!(state.acts[&join2].inputs[3], Val::Absent);
+}
+
+#[test]
+fn failure_of_classifier_is_not_authoritative_empty_selection() {
+    let m = model(&s::conditional_failed_classifier());
+    let (mut e, mut state) = boot(&m);
+    settle(&mut e, &mut state, "round", "round#1", 0);
+    settle(&mut e, &mut state, "classify", "round#1", 8); // eighth index is execution_failed
+    assert!(facts(&e, &state, "join", "round#1").is_empty());
+    for node in ["security", "api_review", "docs_review"] {
+        assert!(facts(&e, &state, node, "round#1").is_empty());
+    }
+    assert!(state.viol.is_empty(), "{:?}", state.viol);
+}
