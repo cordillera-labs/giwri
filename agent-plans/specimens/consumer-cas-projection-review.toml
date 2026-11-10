@@ -1,0 +1,82 @@
+# PROPOSED SCHEMA SPECIMEN: slots.*.from is NOT accepted by today's CLI.
+# An admission-time CAS projection is independently authoritative of the Waking result.
+giwri_schema = "0.6.0"
+
+[ritual]
+name = "review-loop"
+entries = ["prepare"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.argument.max_rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 10 }
+default = 3
+
+[ritual.summon.prepare]
+command = ["scripts/select-plan"]
+input = [{ from = "project.capture", target = "/in/project", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.plan = { path = "/out/plan", kind = "tree" }
+
+[ritual.summon.review]                 # loop entry
+command = ["scripts/review"]
+max_visits = { from = "invocation.max_rounds" }
+# The admission-time slot projection selects an already-authoritative CAS value.
+# Visit 1 requires prepare.plan; visit n+1 requires fold.plan from visit n.
+# The command does not produce or copy review.plan.
+again = { producer = "decide", outcome = "revise" }
+slots.plan = { kind = "tree", from = { first = "prepare.plan", previous = "fold.plan" } }
+input = [
+  { from = "review.plan", target = "/in/plan", access = "read" },
+  { from = "review.iteration.number", env = "ROUND" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.notes = { path = "/out/notes.json", kind = "file" }
+
+[ritual.summon.summarize]
+command = ["scripts/summarize"]
+input = [{ from = "review.notes", target = "/in/notes.json", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.summary = { path = "/out/summary.json", kind = "file" }
+
+[ritual.summon.check]
+command = ["scripts/check"]
+input = [{ from = "review.notes", target = "/in/notes.json", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.findings = { path = "/out/findings.json", kind = "file" }
+
+[ritual.summon.decide]                 # gate: "is the plan done?"
+command = ["scripts/decide"]
+input = [
+  { from = "summarize.summary", target = "/in/summary.json", access = "read" },
+  { from = "check.findings", target = "/in/findings.json", access = "read" },
+  { from = "review.iteration.number", env = "ROUND" },
+  { from = "review.iteration.max_visits", env = "MAX_ROUNDS" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.assessment = { path = "/out/assessment.json", kind = "json", shape = { type = "object", fields = { verdict = { type = "enum", values = ["revise", "done"] } } } }
+outcomes.revise = { value = "assessment.verdict", eq = "revise" }
+outcomes.done = { value = "assessment.verdict", eq = "done" }
+
+[ritual.summon.fold]
+command = ["scripts/fold"]
+# Continuation-only (§4.4): its output feeds only the next visit, so it is
+# not admitted on the final visit, even when `decide` says `revise`.
+when = { producer = "decide", outcome = "revise" }
+input = [
+  { from = "review.plan", target = "/in/plan", access = "read" },
+  { from = "decide.assessment", target = "/in/assessment.json", access = "read" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.plan = { path = "/out/plan", kind = "tree" }
+
+[ritual.summon.report]
+command = ["scripts/report"]
+when = { any = [{ producer = "decide", outcome = "done" }, { exhausted = "review" }] }
+input = [
+  # The plan the deciding visit reviewed. On exhaustion, the final visit's plan.
+  { from = "review.plan", target = "/in/plan", access = "read" },
+  { from = "decide.assessment", target = "/in/assessment.json", access = "read" },
+]
