@@ -1239,6 +1239,23 @@ impl<'m> Analyzer<'m> {
             }
         };
         for inp in &m.nodes[x].inputs {
+            if let Some(AtomC::Outcome(g, label)) = &inp.selected_by {
+                // The classifier must be settled successfully. An absent
+                // outcome is an authoritative negative selection only then.
+                let AS::Settled(r) = self.status(sc, s, *g, None) else {
+                    return false;
+                };
+                let Some(spec) = self.spec_of(*g, r) else {
+                    return false;
+                };
+                if spec.disp != Disp::Resolved {
+                    return false;
+                }
+                if spec.has_outcome(label) && !present(&inp.src) {
+                    return false;
+                }
+                continue;
+            }
             if inp.optional || inp.back_edge {
                 continue;
             }
