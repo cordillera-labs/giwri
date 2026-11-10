@@ -1,0 +1,35 @@
+# PROPOSED 0.6 SPECIMEN: generic optional previous output, no state or projection.
+# All bytes between Wakings are read/written through the CAS.
+giwri_schema = "0.6.0"
+
+[ritual]
+name = "transcript"
+entries = ["review"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 10 }
+default = 3
+
+[ritual.summon.review]
+command = ["agents/review"]
+max_visits = { from = "invocation.rounds" }
+again = { producer = "judge", outcome = "revise" }
+input = [
+  { from = "project.capture", target = "/in/project", access = "read" },
+  { from = "review.transcript", target = "/in/previous.txt", access = "read", optional = true },
+  { from = "review.iteration.number", env = "ROUND" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.transcript = { path = "/out/transcript.txt", kind = "file" }
+
+[ritual.summon.judge]
+command = ["agents/judge"]
+input = [{ from = "review.transcript", target = "/in/transcript.txt", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.verdict = { path = "/out/verdict.json", kind = "json", shape = { type = "object", fields = { ready = { type = "boolean" } } } }
+outcomes.done = { value = "verdict.ready", eq = true }
+outcomes.revise = { value = "verdict.ready", eq = false }
