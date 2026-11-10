@@ -1873,3 +1873,118 @@ pub fn early_cas_projection() -> Ritual {
         .ok(&[]);
     r
 }
+
+
+// ── 2026-11-10 conditional eligibility + recurrence stress graphs ────
+
+/// Graph C1: a completed classifier can select or exclude a branch in each
+/// visit, and a current-occurrence join must never substitute older work.
+///
+///     round#n → classify#n → security#n? → join#n → decide#n
+///                   │                        │
+///                   └────────────────────────┘
+///              outcome-set auth_changed determines eligibility
+///
+/// The optional "history" reader is deliberately *not* current-occurrence:
+/// it may read an earlier successful security report after join#n settles.
+#[must_use]
+pub fn conditional_recurrence_security() -> Ritual {
+    let mut r = Ritual::new("conditional-recurrence-security");
+    r.summon("round")
+        .max(3)
+        .again(outcome("decide", "again"))
+        .input("project.capture")
+        .input("round.iteration.number")
+        .ok(&["context"]);
+    r.summon("classify")
+        .input("round.context")
+        .out_set(&["auth_changed"], &["flags"])
+        .out_set(&[], &["flags"]);
+    r.summon("security")
+        .when(outcome("classify", "auth_changed"))
+        .input("classify.flags")
+        .ok(&["report"])
+        .crash();
+    r.summon("join")
+        .input("classify.flags")
+        .require_if("security.report", "classify", "auth_changed")
+        .ok(&["joined"]);
+    r.summon("history")
+        .input("join.joined")
+        .opt("security.report")
+        .ok(&["observation"]);
+    r.summon("decide")
+        .input("join.joined")
+        .out("again", &["verdict"])
+        .out("done", &["verdict"]);
+    r
+}
+
+/// Graph C2: any of three independent, heterogeneous routes may be selected
+/// on each round. The canonical outcome-set is finite and *not* exclusive.
+///
+/// classify#n -+-> security#n? -+
+///             +-> api#n? ------+-> join#n -> decide#n -> round#(n+1)
+///             +-> docs#n? -----+
+///
+/// In the zero-selected case the join still admits after classification.
+/// A selected failed member prevents the join, rather than borrowing an older
+/// successful output. Every selected member is required; no optional booleans
+/// are abused as scheduler completion tests.
+#[must_use]
+pub fn conditional_three_way_fanin(rounds: u32) -> Ritual {
+    let mut r = Ritual::new("conditional-three-way-fanin");
+    r.summon("round")
+        .max(rounds)
+        .again(outcome("decide", "again"))
+        .input("project.capture")
+        .ok(&["context"]);
+    let labels = ["auth_changed", "api_changed", "docs_changed"];
+    let classify = r.summon("classify");
+    classify.input("round.context");
+    for mask in 0usize..8 {
+        let subset: Vec<&str> = labels
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &label)| (mask & (1 << i) != 0).then_some(label))
+            .collect();
+        classify.out_set(&subset, &["flags"]);
+    }
+    for (name, label) in [
+        ("security", "auth_changed"),
+        ("api_review", "api_changed"),
+        ("docs_review", "docs_changed"),
+    ] {
+        r.summon(name)
+            .when(outcome("classify", label))
+            .input("classify.flags")
+            .ok(&["report"])
+            .crash();
+    }
+    let join = r.summon("join");
+    join.input("classify.flags");
+    for (name, label) in [
+        ("security", "auth_changed"),
+        ("api_review", "api_changed"),
+        ("docs_review", "docs_changed"),
+    ] {
+        join.require_if(&format!("{name}.report"), "classify", label);
+    }
+    join.ok(&["joined"]);
+    r.summon("decide")
+        .input("join.joined")
+        .out("again", &["verdict"])
+        .out("done", &["verdict"]);
+    r
+}
+
+/// Graph C3: a classifier may fail. Failure is *not* an empty outcome set.
+/// The join may not regard every branch as excluded when classification
+/// never completed authoritatively.
+#[must_use]
+pub fn conditional_failed_classifier() -> Ritual {
+    let mut r = conditional_three_way_fanin(1);
+    let class = r.summons.iter_mut().find(|s| s.name == "classify").unwrap();
+    class.crash();
+    r
+}
