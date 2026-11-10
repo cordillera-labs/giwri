@@ -244,3 +244,23 @@ fn overlapping_same_classifier_outcomes_do_not_double_admit_one_consumer() {
     assert_eq!(state.acts[&review].inputs[0], Val::Fact(classifier));
     assert!(state.viol.is_empty(), "{:?}", state.viol);
 }
+
+
+#[test]
+fn static_guardrails_accept_conditional_current_visit_graphs() {
+    for ritual in [
+        s::conditional_recurrence_security(),
+        s::conditional_three_way_fanin(1),
+        s::conditional_three_way_fanin(2),
+        s::conditional_nested_recurrence(),
+    ] {
+        let m = model(&ritual);
+        let report = check(&m);
+        assert!(
+            report.accepted(),
+            "{} rejected by reference checker: {:?}",
+            ritual.name,
+            report.refusals,
+        );
+    }
+}
