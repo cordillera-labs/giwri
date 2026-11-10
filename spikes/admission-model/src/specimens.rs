@@ -1988,3 +1988,44 @@ pub fn conditional_failed_classifier() -> Ritual {
     class.crash();
     r
 }
+
+
+/// Graph C4: an inner loop's classification is completely scoped to the
+/// current parent visit. Outer#2 / Inner#1 must not read any branch output
+/// of Outer#1, whether that inner visit selected the branch or not.
+#[must_use]
+pub fn conditional_nested_recurrence() -> Ritual {
+    let mut r = Ritual::new("conditional-nested-recurrence");
+    r.summon("outer")
+        .max(2)
+        .again(outcome("outer_decide", "more"))
+        .input("project.capture")
+        .ok(&["context"]);
+    r.summon("inner")
+        .max(2)
+        .again(outcome("inner_decide", "next"))
+        .input("outer.context")
+        .ok(&["context"]);
+    r.summon("classify")
+        .input("inner.context")
+        .out_set(&["auth_changed"], &["flags"])
+        .out_set(&[], &["flags"]);
+    r.summon("security")
+        .when(outcome("classify", "auth_changed"))
+        .input("classify.flags")
+        .ok(&["report"]);
+    r.summon("join")
+        .input("classify.flags")
+        .require_if("security.report", "classify", "auth_changed")
+        .ok(&["joined"]);
+    r.summon("inner_decide")
+        .input("join.joined")
+        .out("next", &["decision"])
+        .out("exit", &["decision"]);
+    r.summon("outer_decide")
+        .when(outcome("inner_decide", "exit"))
+        .input("join.joined")
+        .out("more", &["decision"])
+        .out("done", &["decision"]);
+    r
+}
