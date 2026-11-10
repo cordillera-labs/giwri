@@ -2087,3 +2087,85 @@ Remaining proof and production work:
 5. Before production schema freeze, specify the durable admission/projection record boundary, idempotent replay, and its relation to `ActivationResolution` and failure outcomes.
 
 **Architectural result (provisional):** No use case in the rewritten review, feature, self-read or transcript specimens inherently needs an ambient recurrence state namespace. Direct admission-phase projection exposes one genuinely generic extension, while immediately preceding visit selection remains a stricter contract than ordinary causal-latest optional input resolution.
+
+
+---
+
+## 16. Conditional outcome sets and negative eligibility across recurrence (2026-11-10)
+
+**Branch:** `spike/conditional-eligibility-recurrence` on top of
+`spike/generic-cas-slot-projection`.
+
+**Corpus:** [`CONDITIONAL-EDGE-CASES.md`](CONDITIONAL-EDGE-CASES.md) describes
+ten adversarial graph shapes. [`tests/conditional_recurrence.rs`](tests/conditional_recurrence.rs)
+contains deterministic, occurrence-qualified witnesses; the associated
+authored Rust graph builders are in `src/specimens.rs`.
+
+### Extension
+
+- **Engine disposition is singular** (`Disp` remains unchanged). Successful
+  result specs can carry a finite, canonical set of **authored outcome
+  labels**, including zero or several simultaneous labels. A failure has
+  no authoritative outcome labels.
+- Consumers retain **pull-based `when` predicates** on those labels.
+  An OR over labels from the *same* producer is normalized to one
+  `OutcomeAny` atom: it may enable a Summon only once, even if two or more
+  labels hold. OR over independent producers remains subject to exclusive
+  admission-alternative checks.
+- A new model builder `require_if("security.report", "classify",
+  "auth_changed")` expresses one **conditional required current-occurrence
+  input**, not a general optional historical read. The classifier must have
+  settled with disposition `resolved`. When the label is absent, the
+  input pins `Absent` plus `GuardProof { classifier, selected:false }`.
+  When present, the input requires the source's authoritative result from
+  **this visit**; failed or pending selected work does not fall back.
+- No synthetic `skipped` Activation, extra Waking, new engine disposition,
+  mutable membership counter or push router is created. `GuardProof`
+  captures the causal decision basis on the consuming admission record.
+  The classifier is a required predecessor in the skeleton.
+- A plain `opt` input intentionally retains the existing bounded
+  causal-latest behavior. It may consume an older successful report if
+  the author explicitly requests historical evidence.
+
+### Edge cases addressed by committed tests
+
+C1: three visits with security selected/successful, excluded, then
+selected/failed; C2: all 2³ subsets of heterogeneous branches; C3:
+changing M-of-N selection across iterations; C4: classifier failure versus
+empty successful outcome set; C5: reset of inner-loop selection when an
+outer visit changes; C6: one consumer ORing two labels that both hold must
+admit exactly once. C1 additionally checks scheduler idempotence over a
+cloned history. The static validation acceptance test covers the
+conditional reference graphs, so a scheduler-only acceptance is
+insufficient.
+
+### Limitations and remaining proof requirements
+
+**Do not treat this extension as validated until its tests execute.**
+This session could edit the connected GitHub repository but could not
+reach a local `cargo`/`rustc` installation or GitHub checkout network;
+the Rust tests and 173-test baseline have not yet run here.
+
+The model retains a singleton `outcome` field alongside the new
+`outcomes: Vec<String>` solely for backwards-compatible differential
+tests. A production representation should have **one** canonical outcome
+set, not two competing fields.
+
+The old cohort-counting helper expects one scalar member result; it is
+not validated for a member with multiple simultaneous outcome labels.
+The correct future rule is one member counted once when its label set
+intersects the cohort's declared set. Do not count labels as members.
+
+This candidate's `current_occurrence` resolves a producer at the
+current or enclosing scope; cross-scope conditional fan-in from nested
+expansion members needs separate exit/Gather closure. The combined
+heterogeneous-branch plus dynamic expansion case (C9), durable
+GuardProof encoding, crash/resume interleavings, and merged-lineage
+conflict handling are **not** proven by the new tests. A negative guard
+is authoritative only if its classifier result is present and verified.
+Otherwise the join remains unadmitted.
+
+The C1 and C5 witnesses are intentionally awkward to defeat any
+implementation that looks for the "most recent value" without carrying
+its exact scope and eligibility proof. They test a *reference semantic
+contract*, not an already-landed 0.6 schema.
