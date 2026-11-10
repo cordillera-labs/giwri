@@ -278,6 +278,7 @@ fn all_failures(m: &Model, x: usize) -> Vec<ResultSpec> {
 fn atom_ok(a: &AtomC, sp: &ResultSpec) -> bool {
     match a {
         AtomC::Outcome(_, o) => sp.has_outcome(o),
+        AtomC::OutcomeAny(_, labels) => labels.iter().any(|o| sp.has_outcome(o)),
         AtomC::Disp(_, d, det) => {
             sp.disp == *d && det.as_ref().is_none_or(|x| sp.detail.as_ref() == Some(x))
         }
@@ -419,7 +420,7 @@ fn structural(m: &Model, rep: &mut CheckReport) {
                     if m.cfg.again_rule == AgainRule::OwnLevel {
                         // §7.2 rule 1, revision 5: the loop's own level only.
                         let own_gate =
-                            matches!(a, AtomC::Outcome(..)) && m.ctx[p] == Some(l) && is_gate;
+                            matches!(a, AtomC::Outcome(..) | AtomC::OutcomeAny(..)) && m.ctx[p] == Some(l) && is_gate;
                         let nested_exh = matches!(a, AtomC::Exhausted(_))
                             && m.nodes[p]
                                 .exh_of
@@ -441,7 +442,7 @@ fn structural(m: &Model, rep: &mut CheckReport) {
                         );
                         continue;
                     }
-                    let gated = matches!(a, AtomC::Outcome(..)) && is_member_of(m, p, l) && is_gate;
+                    let gated = matches!(a, AtomC::Outcome(..) | AtomC::OutcomeAny(..)) && is_member_of(m, p, l) && is_gate;
                     if !gated {
                         rep.refuse(
                             "UngatedAgain",
@@ -605,7 +606,8 @@ fn structural(m: &Model, rep: &mut CheckReport) {
                     let gated_atom = alt
                         .atoms
                         .iter()
-                        .any(|a| matches!(a, AtomC::Outcome(p, _) if *p == f));
+                        .any(|a| matches!(a,
+                    AtomC::Outcome(p, _) | AtomC::OutcomeAny(p, _) if *p == f));
                     let is_exh = m.nodes[f].exh_of == Some(l);
                     let specific = reads.get(&f).is_some_and(|slots| {
                         slots.iter().any(|s| {
@@ -933,18 +935,17 @@ impl<'m> Analyzer<'m> {
         }
         let once = self.once_of(l);
         for a in &alt.atoms {
-            if let AtomC::Outcome(g, o) = a {
-                if *g != f {
-                    continue;
-                }
-                for (r, sp) in self.res[f].iter().enumerate() {
-                    let r = u16::try_from(r).unwrap();
-                    if sp.disp == Disp::Resolved
-                        && sp.has_outcome(o)
-                        && once.is_some_and(|s| s.contains(&(f, r)))
-                    {
-                        out.insert((f, r));
-                    }
+            let labels = match a {
+                AtomC::Outcome(g, o) if *g == f => vec![o],
+                AtomC::OutcomeAny(g, labels) if *g == f => labels.iter().collect(),
+                _ => continue,
+            };
+            for (r, sp) in self.res[f].iter().enumerate() {
+                let r = u16::try_from(r).unwrap();
+                if labels.iter().any(|label| sp.has_outcome(label))
+                    && once.is_some_and(|s| s.contains(&(f, r)))
+                {
+                    out.insert((f, r));
                 }
             }
         }
@@ -2373,7 +2374,7 @@ pub fn computed_scopes(m: &Model) -> (Vec<Option<usize>>, ScopeInfo) {
                         .map(|(r, _)| u16::try_from(r).unwrap())
                         .collect();
                     let gate = match a {
-                        AtomC::Outcome(..) => {
+                        AtomC::Outcome(..) | AtomC::OutcomeAny(..) => {
                             m.nodes[p].cohort.is_some()
                                 || m.nodes[p].alphabet.iter().any(|r| r.is_gate())
                         }
