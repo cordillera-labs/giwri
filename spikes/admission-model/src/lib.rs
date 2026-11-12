@@ -9,6 +9,7 @@
 #![allow(clippy::too_many_lines, clippy::module_name_repetitions)]
 
 pub mod checker;
+pub mod classification;
 pub mod cohort;
 pub mod config;
 pub mod engine;
