@@ -10,7 +10,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::cohort::{evaluate, stop_fires, validate, CohortForm, Eval};
+use crate::cohort::{evaluate_members, stop_fires_members, validate_members, CohortForm, Eval};
 use crate::config::{
     AgainRule, AlternativeScopes, BackEdgeDecided, BypassQuantifier, CheckerMode, CoConjunct,
     DecidedCurrent, PerScopeRule, SingleAttachment, TemplateInputs, TimingFlag,
@@ -474,14 +474,14 @@ fn structural(m: &Model, rep: &mut CheckReport) {
                 Some(s) => (0..=u64::from(m.nodes[s].site.as_ref().unwrap().ceiling)).collect(),
                 None => vec![c.members.len() as u64],
             };
-            let mut alphabet: BTreeSet<String> = BTreeSet::new();
+            let mut alphabet: BTreeSet<Vec<String>> = BTreeSet::new();
             for &mm in c.members.iter().chain(template.iter()) {
                 for r in &m.nodes[mm].alphabet {
-                    alphabet.insert(r.member_result());
+                    alphabet.insert(r.member_labels());
                 }
             }
-            let alphabet: Vec<String> = alphabet.into_iter().collect();
-            let v = validate(
+            let alphabet: Vec<Vec<String>> = alphabet.into_iter().collect();
+            let v = validate_members(
                 &c.outcomes,
                 &ns,
                 &alphabet,
@@ -1616,27 +1616,27 @@ impl<'m> Analyzer<'m> {
                 if !sts.iter().all(|x| matches!(x, AS::Settled(_))) {
                     continue;
                 }
-                let names: Vec<String> = c
+                let names: Vec<Vec<String>> = c
                     .members
                     .iter()
                     .zip(&sts)
                     .map(|(&mm, st)| match st {
                         AS::Settled(r) => self
                             .spec_of(mm, *r)
-                            .map_or("cancelled".into(), ResultSpec::member_result),
+                            .map_or(vec!["cancelled".into()], ResultSpec::member_labels),
                         _ => unreachable!(),
                     })
                     .collect();
-                let settled_names: Vec<String> = names
+                let settled_names: Vec<Vec<String>> = names
                     .iter()
-                    .filter(|r| *r != "cancelled")
+                    .filter(|r| !r.contains(&"cancelled".to_string()))
                     .cloned()
                     .collect();
                 let stopped = c
                     .fail_fast
                     .as_ref()
-                    .is_some_and(|ff| stop_fires(ff, &settled_names, c.members.len() as u64));
-                let r = match evaluate(&c.outcomes, &names, stopped) {
+                    .is_some_and(|ff| stop_fires_members(ff, &settled_names, c.members.len() as u64));
+                let r = match evaluate_members(&c.outcomes, &names, stopped) {
                     Eval::Outcome(i) => u16::try_from(i).unwrap(),
                     Eval::Unmatched | Eval::Overlap(_) => u16::try_from(c.outcomes.len()).unwrap(),
                 };
@@ -1700,17 +1700,17 @@ impl<'m> Analyzer<'m> {
                     if let Some(g) = node.group_of {
                         let c = m.nodes[g].cohort.as_ref().unwrap();
                         if let Some(ff) = &c.fail_fast {
-                            let names: Vec<String> = c
+                            let names: Vec<Vec<String>> = c
                                 .members
                                 .iter()
                                 .filter_map(|&mm| match self.status(sc, s, mm, None) {
                                     AS::Settled(r) => {
-                                        self.spec_of(mm, r).map(ResultSpec::member_result)
+                                        self.spec_of(mm, r).map(ResultSpec::member_labels)
                                     }
                                     _ => None,
                                 })
                                 .collect();
-                            if stop_fires(ff, &names, c.members.len() as u64) {
+                            if stop_fires_members(ff, &names, c.members.len() as u64) {
                                 let mut t = s.clone();
                                 t.v[k] = CANCEL + 2;
                                 out.push(t);
