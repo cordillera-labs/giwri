@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - spike/generic-cas-slot-projection
+      - spike/conditional-eligibility-recurrence
     paths:
       - "spikes/admission-model/**"
       - ".github/workflows/admission-spike.yml"
