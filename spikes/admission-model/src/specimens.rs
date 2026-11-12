@@ -1279,6 +1279,7 @@ pub fn coding_agent_review_context() -> Ritual {
         crate::ritual::Input {
             source: crate::ritual::src("attempt.context"),
             optional: false,
+            selected_by: None,
         },
     );
     r
@@ -1509,6 +1510,7 @@ pub fn conditional_previous_nested() -> Ritual {
     e.inputs[0] = crate::ritual::Input {
         source: crate::ritual::src("oe.ctx"),
         optional: false,
+            selected_by: None,
     };
     r.remove("done");
     r.summon("og")
