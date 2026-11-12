@@ -2,7 +2,7 @@
 
 **Version boundary:** The 0.5.1 surface below is the current implemented
 grammar. The owner-approved [consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md)
-specifies the replacement 0.6 surface; it is not yet active in the CLI.
+specifies the replacement 0.6 surface, amended by [conditional outcome sets and causal eligibility](conditional-outcomes-and-causal-eligibility.md); it is not yet active in the CLI.
 
 In that surface, a consumer's required inputs and optional `when` predicate
 declare admission. A loop entry declares `max_visits`, `again`, and optional
@@ -32,17 +32,44 @@ when = { producer = "review", outcome = "changes" }
 # { value = "review.verdict.ok", eq = true }, and { exhausted = "review" }.
 ```
 
-Each alternative must be exclusive in reachable states. An optional input is
-not awaited; when its source is absent, the target file or environment variable
-is absent as well. A producer's `.disposition` is an engine-provided JSON fact,
-not a written slot. For a group or Gather it exposes the cohort result.
+A `when.any` over labels from the **same completed classifier occurrence**
+is one atomic membership predicate: several matching labels cannot cause
+duplicate admission. The earlier pairwise-exclusive alternative rule still
+applies to potentially racing independent producers. An ordinary
+`optional = true` input is not awaited and uses bounded historical
+causal-latest resolution. It is **not** a conditional current-occurrence
+requirement.
 
-An outcome gate declares at least two named, disjoint selectors of one kind:
-exit codes or JSON value comparisons. A slot listed under an outcome is
-required for that outcome and is not resolved under the others. A slot listed
-under no outcome is required for every outcome. An unclaimed exit, including
-exit zero, is `execution_failed`; a claimed exit can resolve even when its code
-is nonzero.
+**New conditional source class (planned 0.6):** an input may declare that
+a source is *required only if* a completed classifier's outcome set contains
+one named label. The selected source is bound to the consumer's exact current
+occurrence; when the label is absent the source is pinned `Absent` with
+the authoritative classifier fact as proof. The causal walk may not continue
+into an older visit to replace it. A pending/failed classifier never proves
+non-selection, and a selected failing source cannot fall back. The Rust
+reference model calls this `require_if`; **TOML spelling is not yet fixed**.
+
+**Outcome representation (planned 0.6):** an engine-defined terminal
+`disposition` is singular, while a successfully resolved Summon has a
+possibly empty **set of authored outcome labels**. Each applicable label may
+hold simultaneously; independent consumers query membership. The
+`<producer>.disposition` JSON fact is engine-projected, not a written slot,
+and its planned 0.6 representation must carry a versioned canonical
+`outcomes` set. Historical singleton `outcome` facts retain their
+original decoding.
+
+The previous proposal that a gate must have two disjoint selectors
+and exactly one matched answer is **superseded for outcome membership**.
+The exact classifier/contract semantics for no-match values, an unclaimed
+exit (including exit zero), claimed nonzero exits, and the union of required
+outcome-specific slots still need real-binary verification before the 0.6
+grammar freezes. An empty set is an authoritative **successful**
+classification only after the Activation actually resolves. Do not
+reclassify a failed classifier as an empty set.
+
+Group and Gather count outcome vocabulary remains provisionally unchanged;
+multi-label cohort members must count once each and await a dedicated
+reference-model proof.
 
 Group and Gather count outcomes use `at-least`, `fewer-than`, `all`, `any`,
 and `empty`; `stopped` is available only to a fail-fast group. Percentages
@@ -52,7 +79,7 @@ The plan defines precedence, empty-population handling, and coverage checks.
 
 This document settles the V1 TOML authoring surface for GIWRI project configuration and Ritual root documents. It is a surface over already-settled semantics: nothing here introduces execution behavior, and where this document and a semantic document disagree, the semantic document wins.
 
-The shapes below were validated by a naive-author reconstruction exercise: independent weaker models from two model families authored candidate surfaces from the semantic documents alone, and the shapes adopted here are those the authors converged on independently, with divergences resolved by explicit decision. Prior art informed the edge model: consumer-side input declaration (CWL/WDL/Bazel/GitHub Actions tradition) combined with producer-side outcome routing (Step Functions tradition), matching GIWRI's settled producer-side output policy.
+The **0.5.1/V1 shapes below** were validated by a naive-author reconstruction exercise: independent weaker models from two model families authored candidate surfaces from the semantic documents alone, and the shapes adopted here are those the authors converged on independently, with divergences resolved by explicit decision. Prior art informed the edge model: consumer-side input declaration (CWL/WDL/Bazel/GitHub Actions tradition) combined with producer-side outcome routing (Step Functions tradition), matching GIWRI's historical producer-side output policy. That producer routing does **not** govern the planned consumer-declared 0.6 surface.
 
 ## Where the grammar lives
 
