@@ -3,9 +3,11 @@
 **Version boundary:** The producer-directed control and routing described here
 are historical for consumer-declared admission. The owner-approved
 [consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md)
-supersedes those rules for the planned 0.6 surface. The currently implemented
-0.5.1 surface and its historical records retain their existing meaning until
-the cutover; the plan is not a claim that 0.6 execution is available today.
+supersedes those rules for the planned 0.6 surface, as further amended by
+[conditional outcome sets and causal eligibility](conditional-outcomes-and-causal-eligibility.md).
+The currently implemented 0.5.1 surface and its historical records retain
+their existing meaning until the cutover; neither document claims that 0.6
+execution is available today.
 
 This document records semantic decisions that should survive independent of eventual Ritual authoring syntax. It is intentionally **pre-format**: field names and TOML representation remain open, but these behaviors should not be re-decided accidentally as surface-syntax questions.
 
@@ -268,17 +270,81 @@ GIWRI distinguishes at least:
 1. **Execution failure** — spawn failure, timeout, kill, resource exhaustion, infrastructure error, etc.
 2. **Contract failure** — process ran but declared outputs/result contract were not satisfied.
 3. **Input conflict** — the Activation was causally reached and its required incoming edges were activated, but the resolved immutable input projections cannot form one coherent execution view. This is discovered before reuse or Waking; no process ran.
-4. **Declared semantic outcome** — process produced a valid result whose meaning may be positive or negative.
+4. **Declared semantic outcomes** — a successfully resolved Activation may establish zero or more ritual-authored labels whose meaning may be positive, negative, or incomparable. Several labels may simultaneously hold. The engine disposition remains singular.
 
 A valid negative result is not necessarily failed execution. An input conflict is likewise not an engine crash or execution failure: it is a deterministic semantic outcome of the immutable values that reached the Activation.
 
-Policy may map terminal disposition classes to control edges, terminal graph state, and attention/human review. Retry applies to physical attempts; an `input_conflicted` Activation has no Waking to retry. Different inputs require a new Activation through ordinary control/revenance or an explicit recovery path.
+The implemented 0.5.1 policy maps terminal disposition classes to producer-routed control edges, terminal graph state, and attention/human review. **Planned 0.6** instead evaluates consumer-authored admission predicates against authoritative dispositions and outcome-set membership. Retry applies to physical attempts; an `input_conflicted` Activation has no Waking to retry. Different inputs require a new Activation through ordinary control/revenance or an explicit recovery path.
 
 GIWRI remains semantically opaque to domain meanings such as candidate, evaluator, or score.
 
 ---
 
-## Edge activation policy and fan-in resolution — settled for V1
+## Planned 0.6: consumer-declared pull admission and guarded dataflow
+
+For the intended 0.6 contract, a producer records one engine-defined terminal
+disposition and, **only when resolved**, a canonical finite set of
+ritual-authored outcome labels. A failed classifier is not a classifier
+that selected an empty set. Multiple labels may co-hold on one completed
+Activation. Exact-compatible substitution preserves the same result
+classification under a current Activation identity; a source Waking may
+not be replaced solely on artifact bytes while a selector contract differs.
+
+Consumers independently declare `when` predicates and their source
+requirements. Two consumers asking for different labels from the same
+classifier can both admit. A single consumer's OR over multiple labels of
+the same classifier is one atomic membership test and admits once, even
+when more than one label holds. Independent-producer alternatives remain
+subject to determinism/exclusivity validation.
+
+A **conditionally required current-occurrence input** binds its presence
+to a named label on a specific classifier in the consumer's scope visit.
+After the classifier settles:
+
+- **selected**: wait for the required producer's resolved slot from the
+  *same visit*. Pending/failed/slotless results cannot be replaced by an
+  earlier visit's output;
+- **excluded**: pin `Absent` as an authoritative negative eligibility
+  proof, citing the exact settled classifier fact. No Activation or Waking
+  exists for the unadmitted conditional producer;
+- **classifier failed or unsettled**: do not invent an empty set or infer
+  non-selection from a missing producer record.
+
+This does **not** alter the distinct contract for an explicitly ordinary
+historical/optional input: its bounded causal walk may find an earlier
+value within the reader's round. In recurrence the occurrence identity
+includes every enclosing parent visit, so a nested loop's first visit of
+a new parent round cannot see a prior parent's guarded source.
+
+A join over statically declared conditional branches derives its finite
+selected required set from their authoritative classifier facts. It waits
+for all selected branches, pins proven absences for all excluded ones, and
+does not maintain a push-driven branch counter. The immutable
+`ResolvedInputSet` and `AdmissionDecision` must retain the classifier
+fact identities and membership decisions underpinning their selection,
+sufficient for replay, `--why`, and continuation-cut recovery.
+
+**Evidence boundary.** The 2026-11-12 reference-model CI validates
+three-visit selected/excluded/failed recurrence, nested visit reset,
+all eight subsets of a three-branch fan-in, independent classifier
+settlement-order invariance, and same-producer OR. It does **not** yet
+validate production record bytes, output-selector corner cases,
+multi-label cohort counting, a mixed conditional Expansion/Gather join,
+or crashes across durable admission and sibling continuation histories.
+These remain freeze gates in
+[persistence requirements](persistence-schema-freeze-requirements.md).
+Full semantics and the supported corpus are linked in
+[conditional outcomes and eligibility](conditional-outcomes-and-causal-eligibility.md).
+
+The following V1 material documents the **historical 0.5.1 producer-routed
+implementation**. Its immutable projection and input-conflict laws survive,
+but producer-directed edge activation, synthetic `skipped` downstream
+Activations, and unqualified AND-joins must not be reintroduced as the
+planned 0.6 control model.
+
+---
+
+## Edge activation policy and fan-in resolution — historical V1 (0.5.1)
 
 ### One derived dependency representation
 
