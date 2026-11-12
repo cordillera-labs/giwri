@@ -440,3 +440,41 @@ fn negative_eligibility_proof_survives_restart_and_rejects_forgery() {
     assert!(!e.verify_guard_proofs(&changed_basis).is_empty(),
         "altering authoritative classifier meaning invalidates the pinned proof");
 }
+
+
+#[test]
+fn mixed_conditional_gather_cannot_leak_from_previous_round() {
+    let m = model(&s::conditional_mixed_gather_recurrence());
+    let (mut e, mut state) = boot(&m);
+    settle(&mut e, &mut state, "round", "round#1", 0);
+    settle(&mut e, &mut state, "classify", "round#1", 3); // map + static
+    settle(&mut e, &mut state, "prepare_collection", "round#1", 0);
+    settle(&mut e, &mut state, "tasks", "round#1", 0); // empty but closed
+    let gather1 = one(&e, &state, "collected", "round#1");
+    let static1 = settle(&mut e, &mut state, "static_review", "round#1", 0);
+    let join1 = one(&e, &state, "join", "round#1");
+    assert_eq!(state.acts[&join1].inputs[1], Val::Fact(gather1));
+    assert_eq!(state.acts[&join1].inputs[2], Val::Fact(static1));
+    settle(&mut e, &mut state, "join", "round#1", 0);
+    settle(&mut e, &mut state, "decide", "round#1", 0); // again
+
+    settle(&mut e, &mut state, "round", "round#2", 0);
+    let classifier2 = settle(&mut e, &mut state, "classify", "round#2", 0); // none
+    assert!(facts(&e, &state, "tasks", "round#2").is_empty());
+    assert!(facts(&e, &state, "collected", "round#2").is_empty());
+    assert!(facts(&e, &state, "static_review", "round#2").is_empty());
+    let join2 = one(&e, &state, "join", "round#2");
+    assert_eq!(state.acts[&join2].inputs[1], Val::Absent);
+    assert_eq!(state.acts[&join2].inputs[2], Val::Absent);
+    assert_eq!(state.acts[&join2].guards[1], Some(GuardProof {
+        classifier: classifier2, selected: false,
+    }));
+    assert!(e.verify_guard_proofs(&state).is_empty());
+}
+
+#[test]
+fn mixed_gather_recurrence_is_statically_admissible() {
+    let m = model(&s::conditional_mixed_gather_recurrence());
+    let r = check(&m);
+    assert!(r.accepted(), "mixed Gather recurrence rejected: {:?}", r.refusals);
+}
