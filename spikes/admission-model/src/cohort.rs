@@ -97,11 +97,12 @@ pub fn at_most(t: &str, of: &[&str]) -> CohortForm {
 }
 
 impl CohortForm {
-    /// Raw truth of one form over complete results, ignoring precedence.
+    /// Raw truth over full result-label sets. Each member contributes at
+    /// most **one** vote to any criterion even if several labels match.
     #[must_use]
-    pub fn holds(&self, results: &[String], stopped: bool) -> bool {
+    pub fn holds_members(&self, results: &[Vec<String>], stopped: bool) -> bool {
         let n = results.len() as u64;
-        let count = |of: &[String]| results.iter().filter(|r| of.contains(r)).count() as u64;
+        let count = |of: &[String]| results.iter().filter(|r| r.iter().any(|label| of.contains(label))).count() as u64;
         match self {
             CohortForm::AtLeast(t, of) => t.at_least(count(of), n),
             CohortForm::FewerThan(t, of) => !t.at_least(count(of), n),
@@ -112,10 +113,15 @@ impl CohortForm {
                         <= u128::from(*num) * u128::from(n)
                 }
             },
-            CohortForm::Completed => results.iter().all(|r| r != "cancelled"),
+            CohortForm::Completed => results.iter().all(|r| !r.iter().any(|label| label == "cancelled")),
             CohortForm::Empty => n == 0,
             CohortForm::Stopped => stopped,
         }
+    }
+    /// Compatibility wrapper for historical scalar-member fixtures.
+    #[must_use]
+    pub fn holds(&self, results: &[String], stopped: bool) -> bool {
+        self.holds_members(&results.iter().cloned().map(|r| vec![r]).collect::<Vec<_>>(), stopped)
     }
     #[must_use]
     pub fn is_count_form(&self) -> bool {
@@ -133,7 +139,7 @@ pub enum Eval {
 /// §4.7 evaluation with precedence: `"stopped"`, then `"empty"` at n = 0,
 /// then the count forms over complete results.
 #[must_use]
-pub fn evaluate(outcomes: &[(String, CohortForm)], results: &[String], stopped: bool) -> Eval {
+pub fn evaluate_members(outcomes: &[(String, CohortForm)], results: &[Vec<String>], stopped: bool) -> Eval {
     if stopped {
         return outcomes
             .iter()
@@ -148,7 +154,7 @@ pub fn evaluate(outcomes: &[(String, CohortForm)], results: &[String], stopped: 
     let hits: Vec<usize> = outcomes
         .iter()
         .enumerate()
-        .filter(|(_, (_, f))| f.is_count_form() && f.holds(results, false))
+        .filter(|(_, (_, f))| f.is_count_form() && f.holds_members(results, false))
         .map(|(i, _)| i)
         .collect();
     match hits.len() {
@@ -158,11 +164,23 @@ pub fn evaluate(outcomes: &[(String, CohortForm)], results: &[String], stopped: 
     }
 }
 
-/// Whether a fail-fast stop fires for these (settled) results over `n` members.
+/// Historical scalar result wrapper; new engine paths use members directly.
+#[must_use]
+pub fn evaluate(outcomes: &[(String, CohortForm)], results: &[String], stopped: bool) -> Eval {
+    evaluate_members(outcomes, &results.iter().cloned().map(|r| vec![r]).collect::<Vec<_>>(), stopped)
+}
+
+/// Whether a stop fires over completed member sets. Each member votes once.
+#[must_use]
+pub fn stop_fires_members(ff: &FailFast, results: &[Vec<String>], n: u64) -> bool {
+    let c = results.iter().filter(|r| r.iter().any(|label| ff.stop_on.contains(label))).count() as u64;
+    ff.tolerate.exceeded(c, n)
+}
+
+/// Scalar compatibility for the original corpus.
 #[must_use]
 pub fn stop_fires(ff: &FailFast, results: &[String], n: u64) -> bool {
-    let c = results.iter().filter(|r| ff.stop_on.contains(r)).count() as u64;
-    ff.tolerate.exceeded(c, n)
+    stop_fires_members(ff, &results.iter().cloned().map(|r| vec![r]).collect::<Vec<_>>(), n)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -181,10 +199,10 @@ pub struct Validation {
 
 /// §4.7 validation for every feasible n.
 #[must_use]
-pub fn validate(
+pub fn validate_members(
     outcomes: &[(String, CohortForm)],
     ns: &[u64],
-    alphabet: &[String],
+    alphabet: &[Vec<String>],
     ff: Option<&FailFast>,
     allow_rev2: bool,
 ) -> Validation {
@@ -207,36 +225,36 @@ pub fn validate(
     if let Some(ff) = ff {
         sets.push(ff.stop_on.clone());
     }
-    let mut classes: BTreeMap<Vec<bool>, Vec<String>> = BTreeMap::new();
+    let mut classes: BTreeMap<Vec<bool>, Vec<Vec<String>>> = BTreeMap::new();
     for r in alphabet {
         classes
-            .entry(sets.iter().map(|s| s.contains(r)).collect())
+            .entry(sets.iter().map(|s| r.iter().any(|label| s.contains(label))).collect())
             .or_default()
             .push(r.clone());
     }
     for r in alphabet {
-        let counted = sets.iter().any(|s| s.contains(r));
+        let counted = sets.iter().any(|s| r.iter().any(|label| s.contains(label)));
         if !counted
             && outcomes
                 .iter()
                 .all(|(_, f)| !matches!(f, CohortForm::Completed))
         {
-            v.uncounted.push(r.clone());
+            v.uncounted.push(r.join("+"));
         }
     }
-    let reps: Vec<String> = classes.values().map(|c| c[0].clone()).collect();
+    let reps: Vec<Vec<String>> = classes.values().map(|c| c[0].clone()).collect();
     let k = reps.len();
     let mut seen_overlap = BTreeSet::new();
     for &n in ns {
         let mut counts = vec![0u64; k];
         compositions(n, k, 0, &mut counts, &mut |c| {
-            let results: Vec<String> = reps
+            let results: Vec<Vec<String>> = reps
                 .iter()
                 .zip(c)
                 .flat_map(|(r, &m)| std::iter::repeat_n(r.clone(), m as usize))
                 .collect();
-            let stopped = ff.is_some_and(|ff| stop_fires(ff, &results, n));
-            match evaluate(outcomes, &results, stopped) {
+            let stopped = ff.is_some_and(|ff| stop_fires_members(ff, &results, n));
+            match evaluate_members(outcomes, &results, stopped) {
                 Eval::Overlap(hits) => {
                     for (i, &a) in hits.iter().enumerate() {
                         for &b in &hits[i + 1..] {
@@ -252,7 +270,7 @@ pub fn validate(
                         let mut m = BTreeMap::new();
                         for (r, &cnt) in reps.iter().zip(c) {
                             if cnt > 0 {
-                                m.insert(r.clone(), cnt);
+                                m.insert(r.join("+"), cnt);
                             }
                         }
                         v.gaps.push((n, m));
@@ -264,12 +282,30 @@ pub fn validate(
     }
     if ns.contains(&0) {
         for (name, f) in outcomes {
-            if f.is_count_form() && f.holds(&[], false) {
+            if f.is_count_form() && f.holds_members(&[], false) {
                 v.vacuous_at_zero.push(name.clone());
             }
         }
     }
     v
+}
+
+/// Scalar compatibility for the original reference-model alphabet.
+#[must_use]
+pub fn validate(
+    outcomes: &[(String, CohortForm)],
+    ns: &[u64],
+    alphabet: &[String],
+    ff: Option<&FailFast>,
+    allow_rev2: bool,
+) -> Validation {
+    validate_members(
+        outcomes,
+        ns,
+        &alphabet.iter().cloned().map(|r| vec![r]).collect::<Vec<_>>(),
+        ff,
+        allow_rev2,
+    )
 }
 
 fn compositions(n: u64, k: usize, i: usize, counts: &mut Vec<u64>, f: &mut dyn FnMut(&[u64])) {
