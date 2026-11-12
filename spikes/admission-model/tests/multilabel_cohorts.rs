@@ -2,7 +2,7 @@
 //! The legacy scalar result corpus is preserved through compatibility APIs.
 use admission_model::cohort::{
     at_least, evaluate, evaluate_members, fewer_than, stop_fires_members,
-    validate_members, CohortForm, Eval, Threshold,
+    validate_members, symmetric_outcomes_members, CohortForm, Eval, Threshold,
 };
 use admission_model::ritual::{Disp, FailFast, ResultSpec};
 
@@ -82,4 +82,15 @@ fn scalar_cohorts_remain_unchanged() {
     let scalar = vec!["auth_changed".to_string(), "resolved".to_string()];
     let set = scalar.iter().map(|r| vec![r.clone()]).collect::<Vec<_>>();
     assert_eq!(evaluate(&cases(), &scalar, false), evaluate_members(&cases(), &set, false));
+}
+
+#[test]
+fn symmetry_reduced_settlement_order_does_not_double_count_multilabel_member() {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut oracle = BTreeMap::new();
+    oracle.insert(successful(&["auth_changed", "api_changed"]).member_labels(), 1);
+    oracle.insert(successful(&[]).member_labels(), 1);
+    let (outcomes, visited) = symmetric_outcomes_members(&cases(), None, &oracle);
+    assert!(visited >= 2, "must explore distinct settlement states");
+    assert_eq!(outcomes, BTreeSet::from([Eval::Outcome(1)]));
 }
