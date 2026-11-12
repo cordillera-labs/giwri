@@ -6,6 +6,42 @@
 
 The companion [typed-value-flow design](typed-value-flow-design.md) explains the value model. This document fixes the first-slice syntax and operational protocol where the earlier [bounded-recurrence design](bounded-recurrence-design.md) remained open. It specifies **one local coordinator** and a bounded pool of local executors; transport to remote workers is outside this slice.
 
+## Consumer-declared admission limits (0.6 contract)
+
+The consumer-declared admission design is specified by [the implementation plan](../agent-plans/2026-11-07-consumer-declared-admission.md); the 0.5.1 contract below remains the current implemented behavior until the schema cutover. For the new design, loop nesting is limited to **8** levels and a GraphInstance is limited to **100,000** worst-case Summon Activations. The worst case uses each enclosing loop's declared maximum budget and the computed scope of each admission. An Expansion template contributes its site's maximum population for every site using it; a template shared by sites contributes the sum of those sites' bounds. Analysis refuses missing bounds, arithmetic overflow, and totals above the ceiling. These limits are implementation constraints, not a claim that 0.6 execution is available.
+
+### Planned 0.6 execution semantics
+
+The consumer declares its admission requirements; producers do not route to
+successors. An unadmitted Summon has no Activation. A resolved classifier has
+one engine disposition plus a possibly empty **set of ritual-authored outcome
+labels**; failed or unsettled classifications have no authoritative empty
+set. Multiple labels can independently enable several conditional consumers
+without duplicating a single consumer's admission.
+
+**Historical/optional inputs** use the bounded causal-latest walk inside
+the reader's enclosing round: if the latest producer did not write the slot
+the source is absent, and it does not fall back to an earlier matching slot.
+Previous-visit historical reads have no special marker. **Current-occurrence
+conditional inputs** are different: a successful classifier's outcome set
+proves that the source from this exact visit is required or is absent.
+That proof is pinned to the classifier fact. A nonselected branch does not
+create a `skipped` Activation, and its input never resolves by searching
+prior visits. A selected pending/failed branch cannot be replaced by an older
+successful result. Nested loops qualify the current occurrence by their
+complete parent visit path. Declared loop `state` still provides memory
+across enclosing rounds. The validated reference-model cases and remaining
+record-level proof obligations are in
+[conditional outcomes and causal eligibility](conditional-outcomes-and-causal-eligibility.md).
+
+Loops may be nested or sequential, and budget exhaustion is a fact that a
+consumer can handle. Groups may stop their members on specified results; a
+stopped member settles as `cancelled`. Groups and Gathers both support count
+outcomes, including quorum. The precise admission, history, cohort, recovery,
+and validation rules are in the plan; these paragraphs do not replace them.
+The versioned topology documents describe the computed structure without layout
+coordinates, leaving layout to each renderer.
+
 ## 1. Authoring surface
 
 The example below is owner-approved TOML accepted by the current working parser. Names use the existing producer namespace; `invocation` and `visit` are reserved source prefixes and cannot be Summon names. Invocation and slot names are unique in their respective scopes. Authoring order is not semantic.

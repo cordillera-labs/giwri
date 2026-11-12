@@ -1,0 +1,327 @@
+# Consumer admission implementation decision log
+
+This log records substantial implementation decisions for owner review. The frozen semantics in the consumer-admission plan and its reference model remain authoritative.
+
+## 2026-11-08 — Executable specimen sources
+
+The phase 1 binary validation tests copy the complete TOML specimens in plan §§2.1–2.3 into dedicated fixtures. This deliberately exercises the published authored surface through the CLI; it is only the first layer of the required end-to-end coverage. The fixtures must be kept consistent with any correction to the frozen plan, and execution, recovery, topology, and model-derived cases remain to be tested separately.
+
+## 2026-11-08 — Historical skipped values
+
+The new scheduler must not manufacture an Activation for an unadmitted Summon. The existing push scheduler does so, and its join records, resume reconstruction, CLI reporting, and `why skipped-if` all depend on that behavior. Those paths must be replaced together during the scheduler and CLI migration; merely changing the displayed disposition would leave incorrect authority in the history.
+
+The independent frozen GatherPopulation schema 1 includes `skipped` in its six-member vocabulary. Preserve the ability to decode that schema and its historical detail values when implementing schema 2; retirement of `upstream_not_activated` for new admission does not authorize changing schema-1 bytes. The full phase 1.4 inventory and the final decision on the shared generic enum remain open.
+
+## 2026-11-08 — First red tests
+
+The real-binary validation/topology tests failed on the unchanged implementation: schema 0.6.0 is unsupported and `graph` does not exist. The fan-out and claimed-nonzero-exit execution tests also failed at schema admission. These failures establish the pre-implementation baseline but do not yet exercise the deeper runtime assertions; the remaining phase 1 cases and race tests are still required.
+
+## 2026-11-08 — Shared cohort threshold arithmetic
+
+`giwri-domain` owns the pure count comparison used by both future cohort validation and runtime execution. A fractional threshold is stored as a rational numerator and denominator relative to full membership, and comparisons use `u128` products of `u64` operands. This avoids floating-point rounding and overflow even at the largest representable membership. Zero denominators are rejected; no unrequested upper bound is imposed on a threshold. Authored percentage parsing, cohort selection, feasible-population validation, and integration with groups and Gathers remain to be implemented.
+
+## 2026-11-08 — Cohort outcome selection
+
+The shared pure selector accepts only complete final member results. It selects `stopped` first, then `empty` for an empty cohort, then evaluates count forms; it reports overlapping matches explicitly so invalid declarations cannot silently choose by order. This matches the reference model's selection and leaves the scheduler responsible for waiting for every final member record. It is not yet connected to either the validator or the scheduler.
+
+## 2026-11-08 — Terminal vocabulary migration in progress
+
+New cancellation and unmatched-outcome vocabulary is appended to the existing registry so existing enum order stays stable. `skipped` and `upstream_not_activated` remain available for historical schema-1 decoding pending the full inventory. The legacy attempt reader currently refuses the new cancellation shape, and the legacy detail reader refuses `group_stop` evidence until the new group-stop key and evidence schema are implemented. These are explicit temporary refusals, not cancellation support; no new group-stop record may be written yet.
+
+The old 0.5.1 elaborated-policy encoder enumerated the shared disposition registry. Adding `cancelled` would therefore silently change old definition identities before the authored schema migration. Until phase 4 replaces that encoder, it explicitly keeps the old policy vocabulary; this does not grant compatibility to push-era Rituals under the new grammar.
+
+## 2026-11-08 — DNF normalization
+
+The reference model's distribution preserves duplicate alternatives and authored traversal order, so the new pure normalizer does the same; exclusivity analysis must decide whether overlapping alternatives are legal. Its caller supplies an explicit limit on intermediate as well as final alternatives, preventing an exponential intermediate allocation. The validator has not yet chosen or wired an analysis budget, and the normalizer is not yet connected to authored predicates.
+
+## 2026-11-08 — Authored predicate representation
+
+Consumer predicates have a separate parsed tree of outcome, disposition, value, and exhaustion atoms; nested `all` and `any` preserve their authored structure. Value paths retain their named components so later graph validation can distinguish slots, state, and iteration without applying the old two-component source grammar prematurely. Parsing validates local shapes and registered detail ownership; graph reachability, alternative exclusivity, and scope remain validator responsibilities. The standalone parser feeds DNF normalization, but Summon fields and the 0.6.0 document cutover are not yet wired.
+
+## 2026-11-08 — Typed consumer references
+
+Consumer predicate value paths now use a shared typed representation for invocation, project Capture, expansion item, producer slots and dispositions, loop state, and loop iteration. The first-component exceptions for `invocation` and `project` are applied before interpreting a `state` or `iteration` segment. This replaces the earlier provisional list of untyped path components. The existing 0.5.1 input parser remains untouched until the new input declarations and document cutover are complete; semantic restrictions and source availability are still validator work.
+
+## 2026-11-08 — Consumer input declarations
+
+New input and stdin declaration parsers share the typed consumer reference grammar. Input optionality preserves whether `false` was explicit, so future definition normalization can preserve authored intent, while the effective default is required. Materialized and environment delivery reuse the existing closed delivery parser. Source type, previous-visit optionality, and timing-dependence remain graph-validation obligations. The parsers are not yet attached to the active 0.5.1 Ritual parser.
+
+## 2026-11-08 — Summon outcome selector representation
+
+Summon outcome declarations now have locally parsed exit-code sets or a value path and comparison, plus outcome-specific slots. Exit codes and slot names are sets, so duplicates do not create multiple selectors or requirements; omission of `slots` remains distinguishable from an explicitly empty list. Cross-outcome selector disjointness, slot contracts, runtime slot harvesting, and resolution/reuse recording remain to be implemented.
+
+## 2026-11-08 — Exit-selector validation
+
+Exit gates use the sorted outcome names and code sets to report a deterministic first overlap, including both outcome names and the conflicting code. The check also enforces the minimum of two outcomes. It is deliberately called only for exit-selected gates; validating JSON selectors and integrating this check into Ritual validation remain open.
+
+## 2026-11-08 — Cohort outcome and group syntax
+
+Group declarations now parse a distinct member set, optional fail-fast control, and named count outcomes. Count outcomes preserve `all` and `any` as authored forms and reuse the shared exact comparison for evaluation. A repeated group member is rejected to avoid an ambiguous population count; graph validation must still check common admission, membership, effects, and count-outcome exclusivity. The provisional decimal-percentage implementation refuses numbers that cannot fit its current rational representation. That limit is recorded in the plan's deferred table and must be removed or justified before integration; it is not a frozen semantic decision.
+
+## 2026-11-08 — Arbitrary-precision percentages
+
+Removed the provisional precision limit. Decimal percentages are retained as digits and compared exactly by decimal multiplication against the full `u64` membership; no floating point or third-party big-integer dependency is needed. This preserves the plan's fraction semantics for long decimal inputs instead of imposing an unstated refusal. Integer and small rational thresholds continue to use fixed-width comparisons.
+
+## 2026-11-08 — Gather schema-2 identity boundary
+
+Schema 1 remains byte-for-byte frozen. The schema-2 draft records the required member and cohort facts and the existing manifest/semantic-value separation. One encoding detail remains unresolved: `group_stop` carries a stop key containing execution-specific identity, while the semantic population is required to converge independently of observation identity. This is recorded in the plan's deferred implementation table; no schema-2 digest or bytes are claimed to be final yet.
+
+## 2026-11-08 — Unclaimed exit zero
+
+The exit-gate tests expose a missing detail-code decision: an unclaimed zero exit is `execution_failed`, but the landed `nonzero_exit` detail would assert a fact that is false. The plan's deferred table records the need for a truthful typed detail before engine integration. The test pins the required disposition without inventing a code prematurely.
+
+The registered `unclaimed_exit` detail carries the observed exit code and maps to `execution_failed`, including for zero. Its canonical detail round trip is tested; the exit-gate classifier and record-family versioning still need to use it. The existing `nonzero_exit` code retains its meaning and encoding.
+
+## 2026-11-08 — Skeleton frontier computation
+
+The new skeleton helper validates nodes and rejects cycles before computing strict reachability. It keeps only requirements that are not ancestors of another requirement and provides a separate atom-only decision point for `again`, so `previous` can delay admission without delaying exhaustion. The caller must construct the correct skeleton and requirement sets; those graph-construction and previous-visit classification steps are not wired yet.
+
+## 2026-11-08 — Loop forest construction
+
+The skeleton-based loop helper follows the reference model's path membership, iterated closure over nested entries, smallest strict enclosing parent, and sibling ordering checks. Exhaustion nodes are supplied separately and excluded from membership. It currently consumes already-classified back-edge producers; construction of those producers, previous-visit classification, computed scope, budgets, and integration into Ritual validation remain open.
+
+The first loop helper revision used the final skeleton for membership. Comparison with the reference model showed that this can incorrectly include a producer connected only by an optional forward read. Membership now uses a separate required skeleton with all optional inputs removed; back-producer reachability and sibling ordering use the final skeleton. A test pins the distinction, and inconsistent skeletons are refused. The convenience single-skeleton form is valid only when there are no optional input edges.
+
+## 2026-11-08 — State declaration parsing
+
+State declarations use the existing slot kind and JSON-shape parser, and keep typed `initial` and `previous` sources for later graph validation. The local parser rejects state/iteration sources and requires `previous` to name a producer slot; whether that producer is a member, is available on every continuation, and refines the state contract remains a graph-level obligation. This parser is not yet attached to Summon documents.
+
+## 2026-11-08 — Summon control assembly
+
+The new control representation assembles inputs, stdin, predicates, `after`, loop state and budget, and declared outcomes through one field reader. `after` is expanded into resolved-disposition atoms conjoined with an authored `when`. An omitted outcome table remains distinct from an explicitly empty one, so the gate-cardinality validator can reject the latter instead of treating it as an ordinary Summon. The control fields extracted from all complete §2.1–§2.3 TOML specimens parse successfully, but the active Ritual parser, graph validator, and execution path do not yet use this representation.
+
+## 2026-11-08 — Consumer dependency extraction
+
+Parsed Summon control declarations now produce typed dependency references for inputs, stdin, predicates, `again`, and state sources. Input indices and optionality remain attached for previous-visit analysis and diagnostics; self references are retained until classification, and `expansion.item` remains unresolved until its site is known. Invocation and project Capture values do not invent graph nodes. The review-loop specimen pins separate `again`, `initial`, and `previous` sources. Whole-Ritual graph assembly, cohort/site edges, and validation integration remain open.
+
+## 2026-11-08 — Dependency graph assembly
+
+The staged consumer graph now assembles Summon dependencies, virtual exhaustion nodes, expansion sites and templates, Gathers, and group members in a shared namespace. It builds a required skeleton without optional or declared back edges and a final skeleton using an explicitly supplied previous-visit classification; it refuses attempts to classify a non-optional input as previous. Declared loop back edges now feed the loop-forest helper. The complete §2.2 review specimen produces the expected five loop members. This is not yet the active Ritual validator: computed previous-visit classification, scope, topology documents, and full cross-node validation remain to be connected.
+
+## 2026-11-08 — Previous-visit classification
+
+The staged consumer graph now classifies optional reads from required-skeleton membership and ancestry, retains self reads, and uses the resulting exclusions to build the final loop forest. A caller supplies computed side-branch scopes and the optional inputs whose producers can be bypassed in a reachable admitting state; those analyses are not implemented yet. Reads from an outer loop's earlier visit are refused. Tests cover self/downstream reads, bypasses, side branches, nested rounds, and invalid bypass claims. The graph is not yet wired into the active Ritual validator.
+
+## 2026-11-08 — Complete Summon parsing staged
+
+A separate `ConsumerSummon` parses the common command and boundary fields alongside consumer control declarations and applies the existing slot and boundary checks. All Summons in the three plan specimens parse through it. This type is not connected to the active Ritual document parser or execution; accepting it there before graph validation and runtime support would silently discard its control semantics. The old `policy` parser explicitly refuses the new `cancelled` disposition, preserving the old schema's vocabulary while the disposition type is shared.
+
+## 2026-11-08 — Whole Ritual parsing and graph assembly staged
+
+`ConsumerRitual` now preserves Summons, groups, item-free Expansion sites, and Gathers with optional count outcomes in one shared producer namespace, alongside the landed argument and Runtime declarations. It accepts the three complete plan Rituals as authored data. The staged consumer graph can consume that typed Ritual directly, replacing the specimen test's extraction of control-only TOML. The active document schema, complete graph validation, and runtime have not been switched over; parsing a Ritual alone does not establish that it is safe to execute.
+
+The consumer namespace reserves `project`, `invocation`, and `expansion`, permits `visit`, and rejects `state`, `iteration`, and `disposition` as Summon slot names. The legacy schema retains its own namespace rules. The feature specimen's sites, group, and Gather now reach dependency assembly directly from the complete typed Ritual; this does not imply that its scope or reachable-state analysis is complete.
+
+## 2026-11-08 — Summon gate validation
+
+Consumer graph assembly validates each declared Summon gate's cardinality, selector kind, named outcome slots, JSON field shape, and pairwise exclusivity. Finite comparisons are checked against the other comparison and the field shape; integer inequalities use exact bounded intervals. Distinct JSON fields are treated as independently satisfiable unless one predicate is impossible under its declared shape, so the validator does not invent correlations between fields or artifacts. These checks are staged with the consumer graph and do not yet replace active Ritual validation or runtime classification.
+
+## 2026-11-08 — Cohort coverage analysis
+
+The staged cohort analyzer partitions the supplied result alphabet by membership in every outcome and stop set, then enumerates distributions for each feasible population size. It uses the same exact threshold arithmetic and stopped/empty precedence as runtime selection, reports overlapping outcomes and representative gaps, and marks the gap list when its 10,000-example limit truncates it. Tests compare its answers with exhaustive result vectors, including a long decimal percentage. Callers still need to derive complete member alphabets and feasible population ranges from the Ritual, and to connect these findings to active validation and coverage output.
+
+## 2026-11-08 — Static cohort inputs
+
+Static group analysis now derives its fixed size and member-result alphabet from the authored Summons, including possible contract failures, overlapping-input conflicts, Publish ambiguity, and fail-fast cancellation. The staged graph rejects overlapping static-group outcomes and fail-fast members that are unsafe or effectful. This uses the reference model's union of member alphabets. Expansion-backed groups and Gathers still need a derived feasible population range, and common-admission, scope, and timing-dependent-read validation remain outstanding; the graph builder deliberately does not treat its current checks as complete validation.
+
+## 2026-11-08 — Expansion cohort structure
+
+The staged graph now requires exactly one ordinary `expansion.item` input on each site template and forbids that source on non-templates. A group over a site must contain that site alone, declare fail-fast, and have a fenceable template; a Gather under such a group cannot declare outcomes. A Gather cannot declare `stopped` in any case. Population-dependent overlap analysis and the template's ancestor-or-impossible input rule still require the missing range and reachable-state analyses.
+
+## 2026-11-08 — Static group admission
+
+A staged check compares static members' normalized alternatives, required producer sets, and frontiers, and rejects ancestry among members. It runs against a caller-supplied final skeleton after previous-visit classification, because optional edges cannot safely be classified while parsing. The feature specimen's test group passes. The caller still must supply fully computed scopes and reachable bypasses before the previous-visit classification can be treated as complete, and the new check has not yet been attached to active Ritual validation.
+
+## 2026-11-08 — Loop budget argument validation
+
+Consumer graph assembly now requires every `max_visits` reference to name an authored invocation argument whose integer shape is contained in `1..=100`, and preserves its declared maximum for later work-ceiling analysis. This establishes the per-entry bound but does not yet choose or enforce the nesting limit or total Activation ceiling; those require the complete computed scopes and Expansion multiplicities.
+
+## 2026-11-08 — State source contracts
+
+The staged consumer graph resolves state `initial` and `previous` source contracts from invocation arguments, the captured tree, Summon slots, and Gather slots. JSON field projections must be declared by a source shape, and the selected source contract must refine the state contract. Loop membership, initial ancestry, and availability under every continuation remain separate checks and are not established by this validation.
+
+## 2026-11-08 — Combined loop-dependent checks
+
+The staged `validate_consumer_loops` entry point runs previous-input classification and loop-forest construction, checks that state `initial` is outside its own loop and `previous` is a member, then checks static group co-admission on that same final skeleton. The review and feature specimens pass. The entry point requires caller-supplied side-branch scopes and reachable bypasses; those are placeholders for analyses still to be implemented, and it does not yet prove continuation availability or constitute active Ritual validation.
+
+## 2026-11-08 — Loop depth and work ceiling
+
+Chose a maximum loop nesting depth of 8 and a worst-case GraphInstance ceiling of 100,000 Summon Activations. The staged calculation multiplies declared maximum budgets along each supplied computed scope and counts each Expansion site's template population separately, including shared templates. It refuses missing scope or population bounds and arithmetic overflow. These constants are recorded in the recurrence contract. Actual enforcement still depends on computed scopes, static fan-out limits, and integration into active validation.
+
+## 2026-11-08 — Consumer input source contracts
+
+The staged graph now checks source existence and statically known kind and JSON shape for consumer inputs and stdin. Environment delivery requires a bounded JSON scalar; stdin requires a file; retained evidence must name a command Summon's declared slot. Iteration and state sources require a declared loop entry and use their declared contracts. Expansion items and disposition values remain shape-unknown here, so their materialized delivery is allowed but scalar or file delivery is not yet proven. Scope, causal availability, evidence liveness, and output-specific slot availability remain separate analyses.
+
+## 2026-11-08 — Consumer predicate references
+
+The consumer predicate parser now permits a physical nonzero exit alongside `resolved` or `contract_failed`, because an exit gate can claim that code; the retired routing parser keeps its old classification. The staged graph checks that outcome and exhaustion references exist, known JSON comparisons match their field contracts, and predicates name cohort results instead of individual members. Reachability and exclusivity remain separate, and the engine has not yet implemented claimed-exit classification.
+
+## 2026-11-08 — Exact reuse in feedback
+
+A staged exact-reuse check follows continuation predicate dependencies and required data paths, including the reference model's X1 data-gate case. It recognizes the current loop's state or iteration number and unconditional previous-visit inputs as varying. The caller must supply the set of conditional previous inputs from reachable-state analysis; an incomplete set can miss a refusal, so this is not yet wired into the active validator. Tests cover stateless retry, the transitive data gate, and the conditional previous-input distinction.
+
+## 2026-11-08 — Legacy skipped records
+
+The current push scheduler synthesizes skipped visits and can persist them as route facts; skipped structured joins also have distinct durable decisions and blocked-path occurrences validated during recovery. The plan's item 1.4 now records the decision to retain historical decoding of `skipped` and `upstream_not_activated`, while producing neither for consumer-declared non-admission. Scheduler replacement, historical compatibility tests, reporting migration, and the remaining repository-wide inventory are still outstanding.
+
+The inventory was completed on 2026-11-09. Scheduler replacement and historical compatibility remain implementation work.
+
+## 2026-11-08 — Admission alternatives
+
+The staged graph can now compile each non-template Summon's first-visit and continuation alternatives, their required producers, and their frontiers; continuation alternatives also retain the atom-only decision point. The static group check uses the same compilation logic. The review specimen confirms `decide` is the decision point while `fold` is the continuation frontier, and the feature specimen confirms that a state slot fed by its own entry remains a previous-source requirement. Cohort/site alternatives, reachable states, and active scheduler integration remain open.
+
+## 2026-11-08 — Expansion and cohort analysis inputs
+
+Expansion sites now compile an admission alternative anchored on their collection producer; templates do not gain independent admissions. The staged cohort model keeps static members separate from Expansion populations and retains their possible result alphabets for reachable-state analysis, including cancellation in a Gather backed by a fail-fast site. A template cannot be listed as a static group member; the group names the Expansion site. This is a compiled input to the missing abstract explorer, not an implementation of its transitions.
+
+## 2026-11-08 — Real-binary fail-fast fixture
+
+Added a fail-fast real-binary test with a one-worker limit and three equivalent failing members. It asserts that exactly one member runs, the other two receive final `cancelled` records without attempts, and the stopped-outcome consumer runs, without assuming which member the scheduler selects first. The pre-existing quorum fixture now gives each gate the required two outcomes. The CLI error-code match also handles the new reserved-name errors; the first build exposed that missing cross-crate update. The binary still lacks 0.6 execution and this test is expected to remain red until the engine is implemented.
+
+The real-binary fail-fast test was run after repairing the CLI build and failed at `unsupported_schema_version` for 0.6.0, as expected for the still-unimplemented cutover. It does not yet pin the forced worker/stop interleaving or sibling continuation ownership required by phase 1.3.
+
+## 2026-11-08 — Consumer environment collisions
+
+Consumer input validation now shares the landed destination-collision implementation for environment deliveries, preserving input indices and checking Runtime and secret environment names. The `GIWRI_` namespace is refused for authored environment inputs. Materialized input overlaps remain runtime coherence checks, as in the landed graph, rather than being rejected by this environment-only validation. Runtime selection itself is still a separate required validation.
+
+## 2026-11-09 — Version boundary and topology tests
+
+The authored-surface, control, typed-flow, and recurrence documents now identify the current 0.5.1 behavior and the planned consumer-declared 0.6 replacement. This is a version boundary, not a claim that the new engine is available. The real-binary topology determinism test now runs independently for the repair, review-loop, and feature-loop specimens. All three failed at the absent `graph` command, as expected; golden documents, runtime overlays, and diagnostic references are still untested.
+
+An independent blind re-review of Y1 and Y3 found no defect or specimen-verdict change. The lineage ownership and stop/Waking serialization requirements remain to be implemented and tested under sibling resumes and a forced interleaving.
+
+The cohort review found that the reference model chooses the first of multiple `stopped` or `empty` outcomes, while the plan generally requires pairwise exclusivity. A proposed refusal was reverted because it changed the authoritative model's behavior without an identified §2 or §11 verdict change. The discrepancy is recorded in the plan's deferred table.
+
+The schema-2 GatherPopulation draft now gives a concrete semantic layout and a distinct digest domain. Its cancellation detail projects the authored group and recorded `started` classification; the execution-specific stop key and owner stay in authoritative provenance, preserving content identity across equivalent observations. A fenced unknown result can be classified started even without an observed Waking. The encoding still needs implementation, byte-level fixtures, and review alongside the eventual Gather runtime; schema 1 remains frozen.
+
+Staged input validation now rejects unknown top-level fields of Summon disposition facts and cohort result facts using the fields specified in §§4.1 and 4.7. Expansion disposition fields and nested detail shapes remain unchecked because their shapes are not yet established here. The spike does not explicitly represent disposition field projections; this check follows the authored fact shapes and does not alter the spike's cohort counting or causal-walk rules.
+
+The DNF normalizer now permits an empty result under a zero-alternative limit when a conjunction contains an empty factor. An empty conjunction still represents one true alternative and exceeds that limit. A tests-first regression and the existing DNF tests pass; the budget still applies to constructed intermediate expansions.
+
+ActivationResolution now has a staged, family-specific schema 2 when it records a named gate outcome. Schema 1 remains in use for outcome-free records and rejects an outcome field; both versions are read by the outcome projection, reuse slot projection, and CAS-reference walk. The current schema does not record the selector or exit code, so exact reuse of outcome-bearing resolutions is refused until that evidence is versioned and verified. A separately versioned ReuseDecision representation for outcome-aware witness counts is staged but cannot make an ineligible source reusable. The scheduler does not yet classify and record new gate outcomes.
+
+Schema 3 now represents selector evidence explicitly: a value selector, or an exit selector with its exact exit code. The pure exit classifier returns that evidence for a resolved gate. Schema 2 remains readable as outcome-only history, but outcome-bearing exact reuse stays disabled until the evidence is checked against the source WakingResult and preserved through substitution and recovery. No runtime gate path is wired yet.
+
+A staged verifier can compare a schema-3 exit selection to the admitted WakingResult's Waking, Activation, resolved classification, and physical exit code. It is not used to enable reuse. Its registry-wide scan must be reconciled with verified snapshots, indexing, and lineage isolation before integration.
+
+The reuse-key code now has an opt-in layout 4 carrying a canonical gate-selector contract; legacy callers retain byte-identical layout-3 keys. The staged fingerprint is not yet supplied by ActivationPlan, and outcome-bearing reuse stays disabled. The focused fingerprint test was added after the initial implementation; the layout-4 implementation was then temporarily disabled to demonstrate the test failed before being restored and passing. This records the tests-first sequencing miss explicitly.
+
+ActivationPlan currently comes from the legacy Summon type and has no validated consumer gate contract. A raw builder accepting an unrelated consumer Summon would not prove the gate belongs to that plan, so selector fingerprint wiring remains dependent on the normalized 0.6 plan path. Source WakingResult lineage verification and evidence propagation are also required before enabling outcome reuse.
+
+The terminal writer now checks schema-3 selection evidence against its WakingResult before admission: an exit selection must match the physical exit code, and a value selection requires exit zero. Legacy schemas retain their existing interpretation. Outcome-bearing reuse remains fail-closed.
+
+Recovery performs the same schema-3 check using WakingResults in the selected continuation cut. A regression covers an inherited Waking with a conflicting result in an unselected sibling cut; that sibling does not affect recovery. The 117 instance-recovery tests passed after the change.
+
+Staged AdmissionDecision semantic types now distinguish the per-scope continuation in the key from the writing owner, preserve ordered visit paths, canonicalize anchor IDs, and locally check supported predicate/evidence shapes. Unsupported cohort, exhaustion, and expansion evidence is refused explicitly. This is not a durable record: family registration, canonical encoding, transaction admission, cross-record truth, lineage verification, and reclamation remain open.
+
+The threshold process-group API now has a graceful SIGTERM operation, tested with synchronized parent and child processes in the group. This is only a primitive: no helper control channel, grace timer, forced-kill sequence, or cancellation classification is connected. A proposed fixed five-second grace and versioned live helper channel still require implementation and end-to-end verification. At this point revision 8.5 specified send-time ordering; revision 8.6 later replaced it with durable claim/commit ordering, as recorded below.
+
+An isolated v7 stop-control codec frames the existing v6 request with a bounded 16 MiB byte length and leaves subsequent stop frames readable. Legacy v6 requests and the active helper path remain unchanged, and a v6 decoder refuses the v7 header. The request buffer is zeroized on success and failure. The codec and fixed five-second provisional grace are not yet connected to helper supervision or engine cancellation.
+
+An opt-in supervised launch now retains a writable control handle after its bounded initial request. It is not called by the active launcher. Later writes are blocking and still need a bounded stop-send implementation, including ordering against completion; dropping the handle delivers EOF. Tests cover later control bytes, EOF, the legacy launch path, and initial-write timeout cleanup.
+
+The staged previous-input classifier now refuses the narrow case of a non-template optional self-read outside any loop, where no previous Activation exists. Expansion templates are left to their separate rules. This does not implement the reference model's general undeliverable-input fixpoint; a broader required-skeleton-only refusal was removed because it could reject inputs the model accepts.
+
+A separate staged U5 solver performs the reference model's greatest-fixpoint removal once a caller supplies optional-edge identities, anchor sets, and current-visit bypass facts. A staged graph adapter derives those inputs from supplied loop, scope, and bypass analyses and maps candidate IDs back to authored inputs. Real analyzed graphs match the spike's accepted `conditional_previous` case and refused `optional_from_side_branch` case. Tests also cover chained removals, alternative anchors, and the bypass exception. Complete scope and reachable-bypass analyses, broader model cross-checking, and integration into active validation remain open.
+
+The separable non-member scope rule now chooses the deepest of supplied lifted frontier scopes and refuses incomparable loop chains. A second staged helper applies lifting along a loop-parent chain using caller-supplied once-fact classifications. Computing those classifications and reachable frontier facts remains a prerequisite; neither helper is connected to active validation.
+
+A staged once-fact helper now applies the spike's continuing-state rule to supplied reachable-state observations and selected result IDs. It does not compute those observations or result sets; the reachable-state explorer and integration are still required.
+
+A restricted single-loop reachability explorer now compiles a supported Ritual, evaluates normalized outcome/disposition predicates over its exit-gate result alphabet, refuses overlapping alternatives, and constructs deduplicated pending/settled state transitions including routable final exhaustion. It assumes the entry Capture is available. For up to two supported ordinary downstream consumers it explores both settlement orders and resolved/static failure dispositions, converging equivalent final result maps and keeping loop-terminal states separate from whole-slice terminal states. It supports renamed authored identifiers and rejects unsupported constructs. It is not a general abstract-state explorer or active validator.
+
+An ordinary exit-gate result compiler now constructs the model's alphabet-independent overapproximation, including shared/outcome-specific slots and generic failure classes. It refuses unsupported contexts and detail codes. This is intentionally not the exact derived alphabet required for feasibility or coverage, and is not wired into active validation.
+
+A separate staged compiler describes only the resolved subset for supported ordinary exit gates: each declared outcome's exact exit-code set and its shared plus outcome-specific required slots. It deliberately omits failure results and does not claim complete feasibility or coverage.
+
+The same supported subset now has a disposition-level static alphabet using the authored failure-class rules shared with cohort analysis. Callers must explicitly supply the results of a whole-Ritual scan; detail predicates, physical-attempt predicates, and retained-evidence reads are refused because this abstraction does not represent them. It remains staged and unwired.
+
+A staged scan now derives the unsupported requirements from the complete ConsumerRitual, including nested `when`/`again` value, detail, and attempt atoms and downstream evidence reads. It rejects group members and expansion templates rather than treating them as ordinary Summons. The disposition-level compiler still requires these results explicitly and is not active validation.
+
+Added a real-binary stateless exact-reuse fixture with a positive varying-iteration baseline and a negative mutation. The staged exact-reuse check accepts the baseline and refuses the mutation. The new CLI test could not yet be rerun because the resolution projection's loss of `Copy` exposed compile errors in resume; those call sites need updating before its expected schema-0.6 rejection can be observed on a rebuilt binary.
+
+The resume compilation errors were corrected, and the exact-reuse and overlapping-exit real-binary validation tests then compiled and failed at the expected unsupported 0.6 schema boundary. An unclaimed-exit-zero execution fixture was also added; its report-level assertion covers `execution_failed`, but the current report does not expose the durable `unclaimed_exit` detail or its zero exit code, which still need real-binary evidence coverage.
+
+## 2026-11-09 — Bounded stop-send ordering seam
+
+The retained control handle is blocking, so a direct frame write can hold the coordinator if the helper stops reading. A separate bounded writer cannot by itself preserve the required stop/completion order: kernel process exit and coordinator observation are distinct events, and the current `Supervised::wait_draining(self)` consumes the sole completion observer. A pre-write `has_ended` poll cannot prove physical exit ordering relative to a later write; the process can exit between the poll and the syscall. A candidate integration seam would serialize wait observations and bounded nonblocking frame writes in one coordinator loop, retaining outcome state during backpressure; that alone does not prove physical exit ordering. The transport needs a trustworthy ordering mechanism consistent with §4.8 before it can classify stops. Neither transport nor stop classification is implemented; no standalone send API was added.
+
+## 2026-11-09 — Exit-gate classification
+
+The staged pure classifier recognizes claimed exit codes, including nonzero ones, validates the selected outcome's slots and shared slots, and records unclaimed exits with the typed `unclaimed_exit` detail. Signal and timeout classification stays with the existing physical-failure path. The caller must provide one observation for every declared slot; duplicate observations are refused. Runtime slot collection, application of the outcome's resolved slots, and recording the exit evidence needed for reuse remain outstanding.
+
+A staged bounded causal-walk helper now selects the causally latest producer among supplied anchor histories, stops at the enclosing-round boundary, and returns an absent slot without falling back to an older producer. Tests cover cross-path ancestry, incomparable producers, a nested-round boundary, and malformed history; the targeted tests and clippy passed. Building the graph from verified durable lineage and integrating the selected values into `ResolvedInputSet` remain open.
+
+An independent review confirmed the bound follows the reference walk: earlier visits of the reader's own loop remain in its enclosing round. A further regression reads a fact from two visits earlier within that round; all four targeted walk tests pass.
+
+The classifier now also returns only the selected outcome's resolved slots and shared slots; other outcomes' slots are excluded, and failures expose no resolved slots. A targeted test failed before the addition and all six exit-classifier tests pass afterward. Runtime still has to use this projection when recording a resolution.
+
+The AdmissionDecision RecordKind and digest domain are registered, with identity tests. Until its typed durable codec and ownership rules land, recovery and CAS reference traversal explicitly refuse an admitted record of that family. The record is not emitted by the active scheduler.
+
+A staged schema-1 AdmissionDecision codec now round-trips the currently supported key, selector, and evidence variants and rejects malformed or unsupported shapes. It enforces consumer grammar's local detail/attempt constraints; allowed anchor families, selected-lineage membership, pinned-definition matching, and cross-record truth remain verifier obligations. The codec is not connected to admission, recovery, or CAS traversal, which continue to fail closed for admitted decisions.
+
+An independent codec review confirmed the corrected local predicate checks and owner/key distinction. It also identified duplicate LoopVisit IDs in a scope path as an invalid local shape; the constructor and decoder now reject them while preserving path order. All 15 focused codec tests pass. Anchor fact-family membership remains a cross-record verification obligation rather than an incomplete local allowlist.
+
+The `Exhaustion` family is registered, and a staged codec records its writer, scope continuation, loop entry, and final visit. Five codec tests pass. Independent review confirmed that these fields do not yet establish the exact decision-point frontier needed for causal traversal, and that nested-scope verification depends on the parent-qualified LoopVisit work. Recovery and CAS reference traversal still refuse the family.
+
+The reference model creates an Exhaustion fact directly from the final visit's `again` frontier; it does not create an AdmissionDecision for a next visit that is never admitted. A proposal to reference such a decision was therefore rejected. The eventual record must preserve the frontier and enough evaluated evidence for verification without assuming that extra admission.
+
+The restricted single-exit-loop reachability explorer passes 16 focused tests and strict ritual clippy, including state and transition ceilings. It enumerates visit ordinals, supports only its documented subset, and is not wired into validation. An independent review found its budget shape guard too permissive; a tests-first fix now refuses authored or resolved budgets outside `1..=100`.
+
+## 2026-11-09 — Stop/completion ordering mechanisms
+
+The landed `GroupLeader::has_ended` uses `waitid(WNOWAIT|WNOHANG)`: it safely answers whether exit is observable without releasing the PID/group identity, but returns no kernel exit timestamp. `pidfd` readiness or `SIGCHLD`/`signalfd` would improve wait integration and avoid polling, but likewise gives readiness/observation rather than an atomic ordering with a pipe write. A `has_ended` check followed by a nonblocking write still has a physical race between those syscalls. Holding an engine mutex around completion publication and stop issuance gives a sound total order for engine decisions, not for the earlier physical exit: a child may have exited while its completion has not yet been observed or committed.
+
+The helper topology adds relay stages. Engine stdin is stage 1's pipe; stage 1 currently reads the whole v6 request, then starts stage 2 with a new request pipe and waits. Stage 2 is PID 1 in the new PID namespace and owns the payload PID and `waitpid`; the engine sees only the helper report on inherited stdout. A v7 streaming implementation therefore needs stage 1 to relay a bounded stop frame to stage 2 and stage 2 to arbitrate it against payload completion. A single stage-2 loop can serialize receipt/handling of stop and `waitpid` observations, but cannot infer physical exit order from a stop frame accepted earlier by the engine. `poll`/`epoll` readiness for both descriptors does not create a cross-event timestamp or tie-break rule. Sending SIGTERM from the engine's current process group is not a substitute: that group contains helper stages as well as the payload, and would terminate the reporting/supervision path; it also would not timestamp the payload's earlier exit. The `terminate`/`end` process-group primitives protect targeting and cleanup, not event ordering.
+
+No ordinary mechanism inspected can implement the literal physical rule “payload exited before engine pipe-write” with certainty across that relay. Ptrace exit stops or privileged kernel tracing would be materially different and intrusive execution contracts, not a small transport slice. The implementable boundary is an explicitly coordinator-ordered semantic: terminal observation/publication and stop issuance compete under one group-occurrence serialization; whichever transition wins determines the durable disposition, and the helper's bounded control relay is an effect of the stop transition. This preserves the reference model's total ordering if its abstract completion event is defined as engine-observed completion, but differs from prose that means physical kernel exit. Under that boundary, an already-exited but not-yet-observed payload can be cancelled. The frozen §4.8 wording must be resolved explicitly before implementation claims equivalence; this investigation does not silently redefine it. No production code or protocol activation changed.
+
+An isolated audit test at reference commit `11681037` reproduced both physical orderings with delayed relay and publication: both map to the reference model's same pending state, although §4.8 requires different final results. It confirms the model cannot currently verify the distinction, not that any replacement rule is correct. A local pidfd probe also showed SIGTERM returning success for a known exited, unreaped child. The finding is potentially Major; a semantic fix needs an extended reference-model check under 0.5h before any plan fold. The canonical spike worktree remains unchanged.
+
+An independent code-grounded review agreed that this is plausibly Major: the chosen ordering can change a member's disposition, artifact availability, and downstream inputs. The isolated spike's opt-in transition extension and bounded fail-fast comparisons pass, and the tested acceptance/refusal codes and member disposition sets match the frozen preset. They do not prove that publication ordering is equivalent to physical ordering or settle the exact publication linearization point. They also do not fully characterize backpressure and every crash point; §4.8's existing recovery fence cancels an unpublished result after GroupStop even if its process had already exited. Keep the plan's physical rule unchanged until a concrete correction, including its artifact and recovery consequences, has been verified under 0.5h. The uncommitted audit spike is at `/tmp/giwri-admission-order-spike-20261109`; it must never be merged into the product branch.
+
+The isolated spike was then extended with a durable per-member stop claim competing with terminal commit, crash loss of transient delivery state, idempotent redelivery, group member/artifact assertions, and two-crash tests. Eleven targeted lifecycle tests and bounded §2 group/§11 pair comparisons passed; exhaustive group crash-dispatch exceeded 4,000,000 states. An independent review judged the candidate sufficiently specified for a narrow Major fold while explicitly noting that registry atomicity, independent-writer merge behavior, protocol details, exhaustive group recovery, and Y3 remain unproven. Revision 8.6 therefore adopts the claim/commit winner rule and records those obligations; it deliberately changes outcomes for an exited but uncommitted member whose stop claim wins. The reference spike branch and canonical worktree remain unchanged.
+
+The landed content store preserves directly to the CAS before the terminal registry transaction, so a mutex cannot enforce the no-cancelled-partial-output rule across a crash. A further isolated spike models durable private staging and a settlement reservation before CAS publication. Its bounded specimen and crash-prefix tests pass under an explicit staging-durability assumption; missing or corrupt staging after reservation holds the settlement rather than cancelling it. This reservation can win before the terminal record is admitted, changing revision 8.6's stated commit cut. Independent review supported a narrow Major fold, recorded in revision 8.7; filesystem durability, per-member arbitration, reclamation, and cross-store recovery are not implemented or proven.
+
+## 2026-11-12 — Outcome sets and occurrence-bound conditional inputs
+
+The owner clarified that **disposition** is a singular engine fact
+(`resolved`, `execution_failed`, etc.) while **outcome** names a
+Ritual-authored classification that may be a **set**. A failed classifier
+does not convey a successful empty set. Exact-compatible reuse preserves
+the outcome set under the current Activation's causal identity.
+
+The follow-up recurrence design clarified that a conditional producer
+**not selected for one visit** needs an authoritative negative-eligibility
+basis in the causal graph even though no Activation executed. A
+conditionally required current-occurrence input therefore pins the
+settled classifier fact and an explicit absence when the outcome label is
+not present; it never substitutes an older visit's output. Ordinary
+optional/historical causal-latest reads retain their distinct meaning.
+No new `skipped` disposition or fictitious Activation is introduced.
+
+The independent [PR #157](https://github.com/cordillera-labs/giwri/pull/157)
+reference-model spike extended authored results with label sets and
+current-occurrence guarded inputs. Its final experimental CI run on
+2026-11-12 passed the adversarial conditional recurrence tests, generic
+CAS projection regressions, and full standalone reference-model suite.
+The tests cover selected/excluded/failed recurrence, all subsets of
+three conditional branches, nested loop resets, same-classifier
+overlapping OR, and independent classifiers. The implementation is on
+`spike/conditional-eligibility-recurrence`, not in the production engine.
+
+The documentation fold is in
+[conditional outcomes and causal eligibility](../docs/conditional-outcomes-and-causal-eligibility.md).
+It supersedes the earlier singleton/mutually-exclusive Summon outcome
+assumption in 0.6 and establishes guarded required inputs as a separate
+contract from ordinary optional history. The historical 0.5.1 routing
+and singleton record decoders remain readable.
+
+**Architecture-freeze blockers remain narrowly scoped:** exact terminal
+selector/slot rules including empty sets and claimed nonzero exit codes;
+multi-label cohort member counting; conditional Expansion/Gather
+reconvergence; crash/lineage recovery of guard proofs; and canonical
+outcome-set/guard-proof/reuse record encodings. The spike's
+`GuardProof` and `out_set` are reference-model representations, not
+a frozen serialized schema or TOML grammar.

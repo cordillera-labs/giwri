@@ -355,13 +355,31 @@ Once accepted, the resulting values are canonicalized/preserved exactly as if th
 
 ## 10. Typed result envelopes
 
-The existing architecture reserves typed result-envelope values for future producer output policy.
+The implemented 0.5.1 architecture reserves typed result-envelope values
+for **producer output policy**. The planned 0.6 architecture instead
+interprets declared result selectors as **consumer-readable semantic
+classification facts**, without producer routing. See
+[conditional outcome sets and causal eligibility](conditional-outcomes-and-causal-eligibility.md).
 
-The generic `json` primitive is a natural substrate for that work, but the two concepts should not be collapsed.
+The generic `json` primitive is a natural substrate for that classification,
+but three concepts must remain distinct:
 
-A typed result envelope is a **workflow/control contract** over one or more semantic values.
+- a **JSON semantic value** is an immutable structured value, whose fields
+  have no intrinsic scheduler meaning;
+- an **authoritative outcome set** is a finite set of ritual-authored labels
+  established only by a successfully resolved Activation and the pinned
+  selector contract; multiple labels may hold, including none;
+- an **engine disposition** is a singular terminal execution/contract fact,
+  which is not an authored classification label.
 
-A JSON value is only an immutable structured value.
+Thus a classifier's structured JSON artifact may support several named
+outcomes, but consumers are admitted from the **recorded result
+classification**, not by interpreting ambient JSON in CAS. A failed
+classifier has no authoritative empty outcome set. Exact reuse must verify
+that the recorded outcome set is compatible with the same selector contract.
+
+A typed result envelope is a **workflow/control contract** over one or more
+semantic values; it is not itself a new JSON value type.
 
 For example:
 
