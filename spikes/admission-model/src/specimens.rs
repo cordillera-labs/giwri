@@ -2084,7 +2084,8 @@ pub fn conditional_mixed_gather() -> Ritual {
     r.site("tasks", "task", "prepare_collection.items", &[0, 2]);
     r.summon("task")
         .input("expansion.item")
-        .out("ok", &["report"]);
+        .out("ok", &["report"])
+        .crash();
     r.gather("collected", "tasks", vec![]);
     r.summon("static_review")
         .when(outcome("classify", "static_changed"))
