@@ -574,7 +574,7 @@ The landed spelling of `input` and `stdin` is unchanged. `from` names a source. 
     - It also holds when the alternative excludes the producer, as for an input from the review Gather under `test_shards: fail`.
     - Previous-visit inputs (§4.4) use this same rule, at the admission of the visit they are read in. Revision 3 tested them at the decision point instead, which refused deterministic inputs (F7).
   - **Timing-dependent inputs.** An input is timing-dependent when, in some reachable state that satisfies the alternative, its producer can be cancelled (§4.8). Such an input must be optional, and `giwri check` lists it. This test uses the reachable states rather than syntax, so it is exact for restricted result alphabets (F11).
-- **`<producer>.disposition`** is a reserved fact source. It is a json value `{ disposition, outcome, detail }` describing the producer's settled result, and it is not a slot the producer wrote. For a cohort gate it is the order-free cohort result (§4.7).
+- **`<producer>.disposition`** is a reserved, engine-projected fact source, not a slot the producer wrote. Historical records used the JSON shape `{ disposition, outcome, detail }`. A planned 0.6 resolved result must expose a versioned canonical **`outcomes` set** alongside singular `disposition` and `detail`; the exact versioned JSON member layout is not yet frozen. For a group/Gather it exposes the authoritative cohort result (§4.7).
 - **`evidence-from`** keeps its landed meaning: the retained candidate of a slot after `execution_failed` or `contract_failed` (`docs/authored-surface-schema.md:369`). With `optional = true` it is easy to author, because it is absent when no candidate was retained.
 - **`expansion.item`** is a reserved source, legal only in an expansion template (§4.9).
 
@@ -633,7 +633,7 @@ state.<name> = { kind = "…", shape = …, initial = "<source>", previous = "<m
   - its `again` atoms;
   - its `state.*.previous` sources;
   - the loop's **previous-visit inputs**: inputs, of *any* member, that the walk (§5.4) *may* resolve to an earlier visit. They are classified statically, with no marker, by one non-iterative construction (U3):
-    1. Build the **required skeleton** from every dependency except optional inputs and the entry's `again` and `previous`: non-optional inputs, `when` atoms, `state.initial`, and the cohort and expansion edges. It must be acyclic; a cycle of required reads with no loop to close it is refused, located. When making one read of the cycle optional would let a loop close it, the refusal says so (V4; see the located messages below).
+    1. Build the **required skeleton** from every dependency except optional inputs and the entry's `again` and `previous`: unconditional non-optional inputs, `when` atoms, `state.initial`, and the cohort and expansion edges. For a *conditional required* input, the classifier predicate producer is an unconditional skeleton dependency but the selected source producer is a dynamic requirement **only if its label holds in the current occurrence**; it is never classified as an ordinary previous-visit back-edge. It must be acyclic; a cycle of required reads with no loop to close it is refused, located. When making one read of the cycle optional would let a loop close it, the refusal says so (V4; see the located messages below).
     2. Compute loops and members (§5.2) on it, with `again` and `previous` as the back-edge dependencies.
     3. **Definitions.** A loop visit **holds** `M` when `M` is a member of that loop, or `M`'s computed scope (§5.2) is inside it, as for a side branch. A producer `P` is **upstream in `M`'s visit** when `P` is in a loop whose visit holds `M`, and `P` is a required-skeleton ancestor of `M`. An optional input of `M` from `P`, where `P` is in a loop whose visit holds `M`, is a **previous-visit input** when `P` is not upstream in `M`'s visit, or when, in some reachable state satisfying some admission alternative of `M` (§7.1), `P` is impossible in `M`'s visit (V3, W2, W3). It belongs to the innermost such loop. "Some reachable state" matters: in `transitive_bypass`, `m` requires `k`, and `k` runs on `p` *or* `g: fail`, so only some states satisfying `m` skip `p`.
     4. That loop must be `M`'s innermost loop or a loop nested inside it. If it encloses `M`'s innermost loop, every earlier visit of it lies outside `M`'s round, so the read is refused as undeliverable (V1).
@@ -936,7 +936,7 @@ Back edges are declared, so loop structure is computed rather than inferred.
 For a Summon `C`, take each alternative `A` of its `when`, or the single implicit alternative "inputs resolved". For a loop entry's visit n+1, take each alternative of `again`.
 - **Requirements of `A`.** These are:
   - the producers named by `A`'s atoms;
-  - `C`'s non-optional inputs that are not previous-visit inputs;
+  - `C`'s unconditional non-optional inputs that are not previous-visit inputs; for a conditional required input, its **classifier** unconditionally, plus the selected source producer **only if** the authoritative current-occurrence outcome set contains its guard label;
   - for a loop entry's visit 1, the slot `initial` sources;
   - for visit n+1, the `previous` sources.
 - **Frontier of `A`.** The requirements whose nodes are not strict skeleton ancestors of another requirement's node.
@@ -964,7 +964,7 @@ For a Summon `C`, take each alternative `A` of its `when`, or the single implici
 
 ### 5.4 Input resolution: the bounded causal walk
 
-**The rule.** An input from producer `P`, read by `C`, resolves to the **causally latest Activation of `P` in `C`'s causal history, without leaving `C`'s enclosing visit**: the `P` in that history that no other `P` in it causally follows. If there is none, the input is absent if optional, and unsatisfied otherwise. This is "the most recent `P` before me, within my round" (owner decision), and it is the only resolution rule. The cases below are consequences of it, not separate rules.
+**The ordinary historical lookup rule.** An **unguarded** input from producer `P`, read by `C`, resolves to the **causally latest Activation of `P` in `C`'s causal history, without leaving `C`'s enclosing visit**: the `P` in that history that no other `P` in it causally follows. If there is none, the input is absent if optional, and unsatisfied otherwise. This is "the most recent `P` before me, within my round" (owner decision), governing ordinary input and optional historical reads. **Current-occurrence guarded sources use the separately declared rule above;** they must not walk into previous visits through a negative-selection fence. The cases below describe ordinary lookup, not an override of conditional eligibility.
 
 "Latest", not "first met on some path": walking each path back separately can meet different `P`s first. In §2.2, `decide#2` reading `summarize.summary` meets `summarize#2` through its anchor, but `summarize#1` along `check#2 ← review#2 ← fold#1 ← decide#1`. `summarize#1` is an ancestor of `summarize#2`, so the latest is `summarize#2` (U2).
 
@@ -1148,11 +1148,11 @@ A pure function of one validated Ritual definition, identified by its definition
   - its stable id: the authored name, and for a virtual node its owner;
   - its kind, and its computed scope (§5.2);
   - its **role**: Ritual entry, lead-in, loop entry, member, continuation-only, exit consumer, side branch, template, or cohort gate;
-  - its declared outcomes;
+  - its declared **outcome-label set contract** (including potentially co-holding labels), separate from engine disposition;
   - its source location (file, line, column), so a view can jump to the definition. Today the grammar reads `toml::Value` and keeps only key-path locations (`crates/giwri-grammar/src/reader.rs:20-35`). Phase 4 adds a span-preserving parse that records spans in a **location side table** keyed by node and edge ids. Locations are outside definition identity (contract `:168`), so the document is the digest-identified topology plus that side table, and editing whitespace changes the table but not the digest.
 - **Edges.** One per §5.1 dependency, each carrying:
   - its source and target;
-  - its kind: input, optional input, previous-visit input, `when` atom, `again` atom, `initial`, `previous`, collection, template, Gather, or cohort member;
+  - its kind: input, optional input, **conditionally required current-occurrence input plus classifier guard**, previous-visit input, `when` atom, `again` atom, `initial`, `previous`, collection, template, Gather, or cohort member;
   - the outcome or disposition it is conditioned on, and the DNF alternative it belongs to;
   - whether it is a back-edge dependency, which is what separates the acyclic skeleton from the full graph.
 - **Loops.** For each loop:
@@ -1322,7 +1322,7 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 
 ### Phase 3 — Domain, sandbox, threshold
 
-- [ ] 3.1 Add the `cancelled` disposition, the `group_stop`, `outcome_unmatched`, `group_outcome_unmatched`, and `gather_outcome_unmatched` detail codes, and the outcome on resolutions.
+- [ ] 3.1 Add the `cancelled` disposition and `group_stop` / cohort unmatched detail codes; reserve legacy `outcome_unmatched` decoding until successful-empty classification is resolved, and store **canonical authored outcome sets** (not only one outcome) on resolved Activations.
 - [ ] 3.2 Add the sandbox `TerminalOutcome` and the helper-protocol stop request: termination, grace, forced kill. Partial output never reaches the CAS.
 
 ### Phase 4 — Grammar
@@ -1425,11 +1425,11 @@ Vary the completion order, and assert identical admissions and inputs, apart fro
 11. **Declared outcomes.** Cover:
     - exit 1 giving `resolved`/`fail` with slots read;
     - exit 2, and an unclaimed exit 0, giving `execution_failed`;
-    - an unmatched `value` giving `contract_failed`/`outcome_unmatched`;
+    - classifier no-match behavior (successful empty outcome set versus explicit failed/exhaustive contract), **pending focused 0.6 classification decision**; keep the old `contract_failed`/`outcome_unmatched` fixture as a historical baseline until that decision;
     - a missing outcome-specific slot;
     - a stdout-selected outcome;
     - exact reuse substituting the outcome;
-    - overlapping selectors refused.
+    - overlapping value/exit outcome labels **co-holding on a resolved result** without duplicate admission; independently racing admission alternatives remain refused unless exclusive.
 12. **Stateless retry.** An `ok`/`retry` gate. Exact reuse is refused without a varying input, and accepted with `iteration.number`.
 13. **Groups without fail-fast.** Cover:
     - the reviewers quorum, including a crashed reviewer;
