@@ -1212,6 +1212,92 @@ impl<'m> Engine<'m> {
         }
     }
 
+    /// Verify the committed, occurrence-bound guard evidence using only the
+    /// pinned definition and the authoritative fact closure of this state.
+    /// It deliberately does not invent skipped Activations, inspect CAS by
+    /// producer name, or recompute an admission using wall-clock order.
+    ///
+    /// The fact-level spike has no physical RecordRegistry or lineage cuts;
+    /// production must additionally verify the selected continuation cut.
+    pub fn verify_guard_proofs(&mut self, st: &St) -> Vec<String> {
+        let mut errors = Vec::new();
+        for (&reader, a) in &st.acts {
+            let reader_key = self.it.key(reader).clone();
+            let node = &self.m.nodes[reader_key.node];
+            let inputs = node.inputs.clone();
+            if !inputs.iter().any(|inp| inp.selected_by.is_some()) {
+                continue;
+            }
+            if a.inputs.len() != inputs.len() || a.guards.len() != inputs.len() {
+                errors.push(format!("{}: malformed pinned input/guard lengths", self.describe(reader)));
+                continue;
+            }
+            for (i, inp) in inputs.iter().enumerate() {
+                let Some(AtomC::Outcome(classifier, label)) = &inp.selected_by else {
+                    if a.guards[i].is_some() {
+                        errors.push(format!("{}: unexpected proof at input {i}", self.describe(reader)));
+                    }
+                    continue;
+                };
+                let Some(proof) = &a.guards[i] else {
+                    errors.push(format!("{}: missing proof at input {i}", self.describe(reader)));
+                    continue;
+                };
+                let Some(fact_key) = self.it.facts.get(proof.classifier as usize).cloned() else {
+                    errors.push(format!("{}: proof references unknown fact at input {i}", self.describe(reader)));
+                    continue;
+                };
+                let scope = self.prefix_for(self.m.scope[*classifier], reader_key.scope);
+                if fact_key.node != *classifier || scope != Some(fact_key.scope) {
+                    errors.push(format!("{}: wrong classifier/visit at input {i}", self.describe(reader)));
+                    continue;
+                }
+                let Some(classifier_fs) = st.facts.get(&proof.classifier) else {
+                    errors.push(format!("{}: classifier proof missing from record closure at input {i}", self.describe(reader)));
+                    continue;
+                };
+                let Some(classified) = self.spec(proof.classifier, classifier_fs) else {
+                    errors.push(format!("{}: classifier not settled at input {i}", self.describe(reader)));
+                    continue;
+                };
+                if classified.disp != Disp::Resolved {
+                    errors.push(format!("{}: classifier not resolved at input {i}", self.describe(reader)));
+                    continue;
+                }
+                let is_selected = classified.has_outcome(label);
+                if is_selected != proof.selected {
+                    errors.push(format!("{}: incorrect membership proof at input {i}", self.describe(reader)));
+                }
+                match (&a.inputs[i], is_selected) {
+                    (Val::Absent, false) => {}
+                    (Val::Fact(source), true) => {
+                        let Some(src_key) = self.it.facts.get(*source as usize) else {
+                            errors.push(format!("{}: selected source fact invalid at input {i}", self.describe(reader)));
+                            continue;
+                        };
+                        let producer = inp.src.producer();
+                        let source_scope = producer.and_then(|p| self.prefix_for(self.m.scope[p], reader_key.scope));
+                        if producer != Some(src_key.node) || source_scope != Some(src_key.scope) {
+                            errors.push(format!("{}: selected source from wrong occurrence at input {i}", self.describe(reader)));
+                            continue;
+                        }
+                        let valid = st.facts.get(source).and_then(|fs| self.spec(*source, fs))
+                            .is_some_and(|sp| match &inp.src {
+                                SrcC::Slot(_, slot) => sp.disp == Disp::Resolved && sp.slots.contains(slot),
+                                SrcC::Disp(_) => true,
+                                _ => false,
+                            });
+                        if !valid {
+                            errors.push(format!("{}: selected source lacks authoritative value at input {i}", self.describe(reader)));
+                        }
+                    }
+                    _ => errors.push(format!("{}: selected/absent input disagrees with proof at input {i}", self.describe(reader))),
+                }
+            }
+        }
+        errors
+    }
+
     /// Resolve a producer strictly within the reader's current visit (or
     /// its owning ancestor scope). Unlike the bounded historical walk this
     /// never searches a previous visit, so a gate's explicit "not selected"
