@@ -107,6 +107,16 @@ The exact reuse key/witness and `ActivationResolution` must include or verify th
 
 No new engine disposition is justified by this design. Existing historical `skipped` / `upstream_not_activated` decoding remains for 0.5.1-era records; **new 0.6 pull admission must not mint these synthetic Activations**.
 
+**Candidate selector and persistence closure (2026-11-12).** The
+[conditional admission record-freeze protocol](conditional-admission-record-freeze.md)
+specifies a focused candidate for the still-open cases: all matching
+labels, successful empty sets after normal exit zero, claimed nonzero
+exits, unioned selected-slot requirements, atomic admission/proof
+records, canonical reuse witnesses, and mixed dynamic population
+closure. The [follow-up spike PR #159](https://github.com/cordillera-labs/giwri/pull/159)
+adds executable specimens. These changes are **not yet a verified
+production classifier or frozen canonical record encoding**.
+
 ## 6. Reference-model evidence and limits
 
 The `spike/conditional-eligibility-recurrence` branch extends the independent admission reference model, not the production coordinator. On 2026-11-12, the experimental workflow passed its adversarial recurrence tests, generic CAS-projection regressions, and full reference-model suite. The [graph corpus](https://github.com/cordillera-labs/giwri/blob/spike/conditional-eligibility-recurrence/spikes/admission-model/CONDITIONAL-EDGE-CASES.md) covers:
