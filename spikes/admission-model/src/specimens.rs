@@ -2063,3 +2063,37 @@ pub fn conditional_independent_classifiers() -> Ritual {
         .ok(&["combined"]);
     r
 }
+
+
+/// C12: one completed classifier may select an ordinary Summon, a mapped
+/// Expansion/Gather branch, both, or neither. The join is conditional on
+/// exactly the closed current-occurrence populations.
+#[must_use]
+pub fn conditional_mixed_gather() -> Ritual {
+    let mut r = Ritual::new("conditional-mixed-gather");
+    r.summon("classify")
+        .input("project.capture")
+        .out_set(&[], &["flags"])
+        .out_set(&["map_changed"], &["flags"])
+        .out_set(&["static_changed"], &["flags"])
+        .out_set(&["map_changed", "static_changed"], &["flags"]);
+    r.summon("prepare_collection")
+        .when(outcome("classify", "map_changed"))
+        .input("classify.flags")
+        .ok(&["items"]);
+    r.site("tasks", "task", "prepare_collection.items", &[0, 2]);
+    r.summon("task")
+        .input("expansion.item")
+        .out("ok", &["report"]);
+    r.gather("collected", "tasks", vec![]);
+    r.summon("static_review")
+        .when(outcome("classify", "static_changed"))
+        .input("classify.flags")
+        .ok(&["report"]);
+    r.summon("join")
+        .input("classify.flags")
+        .require_if("collected.population", "classify", "map_changed")
+        .require_if("static_review.report", "classify", "static_changed")
+        .ok(&["joined"]);
+    r
+}
