@@ -3,6 +3,7 @@
 **Status:** Proposed product architecture and implementation plan (2026-11-12); not a modification to settled GIWRI execution semantics.
 **Branch:** `feat/interactive-workbench`, based on `ui/prototype-convergence`.
 **Core reference:** A coding agent edits a persistent private project, invokes the ordinary build/test/benchmark/lint Ritual, inspects its measured results, and repeats. That same reusable Ritual is also embedded in a larger agentic bug-fix Ritual.
+**Preimplementation designs:** [S0 measured session-sandbox mechanism spike](2026-11-12-workbench-sandbox-mechanism-spike.md); [session-to-Ritual dispatch integration contract](../docs/workbench-session-ritual-dispatch-contract.md). Both are proposed, not implemented or measured.
 
 ## Product position
 
@@ -119,6 +120,12 @@ Do not treat a transcript as ground truth for resource cost, tests passing, caus
 Compare results by appropriate dimensions: Ritual revision/component lineage, input snapshot, Runtime realization, platform/cohort, toolchain and test definition, execution environment, and whether results were reused. A pass-rate claim must specify denominator, time window, and cohort; a runtime comparison must not silently mix differently scoped measurements or reuse-substituted results.
 
 Link session-level outcomes to Ritual results to investigate questions such as “Did adding this test Ritual reduce failed bug-fix attempts?” and “Which interactive debug paths commonly become successful automated fixes?” Avoid promoting observational correlations to causal claims without controlled comparisons.
+
+## Milestone-1 proof boundary
+
+The first **product acceptance milestone** spans the minimal necessary portions of slices 1–3 below. It is not complete when a sandboxed terminal merely opens. An unprivileged, persistent session must edit a real small Rust project, invoke the **real GIWRI engine** against immutable snapshot A, change source and invoke the same pinned test Ritual against snapshot B, observe and compare the two authoritative results, then close and reopen the desktop without losing its session, workspace, transcript, or run links. Duplicate request/recovery cases must not produce duplicate graph instances. See D-01–D-14 in the dispatch contract.
+
+Before production implementation, S0 must demonstrate the required host isolation and truthful resource enforcement on a specified Linux host; the dispatch library seam must separate project authority storage from the frozen session Capture source, and preallocate stable run identity before admission. Do not consider a passed simulated command or an unsandboxed test a substitute for these gates.
 
 ## Implementation slices
 
