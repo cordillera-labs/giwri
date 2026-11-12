@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
-use crate::cohort::{evaluate, stop_fires, Eval};
+use crate::cohort::{evaluate_members, stop_fires_members, Eval};
 use crate::config::{
     AdmissionIdentity, AttachmentRule, ClaimRegistration, CoConjunct, Config, ContinuationKeys,
     GroupBody, HistoryRule, LaunchPoint, LeaveDirection, MemberFinal, NestedVisitLookup, Recovery,
@@ -2055,9 +2055,9 @@ impl<'m> Engine<'m> {
         out
     }
 
-    fn member_result(&self, st: &St, f: u32) -> Option<String> {
+    fn member_labels(&self, st: &St, f: u32) -> Option<Vec<String>> {
         let fs = st.facts.get(&f)?;
-        self.spec(f, fs).map(ResultSpec::member_result)
+        self.spec(f, fs).map(ResultSpec::member_labels)
     }
 
     fn cohorts(&mut self, st: &mut St) -> bool {
@@ -2125,13 +2125,13 @@ impl<'m> Engine<'m> {
                     cont: self.kc(st),
                 };
                 let sid = self.it.fact(sk);
-                let settled: Vec<String> = members
+                let settled: Vec<Vec<String>> = members
                     .iter()
                     .filter(|&&f| matches!(st.facts.get(&f), Some(FS::Settled(_))))
-                    .filter_map(|&f| self.member_result(st, f))
+                    .filter_map(|&f| self.member_labels(st, f))
                     .collect();
                 if let Some(ff) = &coh.fail_fast {
-                    if !st.facts.contains_key(&sid) && stop_fires(ff, &settled, n) {
+                    if !st.facts.contains_key(&sid) && stop_fires_members(ff, &settled, n) {
                         let dup = st.facts.keys().any(|&f| {
                             let k = self.it.key(f);
                             f != sid
@@ -2155,14 +2155,14 @@ impl<'m> Engine<'m> {
                     continue;
                 }
                 let stopped = st.facts.contains_key(&sid);
-                let results: Vec<String> = members
+                let results: Vec<Vec<String>> = members
                     .iter()
-                    .filter_map(|&f| self.member_result(st, f))
+                    .filter_map(|&f| self.member_labels(st, f))
                     .collect();
                 let res = if coh.outcomes.is_empty() {
                     0
                 } else {
-                    match evaluate(&coh.outcomes, &results, stopped) {
+                    match evaluate_members(&coh.outcomes, &results, stopped) {
                         Eval::Outcome(i) => u8::try_from(i).unwrap(),
                         Eval::Unmatched => UNMATCHED,
                         Eval::Overlap(v) => {
