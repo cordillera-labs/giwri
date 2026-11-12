@@ -7,7 +7,7 @@
 
 ## S0 hypothesis and boundaries
 
-A Linux execution host running as a dedicated unprivileged OS identity can maintain a long-lived, interactive, private development environment with a PTY, arbitrary child processes, native coding-agent harnesses, and a private mutable workspace. It can enforce a declared session-level protection profile, take a consistent project snapshot for a normal GIWRI Ritual, and safely terminate or recover after disconnection and host failure. The UI and session processes are independent: closing Tauri does not kill work; losing the host *may* end processes but cannot erase durable session history or worktree.
+A Linux execution host running as a dedicated unprivileged OS identity, **with optional narrowly brokered host preparation where necessary**, can maintain a long-lived, interactive, private development environment with a PTY, arbitrary child processes, native coding-agent harnesses, and a private mutable workspace. It can enforce a declared session-level protection profile, take a consistent project snapshot for a normal GIWRI Ritual, and safely terminate or recover after disconnection and host failure. The UI and session processes are independent: closing Tauri does not kill work; losing the host *may* end processes but cannot erase durable session history or worktree.
 
 Do not extend `Waking` to mean an interactive environment. Reuse isolation **mechanisms** from `giwri-sandbox` if proven suitable, not `Sandbox::launch`'s one-Waking lifecycle. In particular, the current two-stage helper uses `PR_SET_PDEATHSIG`, constructs a fixed-root/private PID namespace, and waits for one payload. It cannot simply be repurposed as a reconnectable session by treating one Waking as immortal. Session termination and enforcement evidence are distinct from `EffectiveResourceCeilings`.
 
@@ -25,6 +25,27 @@ Proposed `SessionEnforcementProfile` contains independent *requested*, *enforced
 
 No kernel version, filesystem, AppArmor profile, or cgroup controller availability is assumed. Host capabilities must be detected and measured at admission.
 
+## Linux privilege boundary: evaluate direct, delegated, and Senashul-backed modes
+
+**Open decision, not a commitment to root:** GIWRI must not assume its unprivileged Workbench host can acquire kernel controllers, quotas, or systemd delegated units on every Linux installation. Equally, a missing controller does not justify running the agent or the Workbench host as root. S0 must compare three supported-host hypotheses on the **same realistic fixture and same requested enforcement profile**:
+
+1. **Direct unprivileged:** GIWRI's root-owned, packaged sandbox helper with its existing AppArmor confinement where needed, an unprivileged Workbench host, kernel user namespaces, and cgroup/file quota facilities already delegated by administrator setup. No standing elevated GIWRI daemon.
+2. **Preprovisioned systemd delegation:** a root-owned installer or systemd unit establishes a fixed, owner-controlled cgroup slice/delegation and storage substrate once; at runtime the unprivileged host manages only resources inside its delegate. Setup privilege does not become runtime privilege.
+3. **Optional Senashul broker:** GIWRI calls a reviewed Senashul native OS adapter over its Unix-domain-socket API for **typed, session-scoped resource preparation and control** that genuinely needs system authority. Senashul's `docs/privileged-operation-boundary.md` rules apply: no root shell, executable template, generic privileged process launch, arbitrary PID/cgroup control, or general filesystem writer. Its current `docs/architecture.md` explicitly does **not** offer sandbox construction or workload supervision; new host-resource operations would need design and implementation there. Senashul's README calls its current v0 experimental and not a hardened production security boundary. It is a candidate, **not** an available dependency.
+
+A small GIWRI-owned minimal privileged helper is a **fallback design hypothesis** only if neither systemd delegation nor Senashul can provide the required safety/lifecycle without becoming an OS-wide generic manager. Compare its privileged code size, attack surface, packaging and auditing against Senashul; do not build both. The selected implementation must leave the client/agent host API unchanged, keep GIWRI usable without Senashul where preprovisioned permissions suffice, and preserve the ability to execute on other machines later.
+
+**Candidate Senashul operation family** (names are examples for review, **not implemented Senashul APIs**):
+- `sandbox.resource.provision {session_id, approved_profile_id, requested_limits}`: allocate an exclusively owned resource handle and enforce exact maxima using a root-controlled template/namespace; bind to kernel-authenticated GIWRI service identity and configured roots; never accept an arbitrary target UID, cgroup path, unit name, mount destination, script or executable.
+- `sandbox.resource.freeze | thaw | terminate | release {handle, expected_generation}`: operate **only** on resources this adapter provisioned for that caller, with explicit retry/idempotency and terminal-state semantics. Never accept a raw PID or a caller-derived path.
+- `sandbox.resource.inspect {handle}`: return observed cgroup/controller/quota enforcement and process counts, distinct from assertions. Root-owned receipts/audit and generation checks allow reconciling an interrupted request. The Workbench supervisor remains responsible for actual PTYs, the agent, namespace-contained workloads and snapshots.
+
+Do not route the ordinary session `exec`, child-process launch, mount-tree materialization, network preview, GIWRI History/CAS, or Ritual dispatch through Senashul. If the chosen kernel mechanism **requires privileged namespace construction**, explicitly evaluate whether its narrowly reviewed fixed helper fits Senashul's operation model; otherwise isolate that mechanism behind a GIWRI-specific installed helper. Do not smuggle a container engine or privileged `systemd-run` arbitrary-unit launcher through a purportedly typed Senashul operation.
+
+**Privileges and caller identity:** Senashul authenticates peer UID through the kernel, but an agent that somehow reaches the socket with the same effective UID may appear indistinguishable. Prove that payloads lack access to the broker socket and GIWRI host credentials, and evaluate distinct host/payload identities or explicit verified workload binding. Any broker adapter must verify resource ownership in its own durable registry, prevent caller-chosen unit/path/PID rebinding, and compare expected generation before mutation. An opaque `session_id` is a correlator, not an authentication credential.
+
+**Outcome contract:** an approved broker operation may be interrupted after an actual OS effect. Before retry, query broker-owned receipts plus kernel/systemd state. Treat unknown effects as `needs_reconciliation`, not as `safe_to_retry`; do not create second resources or thaw/kill the wrong target. A policy rejection or unavailable Senashul is a truthful host capability/refusal, not an invitation to relax the requested profile.
+
 ## Candidate mechanisms (experiment, not decision)
 
 1. **User/mount/PID/IPC/UTS/network namespaces, pivot-root, Landlock, fixed payload identity** using the existing helper's proven setup primitives; add a session-specific supervisor that owns PTYs and persistent process lifetimes. Compare `PR_SET_PDEATHSIG` behavior and a surviving local host process. Respect the existing requirement that engine authority stays outside payload namespaces.
@@ -37,7 +58,7 @@ For mechanism background only: Linux kernel cgroup-v2 guide https://docs.kernel.
 
 ## Required test hosts and reproducibility
 
-**Host A:** actual target unprivileged Linux development machine as configured, including AppArmor/userns policy and cgroup delegation. **Host B:** clean VM of a stated supported Linux release with an intentionally documented service/account and controlled permissions. **Host C (negative):** VM/container with user namespace and/or cgroup controller access denied. Do not mutate the developer's host security policy to force a pass; record policy and use the test VM for privileged experiments.
+**Host A:** actual target Linux development machine as configured, including AppArmor/userns policy, preexisting delegation, and whether Senashul is installed. **Host B:** clean VM of a stated supported Linux release with a documented least-privilege service/account, testing both preprovisioned delegation and an isolated prototype of typed brokered operations (only after security review). **Host C (negative):** VM/container with user namespace, broker connection, policy approval, and/or cgroup controller access denied. Where possible, compare direct, preprovisioned and broker-assisted variants on the **same host/configuration**. No test may casually loosen the developer workstation's system-wide security controls. Do not mutate the developer's host security policy to force a pass; record policy and use the test VM for privileged experiments.
 
 Every trial emits: kernel/release, distro, userns restrictions, LSM/landlock status, mount/filesystem, cgroup mount and available/delegated controllers, active identity, isolation backend, requested limits, observed enforcement, exit/refusal code, stdout/stderr fragment (redacted), and test assertion. Keep trial scripts/rust test fixtures in a dedicated spike directory, not production paths. Record privileged-only runs as mechanism evidence, **not unprivileged product success**.
 
@@ -60,6 +81,11 @@ Every trial emits: kernel/release, distro, userns restrictions, LSM/landlock sta
 | S0-13 | Wrong UID, expired permission, malicious tool request, symlink escape, bind-mount trick | Host broker rejects; sandbox payload cannot impersonate host authority; paths/FDs remain anchored |
 | S0-14 | Restart with stale cgroup/mount/PTY/socket; repeat cleanup | Deterministic adoption/termination policy; no leaked mount, cgroup, listener, or credentials |
 | S0-15 | Invoke real GIWRI test Ritual on frozen session snapshot (integration specimen) | Stable snapshot, authoritative run IDs, unchanged session tree, result visible after reconnection; detailed contract belongs to dispatch document |
+| S0-16 | Direct unprivileged vs predelegated systemd vs broker-assisted host with identical resource profile | Explicit mechanism/privilege inventory, same isolation and resource assertions, or located refusal; no preferred outcome assumed |
+| S0-17 | Agent tries broker socket/privileged endpoint; forged session ID, cross-session handle, raw PID, path, unit or UID | Request rejected or operation shape unrepresentable; peer identity and adapter ownership independently checked |
+| S0-18 | Deny/propose/allow policy, broker unavailable, config generation changes, concurrent identical provision requests | No unauthorized resource, no privilege fallback; one resource per authorized request; clear approval/denial receipts |
+| S0-19 | Kill broker after OS effect but before response, then restart; release/terminate racing a new session | Inspect and reconcile real kernel resources; no duplicate allocation, stale-handle kill, orphaned controller or false success |
+| S0-20 | Remove Senashul from host using predelegated mode; install Senashul with no new approved operations | GIWRI remains functional under predelegation; cannot assume broker capabilities merely from its presence |
 
 For S0-08, `cgroup.freeze` plus observed `frozen=1` is only a candidate: verify **all** writers are members of the controlled subtree, including background services, and that the session cannot create a writable alias outside it. A torn copy after concurrent edits is an immediate failure. If quiescence is not provable, M1 dispatch refuses rather than invoking a Ritual against a fiction. Resume/unfreeze must happen in a cleanup guard even when snapshotting fails.
 
@@ -71,9 +97,9 @@ For S0-08, `cgroup.freeze` plus observed `frozen=1` is only a candidate: verify 
 4. Compare baseline ordinary-copy and fast-path CoW correctness using the same source tree and post-edit digests; report physical space and elapsed time as observations, not requirements for a correctness pass.
 5. Record a matrix per host: `enforced`, `refused`, `not available`, or `not tested` per dimension. `not available` never becomes `passed`.
 
-**GO:** all mandatory isolation, ownership, terminal, persistence and consistent-snapshot cases pass unprivileged on the explicitly supported target host configuration; resource limits advertised as required are actually enforced for a process tree; adversarial escape attempts fail; cleanup has no unaccounted descendants; the S0-15 GIWRI invocation preserves its authority boundaries. A plain-shell-only S0 GO does *not* establish harness compatibility or remote transport.
+**GO:** all mandatory isolation, ownership, terminal, persistence and consistent-snapshot cases pass with a **documented unprivileged session host**, using either preprovisioned OS delegation or a reviewed typed privileged-resource broker on the explicitly supported target host configuration. Resource limits advertised as required must be enforced for a process tree; adversarial escape attempts fail; cleanup has no unaccounted descendants; the S0-15 GIWRI invocation preserves its authority boundaries. Record separately whether host preparation needed privileged assistance. A plain-shell-only S0 GO does *not* establish harness compatibility or remote transport.
 
-**CONDITIONAL GO:** the strict profile passes on a documented clean VM but not on typical hosts; a narrower, transparently labeled profile is safe and useful. Specify installation/packaging requirements and exactly which limits are unavailable. No silent degradation. Product M1 must require an environment meeting its declared minimum profile.
+**CONDITIONAL GO:** the strict profile passes only with a documented OS administrator install, predelegation or broker service; or only in a clean VM, while a narrower transparently labeled profile is safe and useful elsewhere. Specify installation/packaging requirements and exactly which limits are unavailable. No silent degradation. Product M1 must require an environment meeting its declared minimum profile.
 
 **NO GO:** isolation/cleanup cannot be established, snapshot consistency is unprovable, a quota claims control but fails a descendant test, or completing the path would require granting untrusted payload direct engine/history authority.
 
@@ -81,7 +107,7 @@ For S0-08, `cgroup.freeze` plus observed `frozen=1` is only a candidate: verify 
 
 - Reproducible fixtures and test invocation scripts with no persistent system-policy changes.
 - Host capability / enforcement matrix and crash/fault evidence.
-- Comparison of session isolation designs with measured failure modes.
+- Comparison of unprivileged, systemd-predelegated, optional Senashul native-adapter, and minimal privileged-helper hypotheses with measured failure modes, privilege inventories, and service-dependency costs.
 - Chosen `SessionSandbox` / `SessionSupervisor` interface, or documented blocker; no divergence in existing Waking semantics.
 - A short decision record covering supported Linux target, mandatory versus optional limits, materialization backend/correctness fallback, snapshot-quiescence method, process ownership and cleanup, and feasibility of remote-capable host separation.
 
