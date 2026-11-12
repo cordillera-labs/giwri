@@ -74,7 +74,12 @@ fn nonzero_value_gate_and_unclaimed_exit_have_no_label_set() {
     let exits = Contract { common_slots: vec![], rules: vec![
         LabelRule { label: "fixed".into(), selector: Selector::ExitCodes(vec![1,2]), slots: vec![] },
     ]};
-    let r = classify(&exits, &observed(0, &[])).unwrap();
+    // A process that exits normally may resolve without matching any
+    // named outcome, even when its author declared exit-code selectors.
+    let empty = classify(&exits, &observed(0, &[])).unwrap();
+    assert_eq!(empty.disposition, Disp::Resolved);
+    assert_eq!(empty.outcomes, Some(vec![]));
+    let r = classify(&exits, &observed(3, &[])).unwrap();
     assert_eq!(r.disposition, Disp::ExecutionFailed);
     assert_eq!(r.outcomes, None);
     assert_eq!(r.detail.as_deref(), Some("unclaimed_exit"));
@@ -112,4 +117,14 @@ fn no_reuse_across_different_selector_contracts_even_when_slot_values_equal() {
     assert!(!compatible_reuse(&c, &incompatible, &o, &a));
     let forged = Answer { outcomes: Some(vec!["auth".into()]), ..a };
     assert!(!compatible_reuse(&c, &c, &o, &forged));
+}
+
+#[test]
+fn reuse_contract_comparison_is_canonical_under_authoring_reordering() {
+    let c = value_contract();
+    let o = observed(0, &[("flags", strv("none"))]);
+    let answer = classify(&c, &o).unwrap();
+    let mut reordered = c.clone();
+    reordered.rules.reverse();
+    assert!(compatible_reuse(&c, &reordered, &o, &answer));
 }
