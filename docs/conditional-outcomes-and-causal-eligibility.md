@@ -2,7 +2,7 @@
 
 **Status:** Architecture amendment, supported by a passing **fact-level** reference-model spike; **not** an implemented 0.6 runtime contract or a persistence-schema freeze.
 
-**Evidence:** [conditional eligibility and recurrence spike](../spikes/admission-model/CONDITIONAL-EDGE-CASES.md) on `spike/conditional-eligibility-recurrence`, [PR #157](https://github.com/cordillera-labs/giwri/pull/157), with the reference-model workflow green on 2026-11-12. The spike branch is not merged into this design branch: its fixtures and implementation are experimental, whereas this document is the intended authored/control contract. The existing [consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md) remains the implementation roadmap, amended by the rules here.
+**Evidence:** [conditional eligibility and recurrence spike](https://github.com/cordillera-labs/giwri/blob/spike/conditional-eligibility-recurrence/spikes/admission-model/CONDITIONAL-EDGE-CASES.md) on `spike/conditional-eligibility-recurrence`, [PR #157](https://github.com/cordillera-labs/giwri/pull/157), with the reference-model workflow green on 2026-11-12. The spike branch is not merged into this design branch: its fixtures and implementation are experimental, whereas this document is the intended authored/control contract. The existing [consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md) remains the implementation roadmap, amended by the rules here.
 
 ## 1. Distinguish execution from meaning
 
