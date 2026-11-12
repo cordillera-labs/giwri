@@ -519,8 +519,12 @@ evidence and successful empty classification; the precise
 `AdmissionDecision`/`ResolvedInputSet` negative-proof encoding;
 source/lineage cut verification; exact-reuse key/witness compatibility;
 multi-label cohort member counting; failure and crash reconstruction.
-Close these against the [adversarial corpus and remaining proof gates](conditional-outcomes-and-causal-eligibility.md)
-before freezing 0.6 record bytes.
+Close these against the [adversarial corpus](conditional-outcomes-and-causal-eligibility.md)
+and the [candidate conditional admission record protocol](conditional-admission-record-freeze.md)
+before freezing 0.6 record bytes. The latter specifies the proposed
+classifier/no-match policy, admission-proof ownership, registry atomicity,
+continuation-cut verification, and required real-binary/crash fixtures;
+its examples are **not** a verified canonical encoding.
 
 ## 17. RitualRevision records — historical identity and CAS body identity settled
 
