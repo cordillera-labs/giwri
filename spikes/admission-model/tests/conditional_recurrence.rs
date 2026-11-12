@@ -392,3 +392,51 @@ fn mixed_conditional_population_is_statically_valid() {
     let r = check(&m);
     assert!(r.accepted(), "conditional mixed Gather graph rejected: {:?}", r.refusals);
 }
+
+
+#[test]
+fn negative_eligibility_proof_survives_restart_and_rejects_forgery() {
+    let m = model(&s::conditional_recurrence_security());
+    let (mut e, mut state) = boot(&m);
+    settle(&mut e, &mut state, "round", "round#1", 0);
+    let class1 = settle(&mut e, &mut state, "classify", "round#1", 0);
+    let sec1 = settle(&mut e, &mut state, "security", "round#1", 0);
+    settle(&mut e, &mut state, "join", "round#1", 0);
+    settle(&mut e, &mut state, "decide", "round#1", 0);
+    settle(&mut e, &mut state, "round", "round#2", 0);
+    let class2 = settle(&mut e, &mut state, "classify", "round#2", 1); // excluded
+    let join2 = one(&e, &state, "join", "round#2");
+    assert_eq!(state.acts[&join2].inputs[1], Val::Absent);
+    assert!(e.verify_guard_proofs(&state).is_empty());
+
+    // An idempotent replay preserves the proof without a skipped Activation.
+    let mut recovered = state.clone();
+    e.step(&mut recovered);
+    assert_eq!(recovered, state);
+    assert!(e.verify_guard_proofs(&recovered).is_empty());
+
+    let mut wrong_label = recovered.clone();
+    wrong_label.acts.get_mut(&join2).unwrap().guards[1].as_mut().unwrap().selected = true;
+    assert!(!e.verify_guard_proofs(&wrong_label).is_empty(),
+        "forged positive membership must be refused");
+
+    let mut wrong_visit = recovered.clone();
+    wrong_visit.acts.get_mut(&join2).unwrap().guards[1].as_mut().unwrap().classifier = class1;
+    assert!(!e.verify_guard_proofs(&wrong_visit).is_empty(),
+        "previous-visit classifier proof cannot authorize current absence");
+
+    let mut stale_value = recovered.clone();
+    stale_value.acts.get_mut(&join2).unwrap().inputs[1] = Val::Fact(sec1);
+    assert!(!e.verify_guard_proofs(&stale_value).is_empty(),
+        "previous successful security report is not a current selected value");
+
+    let mut absent_basis = recovered.clone();
+    absent_basis.facts.remove(&class2);
+    assert!(!e.verify_guard_proofs(&absent_basis).is_empty(),
+        "absence of classifier record is not a negative classification");
+
+    let mut changed_basis = recovered.clone();
+    changed_basis.facts.insert(class2, FS::Settled(0)); // now selected
+    assert!(!e.verify_guard_proofs(&changed_basis).is_empty(),
+        "altering authoritative classifier meaning invalidates the pinned proof");
+}
