@@ -478,3 +478,28 @@ fn mixed_gather_recurrence_is_statically_admissible() {
     let r = check(&m);
     assert!(r.accepted(), "mixed Gather recurrence rejected: {:?}", r.refusals);
 }
+
+
+#[test]
+fn mapped_failure_remains_a_member_of_selected_gather_population() {
+    let m = model(&s::conditional_mixed_gather());
+    let (mut e, mut state) = boot(&m);
+    settle(&mut e, &mut state, "classify", "", 1); // selected map
+    settle(&mut e, &mut state, "prepare_collection", "", 0);
+    settle(&mut e, &mut state, "tasks", "", 2);
+    let members = facts(&e, &state, "task", "");
+    assert_eq!(members.len(), 2);
+    state.facts.insert(members[0], FS::Pending(1)); // execution failure
+    state = e.apply_raw(&state, Ev::Settle(members[0]));
+    assert!(facts(&e, &state, "collected", "").is_empty());
+    state.facts.insert(members[1], FS::Pending(0));
+    state = e.apply_raw(&state, Ev::Settle(members[1]));
+    let population = one(&e, &state, "collected", "");
+    let join = one(&e, &state, "join", "");
+    assert_eq!(state.acts[&join].inputs[1], Val::Fact(population));
+    assert_eq!(e.spec(members[0], &state.facts[&members[0]]).unwrap().disp, Disp::ExecutionFailed);
+    // A Gather that declares *no count outcome predicate* records the
+    // terminal population, including failures. The consuming Summon can
+    // inspect it; it is not a claim that all mapped members succeeded.
+    assert!(state.viol.is_empty(), "{:?}", state.viol);
+}
