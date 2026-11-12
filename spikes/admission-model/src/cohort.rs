@@ -331,15 +331,15 @@ fn compositions(n: u64, k: usize, i: usize, counts: &mut Vec<u64>, f: &mut dyn F
 /// Returns every cohort outcome reachable over all settlement orders and all
 /// cancellation choices, plus the number of distinct reduced states visited.
 #[must_use]
-pub fn symmetric_outcomes(
+pub fn symmetric_outcomes_members(
     outcomes: &[(String, CohortForm)],
     ff: Option<&FailFast>,
-    oracle: &BTreeMap<String, u64>,
+    oracle: &BTreeMap<Vec<String>, u64>,
 ) -> (BTreeSet<Eval>, usize) {
-    // Reduced state: per result r, (pending with oracle r, settled r, cancelled
-    // with oracle r), plus whether the stop fired. Members with the same oracle
-    // result are interchangeable, so counts are a sound and complete quotient.
-    let keys: Vec<String> = oracle.keys().cloned().collect();
+    // Reduced state: per *member label set*, (pending with oracle outcome,
+    // settled, cancelled), plus whether a stop fired. Multiple labels are
+    // not additional members, even under reduced interleaving exploration.
+    let keys: Vec<Vec<String>> = oracle.keys().cloned().collect();
     let n: u64 = oracle.values().sum();
     type S = (Vec<u64>, Vec<u64>, Vec<u64>, bool);
     let init: S = (
@@ -355,19 +355,19 @@ pub fn symmetric_outcomes(
         if !seen.insert((pend.clone(), set.clone(), can.clone(), stopped)) {
             continue;
         }
-        let settled: Vec<String> = keys
+        let settled: Vec<Vec<String>> = keys
             .iter()
             .zip(&set)
             .flat_map(|(k, &c)| std::iter::repeat_n(k.clone(), c as usize))
             .collect();
-        let stop_now = stopped || ff.is_some_and(|ff| stop_fires(ff, &settled, n));
+        let stop_now = stopped || ff.is_some_and(|ff| stop_fires_members(ff, &settled, n));
         if pend.iter().all(|&p| p == 0) {
             let mut results = settled.clone();
             results.extend(std::iter::repeat_n(
-                "cancelled".to_string(),
+                vec!["cancelled".to_string()],
                 can.iter().sum::<u64>() as usize,
             ));
-            out.insert(evaluate(outcomes, &results, stop_now));
+            out.insert(evaluate_members(outcomes, &results, stop_now));
             continue;
         }
         for i in 0..keys.len() {
@@ -387,4 +387,18 @@ pub fn symmetric_outcomes(
         }
     }
     (out, seen.len())
+}
+
+
+/// Compatibility wrapper: the historical explorer supplies scalar result
+/// names, which are singleton member label sets in the new semantics.
+#[must_use]
+pub fn symmetric_outcomes(
+    outcomes: &[(String, CohortForm)],
+    ff: Option<&FailFast>,
+    oracle: &BTreeMap<String, u64>,
+) -> (BTreeSet<Eval>, usize) {
+    let members: BTreeMap<Vec<String>, u64> =
+        oracle.iter().map(|(key, n)| (vec![key.clone()], *n)).collect();
+    symmetric_outcomes_members(outcomes, ff, &members)
 }
