@@ -395,6 +395,17 @@ fn structural(m: &Model, rep: &mut CheckReport) {
                 if a.gate && lifted == Some(l) {
                     continue;
                 }
+                // With max_visits=1 the abstract state space has only a
+                // final visit: every matching result becomes a once-fact and
+                // therefore lifts to root. That must not make a correctly
+                // local, named gate invalid. Its 'again' still produces the
+                // ordinary Exhaustion fact at the budget boundary.
+                let one_visit_gate = m.nodes[x].max_visits == Some(1)
+                    && a.gate
+                    && m.ctx[p] == Some(l);
+                if one_visit_gate {
+                    continue;
+                }
                 let nested = lifted.is_some_and(|ll| ll != l && m.loop_encloses(l, ll));
                 rep.refuse(
                     if nested {
