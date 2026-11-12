@@ -4,6 +4,8 @@
 **Status:** Authorized; implementation in progress (owner authorized phases 1–9 on 2026-11-08)
 **Revision:** 8.7 (semantics frozen under §10 item 0.5h). Revision 3 merged `agent-plans/2026-10-10-recurrence-input-dataflow-redesign.md` into this plan and folded in review round 2. Revisions 4–6 folded in the reference-model spike's findings F1–F11, N1–N6, and R1–R6; revision 6 replaced per-Activation *attachment* with a single computed scope (§5.2). Revision 7 folded in S1–S5, and 7.1 corrected its template rule. Revision 8 folds in review round 3 and two owner decisions: inputs resolve by one bounded causal walk, with previous-visit reads from any loop member and no marker; and §3.1 states the execution model plainly (§16). Revision 8.1 makes the walk return the causally latest fact (owner decision) and folds the spike's U1–U5. Revision 8.2 folds V1–V4, applying the same owner decision to every in-loop read (V3). Revision 8.3 folds W1–W5 and defines once when a producer is upstream of a reader in its visit. Revision 8.4 folds X1 and freezes the semantics (owner decision 2026-11-08; see §10 item 0.5h). Revision 8.5 folds review round 4 under that rule: record ownership for lineage recovery (Y1, Major), stop-check atomicity (Y3), and wording in §3.1 and §2 (§16). Revisions 8.6 and 8.7 fold spike-checked Major stop-order and crash-safe settlement corrections (§4.8, §16). Implementation of phases 1–9 is **authorized** (owner, 2026-11-08). The spike (`agent-plans/2026-11-07-admission-reference-model-spike.md`, phase 0 of §10) is authorized.
 **Scope:** Replace GIWRI's producer-routed (push) control model with consumer-declared admission (pull), and restate bounded recurrence on top of it.
+
+**2026-11-12 architecture amendment (after revision 8.7):** The validated [conditional outcome-set and causal-eligibility design](../docs/conditional-outcomes-and-causal-eligibility.md) changes the planned 0.6 semantics: resolved Summons may produce a **set** of ritual-authored outcome labels, and consumers may declare **current-occurrence conditional required inputs** with negative eligibility proofs. Earlier singular/mutually-exclusive outcome and ordinary-optional-input assertions in this plan are superseded where they disagree with that amendment. The reference model is green, but selector rules, durable encodings, and the listed cross-feature cases are **not yet schema-frozen**; keep the remainder of revision 8.7's commitments unless explicitly superseded.
 - A Summon declares its outputs, its inputs, and the conditions under which it runs. The scheduler computes the execution graph from those declarations.
 - Loops are declared at their entry. They carry engine-selected state and iteration inputs, nest, run in sequence, and exhaust into routable facts.
 - Parallel results are consumed through **cohort gates**: concurrency groups and Gathers. Both share one count-outcome vocabulary.
@@ -26,7 +28,7 @@ The deliberate supersessions are listed in §8.
 
 ## 1. Decision
 
-> **A Summon never names its consumers.** It records facts: artifacts in the CAS, one terminal disposition with its detail, and, for a gate, one declared outcome. Every Summon declares what it needs (`input`, `stdin`) and when it runs (`when`, and `again` for a loop entry). Whether a Summon runs is a deterministic function of recorded facts.
+> **A Summon never names its consumers.** It records facts: artifacts in the CAS, one terminal disposition with its detail, and a finite **set of declared semantic outcomes** on a resolved Activation. Every Summon declares what it needs (`input`, `stdin`) and when it runs (`when`, and `again` for a loop entry). Whether a Summon runs is a deterministic function of recorded facts.
 
 The owner decided this on 2026-11-07, after comparing push and pull directly. The owner recalls pull as the original intent of the comparative analysis.
 
@@ -41,7 +43,7 @@ The owner decided this on 2026-11-07, after comparing push and pull directly. Th
 - **Locality.** Adding a repair Summon, a tracker, or a second reviewer never edits the producer. Fan-out and parallel paths fall out of the dependency graph.
 
 **What push did better, and how pull keeps it.**
-- **A choice in one place.** Kept by gates: declared, exclusive outcomes (§4.2).
+- **A classification in one place.** Kept by a resolved classifier's declared outcome set, which consumers independently query (§4.2).
 - **Immediate "nothing handles this".** Kept by quiescence and default terminal outcomes (§6).
 - **"What runs after B".** Kept by the computed-graph view (§7.4).
 
@@ -539,15 +541,15 @@ Facts are immutable. A Summon writes nothing about successors.
 
 This is the whole model in plain terms. The rest of the plan makes each sentence precise.
 
-1. **Summons record facts.** A Summon runs a process, and the engine records what it produced: artifacts in the CAS, one disposition, and, for a gate, one declared outcome. A Summon never names who uses its results.
-2. **Consumers declare what they need.** Each Summon lists its inputs, and optionally a `when` condition over other Summons' outcomes or dispositions. With no `when`, it runs as soon as its required inputs exist. One exception: a Summon whose results only the loop's *next* visit uses, such as `fold` in §2.2, runs only when the loop will go round again (§4.4, "continuation-only").
+1. **Summons record facts.** A Summon runs a process, and the engine records what it produced: artifacts in the CAS, one disposition, and (when resolved) a possibly empty set of ritual-authored outcome labels. A Summon never names who uses its results.
+2. **Consumers declare what they need.** Each Summon lists its inputs, and optionally a `when` condition over other Summons' outcome-set membership or dispositions. Conditional required inputs may additionally depend on a completed classifier's labels, binding only to producers of the same occurrence. With no `when`, it runs as soon as its required inputs exist. One exception: a Summon whose results only the loop's *next* visit uses, such as `fold` in §2.2, runs only when the loop will go round again (§4.4, "continuation-only").
 3. **The scheduler admits whatever is ready.** It repeatedly asks, of every Summon: are its conditions now true on recorded facts? If so, it admits it, exactly once for that place in the run. Because this is a pure function of facts, any coordinator gets the same answer.
 4. **Loops are visits.** A loop entry declares a budget (`max_visits`) and when to go round again (`again`). Each time round is a **visit**, and a nested loop's visits live inside one visit of its parent, giving paths like `prep#2/plan#1`. An inner loop starts again at visit 1, with a fresh budget, in every visit of its parent.
    - **Members.** A loop's members are its entry and every Summon on a dependency path from the entry to what its `again` reads. Summons that only consume the loop's result, such as `report`, `escalate`, or §2.3's outer `review`, are outside it. `giwri graph` shows each loop's members.
    - **Your round** is the current visit of the loop enclosing your own loop, or the whole run at top level. It contains every visit of your own loop so far.
 5. **Inputs are the most recent fact before you, within your round.** An input from Summon `P` resolves by walking back through what caused this Summon, and taking the latest `P` found (§5.4). "Before you" is causal, never wall-clock: `P` is before you only if you depend on it, directly or through others. If that latest `P` did not write the slot you read, for example because it failed, the input is absent; the walk does not fall back to an older `P`. In practice:
    - a Summon you depend on in the same visit gives this visit's fact, when it ran in this visit;
-   - a Summon later in the loop, a parallel sibling you do not depend on, the reader itself, or one this visit skipped, gives the most recent earlier visit's fact (usually the previous visit's), and nothing on visit 1;
+   - for an **ordinary historical/optional causal-latest read**, a Summon later in the loop, a parallel sibling you do not depend on, the reader itself, or one this visit did not admit, may give the most recent earlier visit's fact (usually the previous visit's), and nothing on visit 1; a **current-occurrence guarded input** is different and must stop at the current visit's proven non-selection;
    - a Summon before the loop gives the same fact on every visit;
    - a Summon inside a loop that has finished gives its latest fact from that loop: the finishing visit's if that visit ran it.
 
@@ -576,54 +578,29 @@ The landed spelling of `input` and `stdin` is unchanged. `from` names a source. 
 - **`evidence-from`** keeps its landed meaning: the retained candidate of a slot after `execution_failed` or `contract_failed` (`docs/authored-surface-schema.md:369`). With `optional = true` it is easy to author, because it is absent when no candidate was retained.
 - **`expansion.item`** is a reserved source, legal only in an expansion template (§4.9).
 
-### 4.2 Declared outcomes (Summon gates)
+**Conditional inputs (planned 0.6).** In addition to unconditional and ordinary optional inputs, the author may declare a *current-occurrence conditional required source*: a completed classifier and a named label determine whether a source from this visit is required. On positive selection, the current producer must supply the required value (or the consumer waits/blocks); on negative selection, the input is pinned explicitly `Absent` with the exact classifier fact as its proof. **Never search prior visits for a guarded source.** Failure to obtain an authoritative completed classifier does not prove exclusion. The spike builder `require_if(...)` is illustrative only; final TOML field names are not frozen. See [the detailed 0.6 contract](../docs/conditional-outcomes-and-causal-eligibility.md).
 
-A **gate** is a Summon, group, or Gather that declares `outcomes`. Outcomes are named, mutually exclusive answers, each a *successful* execution. This section covers Summon gates. Groups and Gathers use count outcomes (§4.7).
+### 4.2 Declared outcomes (Summon classification)
 
-```toml
-outcomes.pass = { exit = 0 }
-outcomes.fail = { exit = [1, 2] }
-outcomes.complete = { value = "verdict.complete", eq = true, slots = ["approval"] }
-```
+**Disposition is an engine-defined singular terminal fact. Outcomes are an unordered set of ritual-authored semantic labels**, available only on an authoritatively `resolved` Activation (including an exact-compatible substituted resolution). A completed classifier may hold several labels simultaneously, or no labels. A failed, conflicted, pending, or never-admitted Activation does **not** supply a negative/empty outcome set. Summons remain semantically generic; only the Ritual author knows what a label means.
 
-**Selectors.**
-- **`exit`:** an exit code or a list of codes.
-- **`value`:** a comparison on a declared json slot field, with the landed comparison vocabulary.
+The reference model uses `out_set(&["auth_changed", "api_changed"], &["flags"])`, but that Rust builder is **not** the final TOML grammar. The intended selector grammar still draws from exit status or declared structured JSON values. Each applicable predicate contributes a label; predicates are not pairwise exclusive by default. Canonical labels are sorted and deduplicated. Downstream `outcome = "auth_changed"` checks set membership, not equality to one global selected outcome.
 
-A gate's selectors are all of one kind and pairwise disjoint, so they are exclusive by construction. Validation proves disjointness. A gate has at least two outcomes.
+**Important limit:** revision 8.7's exact exit/value terminal classification is not automatically rewritten by the fact-level spike. Claimed nonzero exits, required and outcome-specific slots, unclaimed exit zero, selector absence, no-match failure versus valid empty sets, and the conversion of value predicates to authoritative labels need a separate terminal-classifier proof before the 0.6 grammar and resolution schema are frozen. A missing result contract is never evidence that a failed classifier selected no labels.
 
-**Outcome-specific slots.**
-- A slot listed in an outcome's `slots` is required under that outcome, and never resolved under the others.
-- A slot listed under no outcome is required under every outcome.
+**Outcome-specific slots.** A required slot may be conditional on a named outcome, but several outcomes can co-hold. Validation must establish the union of all requirements of every true label, while preserving shared-slot obligations. Neither the previous "exactly one selector" rule nor a first-match choice is valid for this design. The exact all-matching classification and contract-failure order is an open focused conformance task (§12 and [the amendment](../docs/conditional-outcomes-and-causal-eligibility.md)).
 
-**Classification of an exit gate.**
-1. If an outcome claims the exit code, including exit 0, and that outcome's required slots validate, the result is `resolved` with that outcome.
-   - This supersedes the contract's "a nonzero process has no successful JSON slot" for claimed exit codes only.
-   - `classify` (`crates/giwri-engine/src/terminal.rs:1033-1046`) must read slots for a claimed nonzero exit.
-2. If no outcome claims the exit code, the result is `execution_failed`. That includes exit 0 when no outcome claims it. A future automatic retry policy may apply only here: a declared outcome is an answer, not a failure. Today every attempt is final (`AttemptAuthority::Final`, `crates/giwri-engine/src/terminal.rs:918-935`). The `attempt` *atom* is unrelated: it reads the governing physical outcome (§4.3), and must learn that a claimed exit code is not `execution_failed` (`crates/giwri-grammar/src/route_attempt.rs:66-80`).
-3. A required slot that is missing or invalid gives `contract_failed`, with today's slot detail.
+**Exact reuse.** The current Activation receives a current-run `ActivationResolution` with the verified outcome set and declared slot values. The reuse key/decision must bind the pinned selector contract and validate evidence from the reused source; equal output bytes alone cannot prove equivalent classifications. Historical singleton resolutions remain readable through their versioned schema; new records need one canonical set, not two competing fields.
 
-**Classification of a value gate.**
-1. A nonzero exit is `execution_failed`, as today.
-2. On exit 0, the required slots must validate, or the result is `contract_failed` with today's slot detail.
-3. If exactly one outcome matches, the result is `resolved` with it. If none matches, it is `contract_failed`, with the new detail code `outcome_unmatched`.
-
-**Without `outcomes`.** A Summon has one implicit outcome on exit 0 (`resolved`), which is today's behaviour.
-
-**Agent gates are ordinary processes.** An agent writes files, or captured stdout through a slot `stream` adapter, into the CAS. Its outcome is selected from those artifacts or from its exit status. There is no agent-specific channel.
-
-**Outcomes and exact reuse.**
-- The selected outcome is recorded in the `ActivationResolution`.
-- It is part of the exact-reuse witness, and is substituted together with the slot values (`crates/giwri-engine/src/reuse_lookup.rs:172-177`).
-- An exit-selected outcome is reuse-eligible only when the exit code is part of the recorded resolution.
+**Groups and Gathers.** Their existing count-outcome semantics remain unchanged provisionally. Counting a member that carries multiple labels must count the *member once*, not one vote per matching label; this is a pending reference-model proof, not an accepted silent change to cohort encodings.
 
 ### 4.3 `when`, the admission condition
 
-`when` is a predicate over settled facts. Its keys replace the landed route-predicate spellings, whose `source` meant a value path (`crates/giwri-grammar/src/route_rule.rs:177-190`):
+`when` is a predicate over settled facts; `outcome` atoms test membership in a resolved producer's outcome **set**. Its keys replace the landed route-predicate spellings, whose `source` meant a value path (`crates/giwri-grammar/src/route_rule.rs:177-190`):
 
 | Atom | Holds over |
 | --- | --- |
-| `{ producer = "<p>", outcome = "<name>" }` | a gate's declared outcome. This is the normal way to consume a decision. |
+| `{ producer = "<p>", outcome = "<name>" }` | membership of one ritual-authored label in a successfully resolved producer's outcome set. |
 | `{ value = "<p>.<slot>.<field…>", <comparison> }` | a resolved json artifact. It implies that artifact is required. |
 | `{ producer = "<p>", disposition = "<d>", detail = {…} }` | a disposition and its detail, mainly failures. `detail` uses the landed `RouteDetail` form: `code`, plus that code's evidence field. |
 | `{ producer = "<p>", disposition = "<d>" }` | a settled disposition alone. Landed route grammar requires one of `source`, `detail`, or `attempt` beside a disposition (`route_rule.rs:177-183`); `when` allows it bare, which is what `after` (§4.6) needs. |
@@ -634,7 +611,7 @@ A gate's selectors are all of one kind and pairwise disjoint, so they are exclus
 
 **Normal form.** Every `when` and `again` is normalized to disjunctive normal form. Each disjunct, a conjunction of atoms, is an **alternative** with its own frontier and anchor (§5.3).
 
-**Exclusivity.** The alternatives of one predicate must be pairwise exclusive over reachable states (§7.1). At most one alternative holds for a given visit of the Summon's computed scope (§5.2). So a Summon is admitted at most once per visit of its scope, and the `AdmissionDecision` records which alternative held. A side branch, whose scope is the loop it reads from, is therefore admitted once per visit (F2).
+**Membership and exclusivity.** A single predicate combining several outcome labels from the **same completed producer occurrence** is evaluated as one atomic membership test against that immutable outcome set; multiple true labels do not create competing alternatives. The spike normalizes `any` of same-producer outcome atoms to `OutcomeAny`. Alternatives involving **independent producers** still require pairwise exclusion on reachable states (§7.1) unless a future explicit deterministic join contract replaces it. A Summon admits once per scope visit and its `AdmissionDecision` records a canonical evidence basis. Non-exclusive same-producer labels alone do not imply multiple Activations.
 
 **Cohorts are consumed through cohort gates.** No predicate names an individual member of a group or an expansion (§4.8, §4.9). An `any` over several independent parallel producers is refused: its alternatives would not be exclusive, and the result would depend on arrival. Declare a group instead.
 
@@ -780,6 +757,8 @@ This is the merged recurrence plan's §6.3 rules 8–10, unchanged in substance.
   - Gather `member-outcome`: schema 2 always projects outcomes (§4.9);
   - the `RouteTargetHasNoDerivedEdge` and "routed only on `resolved`" checks, which become the §7.3 satisfiability checks.
 - **Unchanged:** slots and shapes, and the Capture and Publish boundaries.
+
+**Multi-label member compatibility is not frozen.** A resolved cohort member may carry several authored labels, but still represents **one** member. Future count criteria must count membership once under an explicit set predicate (for example, intersects a declared label set), never treat each label as a new population member. The present scalar cohort evaluator is not evidence for this extension. Until the cross-feature spike is green, retain existing cohort result counting and avoid silently changing schema-2 Gather semantics.
 
 ### 4.7 Count outcomes: one vocabulary for cohort gates
 
@@ -950,6 +929,8 @@ Back edges are declared, so loop structure is computed rather than inferred.
   - **Scope consistency.** Every frontier fact's lifted scope must be the node's own scope or an ancestor of it. For a member of `L` this forbids anchoring on a fact local to another loop's visit: `m2` in loop `q` anchored on `log`, which is local to `review`, is refused with "anchor it on a once fact of `review`" (R3). Non-frontier requirements are unaffected; they resolve through history (§5.4).
   - **One admission per scope.** Exclusivity (§7.1) is per scope, and every node is admitted at most once per visit of its scope. There is no second identity component. Per-Activation identity, `why`, `report`, the topology documents (§7.4), and the work ceiling all use the scope path.
 
+**Guarded membership frontier.** A conditionally required source depends unconditionally on its classifier's authoritative completion; whether the source itself is mandatory is derived from that completed outcome set for this occurrence. All selected sources must resolve before the consumer admits. Non-selected sources record explicit absence with classifier provenance. This is a derived finite selected set, not a mutable push-routed branch counter. Independent producer guards must not create timing-dependent admission alternatives.
+
 ### 5.3 Frontier, anchor, and admission
 
 For a Summon `C`, take each alternative `A` of its `when`, or the single implicit alternative "inputs resolved". For a loop entry's visit n+1, take each alternative of `again`.
@@ -978,6 +959,8 @@ For a Summon `C`, take each alternative `A` of its `when`, or the single implici
 | `split` | `test_shards: pass` | the group result | — |
 
 `review`'s `implement.work` and `plan.draft` are skeleton ancestors of the Gather, so they resolve through history (§5.4).
+
+**Occurrence-qualified conditional reads.** The causal-latest algorithm in this section continues to govern ordinary historical and optional inputs. A *conditionally required current-occurrence* input instead resolves the classifier and selected producer at the consumer's exact parent-qualified visit identity. A resolved classifier missing the named label proves `Absent` in that visit and **fences the historical walk**; a selected pending producer waits; a selected failed producer never falls back. This special resolution contract is not an implicit change to any existing optional source. The consuming admission records the exact classifier fact and selection proof as part of its causal input basis. See [conditional eligibility §3–5](../docs/conditional-outcomes-and-causal-eligibility.md).
 
 ### 5.4 Input resolution: the bounded causal walk
 
@@ -1015,6 +998,8 @@ For a Summon `C`, take each alternative `A` of its `when`, or the single implici
 **State and iteration** references are walked the same way, to the visit of their loop: the current visit for a member, and the exiting visit for a reader after the loop.
 
 **Recorded.** The selected facts, and explicit absences, are pinned in `ResolvedInputSet` at authorization, each with its **resolution kind**: same visit, previous visit, lead-in, exited loop, enclosing scope, or absent. `why` and the topology overlay (§7.4) show the kind; it is recorded rather than recomputed, so a view never re-derives it. No value is carried on an edge record.
+
+**Negative eligibility and authored outcome sets (schema amendment).** A non-selected conditional Summon creates **no** Activation/attempt/terminal disposition. Its eligibility can be reconstructed from an exact completed classifier fact plus pinned Ritual and visit path. If a consumer admits, its `AdmissionDecision` and `ResolvedInputSet` must pin that classifier fact and selection result, including explicit `Absent` when excluded, so recovery cannot reinterpret the source using older history. `ActivationResolution` and the reuse witness must carry or verifiably reconstruct the canonical outcome set. Physical record encodings, lineage recovery, and historical singleton decoding need versioned conformance; the Rust spike's `GuardProof` is not a persisted schema.
 
 ### 5.5 Records and identity
 
@@ -1302,6 +1287,8 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
   - Where the plan's prose and the reference model (`spikes/admission-model` at `11681037` or later, default preset) disagree on classification, the walk, scope, or cohort counting, the model is authoritative, and the prose is a defect to fix during implementation. Phase 5's fixtures are generated from, or checked against, the model.
 - [x] 0.6 Run review round 4 on revision 8.4, once, per the fold rule: comprehension on the §2 samples with §3.1, and a blind code-grounded review of the sections folded since round 3. Findings are triaged by the 0.5h rule. Done 2026-11-08: comprehension (27 notes) and code review (1 Major, 6 Moderate, 4 Minor, 1 Editorial); folded into revision 8.5, the rest deferred (§16).
 
+**Post-spike amendment, 2026-11-12:** Add executable 0.6 fixtures for all eight three-branch outcome subsets, three-visit selected/excluded/failed recurrence, nested-parent resets, independent classifier settlement permutations, same-producer overlapping `any`, and explicit historical lookup contrasted with guarded inputs. The reference-model specimens pass on the experimental branch, but these **real-binary/durable** fixtures remain unchecked. Include classifier-failure/empty-success distinction and canonical set/reuse witnesses.
+
 ### Phase 1 — Tests first (red)
 
 - [ ] 1.1 Write the §11 fixtures as real-binary end-to-end tests against the new grammar. They must fail.
@@ -1325,6 +1312,8 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
   - **Other live surface and tests.** `report` renders skipped terminal dispositions; `why skipped-if`, authored disposition policies, grammar/normalized graph forms, and route evaluation expose skipped as a policy value. Scheduler, CLI, boundary, join-record, recovery, provenance, and route-record tests exercise both historical records and current push-scheduler behavior. Keep targeted codec/recovery tests for historical records; replace tests asserting synthetic skipped Activations, route facts/events, or joins as part of the scheduler/CLI migration. Generic occurrences of the English word “skipped” (for example ignored environment-specific tests or skipped store conformance cases) are unrelated to this terminal vocabulary.
   - **Decision.** Retain the `skipped` disposition and `upstream_not_activated` decoding as legacy vocabulary needed to read and explain existing histories; do not produce either for consumer-declared admission. Preserve old record meanings while replacing the push scheduler's synthetic visits, skipped joins, route facts, and events with non-admission and derived leaves in phases 6–7. Migrate old authored policy/route fixtures and renderers in phase 8, retaining targeted legacy record decoding and recovery coverage. This does not authorize treating a historical skipped Activation as a newly admitted consumer Activation.
 
+**Architecture amendment dependency:** Incorporate [conditional outcome sets and causal eligibility](../docs/conditional-outcomes-and-causal-eligibility.md) into the authored grammar, recovery, control, and result record contracts. Do not copy singleton-outcome examples into the new normalized 0.6 schema; retain historical codec compatibility.
+
 ### Phase 2 — Normative documents
 
 - [ ] 2.1 Amend `docs/bounded-recurrence-v1-contract.md` per §8. Supersede `docs/control-execution-semantics.md` and `docs/typed-value-flow-design.md` §65.
@@ -1340,8 +1329,8 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 
 - [ ] 4.1 Remove `route`, `policy`, `otherwise`, `carry`, `visit.*`, the site `item` key, and Gather `member-outcome`.
 - [ ] 4.2 Add:
-  - `when` with the §4.3 keys;
-  - `again`, `outcomes`, `optional`, and `state`;
+  - `when` with the §4.3 keys, including atomic same-producer outcome-set membership and canonical nonduplicating `any`;
+  - `again`, **set-valued** `outcomes`, `optional`, conditional current-occurrence required inputs, and `state`;
   - the three-component references;
   - the `disposition` and `expansion.item` sources;
   - `[ritual.group.*]`, with count outcomes on groups and Gathers;
@@ -1362,9 +1351,9 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 
 - [ ] 6.1 Implement consumer-side admission over settled facts, and the `AdmissionDecision` record and transaction.
 - [ ] 6.2 Implement loop visits: path identity, admission by visit, decision points and `Exhaustion`, and the per-parent restart. Re-key `LoopVisitKey` and its origins (§5.5).
-- [ ] 6.3 Implement history resolution (§5.4) in `ResolvedInputSet`, with explicit absences and state selection.
+- [ ] 6.3 Implement history resolution (§5.4) in `ResolvedInputSet`, with explicit absences and state selection; add occurrence-qualified guard-proof inputs and negative selection barriers without changing ordinary historical optional reads.
 - [ ] 6.4 Implement groups: `GroupResult`, `GroupStop`, member stop and settlement claims with serialized arbitration, durable private staging and recovery-completable CAS publication, the idempotent stop request, one final record per member, launch checks against `GroupStop`, divergent-claim detection, and `GroupStop`-aware recovery and reclamation.
-- [ ] 6.5 Read slots on claimed nonzero exits, and record outcomes in resolutions and reuse witnesses.
+- [ ] 6.5 Verify the terminal classification contract for **all matching named outcome labels**, successful empty sets, claimed nonzero exits, and unioned outcome-specific slots; encode canonical outcome sets and gate-selector evidence in resolutions/reuse witnesses while preserving historical singleton decoding.
 - [ ] 6.6 Remove `RouteDecision`, `EdgeObligation`, and `JoinDecision`. Re-key the dependent families (§5.5), and implement the derived frontier and leaf classification (§6).
 
 ### Phase 7 — Command line
@@ -1492,6 +1481,8 @@ Cases 17–25 come from the spike. Each has a minimal specimen in `spikes/admiss
 35. **Transitive bypass (W3).** `transitive_bypass` is classified previous-visit and explores clean.
 36. **Downstream reads stay accepted (W1).** §2.5's `coding_agent`, its nested and review-context variants, `nested_downstream_reader`, and `mutual_readers` are accepted.
 37. **Exact reuse behind a data-reading gate (X1).** `reuse_data_gate` is refused; with `job` reading `iteration.number` it is accepted.
+
+**2026-11-12 targeted closure list (before durable schema freeze):** (1) multi-label cohort member counting; (2) conditional static branch plus Expansion/Gather closure; (3) durable classifier/negative-eligibility proof under crash, divergent continuations, and replay; (4) exact selector and slot validation, including empty sets and claimed nonzero exits; (5) canonical outcome-set and exact-reuse witness encodings. These are *focused* tests and record decisions, not permission to reopen pull/push, semantic opacity, or the execution kernel.
 
 ## 12. Open questions
 
