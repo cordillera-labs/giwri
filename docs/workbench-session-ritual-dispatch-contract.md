@@ -26,6 +26,7 @@ Svelte/Tauri client          local Unix socket / future authenticated transport
         v
 Workbench Host (long-lived, unprivileged; durable request/event ledger)
   |      session supervisor + isolated mutable workspace
+  |      optional typed Linux resource broker (Senashul or predelegated OS)
   |      host-side approval and per-session tool broker
   |      prepared snapshot + Ritual dispatcher
   |
@@ -43,6 +44,24 @@ Workbench Host (long-lived, unprivileged; durable request/event ledger)
 - **Execution host:** validates any request, not just whether the desktop enabled a button. The sandboxed harness has only a **narrow per-session tool proxy**, not the GIWRI admin socket, raw store path, or unrestricted CLI access. The proxy authenticates its caller against the session it serves and authorizes **every action**; session IDs in client JSON alone confer no authority. No proxy is mounted inside a Waking.
 - **Effects:** capabilities declared on the selected Ritual still govern its Wakings. The Workbench cannot grant extra authority by dispatching it. Host policy may additionally refuse high-risk Rituals or require approval; an approval is never a mutation of an already-pinned Waking envelope.
 - **M1 safety restriction:** execute command-only test/build Rituals (plus normal *admission* Capture). Reject reachable explicit boundary Capture/Publish Summons and other unsupported external mutable crossings until their source/destination routing has been separately reviewed. Do not silently redirect a declared Publish to a live checkout.
+
+## 2a. Optional Linux privileged-resource broker (Senashul candidate)
+
+The **Workbench Host remains unprivileged**. Some Linux installations may require elevated authority to establish persistent cgroup delegation, storage quotas, or restricted operating-system resources; that authority is external to the host. These options are interchangeable **at the session-resource provisioning boundary**, not at the Ritual engine boundary:
+
+1. OS resources are predelegated during installation via root-owned systemd configuration; the unprivileged host uses them without runtime privilege.
+2. A reviewed, narrowly typed **Senashul native OS adapter** supplies only the missing privileged resource-preparation, inspection, and termination effects (subject to Senashul's per-operation allow/propose/deny rules).
+3. If necessary and justified by S0, a minimal GIWRI-specific privileged helper provides a fixed subset that neither systemd delegation nor Senashul can safely supply. Do not implement competing privileged daemons prematurely.
+
+`cordillera-labs/senashul` currently **does not implement** GIWRI resource/sandbox operations. Its `docs/architecture.md` disclaims sandbox construction and supervision; `docs/privileged-operation-boundary.md` forbids arbitrary root process execution in hardened mode. The potential Senashul integration therefore requires **new reviewed typed operations**, not broadening its local-exec pilot into an interactive privileged agent environment. It remains optional, and its current experimental security posture must not be represented as a hardened isolation guarantee.
+
+This privileged backend may act on **registered, root-controlled resource handles**, never on caller-selected PIDs, arbitrary cgroup paths, systemd units, UID identities, mount destinations, executable paths, environment, or command strings. Bind the handle to the kernel-authenticated host caller and adapter-owned allocation record. The host owns agent launch, PTY, lifecycle, project data, transcript, and Ritual dispatch; Senashul does not supervise the session and does not receive raw CAS, source code, agent prompts, or Ritual arguments.
+
+**No transitive authorization:** a Senashul approval for `resource.provision` does not grant the sandbox permission to call GIWRI, does not authorize Ritual side effects, and does not grant arbitrary subsequent `resource.terminate`. Conversely, approval of a GIWRI test Ritual is not permission to change OS quotas. Keep the two policy decisions and audit IDs separately correlated in the machine-local session ledger.
+
+**Failure and recovery:** provisioning is an asynchronous, potentially approvable host operation. Before approval the session must not be called `running`, and the host must not freeze a live worktree while waiting for approval. After an interrupted broker action, query broker receipts and observed kernel state before retry or cleanup; mark it `needs_reconciliation` if actual effect is unknown. If the broker is absent or denies required enforcement, refuse the session or new operation rather than weakening resource limits. A predelegated host is not required to install Senashul.
+
+**Execution separation is unchanged:** each dispatched Ritual still runs under its own `EffectiveResourceCeilings` and authoritative GIWRI execution path. It does not inherit Workbench quotas just because the session obtained its resources through Senashul. Remote hosts can report the same effective `SessionEnforcementProfile` while choosing different local provisioning backends.
 
 ## 3. Public API shape (proposed; names/types not yet implemented)
 
@@ -164,7 +183,7 @@ Use the same real engine library paths and a small Rust fixture project for D-01
 1. **Reusable application service:** lift CLI-owned orchestration into a library-facing operation with typed held project/source contexts and observation/event callbacks; CLI and Workbench become sibling clients. Preserve existing engine tests, preflight and Waking semantics. No CLI subprocess behind Tauri.
 2. **Prepared admission and fixed IDs:** implement a host-owned frozen project source + Capture policy adapter, preallocated run identities, one root admission transaction, recoverable lookup, and M1 boundary restrictions.
 3. **Local dispatch ledger and tool broker:** machine-persistent request/digest/events/approval with idempotent retry and principle of least authority; do not store these fields as GIWRI graph facts.
-4. **Desktop integration and conformance:** add a typed HostBridge request/result/event surface, follow canonical evidence, and pass D-01–D-14 with a sandboxed shell and real GIWRI.
+4. **Desktop integration and conformance:** add a typed HostBridge request/result/event surface, follow canonical evidence, and pass D-01–D-14 with a sandboxed shell and real GIWRI; validate the chosen S0 resource-provisioning backend independently.
 5. **Later:** explicit boundary operation routing in Workbench, remote transport/authentication, harness-specific UI, previews, application of result artifacts, static Ritual imports, and cross-run derived analytics.
 
 **Implementation may not begin the production dispatch path until** S0 proves a consistent snapshot method and the application-service ownership and fixed-identity admission seams are reviewed. Remote execution, automatic Ritual extraction, and nested dynamic Ritual invocation are not M1 dependencies.
