@@ -1882,10 +1882,12 @@ pub fn early_cas_projection() -> Ritual {
 /// Graph C1: a completed classifier can select or exclude a branch in each
 /// visit, and a current-occurrence join must never substitute older work.
 ///
-///     round#n → classify#n → security#n? → join#n → decide#n
-///                   │                        │
-///                   └────────────────────────┘
-///              outcome-set auth_changed determines eligibility
+/// ```text
+/// round#n → classify#n → security#n? → join#n → decide#n
+///               │                         │
+///               └─────────────────────────┘
+///         outcome-set auth_changed determines eligibility
+/// ```
 ///
 /// The optional "history" reader is deliberately *not* current-occurrence:
 /// it may read an earlier successful security report after join#n settles.
