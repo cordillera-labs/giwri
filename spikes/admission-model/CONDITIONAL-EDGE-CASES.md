@@ -270,8 +270,14 @@ Expansion/Gather population engine rather than a hand-coded counter.
 
 New tests in `tests/conditional_recurrence.rs`:
 `conditional_static_and_mapped_gather_form_exact_selected_population`,
-`selected_gather_cannot_be_replaced_while_members_are_pending`, and
-`mixed_conditional_population_is_statically_valid`.
+`selected_gather_cannot_be_replaced_while_members_are_pending`,
+`mixed_conditional_population_is_statically_valid`, and
+`mapped_failure_remains_a_member_of_selected_gather_population`.
+The latter checks that Gather with no member-count outcome predicate
+records its **complete terminal population**, including a failed mapped
+member. That makes the population inspectable without asserting that
+all members succeeded; an author who requires success must declare
+the appropriate cohort predicate.
 
 ### C13 — Mixed Gather join across recurrence
 
