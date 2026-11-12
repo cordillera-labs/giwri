@@ -223,3 +223,123 @@ CARGO_TARGET_DIR="$HOME/.cache/giwri-spike-target" \
 
 Until these tests run, their checked-in expectations are **requirements**,
 not measured evidence of a passing reference model.
+
+
+---
+
+## Follow-up architecture-freeze specimens (PR #159, 2026-11-12)
+
+These are new executable candidates **on `spike/conditional-freeze-edge-cases`**.
+They do not inherit PR #157's green status until this branch's own
+`admission-spike.yml` job passes. The follow-up is grounded in
+[the proposed 0.6 conditional-record contract](https://github.com/cordillera-labs/giwri/blob/docs/conditional-outcomes-causal-eligibility/docs/conditional-admission-record-freeze.md).
+
+### C11 — Multi-label cohort member counting and stop thresholds
+
+A resolved member may simultaneously hold
+`{auth_changed, api_changed}`. The count criterion
+`at-least 2 of [auth_changed, api_changed]` is **false** for that one
+member, even though two labels match. It is true when **two distinct
+members** each match at least one label. The same one-vote rule applies
+to `stop-on`. The checker must classify *sets* of labels, not one
+concatenated string, and count complete member occurrences.
+
+New `tests/multilabel_cohorts.rs` includes one/two-member cases,
+fail-fast tolerance and symmetry-reduced completion-order exploration.
+The original scalar evaluator remains available to run legacy fixtures
+without changing their expected observations.
+
+### C12 — One classifier chooses static and/or Expansion/Gather branch
+
+```text
+                        [map_changed]  prepare_collection -> tasks
+                      /                                 |    |
+classify {labels} ----+                                  +-> task[0..n] -> Gather
+                      \                                          |
+                        [static_changed] -> static_review         |
+                                        \                      /
+                                         +------ join <-------+
+```
+
+The selected set may be none, mapped only, static only, or both. Mapped
+population may be zero or two. A selected Gather only supplies
+`population` after its site establishes authoritative membership and
+the selected mapped members are terminal. Excluded Gather input is
+explicitly absent, not a historical read. The test uses the existing
+Expansion/Gather population engine rather than a hand-coded counter.
+
+New tests in `tests/conditional_recurrence.rs`:
+`conditional_static_and_mapped_gather_form_exact_selected_population`,
+`selected_gather_cannot_be_replaced_while_members_are_pending`, and
+`mixed_conditional_population_is_statically_valid`.
+
+### C13 — Mixed Gather join across recurrence
+
+```text
+round#1 classify{map, static}
+  tasks population=0 -> Gather#1 + static_review#1 -> join#1
+round#2 classify{}
+  tasks/Gather#2 never admitted; static_review#2 never admitted
+  join#2 must pin (Absent, Absent), NOT (Gather#1, static_review#1)
+```
+
+The nested/parent-qualified visit scope is the fence, not the producer
+name or the content digest. New tests are
+`mixed_conditional_gather_cannot_leak_from_previous_round`
+and `mixed_gather_recurrence_is_statically_admissible`.
+
+### C14 — Successful zero/multiple matching selectors and unioned slots
+
+```text
+exit=0, value predicates matched={} -> resolved outcomes={}
+exit=0, value predicates matched={auth,api} -> resolved outcomes={auth,api}
+exit=2, exit predicates matched={changed,review} -> resolved outcomes={changed,review}
+exit=3, exit predicates matched={} -> execution_failed, no outcome set
+selected required slot missing -> contract_failed, no outcome set
+```
+
+Selectors may only read unconditionally required common slots; all
+selected labels contribute their required slot sets, whose union must
+validate. New `src/classification.rs` is deliberately independent of
+the current physical Waking/JSON adapters. It checks structural
+contract compatibility before any outcome-bearing substitution and
+treats unordered selector/slot declaration order canonically.
+
+New `tests/outcome_classification.rs` exercises these cases, changed
+selectors with identical observed values, failed selector inputs and
+forged reuse witnesses. Physical record evidence is **not** proved.
+
+### C15 — Prove absence, do not merely assume it
+
+```text
+classify#2:resolved, auth=false
+  -> join#2 input security = Absent
+     proof = (classify#2, false)
+
+Attacks:
+  classifier proof changed to classify#1
+  selected boolean changed to true
+  absent input replaced with security#1
+  classifier authoritative fact removed
+  classifier fact altered to a different result
+```
+
+The new `Engine::verify_guard_proofs` verifies the classifier's
+resolved disposition, named-label membership, complete parent-visit
+scope, selected source's settled slot, and the pinned absent/value
+choice without creating a skipped Activation. The follow-up test
+`negative_eligibility_proof_survives_restart_and_rejects_forgery`
+includes idempotent scheduler replay and five forged-record mutations.
+
+**Not established by this fact-level verifier:** RecordRegistry atomic
+grouping, CAS Preserve/Record ordering, separate sibling continuation
+cuts, canonical bytes, or actual recovery from disk. Those remain
+explicit conformance tests of the production 0.6 record implementation.
+
+### No silent freeze
+
+Green reference-model CI on this branch can settle the *abstract*
+C11–C15 execution contracts. It cannot establish real 0.6 authored
+TOML spelling, binary terminal classification, or crash-safe persisted
+admission. The candidate record contract enumerates the mandatory
+additional real-binary and authority-record tests before schema freeze.
