@@ -331,3 +331,64 @@ fn independent_classifier_can_prove_one_branch_excluded() {
     assert!(!state.acts[&join].guards[0].as_ref().unwrap().selected);
     assert!(state.acts[&join].guards[1].as_ref().unwrap().selected);
 }
+
+
+#[test]
+fn conditional_static_and_mapped_gather_form_exact_selected_population() {
+    let m = model(&s::conditional_mixed_gather());
+    for (labels, mapped_count) in [(0u8, 0u8), (1, 0), (1, 2), (2, 0), (3, 0), (3, 2)] {
+        let (mut e, mut state) = boot(&m);
+        let classifier = settle(&mut e, &mut state, "classify", "", labels);
+        let map_selected = labels & 1 != 0;
+        let static_selected = labels & 2 != 0;
+        let mut gathered = None;
+        if map_selected {
+            settle(&mut e, &mut state, "prepare_collection", "", 0);
+            settle(&mut e, &mut state, "tasks", "", mapped_count);
+            assert_eq!(facts(&e, &state, "task", "").len(), usize::from(mapped_count));
+            for f in facts(&e, &state, "task", "") {
+                assert!(matches!(state.facts[&f], FS::Pending(_)));
+                state.facts.insert(f, FS::Pending(0));
+                state = e.apply_raw(&state, Ev::Settle(f));
+            }
+            gathered = Some(one(&e, &state, "collected", ""));
+        } else {
+            assert!(facts(&e, &state, "tasks", "").is_empty());
+            assert!(facts(&e, &state, "collected", "").is_empty());
+        }
+        let static_result = static_selected.then(|| {
+            settle(&mut e, &mut state, "static_review", "", 0)
+        });
+        let join = one(&e, &state, "join", "");
+        let act = &state.acts[&join];
+        assert_eq!(act.inputs.len(), 3);
+        assert_eq!(act.guards[1], Some(GuardProof { classifier, selected: map_selected }));
+        assert_eq!(act.guards[2], Some(GuardProof { classifier, selected: static_selected }));
+        assert_eq!(
+            act.inputs[1],
+            gathered.map_or(Val::Absent, Val::Fact),
+            "mapping population must be closed before join, including zero-cardinality"
+        );
+        assert_eq!(act.inputs[2], static_result.map_or(Val::Absent, Val::Fact));
+        assert!(state.viol.is_empty(), "labels {labels}, n {mapped_count}: {:?}", state.viol);
+    }
+}
+
+#[test]
+fn selected_gather_cannot_be_replaced_while_members_are_pending() {
+    let m = model(&s::conditional_mixed_gather());
+    let (mut e, mut state) = boot(&m);
+    settle(&mut e, &mut state, "classify", "", 1); // map only
+    settle(&mut e, &mut state, "prepare_collection", "", 0);
+    settle(&mut e, &mut state, "tasks", "", 2);
+    assert_eq!(facts(&e, &state, "task", "").len(), 2);
+    assert!(facts(&e, &state, "collected", "").is_empty());
+    assert!(facts(&e, &state, "join", "").is_empty());
+}
+
+#[test]
+fn mixed_conditional_population_is_statically_valid() {
+    let m = model(&s::conditional_mixed_gather());
+    let r = check(&m);
+    assert!(r.accepted(), "conditional mixed Gather graph rejected: {:?}", r.refusals);
+}
