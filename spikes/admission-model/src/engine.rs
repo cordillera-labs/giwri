@@ -1271,7 +1271,7 @@ impl<'m> Engine<'m> {
                 match (&a.inputs[i], is_selected) {
                     (Val::Absent, false) => {}
                     (Val::Fact(source), true) => {
-                        let Some(src_key) = self.it.facts.get(*source as usize) else {
+                        let Some(src_key) = self.it.facts.get(*source as usize).cloned() else {
                             errors.push(format!("{}: selected source fact invalid at input {i}", self.describe(reader)));
                             continue;
                         };
