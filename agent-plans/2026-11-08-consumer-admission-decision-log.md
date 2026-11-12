@@ -283,3 +283,45 @@ An independent code-grounded review agreed that this is plausibly Major: the cho
 The isolated spike was then extended with a durable per-member stop claim competing with terminal commit, crash loss of transient delivery state, idempotent redelivery, group member/artifact assertions, and two-crash tests. Eleven targeted lifecycle tests and bounded §2 group/§11 pair comparisons passed; exhaustive group crash-dispatch exceeded 4,000,000 states. An independent review judged the candidate sufficiently specified for a narrow Major fold while explicitly noting that registry atomicity, independent-writer merge behavior, protocol details, exhaustive group recovery, and Y3 remain unproven. Revision 8.6 therefore adopts the claim/commit winner rule and records those obligations; it deliberately changes outcomes for an exited but uncommitted member whose stop claim wins. The reference spike branch and canonical worktree remain unchanged.
 
 The landed content store preserves directly to the CAS before the terminal registry transaction, so a mutex cannot enforce the no-cancelled-partial-output rule across a crash. A further isolated spike models durable private staging and a settlement reservation before CAS publication. Its bounded specimen and crash-prefix tests pass under an explicit staging-durability assumption; missing or corrupt staging after reservation holds the settlement rather than cancelling it. This reservation can win before the terminal record is admitted, changing revision 8.6's stated commit cut. Independent review supported a narrow Major fold, recorded in revision 8.7; filesystem durability, per-member arbitration, reclamation, and cross-store recovery are not implemented or proven.
+
+## 2026-11-12 — Outcome sets and occurrence-bound conditional inputs
+
+The owner clarified that **disposition** is a singular engine fact
+(`resolved`, `execution_failed`, etc.) while **outcome** names a
+Ritual-authored classification that may be a **set**. A failed classifier
+does not convey a successful empty set. Exact-compatible reuse preserves
+the outcome set under the current Activation's causal identity.
+
+The follow-up recurrence design clarified that a conditional producer
+**not selected for one visit** needs an authoritative negative-eligibility
+basis in the causal graph even though no Activation executed. A
+conditionally required current-occurrence input therefore pins the
+settled classifier fact and an explicit absence when the outcome label is
+not present; it never substitutes an older visit's output. Ordinary
+optional/historical causal-latest reads retain their distinct meaning.
+No new `skipped` disposition or fictitious Activation is introduced.
+
+The independent [PR #157](https://github.com/cordillera-labs/giwri/pull/157)
+reference-model spike extended authored results with label sets and
+current-occurrence guarded inputs. Its final experimental CI run on
+2026-11-12 passed the adversarial conditional recurrence tests, generic
+CAS projection regressions, and full standalone reference-model suite.
+The tests cover selected/excluded/failed recurrence, all subsets of
+three conditional branches, nested loop resets, same-classifier
+overlapping OR, and independent classifiers. The implementation is on
+`spike/conditional-eligibility-recurrence`, not in the production engine.
+
+The documentation fold is in
+[conditional outcomes and causal eligibility](../docs/conditional-outcomes-and-causal-eligibility.md).
+It supersedes the earlier singleton/mutually-exclusive Summon outcome
+assumption in 0.6 and establishes guarded required inputs as a separate
+contract from ordinary optional history. The historical 0.5.1 routing
+and singleton record decoders remain readable.
+
+**Architecture-freeze blockers remain narrowly scoped:** exact terminal
+selector/slot rules including empty sets and claimed nonzero exit codes;
+multi-label cohort member counting; conditional Expansion/Gather
+reconvergence; crash/lineage recovery of guard proofs; and canonical
+outcome-set/guard-proof/reuse record encodings. The spike's
+`GuardProof` and `out_set` are reference-model representations, not
+a frozen serialized schema or TOML grammar.
