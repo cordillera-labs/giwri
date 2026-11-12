@@ -2097,3 +2097,24 @@ pub fn conditional_mixed_gather() -> Ritual {
         .ok(&["joined"]);
     r
 }
+
+
+/// C13: the mixed conditional static/mapped join repeats. A Gather from the
+/// previous round cannot satisfy a selected requirement or a proven absence
+/// in the new round, even when the mapped template name is identical.
+#[must_use]
+pub fn conditional_mixed_gather_recurrence() -> Ritual {
+    let mut r = conditional_mixed_gather();
+    r.name = "conditional-mixed-gather-recurrence".into();
+    r.summon("round")
+        .max(2)
+        .again(outcome("decide", "again"))
+        .input("project.capture")
+        .ok(&["context"]);
+    r.get("classify").input("round.context");
+    r.summon("decide")
+        .input("join.joined")
+        .out("again", &["verdict"])
+        .out("done", &["verdict"]);
+    r
+}
