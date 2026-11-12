@@ -13,12 +13,26 @@ The consumer-declared admission design is specified by [the implementation plan]
 ### Planned 0.6 execution semantics
 
 The consumer declares its admission requirements; producers do not route to
-successors. An unadmitted Summon has no Activation. For each input, resolution
-walks the recorded causal history within the reader's enclosing visit and
-selects the causally latest Activation of the named producer. If that Activation
-did not write the slot, the input is absent; resolution does not fall back to an
-older writer. A previous-visit read is optional and has no special marker.
-Declared loop `state` provides memory across enclosing rounds.
+successors. An unadmitted Summon has no Activation. A resolved classifier has
+one engine disposition plus a possibly empty **set of ritual-authored outcome
+labels**; failed or unsettled classifications have no authoritative empty
+set. Multiple labels can independently enable several conditional consumers
+without duplicating a single consumer's admission.
+
+**Historical/optional inputs** use the bounded causal-latest walk inside
+the reader's enclosing round: if the latest producer did not write the slot
+the source is absent, and it does not fall back to an earlier matching slot.
+Previous-visit historical reads have no special marker. **Current-occurrence
+conditional inputs** are different: a successful classifier's outcome set
+proves that the source from this exact visit is required or is absent.
+That proof is pinned to the classifier fact. A nonselected branch does not
+create a `skipped` Activation, and its input never resolves by searching
+prior visits. A selected pending/failed branch cannot be replaced by an older
+successful result. Nested loops qualify the current occurrence by their
+complete parent visit path. Declared loop `state` still provides memory
+across enclosing rounds. The validated reference-model cases and remaining
+record-level proof obligations are in
+[conditional outcomes and causal eligibility](conditional-outcomes-and-causal-eligibility.md).
 
 Loops may be nested or sequential, and budget exhaustion is a fact that a
 consumer can handle. Groups may stop their members on specified results; a
