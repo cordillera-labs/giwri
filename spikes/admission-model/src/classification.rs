@@ -12,13 +12,13 @@ pub enum Value {
     Text(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Selector {
     ExitCodes(Vec<i32>),
     Equals { slot: String, value: Value },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LabelRule {
     pub label: String,
     pub selector: Selector,
@@ -92,7 +92,10 @@ pub fn classify(c: &Contract, observed: &Observed) -> Result<Answer, &'static st
             Selector::Equals { slot, value } => observed.slots.get(slot) == Some(value),
         })
         .collect();
-    if is_exit && matched.is_empty() {
+    // No matching label is not itself failure. A normal zero exit can
+    // resolve with the empty outcome set. A nonzero exit must explicitly
+    // be claimed by at least one exit selector to resolve.
+    if is_exit && matched.is_empty() && observed.exit != 0 {
         return Ok(fail(Disp::ExecutionFailed, "unclaimed_exit"));
     }
     if !is_exit && c.rules.is_empty() && observed.exit != 0 {
@@ -121,13 +124,32 @@ pub fn classify(c: &Contract, observed: &Observed) -> Result<Answer, &'static st
 
 /// A reuse witness is only eligible if the *pinned selector contract* is
 /// compatible and the source's classification evidence reproduces exactly.
+/// Canonical comparison ignores authoring order of label rules, slots,
+/// and the order of exit-code alternatives (not their exact content).
+fn canonical_contract(c: &Contract) -> Contract {
+    let mut normalized = c.clone();
+    normalized.common_slots.sort();
+    normalized.common_slots.dedup();
+    for rule in &mut normalized.rules {
+        rule.slots.sort();
+        rule.slots.dedup();
+        if let Selector::ExitCodes(codes) = &mut rule.selector {
+            codes.sort_unstable();
+            codes.dedup();
+        }
+    }
+    normalized.rules.sort();
+    normalized
+}
+
 pub fn compatible_reuse(
     source_contract: &Contract,
     requested_contract: &Contract,
     source_observation: &Observed,
     source_answer: &Answer,
 ) -> bool {
-    if source_contract != requested_contract {
+    if validate(source_contract).is_err() || validate(requested_contract).is_err()
+        || canonical_contract(source_contract) != canonical_contract(requested_contract) {
         return false;
     }
     classify(requested_contract, source_observation)
