@@ -52,5 +52,32 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(report["evidence"]["reason"], "missing")
 
 
+    def test_cgroup_active_refuses_running_as_root(self):
+        with (
+            mock.patch.object(s0, "cgroup_location", return_value=(pathlib.Path("/sys/fs/cgroup"), None)),
+            mock.patch.object(s0.os, "geteuid", return_value=0),
+        ):
+            report = s0.cgroup_probe_active()
+        self.assertEqual(report["status"], "refused")
+        self.assertIn("unprivileged", report["evidence"]["reason"])
+
+    def test_cgroup_active_requires_delegated_pids_controller(self):
+        def fake_read(path):
+            if str(path).endswith("cgroup.controllers"):
+                return "cpu memory pids"
+            if str(path).endswith("cgroup.subtree_control"):
+                return "cpu memory"
+            return None
+
+        with (
+            mock.patch.object(s0, "cgroup_location", return_value=(pathlib.Path("/sys/fs/cgroup"), None)),
+            mock.patch.object(s0.os, "geteuid", return_value=1000),
+            mock.patch.object(s0, "read", side_effect=fake_read),
+        ):
+            report = s0.cgroup_probe_active()
+        self.assertEqual(report["status"], "not_available")
+        self.assertIn("not delegated", report["evidence"]["reason"])
+
+
 if __name__ == "__main__":
     unittest.main()
