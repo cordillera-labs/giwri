@@ -1,8 +1,8 @@
 # Conditional outcome sets and causal eligibility (planned 0.6)
 
-**Status:** Architecture amendment, supported by a passing **fact-level** reference-model spike; **not** an implemented 0.6 runtime contract or a persistence-schema freeze.
+**Status (2026-11-13):** **Controlling planned-0.6 semantic amendment**, reconciling the newer consumer-declared architecture with older 0.5.1 and staged 0.6 text. The control laws below are implementation targets, not a claim that the 0.6 CLI is operational. Terminal-classifier policies and durable record shapes are **candidate contracts pending real-binary and recovery conformance**, not frozen record bytes.
 
-**Evidence:** [conditional eligibility and recurrence spike](https://github.com/cordillera-labs/giwri/blob/spike/conditional-eligibility-recurrence/spikes/admission-model/CONDITIONAL-EDGE-CASES.md) on `spike/conditional-eligibility-recurrence`, [PR #157](https://github.com/cordillera-labs/giwri/pull/157), with the reference-model workflow green on 2026-11-12. The experimental reference model and these architecture documents are consolidated in PR #157; neither is a production 0.6 implementation nor a frozen persistence schema. The existing [consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md) remains the implementation roadmap, amended by the rules here.
+**Evidence and precedence:** [conditional reference-model corpus](https://github.com/cordillera-labs/giwri/blob/spike/conditional-eligibility-recurrence/spikes/admission-model/CONDITIONAL-EDGE-CASES.md), [PR #157](https://github.com/cordillera-labs/giwri/pull/157), and the [candidate record/conformance protocol](conditional-admission-record-freeze.md). The earlier standalone model was green on 2026-11-12; this does **not** establish that the current consolidated PR head or real-binary tests pass. This amendment controls 0.6 outcome membership, pull admission, and conditional occurrence semantics when an older plan or 0.5.1 section disagrees. The [consumer-admission implementation plan](../agent-plans/2026-11-07-consumer-declared-admission.md) continues to govern the remaining graph, loop, group, and execution work, subject to these amendments.
 
 ## 1. Distinguish execution from meaning
 
@@ -26,7 +26,15 @@ Conceptual successful result (not a promised record encoding):
 
 Labels are unordered; canonical serialization must sort/deduplicate them rather than use arrival order. Terminal disposition detail and source WakingResult evidence remain separate. Historical singular `outcome` records must retain their original interpretation through versioned decoding.
 
-**Selector-compatibility boundary.** The previous 0.6 proposal required *exactly one* matching exit/value selector, treated no matching value outcome as `outcome_unmatched`, and required pairwise disjoint selectors. The revised semantic target is **set-valued classification**: every applicable declared label is reported, not arbitrated to one. However, the old exit-code-success, required-slot, and no-match `contract_failed` rules cannot simply be deleted without testing their interaction with successful empty sets, outcome-specific slots, and claimed nonzero exits. Exact terminal classifier behavior and grammar for these combinations require a focused reference-model and real-binary conformance pass **before** freezing the new authored schema. Do not silently treat an unclaimed failed process as successful merely because an empty set is legal for an otherwise resolved result.
+**Candidate terminal-classifier policy (not yet production-conformant).** The former 0.6 rule that required exactly one matching selector, rejected overlapping labels, and treated every unmatched result as failure is superseded. The [record/conformance protocol](conditional-admission-record-freeze.md) proposes one consistent settlement:
+
+- A normal exit code 0 with all unconditionally required common slots valid may resolve with every matching exit/value label, including an **authoritative empty set** if no rule matches.
+- A nonzero exit is resolved only when an explicit exit selector claims it; otherwise it is `execution_failed` **without** an outcome set. Value selectors cannot turn a nonzero exit into a resolved result.
+- Invalid/missing common selector source or required output slot is `contract_failed`, not successful emptiness. Required slots are the union of common requirements and the requirements of **every** matching label. A missing selected slot invalidates the entire classification; it does not silently remove one matching label.
+- A value selector reads an unconditionally required common JSON slot; it may not depend on a slot whose requirement is conditional upon its own outcome. Mixed exit/value selector families and duplicate label definitions are invalid authoring. No rule ordering arbitrates overlaps.
+- A resolved classification must carry a verified selector-contract witness; exact reuse cannot be authorized by equal artifact bytes under a different selector contract.
+
+These rules are specific enough for tests-first implementation. They are **candidate executable semantics** until validated through the real binary and preserved records, not an authorization to freeze a new TOML grammar or `ActivationResolution` encoding.
 
 ## 2. Pull-based conditional control
 
@@ -87,7 +95,11 @@ A completed classifier fixes the **selected subset** of heterogeneous branches f
 
 For nested loops, the classifier/selection identity includes the **whole parent-qualified visit path**: `outer#2/inner#1` is not `outer#1/inner#1`. Values from the earlier outer visit cannot leak into the current inner visit through a guarded read.
 
-**Population boundary:** The selected subset of statically named heterogeneous Summons is not the same as a dynamically mapped collection. Expansion/Gather remains the source of frozen mapped membership and completion facts. One branch containing an Expansion and another containing an ordinary conditional Summon must be tested together before this contract is extended to mixed-population joins.
+**Static and mapped population boundary.** A classifier fixes the eligible subset of ordinary named branches for the exact occurrence. An independently selected Expansion/Gather branch is different: its selected collection and authoritative Expansion membership freeze a finite mapped population. A join waits for the selected Gather's complete population projection (including a genuine zero-member population), as well as every selected static branch; an excluded site creates no artificial Expansion, member, or Gather fact. A failed or pending selected member cannot be replaced by a previous visit's Gather. Member identity includes the site and mapped occurrence, even when payload digests coincide.
+
+A **cohort** counts each member occurrence at most once per criterion, even if a member carries several matching authored outcomes. Its full frozen population is the denominator, including failed/cancelled members. The new authoring form must distinguish an engine disposition from an authored outcome that happens to have the same spelling; cohort result selection/coverage is not the same as a Summon's set-valued label classification. The standalone reference model now has multi-label cohort and mixed-fan-in specimens; production graph, execution, and record conformance are not established.
+
+**Authored form status.** The reference model's `require_if(...)` and the staged parser's `input.when` are implementation/specimen forms, **not a frozen public 0.6 spelling**. A final guarded source declaration must distinguish conditional current-occurrence requirements from ordinary historical `optional = true` and from general admission `when`.
 
 ## 5. Evidence, recovery, and identity
 
@@ -107,15 +119,9 @@ The exact reuse key/witness and `ActivationResolution` must include or verify th
 
 No new engine disposition is justified by this design. Existing historical `skipped` / `upstream_not_activated` decoding remains for 0.5.1-era records; **new 0.6 pull admission must not mint these synthetic Activations**.
 
-**Candidate selector and persistence closure (2026-11-12).** The
-[conditional admission record-freeze protocol](conditional-admission-record-freeze.md)
-specifies a focused candidate for the still-open cases: all matching
-labels, successful empty sets after normal exit zero, claimed nonzero
-exits, unioned selected-slot requirements, atomic admission/proof
-records, canonical reuse witnesses, and mixed dynamic population
-closure. The [consolidated spike PR #157](https://github.com/cordillera-labs/giwri/pull/157)
-adds executable specimens. These changes are **not yet a verified
-production classifier or frozen canonical record encoding**.
+**Candidate persistence closure.** The [conditional-admission record protocol](conditional-admission-record-freeze.md) is the controlling proposed implementation of these laws: a versioned sorted `outcomes` set on a resolved `ActivationResolution`, verified selector/reuse witnesses, a `ResolvedInputSet` with guarded selected/absent bindings and exact classifier proof, and an `AdmissionDecision` that pins that input set, consumer, occurrence, and lineage cut. Its exact canonical bytes and record ownership still require verification.
+
+Preserving a record body in CAS is **not** admitting an authoritative fact. Admission must atomically record the `AdmissionDecision`, `Activation`, and applicable `LoopVisit` reference after preserving the complete input set; replay is idempotent or detects divergent same-key claims. Recovery must read the admitted, pinned proof within its selected continuation cut. A sibling continuation cannot borrow the proof simply because a name, visit number, or digest matches. There is no universal `skipped`/negative-eligibility record family. `giwri why` must reconstruct the actual classifier, label membership, occurrence, and selected or absent source without inventing missing history.
 
 ## 6. Reference-model evidence and limits
 
@@ -131,20 +137,20 @@ The `spike/conditional-eligibility-recurrence` branch extends the independent ad
 
 This validates those **fact-level** behaviors; it does **not** verify actual CLI execution, durable encoding, restart, or the complete production 0.6 classifier.
 
-### Schema-sensitive proof obligations still open
+### Conformance still required before schema freeze
 
-1. **Multi-label cohort membership.** Count *each member once* when its outcome set satisfies a cohort criterion; do not count labels as independent population members. Existing spike cohort evaluation still has a scalar result alphabet.
-2. **Conditional static + dynamic join.** An independently selected ordinary branch and a selected Expansion/Gather must form a finite, provably closed current-occurrence population.
-3. **Crash, recovery, and divergent continuations.** Force failure before/after admission, proof persistence, terminal records, and restart; verify occurrence-qualified negative evidence survives without new phantom Activations.
-4. **Terminal classification semantics.** Resolve overlapping/empty outcome selectors, claimed nonzero exits, outcome-specific slot requirements, no-match handling, and exact-reuse selector compatibility against real binary fixtures.
-5. **Durable records and canonical identity.** Finalize versioned outcome-set and guard-proof encodings, CAS closure, ownership, lineage verification, and `--why` proof reconstruction.
-6. **Unresolved independent-producer OR and failures.** Keep the existing conservative exclusivity and failure rules until separately demonstrated safe.
+1. **Production classifier:** real exit/value observations, empty and overlapping labels, claimed/unclaimed nonzero exits, common and selected slot union, malformed selectors, and exact reuse based on the complete selector contract.
+2. **Consumer admission:** real parser/validator/engine agreement on same-classifier atomic OR, conditional current-occurrence input proof, selected/excluded/pending/failed branches, and zero-to-many static fan-in. The staged `normalize_authored_admission` still distributes same-producer `any` into separate alternatives; this is an **implementation discrepancy**, not a competing semantic rule.
+3. **Cohorts and mixed fan-in:** multi-label one-vote counting with typed dispositions, stop/completion ordering, and selected/excluded Expansion/Gather populations at zero/one/many members.
+4. **Durability:** canonical versioned `ActivationResolution`, `ResolvedInputSet`, and `AdmissionDecision` bodies; preserve-before-admit CAS closure; atomic RecordRegistry crash cuts; idempotency and divergent-claim detection; selected lineage/continuation fencing; exact substitution; and historical decoding.
+5. **End-to-end evidence:** the real `giwri` binary runs repeated visits with changing selected subsets, recovers after interruption, and `giwri why` explains admitted and proven-absent inputs from the pinned records.
+6. **Independent-producer OR:** continue to refuse potentially racing, nonexclusive alternatives unless a separate deterministic admission rule is established. Failure of a classifier is never a negative proof.
 
-These are targeted architecture-freeze gates, **not** a reason to redesign the execution kernel or reopen pull versus push. Do not declare the persistence schema frozen merely because the reference-model suite is green.
+The earlier reference-model regression passed for its previous head. The consolidated PR now also carries staged production modules and **red real-binary conformance targets**; they must not be described as passing until the production paths are wired and verified. These are focused architecture-freeze gates, **not** a reason to restore push routing or redesign the execution kernel.
 
 ## 7. Relationship to earlier documents
 
-This planned-0.6 amendment **supersedes**, for consumer admission, the earlier assertions that (a) one resolved gate produces exactly one mutually exclusive named outcome, (b) two matching authored labels are a contract failure, and (c) ordinary historical optional-input resolution can be used as a substitute for conditional current-occurrence requirements.
+This planned-0.6 amendment **supersedes**, for consumer admission, the earlier assertions that (a) one resolved Summon gate produces exactly one mutually exclusive named outcome, (b) two matching authored labels are a contract failure, (c) every unmatched exit zero is a failed classification, and (d) ordinary historical optional-input resolution can substitute for a conditional current-occurrence requirement. Cohort gates continue to have separately validated selection/coverage rules; set-valued **member** outcomes must not be mistaken for multiple cohort **member occurrences**.
 
 The existing `docs/control-execution-semantics.md` producer-routed V1/0.5.1 sections and `docs/persistence-schema-freeze-requirements.md` producer-policy record shape remain **historical/implemented-contract descriptions**, not prescriptions for the proposed 0.6 control graph. All unrelated immutable-value, CAS authority, crash-preservation, input-projection, and effect-safety commitments remain in force.
 

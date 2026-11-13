@@ -513,18 +513,7 @@ resolve or be handled explicitly through a failure contract. A
 conditioned join with an Expansion/Gather member population requires a
 distinct closure proof before its membership representation is frozen.
 
-**Unsettled record-level choices, not permissions to improvise during
-implementation:** the versioned canonical outcome-set form; selector
-evidence and successful empty classification; the precise
-`AdmissionDecision`/`ResolvedInputSet` negative-proof encoding;
-source/lineage cut verification; exact-reuse key/witness compatibility;
-multi-label cohort member counting; failure and crash reconstruction.
-Close these against the [adversarial corpus](conditional-outcomes-and-causal-eligibility.md)
-and the [candidate conditional admission record protocol](conditional-admission-record-freeze.md)
-before freezing 0.6 record bytes. The latter specifies the proposed
-classifier/no-match policy, admission-proof ownership, registry atomicity,
-continuation-cut verification, and required real-binary/crash fixtures;
-its examples are **not** a verified canonical encoding.
+**Candidate choices awaiting conformance, not invitations to rederive the architecture:** the [conditional-admission record protocol](conditional-admission-record-freeze.md) now proposes normal-exit-zero successful empty sets, explicitly claimed nonzero exits, unioned selected-slot obligations, selector-source closure, proof-backed negative eligibility, atomic admission, lineage verification, exact-reuse witnesses, and one-vote-per-member cohort counting. The semantic laws are fixed as **implementation targets**, but the exact versioned outcome-set, witness, `AdmissionDecision`, and `ResolvedInputSet` bodies are **not frozen**. Verify the candidate against the [adversarial corpus](conditional-outcomes-and-causal-eligibility.md), current real-binary tests, crash cuts, and history-compatibility decoders before admitting the new record schemas. Staged codecs alone do not satisfy Registry admission or CAS traversal.
 
 ## 17. RitualRevision records — historical identity and CAS body identity settled
 

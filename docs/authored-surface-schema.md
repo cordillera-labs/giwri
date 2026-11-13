@@ -47,7 +47,7 @@ occurrence; when the label is absent the source is pinned `Absent` with
 the authoritative classifier fact as proof. The causal walk may not continue
 into an older visit to replace it. A pending/failed classifier never proves
 non-selection, and a selected failing source cannot fall back. The Rust
-reference model calls this `require_if`; **TOML spelling is not yet fixed**.
+reference model calls this `require_if`; the staged production parser currently experiments with `input.when`, but **TOML spelling is not yet frozen**. Neither is interchangeable with a normal optional source or a general Summon-level admission `when`.
 
 **Outcome representation (planned 0.6):** an engine-defined terminal
 `disposition` is singular, while a successfully resolved Summon has a
@@ -60,16 +60,15 @@ original decoding.
 
 The previous proposal that a gate must have two disjoint selectors
 and exactly one matched answer is **superseded for outcome membership**.
-The exact classifier/contract semantics for no-match values, an unclaimed
-exit (including exit zero), claimed nonzero exits, and the union of required
-outcome-specific slots still need real-binary verification before the 0.6
-grammar freezes. An empty set is an authoritative **successful**
+The [candidate record protocol](conditional-admission-record-freeze.md) now gives a **specific tests-first policy**: ordinary exit zero may resolve with no matching labels if common required slots are valid; a nonzero exit needs an explicit matching exit selector; value selectors require normal exit zero and unconditional common selector sources; all matching labels contribute their union of required slots, whose absence is a contract failure. This policy still needs real-binary verification before the 0.6 grammar freezes. An empty set is an authoritative **successful**
 classification only after the Activation actually resolves. Do not
 reclassify a failed classifier as an empty set.
 
 Group and Gather count outcome vocabulary remains provisionally unchanged;
-multi-label cohort members must count once each and await a dedicated
-reference-model proof.
+a multi-label cohort member counts **once per matching member criterion**.
+The reference model now includes this case, but typed authored-label versus
+engine-disposition authoring, production integration, and legacy record
+compatibility still require conformance.
 
 Group and Gather count outcomes use `at-least`, `fewer-than`, `all`, `any`,
 and `empty`; `stopped` is available only to a fail-fast group. Percentages

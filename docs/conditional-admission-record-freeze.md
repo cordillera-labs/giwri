@@ -1,9 +1,6 @@
 # 0.6 conditional admission — candidate record contract and conformance
 
-**Status (2026-11-12):** Proposed normative amendment to the planned 0.6
-consumer-admission contract, pending complete reference-model CI and real
-record/binary conformance. These are *record-level decisions to test*, not an
-assertion that GIWRI already persists these bytes.
+**Status (2026-11-13):** Controlling **candidate implementation/record protocol** for the planned 0.6 semantic amendment, pending real-binary classifier, Registry crash/recovery, and `why` proof conformance. The behavioral rules here are the agreed tests-first target, while record ownership and exact canonical bytes remain **unfrozen**. This document does not assert that the staged codec is production authority.
 
 **Related:** [outcomes and negative eligibility](conditional-outcomes-and-causal-eligibility.md),
 [record freeze checklist](persistence-schema-freeze-requirements.md),
@@ -216,15 +213,12 @@ frozen, require:
 | Compatibility | historical singleton outcome and skipped records decode, while new pull admission never mints synthetic skipped records |
 | Explanation | `giwri why` shows classifier fact, label membership, occurrence and selected/absent binding without inferring missing history |
 
-The first four cases are represented in the experimental [PR #157](https://github.com/cordillera-labs/giwri/pull/157).
-The last five need **actual durable-record and real-binary** tests on the
-authorized 0.6 implementation branch. They cannot be declared complete
-by the standalone reference model.
+The experimental [PR #157](https://github.com/cordillera-labs/giwri/pull/157) contains specimens for the first four cases; its current consolidated head additionally contains staged production code and **real-binary conformance tests intended to fail until wired**. None of these cases is established as **production-conformant** by the earlier green standalone spike. Actual Registry authority, crash cuts, continuation isolation, exact-reuse and `why` rendering must be verified against production records before claiming completion.
 
 ## 7. Freeze posture
 
 The proposed control semantics are now specific enough to implement
-tests-first without another free-form architecture pass. **Do not
+tests-first without another free-form architecture pass. The staged `input.when` parser, `OutcomeSetExitClassification` and `AdmissionDecisionRecord` codec do **not** by themselves fix the public grammar or make those records authoritative. **Do not
 freeze the persistence schema** until the above record serialization,
 atomicity, lineage and real-binary conformance gates are green. Preserve
 the already-frozen history/CAS/execution-effect contracts; this proposal

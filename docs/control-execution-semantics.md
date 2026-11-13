@@ -324,15 +324,18 @@ does not maintain a push-driven branch counter. The immutable
 fact identities and membership decisions underpinning their selection,
 sufficient for replay, `--why`, and continuation-cut recovery.
 
-**Evidence boundary.** The 2026-11-12 reference-model CI validates
+**Evidence boundary.** The earlier 2026-11-12 reference-model head validated
 three-visit selected/excluded/failed recurrence, nested visit reset,
 all eight subsets of a three-branch fan-in, independent classifier
-settlement-order invariance, and same-producer OR. It does **not** yet
-validate production record bytes, output-selector corner cases,
-multi-label cohort counting, a mixed conditional Expansion/Gather join,
-or crashes across durable admission and sibling continuation histories.
-These remain freeze gates in
-[persistence requirements](persistence-schema-freeze-requirements.md).
+settlement-order invariance, and same-producer OR. Additional standalone
+specimens now cover multi-label cohorts and mixed conditional
+Expansion/Gather joins; these are **not** evidence of production runtime
+behavior. The current consolidated PR carries real-binary tests as
+conformance targets, not verified passes. Full exit/value classification,
+canonical admission and outcome records, crash cuts, sibling continuation
+isolation, exact reuse and `giwri why` proof reconstruction remain
+production freeze gates in [persistence requirements](persistence-schema-freeze-requirements.md)
+and the [candidate record protocol](conditional-admission-record-freeze.md).
 Full semantics and the supported corpus are linked in
 [conditional outcomes and eligibility](conditional-outcomes-and-causal-eligibility.md).
 
