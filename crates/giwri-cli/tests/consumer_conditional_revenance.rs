@@ -89,14 +89,12 @@ fn real_ritual_changes_selected_branches_across_three_visits_and_reopens_history
         "selected and proven-absent inputs must be recorded atomically",
     );
     let continuations = registry.enumerate(Some(RecordKind::ExecutionContinuation)).unwrap();
-    let root_continuation = continuations.iter()
-        .map(|entry| ExecutionContinuationRecord::decode(
-            &content.load(&entry.digest()).unwrap(),
-        ).unwrap())
-        .find(|record| record.parent().is_none())
-        .expect("one root continuation")
-        .id()
-        .to_string();
+    let [root_entry] = continuations.as_slice() else {
+        panic!("a single complete invocation has one root continuation: {continuations:?}");
+    };
+    let root_continuation = ExecutionContinuationRecord::decode(
+        &content.load(&root_entry.digest()).unwrap(),
+    ).unwrap().id().to_string();
     drop(registry);
     drop(content);
 
