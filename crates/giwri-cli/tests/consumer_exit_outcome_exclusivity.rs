@@ -34,24 +34,30 @@ fn disjoint_exit_outcomes_are_accepted() {
 }
 
 #[test]
-fn overlapping_exit_outcomes_are_refused_with_a_located_diagnostic() {
+fn overlapping_exit_outcomes_are_accepted_as_multiple_labels() {
     let directory = TempDir::new().expect("temporary specimen directory");
-    let baseline = write_and_validate(&directory, DISJOINT_OUTCOMES);
-    assert!(
-        baseline.status.success(),
-        "the positive exit-gate baseline must validate before mutation; stdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&baseline.stdout),
-        String::from_utf8_lossy(&baseline.stderr),
-    );
-
     let mutation = DISJOINT_OUTCOMES.replace(
         "outcomes.retry = { exit = 75 }",
         "outcomes.retry = { exit = [0, 75] }",
     );
-    assert_ne!(
-        mutation, DISJOINT_OUTCOMES,
-        "the overlapping selector mutation applies"
+    assert_ne!(mutation, DISJOINT_OUTCOMES);
+    let output = write_and_validate(&directory, &mutation);
+    assert!(
+        output.status.success(),
+        "0.6 overlapping selectors contribute both labels; stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
     );
+}
+
+#[test]
+fn mixed_exit_and_value_selector_families_are_rejected() {
+    let directory = TempDir::new().expect("temporary specimen directory");
+    let mutation = DISJOINT_OUTCOMES.replace(
+        "outcomes.retry = { exit = 75 }",
+        "outcomes.retry = { value = \"result.ready\", eq = true }",
+    );
+    assert_ne!(mutation, DISJOINT_OUTCOMES);
     let output = write_and_validate(&directory, &mutation);
     let diagnostic = format!(
         "{}\n{}",
@@ -60,16 +66,10 @@ fn overlapping_exit_outcomes_are_refused_with_a_located_diagnostic() {
     );
     assert!(
         !output.status.success(),
-        "overlapping outcomes must be refused; got:\n{diagnostic}"
+        "mixed selector kinds must be rejected: {diagnostic}"
     );
     assert!(
-        diagnostic.contains("gate"),
-        "diagnostic must locate gate: {diagnostic}"
-    );
-    assert!(
-        ["overlap", "exclusive", "disjoint"]
-            .iter()
-            .any(|phrase| diagnostic.to_ascii_lowercase().contains(phrase)),
-        "diagnostic must explain the outcome overlap: {diagnostic}"
+        diagnostic.to_ascii_lowercase().contains("selector"),
+        "refusal must explain the selector family: {diagnostic}"
     );
 }
