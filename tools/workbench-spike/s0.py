@@ -219,6 +219,8 @@ def cgroup_probe_active() -> dict[str, Any]:
         return result("S0-16", "refused", reason="active cgroup experiment must be run as an unprivileged user")
     if "pids" not in (read(parent / "cgroup.controllers") or "").split():
         return result("S0-16", "not_available", reason="pids controller not offered at this level")
+    if "pids" not in (read(parent / "cgroup.subtree_control") or "").split():
+        return result("S0-16", "not_available", reason="pids controller is not delegated to child cgroups")
     import secrets
     child = parent / f"giwri-s0-{os.getpid()}-{secrets.token_hex(5)}"
     try:
