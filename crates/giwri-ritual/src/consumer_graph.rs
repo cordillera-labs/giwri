@@ -176,7 +176,10 @@ fn undeliverable_input_producer(input: &ConsumerInput) -> Option<Name> {
 fn required_reader_anchor(usage: &ConsumerDependencyUse) -> bool {
     match usage {
         ConsumerDependencyUse::Input { optional, .. } => !optional,
-        ConsumerDependencyUse::Again | ConsumerDependencyUse::Previous(_) => false,
+        ConsumerDependencyUse::GuardedInput { .. }
+        | ConsumerDependencyUse::Again
+        | ConsumerDependencyUse::Previous(_) => false,
+        ConsumerDependencyUse::InputGuard { .. } => true,
         ConsumerDependencyUse::Stdin
         | ConsumerDependencyUse::When
         | ConsumerDependencyUse::Initial(_)
@@ -498,7 +501,9 @@ impl ConsumerGraph {
                 if source == target
                     && matches!(
                         dep.usage,
-                        ConsumerDependencyUse::Input { .. } | ConsumerDependencyUse::Stdin
+                        ConsumerDependencyUse::Input { .. }
+                            | ConsumerDependencyUse::GuardedInput { .. }
+                            | ConsumerDependencyUse::Stdin
                     )
                 {
                     continue;
@@ -862,6 +867,7 @@ impl ConsumerGraph {
                 ConsumerDependencyUse::Again
                     | ConsumerDependencyUse::Previous(_)
                     | ConsumerDependencyUse::Input { optional: true, .. }
+                    | ConsumerDependencyUse::GuardedInput { .. }
             )
         })
     }
