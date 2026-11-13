@@ -1225,6 +1225,7 @@ pub struct ConsumerSummon {
     pub slots: BTreeMap<Name, SummonSlot>,
 }
 
+// clone-accepted: the staged consumer Summon parser is intentionally separate from the historical producer-routed parser because their allowed keys and boundary semantics differ.
 impl ConsumerSummon {
     /// Parse a complete consumer-declared Summon with located errors.
     ///
@@ -1350,6 +1351,7 @@ impl ConsumerSummon {
     }
 }
 
+// clone-accepted: the historical Summon parser retains its versioned route and policy contract instead of inheriting the incompatible consumer-admission grammar.
 impl Summon {
     #[allow(clippy::too_many_lines)]
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
@@ -1660,6 +1662,7 @@ pub struct Gather {
     pub slots: BTreeMap<Name, GatherSlot>,
 }
 
+// clone-accepted: historical Gather authoring remains independent of the 0.6 cohort-aware ConsumerGather while sharing the stable population slot types.
 impl Gather {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
@@ -1728,6 +1731,7 @@ pub struct ConsumerGather {
     pub outcomes: Option<BTreeMap<Name, crate::CohortOutcome>>,
 }
 
+// clone-accepted: the 0.6 consumer Gather keeps its additional cohort-outcome contract without mutating the historical Gather parser's accepted schema.
 impl ConsumerGather {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
@@ -1990,6 +1994,7 @@ impl ConsumerRitual {
     }
 }
 
+// clone-accepted: the consumer construct reader preserves 0.6 parsing and error boundaries independently from historical Ritual construct parsing.
 fn read_consumer_constructs<T>(
     reader: &mut TableReader<'_>,
     key: &'static str,
@@ -2014,6 +2019,7 @@ fn read_consumer_constructs<T>(
 }
 
 /// Reads one keyed construct table, enforcing the shared producer namespace.
+// clone-accepted: the historical construct reader retains its independent normalization and located errors while the planned consumer path evolves.
 fn read_constructs<T>(
     reader: &mut TableReader<'_>,
     key: &'static str,

@@ -179,6 +179,7 @@ pub struct StateDeclaration {
     pub previous: AdmissionValuePath,
 }
 
+// clone-accepted: state declarations reuse located entrypoint boilerplate but own cross-visit source and shape rules unlike ordinary invocation arguments.
 impl StateDeclaration {
     /// Parse a state slot declaration; membership and value refinement are
     /// checked against the completed graph.

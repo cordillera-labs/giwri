@@ -210,6 +210,7 @@ pub struct ConsumerInput {
     pub when: Option<AdmissionPredicate>,
 }
 
+// clone-accepted: the 0.6 conditional-input parser retains a separate located entrypoint from historical typed inputs so guard/optionality rules cannot leak across schemas.
 impl ConsumerInput {
     /// Parse one consumer-side input declaration.
     ///

@@ -22,6 +22,7 @@ pub struct FailFast {
     pub tolerate: Option<CohortThreshold>,
 }
 
+// clone-accepted: group-specific authored parsing needs its own located error contract; abstracting away tiny entrypoint boilerplate would obscure that boundary.
 impl ConsumerGroup {
     /// Parse one group, leaving cross-node restrictions to graph validation.
     ///

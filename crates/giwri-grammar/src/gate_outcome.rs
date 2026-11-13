@@ -24,6 +24,7 @@ pub enum GateSelector {
     },
 }
 
+// clone-accepted: outcome selectors keep their own located parser and refusal contract instead of folding disparate authored tables into a generic helper.
 impl GateOutcome {
     /// Parse a declared outcome; cross-outcome exclusivity is checked later.
     ///

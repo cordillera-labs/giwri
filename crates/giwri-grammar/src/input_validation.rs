@@ -119,6 +119,7 @@ impl std::error::Error for TypedInputDeliveryError {}
 /// Returns the first contradiction in input order, located by its input
 /// index. This function is deterministic and performs no value resolution or
 /// filesystem access.
+// clone-accepted: the historical typed-input entrypoint retains its source type while delegating all shared delivery checks to the private validator.
 pub fn validate_typed_input_deliveries(
     inputs: &[TypedInput],
     runtime: &RuntimeDefinition,
@@ -133,6 +134,7 @@ pub fn validate_typed_input_deliveries(
 /// # Errors
 ///
 /// Returns the first conflicting input destination.
+// clone-accepted: consumer inputs have a distinct guard/source type; only their common delivery projections are shared with the historical validation path.
 pub fn validate_consumer_input_deliveries(
     inputs: &[ConsumerInput],
     runtime: &RuntimeDefinition,

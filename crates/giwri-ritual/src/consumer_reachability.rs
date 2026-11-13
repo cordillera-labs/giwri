@@ -684,6 +684,7 @@ fn validate_loop_entry(
     Ok(())
 }
 
+// clone-accepted: the restricted reachability explorer separately validates a value-reading consumer; exhaustion-only observers have different allowed inputs and predicates.
 fn validate_consumer(
     entry: &Name,
     consumer: &ConsumerSummon,
@@ -735,6 +736,7 @@ fn validate_consumer(
     Ok(slot.slot.clone())
 }
 
+// clone-accepted: an exhaustion observer forbids inputs and requires a different fact than a normal downstream consumer; separate explicit guards are safer than mode flags.
 fn validate_exhaustion_consumer(
     entry: &Name,
     consumer: &ConsumerSummon,

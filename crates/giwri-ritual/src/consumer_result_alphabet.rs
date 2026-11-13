@@ -250,6 +250,7 @@ fn validated_exit_outcomes(
 ///
 /// Refuses cohort members, expansion templates, boundaries, missing gates,
 /// value selectors, and invalid exit gates.
+// clone-accepted: resolved outcome projections and failure-inclusive alphabet compilation share slot partitioning but expose different completeness and refusal contracts.
 pub fn compile_resolved_exit_outcomes(
     summon: &ConsumerSummon,
     context: SummonResultContext,
@@ -367,6 +368,7 @@ pub fn compile_exit_disposition_results(
 ///
 /// Refuses cohort members, expansion templates, boundary Summons, missing or
 /// value-selected gates, and invalid exit gates.
+// clone-accepted: the independent-result compiler repeats slot partitioning to keep failure alphabet reasoning distinct from resolved-only outcome enumeration.
 pub fn compile_exit_alphabet_independent_results(
     summon: &ConsumerSummon,
     context: SummonResultContext,
