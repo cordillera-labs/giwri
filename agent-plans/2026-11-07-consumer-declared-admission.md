@@ -785,7 +785,7 @@ Concurrency groups (§4.8) and Gathers (§4.9) are **cohort gates**. Both decide
 | `"empty"` | n = 0. When declared, it takes precedence at n = 0. |
 | `"stopped"` | the group's fail-fast stop fired. Groups only. |
 
-- **Counting.** `count` is the number of members whose result is in the `of` set. Results not in `of` are simply not counted, so a crash under `of = "approve"` counts as not approving.
+- **Counting (0.6).** `count` is the number of **member occurrences** satisfying the typed criterion: an authored-label predicate intersects that member's outcome set; a disposition predicate matches the member's engine disposition. A member with several matching labels still contributes exactly one, and a failed member cannot impersonate an authored empty label set. Results outside the criterion are not counted, so a crash under a typed authored-label `approve` criterion counts as not approving. The exact TOML discriminator is a schema-freeze task.
 - **Fractions count against the full membership** of the cohort occurrence (owner decision 2026-11-07), including members that were cancelled or never started. `n` is fixed when the occurrence starts: the static member count, or the recorded population size for an expansion. Comparisons use exact rational arithmetic, with no rounding.
   - Count forms are evaluated only when no stop fired, and members are cancelled only after a stop. So the "cancelled or never started" part matters only for `tolerate` (spike decision 10).
 - **Precedence.** `"stopped"` comes first, then `"empty"` at n = 0, then the count forms. A count form is evaluated only over complete results: every member settled, and no stop fired.
@@ -1074,7 +1074,7 @@ Validation explores an abstract model of one scope at a time.
 
 **The abstract model.**
 - **Admission.** Each Summon, cohort gate, and expansion site is admitted only when its alternative's conditions hold in that state. A fact exists only where its admission was possible.
-- **Results.** An admitted producer settles nondeterministically with any result in its alphabet: its declared outcomes, plus each failure disposition it can produce.
+- **Results (0.6).** An admitted producer settles nondeterministically with a **set** of any simultaneously satisfiable authored outcome labels on `resolved` (including the empty set where the contract permits), or one engine-defined failure disposition. The outcome alphabet and classifier/slot constraints must cover every reachable co-holding set, not assume exclusive singleton labels.
 - **Cohort outcomes.** A static group's outcome is computed from its members' abstract results. An expansion's cohort outcome is a nondeterministic choice among its declared outcomes and "unmatched". Count exclusivity is validated separately (§4.7).
 - **Visits** are abstracted by two booleans: first or later, and final or not. The facts of visit n−1 are available only on a later visit.
   - On a later visit, previous-visit inputs are present or absent according to the abstract state of visit n−1.
@@ -1085,7 +1085,7 @@ Validation explores an abstract model of one scope at a time.
 **Order.** The §7.3 satisfiability checks run first. An atom that no reachable state satisfies is reported there, and is not presented to rule 1 of §7.2 as an ungated `again` (S5).
 
 **The checks.** Each must hold in every reachable state:
-- the alternatives of one predicate are pairwise exclusive;
+- the alternatives of one predicate are pairwise exclusive **after** same-classifier outcome OR has been normalized into one atomic membership predicate; independently racing alternatives are still refused;
 - a loop's `again` alternatives exclude every continuation-reaching exit claimant of the same visit (§7.2);
 - every optional input is decided at its anchor (§4.1);
 - every timing-dependent input is optional, and is listed (§4.1);
@@ -1322,7 +1322,7 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 
 ### Phase 3 — Domain, sandbox, threshold
 
-- [ ] 3.1 Add the `cancelled` disposition and `group_stop` / cohort unmatched detail codes; reserve legacy `outcome_unmatched` decoding until successful-empty classification is resolved, and store **canonical authored outcome sets** (not only one outcome) on resolved Activations.
+- [ ] 3.1 Add the `cancelled` disposition and `group_stop` / cohort unmatched detail codes. Preserve legacy `outcome_unmatched` decoding **without emitting it for an otherwise valid normal-exit-zero empty label set**; store **canonical authored outcome sets** (not only one outcome) on resolved Activations. New canonical bytes remain gated on real-binary classification and recovery tests.
 - [ ] 3.2 Add the sandbox `TerminalOutcome` and the helper-protocol stop request: termination, grace, forced kill. Partial output never reaches the CAS.
 
 ### Phase 4 — Grammar
@@ -1424,12 +1424,12 @@ Vary the completion order, and assert identical admissions and inputs, apart fro
     - an oversized state space.
 11. **Declared outcomes.** Cover:
     - exit 1 giving `resolved`/`fail` with slots read;
-    - exit 2, and an unclaimed exit 0, giving `execution_failed`;
-    - classifier no-match behavior (successful empty outcome set versus explicit failed/exhaustive contract), **pending focused 0.6 classification decision**; keep the old `contract_failed`/`outcome_unmatched` fixture as a historical baseline until that decision;
+    - an unclaimed **nonzero** exit (such as exit 2) giving `execution_failed`, contrasted with an ordinary exit 0 giving `resolved`/`outcomes = []` when common required slots validate;
+    - classifier no-match behavior under the [candidate 0.6 contract](../docs/conditional-admission-record-freeze.md): valid exit 0 with no matching labels is successful empty classification; failure, missing required/selector slots, and unclaimed nonzero exits must have **no authoritative set**; preserve the old `contract_failed`/`outcome_unmatched` fixture only as a versioned historical baseline;
     - a missing outcome-specific slot;
     - a stdout-selected outcome;
     - exact reuse substituting the outcome;
-    - overlapping value/exit outcome labels **co-holding on a resolved result** without duplicate admission; independently racing admission alternatives remain refused unless exclusive.
+    - overlapping labels from one **exit-selector family or value-selector family** co-holding on a resolved result without duplicate admission; a **mixed exit/value family on one classifier is rejected**; independently racing admission alternatives remain refused unless exclusive.
 12. **Stateless retry.** An `ok`/`retry` gate. Exact reuse is refused without a varying input, and accepted with `iteration.number`.
 13. **Groups without fail-fast.** Cover:
     - the reviewers quorum, including a crashed reviewer;
