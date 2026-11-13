@@ -3,7 +3,7 @@ use giwri_ritual::ConsumerGraph;
 
 fn graph(body: &str) -> Result<ConsumerGraph, giwri_ritual::ConsumerGraphError> {
     let text = format!(
-        "name='test'\nentries=['source']\n[argument.label]\nkind='json'\nshape={{type='string',max_bytes=20}}\n[summon.source]\ncommand=['true']\nslots.file={{kind='file',path='/out'}}\n[summon.consumer]\ncommand=['true']\n{body}"
+        "name='test'\nentries=['source']\n[argument.label]\nkind='json'\nshape={{type='string',max_bytes=20}}\n[summon.source]\ncommand=['true']\nslots.file={{kind='file',path='/out'}}\noutcomes.pick={{exit=0}}\noutcomes.other={{exit=1}}\n[summon.consumer]\ncommand=['true']\n{body}"
     );
     let value: toml::Value = toml::from_str(&text).unwrap();
     ConsumerGraph::from_ritual(&ConsumerRitual::from_authored(&value, "ritual").unwrap())
@@ -41,4 +41,18 @@ fn environment_delivery_does_not_replace_runtime_environment() {
     let value: toml::Value = toml::from_str(source).unwrap();
     let ritual = ConsumerRitual::from_authored(&value, "ritual").unwrap();
     assert!(ConsumerGraph::from_ritual(&ritual).is_err());
+}
+
+#[test]
+fn guarded_current_occurrence_inputs_validate_exact_classifier_membership() {
+    assert!(graph(
+        "input=[{from='source.file',target='/in',access='read',when={producer='source',outcome='pick'}}]"
+    ).is_ok());
+    for bad in [
+        "input=[{from='source.file',target='/in',access='read',when={producer='source',outcome='missing'}}]",
+        "input=[{from='source.file',target='/in',access='read',when={producer='source',disposition='resolved'}}]",
+        "input=[{from='source.file',target='/in',access='read',optional=true,when={producer='source',outcome='pick'}}]",
+    ] {
+        assert!(graph(bad).is_err(), "{bad}");
+    }
 }
