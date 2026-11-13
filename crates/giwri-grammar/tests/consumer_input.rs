@@ -55,3 +55,29 @@ fn stdin_uses_consumer_reference_grammar() {
     let invalid: toml::Value = toml::from_str("evidence-from = 'a.x'").unwrap();
     assert!(giwri_grammar::ConsumerStdin::from_authored(&invalid, "stdin").is_err());
 }
+
+#[test]
+fn guarded_current_occurrence_input_has_distinct_contract_from_historical_optional() {
+    let guarded = parse(
+        "from = 'selected.report'\ntarget = '/in/report'\naccess = 'read'\nwhen = { producer = 'classify', outcome = 'pick' }",
+    )
+    .unwrap();
+    assert!(!guarded.optional());
+    assert!(guarded.when.is_some());
+    let historical = parse(
+        "from = 'selected.report'\ntarget = '/in/report'\naccess = 'read'\noptional = true",
+    )
+    .unwrap();
+    assert!(historical.optional());
+    assert!(historical.when.is_none());
+}
+
+#[test]
+fn guarded_inputs_refuse_optional_or_evidence_contracts() {
+    for source in [
+        "from = 'a.report'\ntarget = '/in/report'\naccess = 'read'\noptional = true\nwhen = { producer = 'c', outcome = 'pick' }",
+        "evidence-from = 'a.report'\ntarget = '/in/report'\naccess = 'read'\nwhen = { producer = 'c', outcome = 'pick' }",
+    ] {
+        assert!(parse(source).is_err(), "{source}");
+    }
+}
