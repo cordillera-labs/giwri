@@ -2273,8 +2273,8 @@ impl<'m> Engine<'m> {
                         .filter(|&f| {
                             matches!(st.facts.get(&f), Some(FS::Cancelled { .. }))
                                 || self
-                                    .member_result(st, f)
-                                    .is_some_and(|r| stop_on.contains(&r))
+                                    .member_labels(st, f)
+                                    .is_some_and(|labels| labels.iter().any(|label| stop_on.contains(label)))
                         })
                         .collect();
                     st.bodies.insert(cid, body);
