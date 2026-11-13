@@ -1,6 +1,7 @@
 //! Consumer-declared inputs and control on one Summon.
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
+use crate::vocabulary::ritual_document::consumer_control as authored;
 use crate::reader::{Result, TableReader, ValueReader};
 use crate::{
     AdmissionAtom, AdmissionPredicate, ConsumerInput, ConsumerStdin, Disposition, GateOutcome,
@@ -42,38 +43,38 @@ impl ConsumerControl {
 
     pub(crate) fn parse_from(reader: &mut TableReader<'_>) -> Result<Self> {
         let inputs = reader
-            .optional("input")
+            .optional(authored::INPUT)
             .map(|entry| entry.array()?.iter().map(ConsumerInput::parse).collect())
             .transpose()?
             .unwrap_or_default();
         let stdin = reader
-            .optional("stdin")
+            .optional(authored::STDIN)
             .map(|entry| ConsumerStdin::from_authored(entry.value(), entry.location()))
             .transpose()?;
         let when = reader
-            .optional("when")
+            .optional(authored::WHEN)
             .map(|entry| AdmissionPredicate::from_authored(entry.value(), entry.location()))
             .transpose()?;
         let after = reader
-            .optional("after")
+            .optional(authored::AFTER)
             .map(|entry| entry.array()?.iter().map(ValueReader::name).collect())
             .transpose()?
             .unwrap_or_default();
         let again = reader
-            .optional("again")
+            .optional(authored::AGAIN)
             .map(|entry| AdmissionPredicate::from_authored(entry.value(), entry.location()))
             .transpose()?;
         let max_visits = reader
-            .optional("max_visits")
+            .optional(authored::MAX_VISITS)
             .map(|entry| MaxVisitsDeclaration::parse(&entry))
             .transpose()?;
         let state = reader
-            .optional("state")
+            .optional(authored::STATE)
             .map(|entry| named_table(&entry, StateDeclaration::parse))
             .transpose()?
             .unwrap_or_default();
         let outcomes = reader
-            .optional("outcomes")
+            .optional(authored::OUTCOMES)
             .map(|entry| named_table(&entry, GateOutcome::parse))
             .transpose()?;
         Ok(Self {

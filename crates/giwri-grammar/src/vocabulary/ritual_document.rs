@@ -184,6 +184,8 @@ pub mod input {
 
     /// Optional delivery in the consumer-admission surface.
     pub const OPTIONAL: &str = "optional";
+    /// A planned 0.6 current-occurrence guard; the 0.5.1 input key set stays unchanged.
+    pub const WHEN: &str = super::route_rule::WHEN;
 
     /// The input keys admitted by the currently active 0.5.1 surface.
     pub const KEYS: &[&str] = &[FROM, EVIDENCE_FROM, TARGET, ENV, ACCESS];
@@ -379,4 +381,73 @@ pub mod route_comparison {
     pub const GT: &str = "gt";
     pub const GE: &str = "ge";
     pub const KEYS: &[&str] = &[EQ, IN, LT, LE, GT, GE];
+}
+
+// Planned 0.6 consumer-admission authored keys. Record member names remain
+// independently versioned; defining grammar keys here does not freeze 0.6.
+
+/// One settled-fact predicate used by consumer admission.
+pub mod admission_predicate {
+    pub const ALL: &str = "all";
+    pub const ANY: &str = "any";
+    pub const PRODUCER: &str = "producer";
+    pub const OUTCOME: &str = "outcome";
+    pub const DISPOSITION: &str = super::route_when::DISPOSITION;
+    pub const DETAIL: &str = super::route_when::DETAIL;
+    pub const ATTEMPT: &str = super::route_when::ATTEMPT;
+    pub const VALUE: &str = "value";
+    pub const EXHAUSTED: &str = "exhausted";
+    pub const KEYS: &[&str] = &[
+        ALL, ANY, PRODUCER, OUTCOME, DISPOSITION, DETAIL, ATTEMPT, VALUE, EXHAUSTED,
+    ];
+}
+
+/// One authored cohort count-outcome form.
+pub mod cohort_outcome {
+    pub const AT_LEAST: &str = "at-least";
+    pub const FEWER_THAN: &str = "fewer-than";
+    pub const ALL: &str = super::admission_predicate::ALL;
+    pub const ANY: &str = super::admission_predicate::ANY;
+    pub const OF: &str = "of";
+    pub const EMPTY: &str = "empty";
+    pub const STOPPED: &str = "stopped";
+    pub const KEYS: &[&str] = &[AT_LEAST, FEWER_THAN, ALL, ANY, OF];
+}
+
+/// The consumer control fields on a 0.6 Summon.
+pub mod consumer_control {
+    pub const INPUT: &str = super::summon::INPUT;
+    pub const STDIN: &str = super::summon::STDIN;
+    pub const WHEN: &str = super::route_rule::WHEN;
+    pub const AFTER: &str = super::summon::AFTER;
+    pub const AGAIN: &str = "again";
+    pub const MAX_VISITS: &str = super::summon::MAX_VISITS;
+    pub const STATE: &str = "state";
+    pub const OUTCOMES: &str = "outcomes";
+    pub const KEYS: &[&str] = &[
+        INPUT, STDIN, WHEN, AFTER, AGAIN, MAX_VISITS, STATE, OUTCOMES,
+    ];
+}
+
+/// One authored concurrency-group declaration.
+pub mod consumer_group {
+    pub const MEMBERS: &str = "members";
+    pub const FAIL_FAST: &str = "fail-fast";
+    pub const OUTCOMES: &str = super::consumer_control::OUTCOMES;
+    pub const KEYS: &[&str] = &[MEMBERS, FAIL_FAST, OUTCOMES];
+}
+
+/// One concurrency group's fail-fast settings.
+pub mod fail_fast {
+    pub const STOP_ON: &str = "stop-on";
+    pub const TOLERATE: &str = "tolerate";
+    pub const KEYS: &[&str] = &[STOP_ON, TOLERATE];
+}
+
+/// One 0.6 Summon outcome selector and its required slots.
+pub mod gate_outcome {
+    pub const EXIT: &str = "exit";
+    pub const VALUE: &str = super::admission_predicate::VALUE;
+    pub const SLOTS: &str = super::summon::SLOTS;
+    pub const KEYS: &[&str] = &[EXIT, VALUE, SLOTS];
 }

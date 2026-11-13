@@ -2,6 +2,7 @@
 
 use crate::Name;
 use crate::error::{DefinitionError, DefinitionErrorKind};
+use crate::vocabulary::ritual_document::cohort_outcome as authored;
 use crate::reader::{Result, ValueReader};
 use giwri_domain::{CohortForm, CohortSelection, CountThreshold, select_cohort_outcome};
 use std::collections::BTreeSet;
@@ -75,17 +76,17 @@ impl CohortOutcome {
     pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
         if let Some(special) = value.value().as_str() {
             return match special {
-                "empty" => Ok(Self::Empty),
-                "stopped" => Ok(Self::Stopped),
+                authored::EMPTY => Ok(Self::Empty),
+                authored::STOPPED => Ok(Self::Stopped),
                 _ => Err(invalid(value, "unknown special outcome")),
             };
         }
         let mut reader = value.table()?;
-        let at_least = reader.optional("at-least");
-        let fewer_than = reader.optional("fewer-than");
-        let all = reader.optional("all");
-        let any = reader.optional("any");
-        let of = reader.optional("of");
+        let at_least = reader.optional(authored::AT_LEAST);
+        let fewer_than = reader.optional(authored::FEWER_THAN);
+        let all = reader.optional(authored::ALL);
+        let any = reader.optional(authored::ANY);
+        let of = reader.optional(authored::OF);
         let outcome = match (at_least, fewer_than, all, any, of) {
             (Some(threshold), None, None, None, Some(of)) => Self::AtLeast {
                 threshold: CohortThreshold::parse(&threshold)?,

@@ -1,6 +1,7 @@
 //! Authored consumer admission predicates, before cross-graph validation.
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
+use crate::vocabulary::ritual_document::admission_predicate as authored;
 use crate::reader::{Result, ValueReader};
 use crate::{AdmissionValuePath, Disposition, Name, RouteAttempt, RouteComparison, RouteDetail};
 
@@ -59,15 +60,15 @@ impl AdmissionPredicate {
 
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let all = reader.optional("all");
-        let any = reader.optional("any");
-        let producer = reader.optional("producer");
-        let outcome = reader.optional("outcome");
-        let disposition = reader.optional("disposition");
-        let detail = reader.optional("detail");
-        let attempt = reader.optional("attempt");
-        let path = reader.optional("value");
-        let exhausted = reader.optional("exhausted");
+        let all = reader.optional(authored::ALL);
+        let any = reader.optional(authored::ANY);
+        let producer = reader.optional(authored::PRODUCER);
+        let outcome = reader.optional(authored::OUTCOME);
+        let disposition = reader.optional(authored::DISPOSITION);
+        let detail = reader.optional(authored::DETAIL);
+        let attempt = reader.optional(authored::ATTEMPT);
+        let path = reader.optional(authored::VALUE);
+        let exhausted = reader.optional(authored::EXHAUSTED);
         let roots = usize::from(all.is_some())
             + usize::from(any.is_some())
             + usize::from(producer.is_some())

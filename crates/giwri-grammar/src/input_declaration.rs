@@ -243,7 +243,7 @@ impl ConsumerInput {
             }
         };
         let optional_declared = reader
-            .optional("optional")
+            .optional(input::OPTIONAL)
             .map(|entry| {
                 entry.value().as_bool().ok_or_else(|| {
                     entry.error(DefinitionErrorKind::UnexpectedType {
@@ -254,7 +254,7 @@ impl ConsumerInput {
             })
             .transpose()?;
         let when = reader
-            .optional("when")
+            .optional(input::WHEN)
             .map(|entry| AdmissionPredicate::from_authored(entry.value(), entry.location()))
             .transpose()?;
         if when.is_some()

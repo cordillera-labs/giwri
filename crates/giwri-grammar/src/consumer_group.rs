@@ -1,6 +1,7 @@
 //! Consumer-declared static or expansion-backed concurrency groups.
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
+use crate::vocabulary::ritual_document::consumer_group as authored;
 use crate::reader::{Result, ValueReader};
 use crate::{CohortOutcome, CohortThreshold, Name};
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,7 +37,7 @@ impl ConsumerGroup {
 
     pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let members_entry = reader.required("members")?;
+        let members_entry = reader.required(authored::MEMBERS)?;
         let mut members = BTreeSet::new();
         for entry in members_entry.non_empty_array()? {
             if !members.insert(entry.name()?) {
@@ -44,10 +45,10 @@ impl ConsumerGroup {
             }
         }
         let fail_fast = reader
-            .optional("fail-fast")
+            .optional(authored::FAIL_FAST)
             .map(|entry| FailFast::parse(&entry))
             .transpose()?;
-        let outcomes_entry = reader.required("outcomes")?;
+        let outcomes_entry = reader.required(authored::OUTCOMES)?;
         let outcomes = outcomes_entry
             .table()?
             .entries()
@@ -74,13 +75,13 @@ impl FailFast {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
         let stop_on = reader
-            .required("stop-on")?
+            .required(crate::vocabulary::ritual_document::fail_fast::STOP_ON)?
             .non_empty_array()?
             .iter()
             .map(ValueReader::name)
             .collect::<Result<BTreeSet<_>>>()?;
         let tolerate = reader
-            .optional("tolerate")
+            .optional(crate::vocabulary::ritual_document::fail_fast::TOLERATE)
             .map(|entry| CohortThreshold::parse(&entry))
             .transpose()?;
         reader.finish()?;

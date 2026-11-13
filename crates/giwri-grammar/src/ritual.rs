@@ -29,8 +29,9 @@ use crate::secret_requirement::{
     secret_path_variable,
 };
 use crate::vocabulary::ritual_document::{
-    binding, capture_summon, expansion, gather, gather_slot, input, item_binding, publish_summon,
-    ritual, runtime, runtime_source as source_tag, secret, stdin, summon, summon_slot,
+    binding, capture_summon, consumer_control as consumer_keys, expansion, gather, gather_slot,
+    input, item_binding, publish_summon, ritual, runtime, runtime_source as source_tag, secret,
+    stdin, summon, summon_slot,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -1748,7 +1749,7 @@ impl ConsumerGather {
             return Err(value.error(DefinitionErrorKind::MissingGatherPopulationSlot));
         }
         let outcomes = reader
-            .optional("outcomes")
+            .optional(consumer_keys::OUTCOMES)
             .map(|entry| crate::consumer_control::named_table(&entry, crate::CohortOutcome::parse))
             .transpose()?;
         reader.finish()?;

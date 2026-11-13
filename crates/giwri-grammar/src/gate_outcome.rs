@@ -1,6 +1,7 @@
 //! Locally checked selectors for a Summon's declared outcomes.
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
+use crate::vocabulary::ritual_document::gate_outcome as authored;
 use crate::reader::{Result, ValueReader};
 use crate::{Name, OutputPath, RouteComparison};
 use std::collections::BTreeSet;
@@ -38,10 +39,10 @@ impl GateOutcome {
 
     pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let exit = reader.optional("exit");
-        let selected_value = reader.optional("value");
+        let exit = reader.optional(authored::EXIT);
+        let selected_value = reader.optional(authored::VALUE);
         let slots = reader
-            .optional("slots")
+            .optional(authored::SLOTS)
             .map(|entry| {
                 entry
                     .array()?
