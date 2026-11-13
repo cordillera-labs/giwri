@@ -59,6 +59,11 @@ pub fn consumer_dependencies(control: &ConsumerControl) -> Vec<ConsumerDependenc
                 optional: input.optional(),
             },
         );
+        // Selection depends on the classifier's current occurrence, even
+        // when the guarded value itself is proven absent.
+        if let Some(guard) = &input.when {
+            predicate_dependencies(guard, ConsumerDependencyUse::When, &mut dependencies);
+        }
     }
     if let Some(stdin) = &control.stdin {
         push(
