@@ -35,6 +35,28 @@ pub fn validate_consumer_predicates(ritual: &ConsumerRitual) -> Result<(), Consu
                 })?;
             }
         }
+        for input in &summon.control.inputs {
+            if let Some(guard) = &input.when {
+                // A current-occurrence guard is one exact classifier/label
+                // membership test. Independent and disjunctive admission
+                // predicates remain Summon-level when/again contracts.
+                if !matches!(
+                    guard,
+                    AdmissionPredicate::Atom(AdmissionAtom::Outcome { .. })
+                ) {
+                    return Err(ConsumerPredicateError {
+                        consumer: name.clone(),
+                        predicate: "input.when",
+                        reason: "conditional required input needs one classifier outcome label",
+                    });
+                }
+                check_predicate(ritual, guard).map_err(|reason| ConsumerPredicateError {
+                    consumer: name.clone(),
+                    predicate: "input.when",
+                    reason,
+                })?;
+            }
+        }
     }
     Ok(())
 }
