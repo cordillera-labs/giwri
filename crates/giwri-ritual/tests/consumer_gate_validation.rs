@@ -16,6 +16,10 @@ fn validates_boolean_and_integer_value_gates() {
         "outcomes.low={value='verdict.score',lt=5}\noutcomes.high={value='verdict.score',ge=5}",
         "outcomes.low={value='verdict.score',in=[1,2]}\noutcomes.high={value='verdict.score',ge=3}",
         "outcomes.impossible={value='verdict.score',lt=0}\noutcomes.yes={value='verdict.ready',eq=true}",
+        "outcomes.a={value='verdict.score',le=5}\noutcomes.b={value='verdict.score',ge=5}",
+        "outcomes.a={value='verdict.ready',eq=true}\noutcomes.b={value='verdict.score',ge=5}",
+        "outcomes.api={exit=0}\noutcomes.auth={exit=0}",
+        "outcomes.api={exit=0}",
     ] {
         validate_consumer_gate(&summon(outcomes)).unwrap();
     }
@@ -24,8 +28,6 @@ fn validates_boolean_and_integer_value_gates() {
 #[test]
 fn refuses_ambiguous_invalid_and_mixed_selectors() {
     for outcomes in [
-        "outcomes.a={value='verdict.score',le=5}\noutcomes.b={value='verdict.score',ge=5}",
-        "outcomes.a={value='verdict.ready',eq=true}\noutcomes.b={value='verdict.score',ge=5}",
         "outcomes.a={value='verdict.missing',eq=true}\noutcomes.b={value='verdict.ready',eq=false}",
         "outcomes.a={value='verdict.ready',eq='yes'}\noutcomes.b={value='verdict.ready',eq=false}",
         "outcomes.a={exit=0}\noutcomes.b={value='verdict.ready',eq=false}",
@@ -36,4 +38,10 @@ fn refuses_ambiguous_invalid_and_mixed_selectors() {
             "{outcomes}"
         );
     }
+}
+
+#[test]
+fn selector_inputs_must_be_common_not_outcome_specific() {
+    let source = "outcomes.yes={value='verdict.ready',eq=true,slots=['verdict']}\noutcomes.no={value='verdict.ready',eq=false}";
+    assert!(validate_consumer_gate(&summon(source)).is_err());
 }
