@@ -43,7 +43,7 @@ fn overlapping_selectors_union_labels_and_required_slots() {
     ]);
     let r = classify(&c, &o).unwrap();
     assert_eq!(r.disposition, Disp::Resolved);
-    assert_eq!(r.outcomes, Some(vec!["auth".into(), "api".into()]));
+    assert_eq!(r.outcomes, Some(vec!["api".into(), "auth".into()]));
     assert_eq!(r.exposed, vec!["api_report", "auth_report", "flags"]);
     assert!(compatible_reuse(&c, &c, &o, &r));
 }
