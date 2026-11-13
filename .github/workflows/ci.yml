@@ -402,6 +402,7 @@ jobs:
         run: |
           bash ./scripts/desktop-check.test.sh
           bash ./scripts/node-supply-chain.test.sh
+          bash ./scripts/security-bump-pnpm.test.sh
       - name: Desktop gate
         # One script, the same one scripts/check.sh runs locally, so CI and the
         # local gate cannot drift on what the desktop application is held to:
