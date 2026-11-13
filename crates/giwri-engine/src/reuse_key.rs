@@ -61,7 +61,10 @@ use crate::record_encoding::member;
 use crate::typed_input_delivery::TypedDeliveryProvenance;
 use giwri_domain::CanonicalJson;
 use giwri_domain::{ContentDigest, DigestDomain};
-use giwri_grammar::{AccessMode, Adapter, Name, SecretRequirement, SummonSlot};
+use giwri_grammar::{
+    AccessMode, Adapter, GateOutcome, GateSelector, Name, RouteComparison, SecretRequirement,
+    SummonSlot,
+};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -71,6 +74,129 @@ use std::fmt;
 /// over different member sets must not accidentally agree, and a build reading
 /// a stored key must be able to see which set produced it.
 pub const REUSE_KEY_LAYOUT: i32 = 3;
+
+/// Key layout that includes the normalized consumer gate selector contract.
+pub const REUSE_KEY_LAYOUT_WITH_GATE_SELECTORS: i32 = 4;
+
+/// Canonical, normalized selector definition for one consumer-declared gate.
+///
+/// The full normalized value is included in the key preimage. This avoids
+/// relying on an unversioned or opaque Summon digest and preserves distinctions
+/// the grammar deliberately carries, including an absent outcome table versus
+/// an explicitly empty one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GateSelectorFingerprint(CanonicalJson);
+
+// CanonicalJson contains only finite numbers, whose PartialEq is reflexive.
+impl Eq for GateSelectorFingerprint {}
+
+impl GateSelectorFingerprint {
+    /// Creates the canonical fingerprint of a Summon's optional outcome table.
+    #[must_use]
+    pub fn new(outcomes: Option<&BTreeMap<Name, GateOutcome>>) -> Self {
+        let mut members = vec![member(
+            "declared",
+            CanonicalJson::boolean(outcomes.is_some()),
+        )];
+        if let Some(outcomes) = outcomes {
+            members.push(member(
+                "outcomes",
+                CanonicalJson::object_of_distinct_members(
+                    outcomes
+                        .iter()
+                        .map(|(name, outcome)| member(name.as_str(), gate_outcome_value(outcome)))
+                        .collect(),
+                ),
+            ));
+        }
+        Self(CanonicalJson::object_of_distinct_members(members))
+    }
+
+    /// The canonical JSON representation included in a layout-4 reuse key.
+    #[must_use]
+    pub const fn canonical_value(&self) -> &CanonicalJson {
+        &self.0
+    }
+}
+
+fn gate_outcome_value(outcome: &GateOutcome) -> CanonicalJson {
+    let selector = match &outcome.selector {
+        GateSelector::Exit(codes) => CanonicalJson::object_of_distinct_members(vec![
+            member(
+                "codes",
+                CanonicalJson::array(codes.iter().copied().map(CanonicalJson::integer)),
+            ),
+            member("kind", CanonicalJson::string("exit")),
+        ]),
+        GateSelector::Value { path, comparison } => {
+            CanonicalJson::object_of_distinct_members(vec![
+                member("comparison", route_comparison_value(comparison)),
+                member(
+                    "path",
+                    CanonicalJson::object_of_distinct_members(vec![
+                        member(
+                            "fields",
+                            CanonicalJson::array(
+                                path.fields
+                                    .iter()
+                                    .map(|name| CanonicalJson::string(name.as_str())),
+                            ),
+                        ),
+                        member("slot", CanonicalJson::string(path.slot.as_str())),
+                    ]),
+                ),
+                member("kind", CanonicalJson::string("value")),
+            ])
+        }
+    };
+    let mut members = vec![member("selector", selector)];
+    if let Some(slots) = &outcome.slots {
+        members.push(member(
+            "slots",
+            CanonicalJson::array(
+                slots
+                    .iter()
+                    .map(|name| CanonicalJson::string(name.as_str())),
+            ),
+        ));
+    }
+    CanonicalJson::object_of_distinct_members(members)
+}
+
+fn route_comparison_value(comparison: &RouteComparison) -> CanonicalJson {
+    let (operator, operand) = match comparison {
+        RouteComparison::Eq(value) => ("eq", value.clone()),
+        RouteComparison::In(values) => {
+            let mut values = values.clone();
+            values.sort_by_key(CanonicalJson::to_canonical_bytes);
+            ("in", CanonicalJson::array(values))
+        }
+        RouteComparison::Lt(value) => (
+            "lt",
+            CanonicalJson::exact_integer(*value)
+                .expect("authored route comparison integers are exactly representable"),
+        ),
+        RouteComparison::Le(value) => (
+            "le",
+            CanonicalJson::exact_integer(*value)
+                .expect("authored route comparison integers are exactly representable"),
+        ),
+        RouteComparison::Gt(value) => (
+            "gt",
+            CanonicalJson::exact_integer(*value)
+                .expect("authored route comparison integers are exactly representable"),
+        ),
+        RouteComparison::Ge(value) => (
+            "ge",
+            CanonicalJson::exact_integer(*value)
+                .expect("authored route comparison integers are exactly representable"),
+        ),
+    };
+    CanonicalJson::object_of_distinct_members(vec![
+        member("operator", CanonicalJson::string(operator)),
+        member("operand", operand),
+    ])
+}
 
 /// One resolved input, as the payload could observe it.
 ///
@@ -167,6 +293,7 @@ pub struct ReuseKeyBody {
     secrets: Vec<SecretRequirement>,
     envelope: EnvelopeSummary,
     runtime: String,
+    gate_selectors: Option<GateSelectorFingerprint>,
 }
 
 impl ReuseKeyBody {
@@ -206,7 +333,18 @@ impl ReuseKeyBody {
             secrets,
             envelope,
             runtime: runtime.into(),
+            gate_selectors: None,
         }
+    }
+
+    /// Adds the consumer gate selector contract and selects key layout 4.
+    ///
+    /// The legacy constructor and its serialized bytes remain unchanged for
+    /// existing 0.5.1 execution plans.
+    #[must_use]
+    pub fn with_gate_selector_fingerprint(mut self, fingerprint: GateSelectorFingerprint) -> Self {
+        self.gate_selectors = Some(fingerprint);
+        self
     }
 
     /// The canonical RFC 8785 bytes this key is derived from.
@@ -239,7 +377,14 @@ impl ReuseKeyBody {
                         .map(TypedDeliveryProvenance::to_reuse_key_value),
                 ),
             ),
-            member("layout", CanonicalJson::integer(REUSE_KEY_LAYOUT)),
+            member(
+                "layout",
+                CanonicalJson::integer(if self.gate_selectors.is_some() {
+                    REUSE_KEY_LAYOUT_WITH_GATE_SELECTORS
+                } else {
+                    REUSE_KEY_LAYOUT
+                }),
+            ),
             member("runtime", CanonicalJson::string(&self.runtime)),
             member(
                 "secrets",
@@ -260,6 +405,12 @@ impl ReuseKeyBody {
         // something unnamed.
         if let Some(stdin) = self.stdin {
             members.push(member("stdin", CanonicalJson::string(stdin.to_string())));
+        }
+        if let Some(gate_selectors) = &self.gate_selectors {
+            members.push(member(
+                "gate_selectors",
+                gate_selectors.canonical_value().clone(),
+            ));
         }
         CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
     }
@@ -318,10 +469,11 @@ mod tests {
     use crate::exec_records::EnvelopeScope;
     use crate::resource_ceilings::EffectiveResourceCeilings;
     use giwri_grammar::{
-        BindingKind, ByteLimit, SecretDelivery, SecretFileName, SlotKind, StreamName, StreamSlot,
-        ViewPath,
+        BindingKind, ByteLimit, GateOutcome, GateSelector, OutputPath, RouteComparison,
+        SecretDelivery, SecretFileName, SlotKind, StreamName, StreamSlot, ViewPath,
     };
     use giwri_sandbox::{NetworkAuthority, SandboxKind};
+    use std::collections::BTreeSet;
     use std::time::Duration;
 
     fn digest(bytes: &[u8]) -> ContentDigest {
@@ -409,9 +561,113 @@ mod tests {
              it reads something unnamed"
         );
         assert_eq!(REUSE_KEY_LAYOUT, 3);
+        assert!(!rendered.contains("gate_selectors"));
+        assert_eq!(
+            body().key().to_string(),
+            "reuse-key:b3:9067799bedba4080bffbb1b0749321fc61149fbac0039b9a35838c3f3a2cc037"
+        );
         assert_eq!(body().key().digest().domain(), DigestDomain::ReuseKey);
         assert_eq!(body(), body().clone());
         assert!(format!("{:?}", body()).contains("ReuseKeyBody"));
+    }
+
+    #[test]
+    fn gate_selector_fingerprints_are_canonical_and_use_key_layout_four() {
+        let done = Name::new("done").unwrap();
+        let retry = Name::new("retry").unwrap();
+        let finish = GateOutcome {
+            selector: GateSelector::Value {
+                path: OutputPath::parse("assessment.verdict").unwrap(),
+                comparison: RouteComparison::In(vec![
+                    CanonicalJson::string("revise"),
+                    CanonicalJson::string("done"),
+                ]),
+            },
+            slots: Some(BTreeSet::from([Name::new("report").unwrap()])),
+        };
+        let retry_outcome = GateOutcome {
+            selector: GateSelector::Exit(BTreeSet::from([7, 3])),
+            slots: None,
+        };
+        let outcomes_a = BTreeMap::from([(done.clone(), finish), (retry.clone(), retry_outcome)]);
+        let outcomes_b = BTreeMap::from([
+            (
+                retry,
+                GateOutcome {
+                    selector: GateSelector::Exit(BTreeSet::from([3, 7])),
+                    slots: None,
+                },
+            ),
+            (
+                done.clone(),
+                GateOutcome {
+                    selector: GateSelector::Value {
+                        path: OutputPath::parse("assessment.verdict").unwrap(),
+                        comparison: RouteComparison::In(vec![
+                            CanonicalJson::string("done"),
+                            CanonicalJson::string("revise"),
+                        ]),
+                    },
+                    slots: Some(BTreeSet::from([Name::new("report").unwrap()])),
+                },
+            ),
+        ]);
+
+        let fingerprint = GateSelectorFingerprint::new(Some(&outcomes_a));
+        assert_eq!(fingerprint, GateSelectorFingerprint::new(Some(&outcomes_b)));
+        let keyed = body().with_gate_selector_fingerprint(fingerprint);
+        let rendered = String::from_utf8(keyed.to_canonical_bytes()).unwrap();
+        assert!(rendered.contains(r#""layout":4"#));
+        assert!(rendered.contains(r#""gate_selectors":{"declared":true,"outcomes""#));
+        assert_ne!(keyed.key(), body().key());
+
+        let changed = BTreeMap::from([(
+            done,
+            GateOutcome {
+                selector: GateSelector::Value {
+                    path: OutputPath::parse("assessment.verdict").unwrap(),
+                    comparison: RouteComparison::Eq(CanonicalJson::string("done")),
+                },
+                slots: None,
+            },
+        )]);
+        assert_ne!(
+            GateSelectorFingerprint::new(Some(&outcomes_a)),
+            GateSelectorFingerprint::new(Some(&changed))
+        );
+        let changed_slots = BTreeMap::from([(
+            Name::new("done").unwrap(),
+            GateOutcome {
+                selector: GateSelector::Value {
+                    path: OutputPath::parse("assessment.verdict").unwrap(),
+                    comparison: RouteComparison::In(vec![
+                        CanonicalJson::string("done"),
+                        CanonicalJson::string("revise"),
+                    ]),
+                },
+                slots: Some(BTreeSet::new()),
+            },
+        )]);
+        assert_ne!(
+            GateSelectorFingerprint::new(Some(&changed_slots)),
+            GateSelectorFingerprint::new(Some(&BTreeMap::from([(
+                Name::new("done").unwrap(),
+                GateOutcome {
+                    selector: GateSelector::Value {
+                        path: OutputPath::parse("assessment.verdict").unwrap(),
+                        comparison: RouteComparison::In(vec![
+                            CanonicalJson::string("done"),
+                            CanonicalJson::string("revise"),
+                        ]),
+                    },
+                    slots: None,
+                },
+            )])))
+        );
+        assert_ne!(
+            GateSelectorFingerprint::new(None),
+            GateSelectorFingerprint::new(Some(&BTreeMap::new()))
+        );
     }
 
     /// The same contract states the same key, and a spelling is a key only in

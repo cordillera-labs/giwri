@@ -1528,13 +1528,11 @@ pub(super) fn read_branch_resolutions(
         })?;
         let facts = giwri_engine::ActivationResolutionFacts::decode(&bytes)
             .expect("the selected branch's ActivationResolution was validated during recovery");
-        if resolutions
-            .insert(facts.activation(), (facts, bytes))
-            .is_some()
-        {
+        let activation = facts.activation();
+        if resolutions.insert(activation, (facts, bytes)).is_some() {
             return Err(format!(
                 "Activation {} has multiple selected resolutions",
-                facts.activation()
+                activation
             ));
         }
     }
@@ -1665,8 +1663,13 @@ pub(super) fn restore_resolution_state(
             facts.id()
         ));
     }
-    let resolution =
-        restore_activation_resolution(context.content, context.graph, summon_name, *facts, bytes)?;
+    let resolution = restore_activation_resolution(
+        context.content,
+        context.graph,
+        summon_name,
+        facts.clone(),
+        bytes,
+    )?;
     projection
         .resolutions
         .insert(summon_name.clone(), resolution.clone());

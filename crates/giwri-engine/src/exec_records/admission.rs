@@ -1,4 +1,5 @@
 use crate::reuse_decision::ReuseDecision;
+use crate::terminal::AttemptOutcome;
 use giwri_domain::{ActivationId, ContentDigest, RecordId, RecordKind, WakingId};
 use giwri_grammar::Disposition;
 use giwri_store::{
@@ -6,7 +7,9 @@ use giwri_store::{
 };
 use std::fmt;
 
-use super::activation_resolution::{ActivationFate, ActivationResolution, Basis};
+use super::activation_resolution::{
+    ActivationFate, ActivationResolution, Basis, OutcomeSelectionEvidence,
+};
 use super::waking::Waking;
 use super::waking_result::WakingResult;
 
@@ -35,6 +38,27 @@ pub enum TerminalGroupError {
         result: WakingId,
         /// The basis the resolution names.
         basis: Basis,
+    },
+    /// A schema-3 selected outcome was paired with no physical exit result.
+    OutcomeSelectionRequiresExit {
+        /// The resolution whose evidence requires a physical exit.
+        resolution: RecordId,
+    },
+    /// An exit-selected outcome records a different code from the attempt.
+    ExitSelectionCodeMismatch {
+        /// The resolution carrying selection evidence.
+        resolution: RecordId,
+        /// The code stated by the resolution.
+        expected: i32,
+        /// The code the process actually returned.
+        actual: i32,
+    },
+    /// A value-selected outcome may resolve only after physical exit zero.
+    ValueSelectionRequiresZeroExit {
+        /// The resolution carrying selection evidence.
+        resolution: RecordId,
+        /// The nonzero code the process returned.
+        actual: i32,
     },
     /// No admitted `Waking` authorizes the attempt this result reports. A
     /// terminal fact of an attempt that was never launch-authorized is forged
@@ -71,6 +95,22 @@ impl fmt::Display for TerminalGroupError {
             Self::DivergentBasis { result, basis } => write!(
                 f,
                 "this is the result of {result} and the resolution is based on {basis}"
+            ),
+            Self::OutcomeSelectionRequiresExit { resolution } => write!(
+                f,
+                "resolution {resolution} records gate selection evidence but the attempt did not exit"
+            ),
+            Self::ExitSelectionCodeMismatch {
+                resolution,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "resolution {resolution} records selected exit code {expected}, but the attempt exited {actual}"
+            ),
+            Self::ValueSelectionRequiresZeroExit { resolution, actual } => write!(
+                f,
+                "value-selected resolution {resolution} requires exit code 0, but the attempt exited {actual}"
             ),
             Self::UnauthorizedAttempt { attempt } => write!(
                 f,
@@ -470,6 +510,33 @@ fn agree(result: &WakingResult, fate: &ActivationFate) -> Result<(), TerminalGro
             result: result.waking(),
             basis: resolution.basis(),
         });
+    }
+    if let ActivationFate::Resolved(resolution) = fate
+        && let Some(selection) = resolution.outcome_selection()
+    {
+        let AttemptOutcome::Ended(giwri_sandbox::TerminalOutcome::Exited { code }) =
+            result.outcome()
+        else {
+            return Err(TerminalGroupError::OutcomeSelectionRequiresExit {
+                resolution: resolution.id(),
+            });
+        };
+        match selection {
+            OutcomeSelectionEvidence::Exit { exit_code } if exit_code != *code => {
+                return Err(TerminalGroupError::ExitSelectionCodeMismatch {
+                    resolution: resolution.id(),
+                    expected: exit_code,
+                    actual: *code,
+                });
+            }
+            OutcomeSelectionEvidence::Value if *code != 0 => {
+                return Err(TerminalGroupError::ValueSelectionRequiresZeroExit {
+                    resolution: resolution.id(),
+                    actual: *code,
+                });
+            }
+            OutcomeSelectionEvidence::Exit { .. } | OutcomeSelectionEvidence::Value => {}
+        }
     }
     Ok(())
 }

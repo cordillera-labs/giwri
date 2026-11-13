@@ -38,6 +38,18 @@
 //! authority it does not understand and running the payload in a sandbox
 //! missing its whole base userspace — is unreachable by construction.
 //!
+//! # Stop-control frame (codec only)
+//!
+//! The active launch path remains protocol v6. This module also defines a
+//! version-7 outer request frame: a v7 header, a bounded byte count, then the
+//! existing complete v6 request body. Newline-delimited coordinator-to-helper
+//! `control stop` frames follow that body (stage 1 may relay them to stage 2).
+//! A v6 helper rejects the outer header before setup; a v7
+//! reader can consume the length-delimited request and continue reading control
+//! frames. The helper and engine do not yet use this codec, and no runtime stop
+//! or grace-period behavior is claimed here. The provisional fixed grace is
+//! five seconds; the durable stop-claim ordering is not wired into this codec.
+//!
 //! # The payload-started marker
 //!
 //! The marker is a phase boundary rather than an outcome. A helper can die
@@ -83,6 +95,7 @@ use crate::spec::{
 use giwri_grammar::ViewPath;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io::BufRead;
 use std::path::PathBuf;
 use std::time::Duration;
 use zeroize::Zeroizing;
@@ -101,6 +114,26 @@ pub const BUILD_FINGERPRINT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("C
 const REQUEST_HEADER: &str = "GIWRI-SANDBOX-REQUEST";
 const REPORT_HEADER: &str = "GIWRI-SANDBOX-REPORT";
 const PAYLOAD_STARTED_HEADER: &str = "GIWRI-SANDBOX-PAYLOAD-STARTED";
+
+/// The independently framed stop-control request revision. Legacy one-shot
+/// requests continue to use [`PROTOCOL_VERSION`].
+pub const STOP_CONTROL_PROTOCOL_VERSION: u32 = 7;
+
+/// Maximum byte length of the nested legacy request in a framed v7 request.
+pub const STOP_REQUEST_MAX_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Provisional fixed grace between v7's stop request and forced termination.
+/// The durable stop claim, not delivery of this frame, decides cancellation.
+pub const STOP_REQUEST_GRACE: Duration = Duration::from_secs(5);
+
+const MAX_CONTROL_LINE_BYTES: usize = 128;
+
+/// The currently registered v7 coordinator-to-helper control messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelperControl {
+    /// Begin graceful termination before the caller's fixed grace expires.
+    Stop,
+}
 
 /// Why a message could not be read as the protocol this build speaks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +212,86 @@ fn field(line: &str, detail: impl Into<String>) -> ProtocolError {
         line: line.to_owned(),
         detail: detail.into(),
     }
+}
+
+/// Reads one bounded UTF-8 line, preserving its trailing newline.
+///
+/// `fill_buf` is consumed a chunk at a time so even a hostile peer cannot make
+/// the line allocation exceed `maximum` before the refusal is reached.
+fn bounded_line<R: BufRead>(
+    reader: &mut R,
+    maximum: usize,
+    label: &'static str,
+) -> Result<Option<String>, ProtocolError> {
+    let mut bytes = Vec::new();
+    loop {
+        let (count, ended) = {
+            let available = reader
+                .fill_buf()
+                .map_err(|error| field(label, format!("could not read {label}: {error}")))?;
+            if available.is_empty() {
+                if bytes.is_empty() {
+                    return Ok(None);
+                }
+                return Err(field(label, format!("truncated {label} line")));
+            }
+            let count = available
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .map_or(available.len(), |index| index + 1);
+            if bytes.len().saturating_add(count) > maximum {
+                return Err(field(
+                    label,
+                    format!("{label} line exceeds {maximum} bytes"),
+                ));
+            }
+            bytes.extend_from_slice(&available[..count]);
+            (count, bytes.last() == Some(&b'\n'))
+        };
+        reader.consume(count);
+        if ended {
+            return String::from_utf8(bytes)
+                .map(Some)
+                .map_err(|_| field(label, format!("{label} line is not UTF-8")));
+        }
+    }
+}
+
+fn control_header<R: BufRead>(reader: &mut R) -> Result<(), ProtocolError> {
+    let line = bounded_line(reader, MAX_CONTROL_LINE_BYTES, "v7 header")?.ok_or(
+        ProtocolError::Header {
+            expected: REQUEST_HEADER,
+            found: String::new(),
+        },
+    )?;
+    let Some(line) = line.strip_suffix('\n') else {
+        return Err(field(&line, "the v7 header must end with a newline"));
+    };
+    let mut parts = line.split(' ');
+    if parts.next() != Some(REQUEST_HEADER) {
+        return Err(ProtocolError::Header {
+            expected: REQUEST_HEADER,
+            found: line.to_owned(),
+        });
+    }
+    let version = parts.next().unwrap_or_default();
+    if version.parse::<u32>() != Ok(STOP_CONTROL_PROTOCOL_VERSION) {
+        return Err(ProtocolError::Version {
+            expected: STOP_CONTROL_PROTOCOL_VERSION,
+            found: version.to_owned(),
+        });
+    }
+    let build = parts.next().unwrap_or_default();
+    if build != BUILD_FINGERPRINT {
+        return Err(ProtocolError::Build {
+            expected: BUILD_FINGERPRINT,
+            found: build.to_owned(),
+        });
+    }
+    if parts.next().is_some() {
+        return Err(field(line, "the v7 header has extra fields"));
+    }
+    Ok(())
 }
 
 /// Renders a field so the line structure survives any content.
@@ -520,6 +633,116 @@ fn push_secret_lines(
         text.push(' ');
         escape_into(text, value.expose_for_delivery());
         text.push('\n');
+    }
+}
+
+/// Encodes a stop-capable v7 stream's initial request frame.
+///
+/// The outer v7 header and byte-counted frame are followed by the unchanged
+/// v6 request encoding. This lets a v7 reader stop at the exact point where
+/// later control lines begin. Runtime launch does not use this encoder until
+/// the helper's streaming transport is wired.
+///
+/// # Errors
+///
+/// Returns the same refusal as [`encode_request`], or refuses a nested request
+/// above [`STOP_REQUEST_MAX_BYTES`].
+pub fn encode_stop_control_request(
+    spec: &SandboxSpec,
+    stage: SetupStage,
+) -> Result<Zeroizing<String>, SandboxError> {
+    let request = encode_request(spec, stage)?;
+    let request_bytes = u64::try_from(request.len())
+        .map_err(|_| SandboxError::Refused("the stop request is too large".to_owned()))?;
+    if request_bytes > STOP_REQUEST_MAX_BYTES {
+        return Err(SandboxError::Refused(format!(
+            "the stop request is {request_bytes} bytes, exceeding the {STOP_REQUEST_MAX_BYTES}-byte maximum"
+        )));
+    }
+    let mut framed = Zeroizing::new(format!(
+        "{REQUEST_HEADER} {STOP_CONTROL_PROTOCOL_VERSION} {BUILD_FINGERPRINT}\nrequest-bytes {request_bytes}\n"
+    ));
+    framed.push_str(request.as_str());
+    Ok(framed)
+}
+
+/// Consumes a v7 initial request frame and leaves the reader at its control
+/// stream. The framed body is decoded through the existing closed v6 reader.
+///
+/// # Errors
+///
+/// Refuses an unsupported header, malformed or oversized frame, truncated
+/// body, or nested request that the v6 reader cannot verify.
+pub fn decode_stop_control_request<R: BufRead>(
+    reader: &mut R,
+) -> Result<(SetupStage, SandboxSpec), ProtocolError> {
+    control_header(reader)?;
+    let line = bounded_line(reader, MAX_CONTROL_LINE_BYTES, "request length")?.ok_or(
+        ProtocolError::Missing {
+            field: "request-bytes",
+        },
+    )?;
+    let content = line
+        .strip_suffix('\n')
+        .ok_or_else(|| field(&line, "the request length must end with a newline"))?;
+    let length_text = content
+        .strip_prefix("request-bytes ")
+        .ok_or_else(|| field(content, "expected request-bytes length"))?;
+    if length_text.is_empty() || !length_text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(field(
+            content,
+            "request length must be an unsigned decimal integer",
+        ));
+    }
+    let request_bytes = length_text
+        .parse::<u64>()
+        .map_err(|_| field(content, "request length is out of range"))?;
+    if request_bytes > STOP_REQUEST_MAX_BYTES {
+        return Err(field(
+            content,
+            format!(
+                "request frame of {request_bytes} bytes exceeds the {STOP_REQUEST_MAX_BYTES}-byte maximum"
+            ),
+        ));
+    }
+    let capacity = usize::try_from(request_bytes)
+        .map_err(|_| field(content, "request length does not fit this host"))?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(capacity)
+        .map_err(|_| field(content, "request frame allocation failed"))?;
+    bytes.resize(capacity, 0);
+    let mut bytes = Zeroizing::new(bytes);
+    reader
+        .read_exact(bytes.as_mut_slice())
+        .map_err(|error| field("request frame", format!("truncated request frame: {error}")))?;
+    let request = std::str::from_utf8(&bytes)
+        .map_err(|_| field("request frame", "nested request is not UTF-8"))?;
+    decode_request(request)
+}
+
+/// Renders one v7 control frame.
+#[must_use]
+pub const fn encode_control_frame(control: HelperControl) -> &'static str {
+    match control {
+        HelperControl::Stop => "control stop\n",
+    }
+}
+
+/// Reads the next v7 control frame, or `None` at clean end-of-stream.
+///
+/// # Errors
+///
+/// Refuses overlong, truncated, non-UTF-8, or unrecognized control lines.
+pub fn read_control_frame<R: BufRead>(
+    reader: &mut R,
+) -> Result<Option<HelperControl>, ProtocolError> {
+    let Some(line) = bounded_line(reader, MAX_CONTROL_LINE_BYTES, "control frame")? else {
+        return Ok(None);
+    };
+    match line.as_str() {
+        "control stop\n" => Ok(Some(HelperControl::Stop)),
+        _ => Err(field(&line, "unknown control frame")),
     }
 }
 
@@ -889,6 +1112,76 @@ mod tests {
             OutputRouting::File(PathBuf::from("/engine/out log")),
             OutputRouting::Discard,
         )
+    }
+
+    #[test]
+    fn the_v7_framed_request_round_trips_and_leaves_control_frames_readable() {
+        let spec = full_spec();
+        let mut text = encode_stop_control_request(&spec, SetupStage::NamespaceCreation).unwrap();
+        text.push_str(encode_control_frame(HelperControl::Stop));
+        let mut input = std::io::Cursor::new(text.as_bytes());
+
+        let (stage, decoded) = decode_stop_control_request(&mut input).unwrap();
+        assert_eq!(stage, SetupStage::NamespaceCreation);
+        assert_eq!(decoded, spec);
+        assert_eq!(
+            read_control_frame(&mut input).unwrap(),
+            Some(HelperControl::Stop)
+        );
+        assert_eq!(read_control_frame(&mut input).unwrap(), None);
+    }
+
+    #[test]
+    fn the_v6_reader_refuses_v7_and_v6_requests_keep_their_wire_version() {
+        let spec = full_spec();
+        let v7 = encode_stop_control_request(&spec, SetupStage::RootConstruction).unwrap();
+        assert_eq!(
+            decode_request(&v7),
+            Err(ProtocolError::Version {
+                expected: PROTOCOL_VERSION,
+                found: STOP_CONTROL_PROTOCOL_VERSION.to_string(),
+            })
+        );
+
+        let v6 = encode_request(&spec, SetupStage::RootConstruction).unwrap();
+        assert!(v6.starts_with(&format!("{REQUEST_HEADER} {PROTOCOL_VERSION} ")));
+        assert_eq!(PROTOCOL_VERSION, 6);
+    }
+
+    #[test]
+    fn the_v7_request_frame_is_bounded_before_its_body_is_read() {
+        let text = format!(
+            "{REQUEST_HEADER} {STOP_CONTROL_PROTOCOL_VERSION} {BUILD_FINGERPRINT}\nrequest-bytes {}\n",
+            STOP_REQUEST_MAX_BYTES + 1
+        );
+        let error = decode_stop_control_request(&mut std::io::Cursor::new(text.as_bytes()))
+            .expect_err("oversized frame is refused before allocating or reading its body");
+        assert!(error.to_string().contains("maximum"));
+    }
+
+    #[test]
+    fn malformed_v7_control_frames_are_refused() {
+        let error = read_control_frame(&mut std::io::Cursor::new(b"control launch\n"))
+            .expect_err("control vocabulary is closed");
+        assert!(error.to_string().contains("unknown control frame"));
+
+        let truncated = read_control_frame(&mut std::io::Cursor::new(b"control stop"))
+            .expect_err("control frames require a complete newline-terminated line");
+        assert!(
+            truncated
+                .to_string()
+                .contains("truncated control frame line")
+        );
+    }
+
+    #[test]
+    fn a_truncated_v7_request_body_is_refused() {
+        let spec = full_spec();
+        let mut text = encode_stop_control_request(&spec, SetupStage::RootConstruction).unwrap();
+        text.pop();
+        let error = decode_stop_control_request(&mut std::io::Cursor::new(text.as_bytes()))
+            .expect_err("the declared frame length is authoritative");
+        assert!(error.to_string().contains("truncated request frame"));
     }
 
     #[test]

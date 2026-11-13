@@ -108,7 +108,9 @@
 use crate::ambiguous::{AmbiguousWaking, ReplayDecision};
 use crate::boundary_failure::BoundaryFailure;
 use crate::capture::CaptureRecord;
-use crate::exec_records::{ActivationResolutionFacts, Waking, WakingResultFacts, misadmitted};
+use crate::exec_records::{
+    ActivationResolutionFacts, Waking, WakingResultFacts, WakingResultRoutingFacts, misadmitted,
+};
 use crate::input_conflict::{InputConflictFacts, TerminalDisposition};
 use crate::input_resolution::ResolvedInputSet;
 use crate::invocation_record::InvocationValuesRecord;
@@ -549,6 +551,8 @@ struct SelectedControlRecords {
     join_decisions: Vec<JoinDecisionRecord>,
     terminal_occurrences: Vec<TerminalOccurrenceRecord>,
     resolution_facts: Vec<ActivationResolutionFacts>,
+    waking_results: Vec<WakingResultRoutingFacts>,
+    reuse_decisions: Vec<ReuseDecision>,
     terminal_dispositions: Vec<TerminalDisposition>,
     capture_records: Vec<CaptureRecord>,
 }
@@ -1186,6 +1190,8 @@ where
         })
         .collect::<Vec<_>>();
     let control = decode_selected_control_records(content, &selected_records)?;
+    validate_selected_substitution_outcomes(&control, &ownership.resolution_facts)?;
+    validate_selected_attempt_outcomes(&control)?;
     validate_recovered_control_lineage(
         &activation_records,
         &control,
@@ -1235,6 +1241,12 @@ fn validate_loop_visit_chain(
     let mut visits_by_id = HashMap::with_capacity(visits.len());
     let mut visits_by_key = HashMap::with_capacity(visits.len());
     for visit in visits {
+        if !visit.causal_key().is_legacy_unqualified() {
+            return Err(invalid_branch(format!(
+                "LoopVisit {} uses schema-2 identity (root or parent-qualified), which this recovery path cannot yet validate",
+                visit.id()
+            )));
+        }
         if visits_by_id.insert(visit.id(), visit).is_some() {
             return Err(invalid_branch(format!(
                 "LoopVisit {} has more than one admitted body",
@@ -2333,6 +2345,7 @@ struct BranchOwnership {
     edge_obligations: HashMap<RecordId, crate::EdgeObligationRecord>,
     waking_record: HashMap<WakingId, (RecordId, RecordId, ActivationId)>,
     runtime_owner: HashMap<RecordId, RecordId>,
+    resolution_facts: HashMap<RecordId, ActivationResolutionFacts>,
 }
 
 impl BranchOwnership {
@@ -2592,6 +2605,9 @@ impl BranchOwnership {
                     } else {
                         None
                     };
+                    ownership
+                        .resolution_facts
+                        .insert(registered.id(), value.clone());
                     OwnerFact {
                         owner: value.continuation().map(continuation_record_id),
                         activation: Some(value.activation()),
@@ -2706,6 +2722,30 @@ impl BranchOwnership {
                         joined_record: joined.map(|(id, _, _)| id),
                         other_joined_record: None,
                     }
+                }
+                RecordKind::AdmissionDecision => {
+                    return Err(RecoveryFailure::InvalidBranch {
+                        detail: format!(
+                            "admitted admission decision {} cannot be recovered before its typed decoder and ownership rules are implemented",
+                            registered.id()
+                        ),
+                    });
+                }
+                RecordKind::Exhaustion => {
+                    return Err(RecoveryFailure::InvalidBranch {
+                        detail: format!(
+                            "admitted exhaustion {} cannot be recovered before its typed decoder and ownership rules are implemented",
+                            registered.id()
+                        ),
+                    });
+                }
+                RecordKind::GroupStop => {
+                    return Err(RecoveryFailure::InvalidBranch {
+                        detail: format!(
+                            "admitted group stop {} cannot be recovered before its typed owner-lineage rules are implemented",
+                            registered.id()
+                        ),
+                    });
                 }
                 // The first ownership passes inserted these three families.
                 // Other families have no execution-segment owner fact.
@@ -2876,6 +2916,20 @@ where
             ActivationResolutionFacts::decode,
             ActivationResolutionFacts::id,
         )?,
+        waking_results: decode_selected_family(
+            content,
+            selected,
+            RecordKind::WakingResult,
+            WakingResultRoutingFacts::decode,
+            WakingResultRoutingFacts::id,
+        )?,
+        reuse_decisions: decode_selected_family(
+            content,
+            selected,
+            RecordKind::ReuseDecision,
+            ReuseDecision::decode,
+            ReuseDecision::id,
+        )?,
         terminal_dispositions: decode_selected_family(
             content,
             selected,
@@ -2891,6 +2945,146 @@ where
             CaptureRecord::id,
         )?,
     })
+}
+
+/// Validates outcome provenance only for substitution groups in this branch.
+/// Source facts are drawn from the full snapshot because a legitimate source
+/// can live outside the selected continuation lineage.
+fn validate_selected_substitution_outcomes(
+    selected: &SelectedControlRecords,
+    all_resolutions: &HashMap<RecordId, ActivationResolutionFacts>,
+) -> Result<(), RecoveryFailure> {
+    let hits: HashSet<_> = selected
+        .reuse_decisions
+        .iter()
+        .filter_map(|decision| {
+            decision
+                .answer()
+                .source()
+                .map(|source| (source, decision.activation()))
+        })
+        .collect();
+    for facts in &selected.resolution_facts {
+        let Some(source) = facts.basis().source() else {
+            continue;
+        };
+        if !hits.contains(&(source, facts.activation())) {
+            if facts.outcome().is_some() {
+                return Err(invalid_branch(format!(
+                    "ActivationResolution {} has a selected outcome but no matching admitted hit decision",
+                    facts.id()
+                )));
+            }
+            continue;
+        }
+        let Some(source_facts) = all_resolutions.get(&source) else {
+            // Schema-1 substitutions predate project-wide source provenance
+            // and remain recoverable when the historical source is absent.
+            if facts.outcome().is_some() {
+                return Err(invalid_branch(format!(
+                    "ActivationResolution {} has no admitted source {source} for its selected outcome",
+                    facts.id()
+                )));
+            }
+            continue;
+        };
+        if source_facts.outcome() != facts.outcome() {
+            return Err(invalid_branch(format!(
+                "ActivationResolution {} changes selected outcome from source {source}",
+                facts.id()
+            )));
+        }
+        if facts.outcome().is_some() {
+            return Err(invalid_branch(format!(
+                "ActivationResolution {} substitutes an outcome without recorded selector and exit-code evidence",
+                facts.id()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Checks schema-3 attempt resolutions against `WakingResult`s selected into
+/// this branch, preserving sibling-lineage isolation.
+fn validate_selected_attempt_outcomes(
+    selected: &SelectedControlRecords,
+) -> Result<(), RecoveryFailure> {
+    let mut waking_results: HashMap<WakingId, Vec<&WakingResultRoutingFacts>> = HashMap::new();
+    for result in &selected.waking_results {
+        waking_results
+            .entry(result.waking())
+            .or_default()
+            .push(result);
+    }
+    for resolution in &selected.resolution_facts {
+        let Some(selection) = resolution.outcome_selection() else {
+            // Schemas 1 and 2 have no typed selector evidence and retain their
+            // historical recovery behavior.
+            continue;
+        };
+        let Some(waking) = resolution.basis().waking() else {
+            // Substitutions are validated against their source resolution in
+            // `validate_selected_substitution_outcomes`.
+            continue;
+        };
+        let results = waking_results.get(&waking).ok_or_else(|| {
+            invalid_branch(format!(
+                "ActivationResolution {} has selection evidence but no admitted WakingResult for Waking {waking}",
+                resolution.id()
+            ))
+        })?;
+        if results.len() != 1 {
+            return Err(invalid_branch(format!(
+                "ActivationResolution {} has selection evidence but Waking {waking} has {} admitted WakingResults",
+                resolution.id(),
+                results.len()
+            )));
+        }
+        let result = &results[0];
+        if result.activation() != resolution.activation() {
+            return Err(invalid_branch(format!(
+                "ActivationResolution {} names Activation {}, but its WakingResult names {}",
+                resolution.id(),
+                resolution.activation(),
+                result.activation()
+            )));
+        }
+        let crate::terminal::RecordedAttempt::Exited(exit_code) = result.attempt() else {
+            return Err(invalid_branch(format!(
+                "ActivationResolution {} selects an outcome but WakingResult {} is not a physical exit",
+                resolution.id(),
+                result.id()
+            )));
+        };
+        if result.classification().disposition() != giwri_domain::Disposition::Resolved {
+            return Err(invalid_branch(format!(
+                "ActivationResolution {} selects an outcome but WakingResult {} is not resolved",
+                resolution.id(),
+                result.id()
+            )));
+        }
+        match selection {
+            crate::OutcomeSelectionEvidence::Exit {
+                exit_code: selected,
+            } if selected != exit_code => {
+                return Err(invalid_branch(format!(
+                    "ActivationResolution {} records selected exit code {selected}, but WakingResult {} records {exit_code}",
+                    resolution.id(),
+                    result.id()
+                )));
+            }
+            crate::OutcomeSelectionEvidence::Value if exit_code != 0 => {
+                return Err(invalid_branch(format!(
+                    "value-selected ActivationResolution {} requires exit code 0, but WakingResult {} records {exit_code}",
+                    resolution.id(),
+                    result.id()
+                )));
+            }
+            crate::OutcomeSelectionEvidence::Exit { .. }
+            | crate::OutcomeSelectionEvidence::Value => {}
+        }
+    }
+    Ok(())
 }
 
 fn boundary_authority(

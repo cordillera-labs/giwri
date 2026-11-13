@@ -149,10 +149,19 @@ pub enum DigestDomain {
     /// them would let a key's bytes and a decision's bytes be confused for one
     /// another.
     ReuseDecision,
+    /// Canonical `AdmissionDecision` record bodies: the selected consumer
+    /// alternative and its evaluated settled-fact evidence.
+    AdmissionDecision,
+    /// Canonical `Exhaustion` record bodies: the loop and final visit whose
+    /// `again` decision exhausted its bounded recurrence.
+    Exhaustion,
+    /// Canonical `GroupStop` bodies: a fail-fast stop for one scoped group
+    /// occurrence.
+    GroupStop,
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 44] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -194,6 +203,9 @@ impl DigestDomain {
         Self::StdioFragment,
         Self::ReuseKey,
         Self::ReuseDecision,
+        Self::AdmissionDecision,
+        Self::Exhaustion,
+        Self::GroupStop,
     ];
 
     #[must_use]
@@ -240,6 +252,9 @@ impl DigestDomain {
             Self::StdioFragment => "stdio-fragment",
             Self::ReuseKey => "reuse-key",
             Self::ReuseDecision => "reuse-decision",
+            Self::AdmissionDecision => "admission-decision",
+            Self::Exhaustion => "exhaustion",
+            Self::GroupStop => "group-stop",
         }
     }
 
@@ -292,6 +307,9 @@ impl DigestDomain {
             Self::StdioFragment => "giwri:v1:stdio-fragment",
             Self::ReuseKey => "giwri:v1:reuse-key",
             Self::ReuseDecision => "giwri:v1:reuse-decision",
+            Self::AdmissionDecision => "giwri:v1:admission-decision",
+            Self::Exhaustion => "giwri:v1:exhaustion",
+            Self::GroupStop => "giwri:v1:group-stop",
         }
     }
 }
@@ -659,6 +677,9 @@ mod tests {
             (DigestDomain::StdioFragment, "stdio-fragment"),
             (DigestDomain::ReuseKey, "reuse-key"),
             (DigestDomain::ReuseDecision, "reuse-decision"),
+            (DigestDomain::AdmissionDecision, "admission-decision"),
+            (DigestDomain::Exhaustion, "exhaustion"),
+            (DigestDomain::GroupStop, "group-stop"),
         ];
         assert_eq!(cases.len(), DigestDomain::ALL.len());
         for (domain, name) in cases {

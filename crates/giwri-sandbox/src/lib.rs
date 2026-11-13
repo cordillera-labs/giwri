@@ -104,8 +104,11 @@ pub use installation::{
     HelperTrust, InstalledHelper, PACKAGED_HELPER_PATH, ShadowedHelper, installed_helper,
 };
 pub use protocol::{
-    BUILD_FINGERPRINT, HelperReport, PROTOCOL_VERSION, ProtocolError, decode_report,
-    decode_request, encode_payload_started, encode_report, encode_request, payload_started,
+    BUILD_FINGERPRINT, HelperControl, HelperReport, PROTOCOL_VERSION, ProtocolError,
+    STOP_CONTROL_PROTOCOL_VERSION, STOP_REQUEST_GRACE, STOP_REQUEST_MAX_BYTES, decode_report,
+    decode_request, decode_stop_control_request, encode_control_frame, encode_payload_started,
+    encode_report, encode_request, encode_stop_control_request, payload_started,
+    read_control_frame,
 };
 pub use runtime_projection::{PIVOT_PARKING, ProjectedEntry, ProjectionFailure, projected_entries};
 pub use spec::{

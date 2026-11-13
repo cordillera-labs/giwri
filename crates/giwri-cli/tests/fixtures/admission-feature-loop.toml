@@ -1,0 +1,200 @@
+giwri_schema = "0.6.0"
+
+[ritual]
+name = "feature"
+entries = ["prep"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.argument.brief]
+kind = "json"
+shape = { type = "string", max_bytes = 4096 }
+
+[ritual.argument.feature_rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 5 }
+default = 3
+
+[ritual.argument.plan_rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 5 }
+default = 3
+
+[ritual.argument.impl_rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 10 }
+default = 5
+
+# ── Outer loop: one feature round per visit ──────────────────────────
+[ritual.summon.prep]                   # outer loop entry
+command = ["scripts/prep"]
+max_visits = { from = "invocation.feature_rounds" }
+again = { producer = "review", outcome = "revise" }
+state.feedback = { kind = "json", shape = { type = "string", max_bytes = 4096 }, initial = "invocation.brief", previous = "review.feedback" }
+input = [
+  { from = "prep.state.feedback", target = "/in/feedback.json", access = "read" },
+  { from = "prep.iteration.number", env = "FEATURE_ROUND" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.brief = { path = "/out/brief", kind = "tree" }
+
+# ── Planning loop (nested in each feature round) ─────────────────────
+[ritual.summon.plan]                   # inner loop entry
+command = ["agents/plan"]
+max_visits = { from = "invocation.plan_rounds" }
+again = { producer = "plan_check", outcome = "revise" }
+# `plan.state.draft` is the draft this visit starts from; `plan.draft` is the one it writes.
+state.draft = { kind = "tree", initial = "prep.brief", previous = "plan.draft" }
+input = [
+  { from = "plan.state.draft", target = "/in/draft", access = "read" },
+  # `plan_check` runs after `plan`, so this is the previous planning visit's
+  # notes (§5.4): why this visit revises. Absent on visit 1 of every feature round.
+  { from = "plan_check.notes", target = "/in/last-check.md", access = "read", optional = true },
+  { from = "plan.iteration.number", env = "PLAN_ROUND" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.draft = { path = "/out/draft", kind = "tree" }
+
+[ritual.summon.plan_check]             # agent gate: "is the plan ready?"
+command = ["agents/plan-check"]
+input = [{ from = "plan.draft", target = "/in/draft", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.verdict = { path = "/out/verdict.json", kind = "json", shape = { type = "object", fields = { ready = { type = "boolean" } } } }
+slots.notes = { path = "/out/notes.md", kind = "file" }
+outcomes.ready = { value = "verdict.ready", eq = true }
+outcomes.revise = { value = "verdict.ready", eq = false }
+
+# ── Implementation loop (nested in each feature round) ───────────────
+[ritual.summon.implement]              # inner loop entry
+command = ["agents/implement"]
+max_visits = { from = "invocation.impl_rounds" }
+# Visit 1: planning said ready, or planning ran out of rounds (then `plan.draft` is the last draft).
+when = { any = [{ producer = "plan_check", outcome = "ready" }, { exhausted = "plan" }] }
+# Later visits: the tests failed, or the code reviews asked for changes.
+again = { any = [{ producer = "test_shards", outcome = "fail" }, { producer = "code_review_results", outcome = "changes" }] }
+# Each feature round re-implements from the captured project. Carrying work
+# across feature rounds would be a `prep` state.
+state.work = { kind = "tree", initial = "project.capture", previous = "implement.work" }
+input = [
+  { from = "implement.state.work", target = "/in/work", access = "read" },
+  { from = "plan.draft", target = "/in/plan", access = "read" },
+  # Why this visit is a retry. These producers run after `implement`, so each
+  # resolves to the most recent such fact in this feature round (§5.4): usually
+  # the previous visit's, an earlier visit's if the previous one did not produce
+  # it, and absent on visit 1.
+  { from = "test_shards.disposition", target = "/in/last-tests.json", access = "read", optional = true },
+  { from = "unit_tests.report", target = "/in/last-unit.txt", access = "read", optional = true },
+  { from = "integration_tests.report", target = "/in/last-integration.txt", access = "read", optional = true },
+  { from = "e2e_tests.report", target = "/in/last-e2e.txt", access = "read", optional = true },
+  { from = "code_review_results.population", target = "/in/last-reviews", access = "read", optional = true },
+  { from = "implement.iteration.number", env = "ATTEMPT" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.work = { path = "/out/work", kind = "tree" }
+
+[ritual.summon.unit_tests]
+command = ["scripts/test", "--suite", "unit"]
+input = [{ from = "implement.work", target = "/in/work", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report.txt", kind = "file" }
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }           # a failing suite is an answer, not an execution failure
+
+[ritual.summon.integration_tests]
+command = ["scripts/test", "--suite", "integration"]
+input = [{ from = "implement.work", target = "/in/work", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report.txt", kind = "file" }
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+
+[ritual.summon.e2e_tests]              # expensive
+command = ["scripts/test", "--suite", "e2e"]
+input = [{ from = "implement.work", target = "/in/work", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report.txt", kind = "file" }
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+
+# A cohort gate with execution control. Consumers see only the group's outcome,
+# so cancellation timing never changes what is admitted next (§4.8).
+[ritual.group.test_shards]
+members = ["unit_tests", "integration_tests", "e2e_tests"]
+fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+outcomes.pass = { all = "pass" }
+outcomes.fail = "stopped"
+
+[ritual.summon.split]
+command = ["agents/split-for-review"]
+when = { producer = "test_shards", outcome = "pass" }
+input = [
+  { from = "implement.work", target = "/in/work", access = "read" },
+  { from = "plan.draft", target = "/in/plan", access = "read" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.groups = { path = "/out/groups", kind = "collection" }
+
+# Dynamic fan-out. Expansion/Gather runtime is a later plan; this is the
+# control-flow contract it must honour (§4.9).
+[ritual.expansion.code_reviews]
+template = "code_review"
+collection = "split.groups"
+key = "group_id"                       # the item field that gives each member a stable identity
+
+[ritual.summon.code_review]            # template: its `expansion.item` input marks it as one
+command = ["agents/code-review"]
+input = [
+  { from = "expansion.item", target = "/in/group.json", access = "read" },
+  { from = "implement.work", target = "/in/work", access = "read" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.notes = { path = "/out/notes.json", kind = "json", shape = { type = "object", fields = { approve = { type = "boolean" } } } }
+outcomes.approve = { value = "notes.approve", eq = true }
+outcomes.changes = { value = "notes.approve", eq = false }
+
+# A cohort gate with an artifact. All reviews run to completion.
+[ritual.gather.code_review_results]
+expansion = "code_reviews"
+member-slot = "notes"
+slots.population = { kind = "collection" }
+outcomes.approved = { all = "approve" }                         # also holds when `split` emits no groups
+outcomes.changes = { fewer-than = "100%", of = "approve" }      # a crashed review counts as not approving
+
+# ── Outer gate ───────────────────────────────────────────────────────
+[ritual.summon.review]                 # agent gate: "is the feature acceptable?"
+command = ["agents/review"]
+when = { producer = "code_review_results", outcome = "approved" }
+input = [
+  { from = "code_review_results.population", target = "/in/reviews", access = "read" },
+  { from = "implement.work", target = "/in/work", access = "read" },
+  { from = "plan.draft", target = "/in/plan", access = "read" },
+  { from = "prep.iteration.number", env = "FEATURE_ROUND" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.decision = { path = "/out/decision.json", kind = "json", shape = { type = "object", fields = { accept = { type = "boolean" } } } }
+slots.feedback = { path = "/out/feedback.json", kind = "json", shape = { type = "string", max_bytes = 4096 } }
+outcomes.accept = { value = "decision.accept", eq = true }
+outcomes.revise = { value = "decision.accept", eq = false, slots = ["feedback"] }
+
+[ritual.summon.deliver]
+command = ["scripts/deliver"]
+when = { producer = "review", outcome = "accept" }
+input = [{ from = "implement.work", target = "/in/work", access = "read" }]
+
+[ritual.summon.escalate]
+command = ["scripts/escalate"]
+when = { exhausted = "implement" }
+input = [
+  # The latest of each in this feature round (§5.4): the final visit's if it
+  # ran there, or an earlier visit's if the final one never ran it. A latest
+  # run that did not write the slot gives nothing.
+  { from = "implement.work", target = "/in/work", access = "read" },
+  { from = "test_shards.disposition", target = "/in/tests.json", access = "read" },
+  { from = "unit_tests.report", target = "/in/unit.txt", access = "read", optional = true },
+  { from = "integration_tests.report", target = "/in/integration.txt", access = "read", optional = true },
+  { from = "e2e_tests.report", target = "/in/e2e.txt", access = "read", optional = true },
+  { from = "code_review_results.population", target = "/in/reviews", access = "read", optional = true },
+]
+# Outer exhaustion (`prep` out of feature rounds) is handled by nothing, so it
+# ends as an `exhausted` leaf.

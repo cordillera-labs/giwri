@@ -1,0 +1,43 @@
+//! Real-binary coverage for §11.11's unclaimed exit-zero result.
+#![cfg(unix)]
+
+use assert_cmd::Command;
+use std::fs;
+use tempfile::TempDir;
+
+const RITUAL: &str = include_str!("fixtures/admission-unclaimed-exit.toml");
+
+#[test]
+fn unclaimed_zero_exit_is_reported_as_execution_failed() {
+    let project = TempDir::new().expect("temporary project");
+    fs::write(
+        project.path().join("giwri.toml"),
+        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"unclaimed-exit\"\n[capture]\ninclude = [\"ritual.toml\"]\n",
+    )
+    .expect("write project configuration");
+    let ritual = project.path().join("ritual.toml");
+    fs::write(&ritual, RITUAL).expect("write Ritual");
+
+    let output = Command::cargo_bin("giwri")
+        .expect("CLI binary")
+        .args(["--json", "--project"])
+        .arg(project.path())
+        .arg("awaken")
+        .arg(&ritual)
+        .args(["--unsandboxed", "--unlinked"])
+        .output()
+        .expect("run actual binary");
+    let envelope: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("the CLI reports a JSON envelope");
+    assert!(output.status.success(), "execution failed: {envelope}");
+    let visit = envelope["payload"]["visits"]
+        .as_array()
+        .expect("execution reports visits")
+        .iter()
+        .find(|visit| visit["summon"] == "gate")
+        .expect("entry gate has a final visit");
+    // AwakenVisit's published JSON contract exposes the disposition but omits
+    // the durable WakingResult detail code and evidence.
+    assert_eq!(visit["disposition"], "execution_failed");
+    assert_eq!(envelope["payload"]["outcome"]["failures"], 1);
+}

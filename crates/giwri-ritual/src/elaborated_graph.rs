@@ -283,8 +283,12 @@ fn elaborated_summon_record(
 /// Every disposition class, always present, routed to its resolved
 /// successors: the settled default made explicit rather than omitted.
 fn elaborated_policy_record(policy: &EffectivePolicy) -> CanonicalJson {
+    // This encoder still describes the 0.5.1 producer-policy schema. The
+    // added domain disposition must not silently change its recorded identity.
+    // Consumer admission replaces this policy encoding with its own schema.
     let classes = Disposition::ALL
         .into_iter()
+        .filter(|disposition| *disposition != Disposition::Cancelled)
         .map(|disposition| {
             let successors = policy.successors(disposition).to_vec();
             member(

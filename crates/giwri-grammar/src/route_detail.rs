@@ -54,7 +54,7 @@ impl RouteDetail {
                 .optional(route_detail::SLOT)
                 .map(|entry| entry.name().map(RouteDetailEvidence::Slot))
                 .transpose()?,
-            EvidenceShape::Absent | EvidenceShape::Bindings => None,
+            EvidenceShape::Absent | EvidenceShape::Bindings | EvidenceShape::GroupStop => None,
         };
         reader.finish()?;
         Ok(Self { code, evidence })

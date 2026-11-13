@@ -1113,7 +1113,7 @@ fn validate_detail_predicate(
         EvidenceShape::ExitCode => Some(("exit_code", true)),
         EvidenceShape::Signal => Some(("signal", true)),
         EvidenceShape::Slot => Some(("slot", false)),
-        EvidenceShape::Absent | EvidenceShape::Bindings => None,
+        EvidenceShape::Absent | EvidenceShape::Bindings | EvidenceShape::GroupStop => None,
     };
     let mut expected = vec!["code"];
     if let Some((scalar_member, is_integer)) = scalar_member

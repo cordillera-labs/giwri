@@ -70,7 +70,10 @@ impl ContentKind {
             | DigestDomain::PublishAttempt
             | DigestDomain::BoundaryFailure
             | DigestDomain::StdioFragment
-            | DigestDomain::ReuseDecision => Self::Record,
+            | DigestDomain::ReuseDecision
+            | DigestDomain::AdmissionDecision
+            | DigestDomain::Exhaustion
+            | DigestDomain::GroupStop => Self::Record,
             DigestDomain::DefinitionText
             | DigestDomain::NormalizedDefinition
             | DigestDomain::NormalizedFaultOverlay

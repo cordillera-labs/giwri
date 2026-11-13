@@ -122,11 +122,17 @@ pub enum RecordKind {
     /// refused. A Summon declaring `reuse = never` mints none — its absence
     /// beside the resolved keyword is the whole explanation.
     ReuseDecision,
+    /// The evaluated consumer predicate and its selected admission frontier.
+    AdmissionDecision,
+    /// A loop's exhausted final visit and the decision point that reached it.
+    Exhaustion,
+    /// A fail-fast cohort stop for one scoped group occurrence.
+    GroupStop,
 }
 
 impl RecordKind {
     /// Every record family, for exhaustive traversal and conformance checks.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 36] = [
         Self::Grimoire,
         Self::RitualRevision,
         Self::TetherResolution,
@@ -160,6 +166,9 @@ impl RecordKind {
         Self::BoundaryFailure,
         Self::StdioFragment,
         Self::ReuseDecision,
+        Self::AdmissionDecision,
+        Self::Exhaustion,
+        Self::GroupStop,
     ];
 
     /// Returns the stable canonical keyword naming this record family.
@@ -199,6 +208,9 @@ impl RecordKind {
             Self::BoundaryFailure => "boundary_failure",
             Self::StdioFragment => "stdio_fragment",
             Self::ReuseDecision => "reuse_decision",
+            Self::AdmissionDecision => "admission_decision",
+            Self::Exhaustion => "exhaustion",
+            Self::GroupStop => "group_stop",
         }
     }
 }
@@ -350,6 +362,9 @@ mod tests {
             (RecordKind::BoundaryFailure, "boundary_failure"),
             (RecordKind::StdioFragment, "stdio_fragment"),
             (RecordKind::ReuseDecision, "reuse_decision"),
+            (RecordKind::AdmissionDecision, "admission_decision"),
+            (RecordKind::Exhaustion, "exhaustion"),
+            (RecordKind::GroupStop, "group_stop"),
         ];
 
         assert_eq!(cases.len(), RecordKind::ALL.len());
@@ -513,6 +528,42 @@ mod tests {
         let same_uuid_other_kind = RecordId::new(RecordKind::Bloodline, id.as_uuid()).unwrap();
         assert_ne!(same_uuid_other_kind, id);
         assert_ne!(RecordId::generate(RecordKind::RitualRevision), id);
+    }
+
+    #[test]
+    fn admission_decision_identity_has_its_own_family_keyword() {
+        let id = RecordId::generate(RecordKind::AdmissionDecision);
+        assert_eq!(
+            id.to_string(),
+            format!("admission_decision:{}", id.as_uuid())
+        );
+        assert_eq!(id.to_string().parse::<RecordId>().unwrap(), id);
+        assert_eq!(
+            "admission_decision".parse::<RecordKind>(),
+            Ok(RecordKind::AdmissionDecision)
+        );
+    }
+
+    #[test]
+    fn exhaustion_identity_has_its_own_family_keyword() {
+        let id = RecordId::generate(RecordKind::Exhaustion);
+        assert_eq!(id.to_string(), format!("exhaustion:{}", id.as_uuid()));
+        assert_eq!(id.to_string().parse::<RecordId>().unwrap(), id);
+        assert_eq!(
+            "exhaustion".parse::<RecordKind>(),
+            Ok(RecordKind::Exhaustion)
+        );
+    }
+
+    #[test]
+    fn group_stop_identity_has_its_own_family_keyword() {
+        let id = RecordId::generate(RecordKind::GroupStop);
+        assert_eq!(id.to_string(), format!("group_stop:{}", id.as_uuid()));
+        assert_eq!(id.to_string().parse::<RecordId>().unwrap(), id);
+        assert_eq!(
+            "group_stop".parse::<RecordKind>(),
+            Ok(RecordKind::GroupStop)
+        );
     }
 
     #[test]

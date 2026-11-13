@@ -10,6 +10,16 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Status:** Pending | Completed | Cancelled
 -->
 
+## IDE graph view of Ritual topology and runs (2026-11-07)
+- **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` §7.4, which defines the static topology document and the runtime overlay document as versioned `giwri-protocol` contracts.
+- **What remains:**
+  - A desktop IDE view (`apps/giwri-desktop`) that renders the static document as a graph: loops as nested regions, with roles, back-edge dependencies, claimants per outcome, cohorts, and diagnostics in place, plus jump-to-source.
+  - The runtime overlay on that graph: the visit tree, live classes, resolved inputs, and leaves.
+  - Layout belongs to the view.
+  - Optionally, later: streaming overlay updates instead of re-reading a snapshot.
+- **Why deferred:** The engine has to compute and publish the topology first, and that is what the admission plan does. The view is a consumer of the contract and adds no control semantics. Building it before the contract and the scheduler land would mean rendering a model that doesn't exist yet.
+- **Status:** Pending
+
 ## Dynamic argv delivery of typed Summon inputs (2026-10-02)
 - **Deferred from:** `docs/typed-value-flow-design.md` §“One semantic input boundary, three delivery adapters,” building on `docs/semantic-value-and-slot-model.md`, `docs/authored-surface-schema.md`, and `docs/state-transition-and-dataflow-semantics.md`.
 - **What remains:** Add an authored argv-element binding adapter: one constrained scalar value becomes exactly one argument; an explicitly ordered, typed collection may expand to several arguments under declared cardinality and byte ceilings. Preserve exact source/value provenance in the Waking and exact-reuse contract. Reject NUL, ambiguous/unordered expansion, secret values, and interpolation into shell command text; keep the executable selection separately pinned. Validate authored ceilings before launch, classify any operating-system `E2BIG` as a known non-launch, and test option-like values, zero elements, and shell-invoking commands.

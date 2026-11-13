@@ -2023,7 +2023,10 @@ fn the_disposition_vocabulary_is_closed_and_fully_enumerated() {
     .unwrap()
     .policy
     .unwrap();
-    for disposition in Disposition::ALL {
+    for disposition in Disposition::ALL
+        .into_iter()
+        .filter(|d| *d != Disposition::Cancelled)
+    {
         let key = disposition.key();
         assert_eq!(
             (key, parsed.successors.contains_key(&disposition)),
@@ -2031,7 +2034,8 @@ fn the_disposition_vocabulary_is_closed_and_fully_enumerated() {
             "every disposition must be authorable"
         );
     }
-    assert_eq!(parsed.successors.len(), Disposition::ALL.len());
+    assert_eq!(parsed.successors.len(), Disposition::ALL.len() - 1);
+    assert!(summon("policy.cancelled = []\n").is_err());
 }
 
 /// An explicit default is not the same authored fact as an omitted field.

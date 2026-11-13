@@ -23,7 +23,7 @@ use giwri_grammar::StreamName;
 use giwri_threshold::process::{GroupLeader, ProcessGroup, start_leading_group};
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use std::io::{self, Read as _, Write as _};
-use std::process::Command;
+use std::process::{ChildStdin, Command};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -126,6 +126,38 @@ impl Supervised {
             supervised = supervised.tell(&mut pipe, input.as_bytes())?;
         }
         Ok(supervised)
+    }
+
+    /// Starts `command`, sends a bounded initial request, and returns its still
+    /// open standard-input handle for a later control frame.
+    ///
+    /// The initial request uses the same deadline and process-group cleanup as
+    /// [`Self::start_telling`]. After this method returns, writes through the
+    /// returned handle are blocking; the caller is responsible for bounding
+    /// them and for ordering any stop-send decision against observed child
+    /// completion. Dropping the handle closes standard input and delivers EOF.
+    /// This additive entry point does not alter the existing v6 launch path.
+    // Kept private and unused until the opt-in protocol transport is wired.
+    #[allow(dead_code)]
+    pub(crate) fn start_controlled(
+        command: Command,
+        limit: Duration,
+        initial_request: &[u8],
+    ) -> io::Result<(Self, ChildStdin)> {
+        let payload = start_leading_group(command)?;
+        let mut supervised = Self { payload, limit };
+        let mut pipe = supervised
+            .payload
+            .take_stdin()
+            .ok_or_else(|| io::Error::other("the child was given no standard input to read"))?;
+        let original_flags =
+            OFlag::from_bits_truncate(fcntl(&pipe, FcntlArg::F_GETFL).map_err(io::Error::from)?);
+        supervised = supervised.tell(&mut pipe, initial_request)?;
+        // `tell` makes the descriptor nonblocking so the initial transmission
+        // cannot outlive the launch ceiling. Restore ordinary blocking writes
+        // for the opt-in transport handle returned to the caller.
+        fcntl(&pipe, FcntlArg::F_SETFL(original_flags)).map_err(io::Error::from)?;
+        Ok((supervised, pipe))
     }
 
     /// Writes `input` to `pipe` under the child's own ceiling.
@@ -746,6 +778,99 @@ mod tests {
                 captured: String::new()
             }
         );
+    }
+
+    #[test]
+    fn controlled_launch_delivers_later_frame_and_closes_cleanly() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("IFS= read -r request; IFS= read -r control; printf '%s|%s\\n' \"$request\" \"$control\"")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+
+        let (supervised, mut control) =
+            Supervised::start_controlled(command, Duration::from_secs(2), b"request frame\n")
+                .expect("controlled child starts after consuming its request");
+        control.write_all(b"stop\n").unwrap();
+        drop(control);
+
+        assert_eq!(
+            supervised.wait_draining(None).unwrap(),
+            RunOutcome::Exited {
+                code: 0,
+                captured: "request frame|stop\n".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn dropping_control_handle_delivers_eof_to_child() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("IFS= read -r request; if IFS= read -r control; then exit 9; else printf eof; fi")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+
+        let (supervised, control) =
+            Supervised::start_controlled(command, Duration::from_secs(2), b"request\n")
+                .expect("controlled child starts");
+        drop(control);
+
+        assert_eq!(
+            supervised.wait_draining(None).unwrap(),
+            RunOutcome::Exited {
+                code: 0,
+                captured: "eof".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn legacy_start_telling_still_closes_stdin_after_request() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("IFS= read -r request; if IFS= read -r extra; then exit 9; else printf '%s' \"$request\"; fi")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+
+        let supervised =
+            Supervised::start_telling(command, Duration::from_secs(2), Some("legacy request"))
+                .expect("legacy helper launch remains supported");
+        assert_eq!(
+            supervised.wait_draining(None).unwrap(),
+            RunOutcome::Exited {
+                code: 0,
+                captured: "legacy request".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn controlled_initial_write_timeout_cleans_up_and_hides_request() {
+        let mut command = Command::new("/bin/sleep");
+        command
+            .arg("30")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let secret = "control-test-secret";
+        let mut request = vec![b'x'; 1 << 20];
+        request.extend_from_slice(secret.as_bytes());
+        let request = String::from_utf8(request).unwrap();
+
+        let started = Instant::now();
+        let error =
+            Supervised::start_controlled(command, Duration::from_millis(100), request.as_bytes())
+                .expect_err("a child that never reads has a bounded initial write");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(!error.to_string().contains(secret));
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     /// A reader that panicked is a thread that ended, which is all the join

@@ -1,0 +1,24 @@
+giwri_schema = "0.6.0"
+
+[ritual]
+name = "exact-reuse-retry"
+entries = ["job"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 3
+
+[ritual.summon.job]
+command = ["scripts/job"]
+reuse = "exact"
+max_visits = { from = "invocation.rounds" }
+again = { producer = "job", outcome = "retry" }
+input = [{ from = "job.iteration.number", env = "ROUND" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.result = { kind = "file", path = "/out/result" }
+outcomes.ok = { exit = 0 }
+outcomes.retry = { exit = 75 }

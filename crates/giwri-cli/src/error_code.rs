@@ -68,7 +68,9 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::UnsupportedSchemaVersion(_) => "unsupported_schema_version",
         DefinitionErrorKind::EmptyList => "empty_list",
         DefinitionErrorKind::InvalidName(_) => "invalid_name",
-        DefinitionErrorKind::ReservedProducerName => "reserved_producer_name",
+        DefinitionErrorKind::ReservedProducerName
+        | DefinitionErrorKind::ReservedConsumerName(_) => "reserved_producer_name",
+        DefinitionErrorKind::ReservedConsumerSlot(_) => "reserved_slot_name",
         DefinitionErrorKind::DuplicateProducerName => "duplicate_producer_name",
         DefinitionErrorKind::InvalidSlotReference(_) => "invalid_slot_reference",
         DefinitionErrorKind::InvalidViewPath(_) => "invalid_view_path",
@@ -85,6 +87,8 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::InvalidRouteAttempt(_) => "invalid_route_attempt",
         DefinitionErrorKind::InvalidRouteDetail(_) => "invalid_route_detail",
         DefinitionErrorKind::InvalidRouteRule(_) => "invalid_route_rule",
+        DefinitionErrorKind::InvalidAdmissionPredicate(_) => "invalid_admission_predicate",
+        DefinitionErrorKind::InvalidGateOutcome(_) => "invalid_gate_outcome",
         DefinitionErrorKind::ConflictingSummonRouting => "conflicting_summon_routing",
         DefinitionErrorKind::InvalidTypedInput(_) => "invalid_typed_input",
         DefinitionErrorKind::ShapeOnNonJsonSlot => "shape_on_non_json_slot",
@@ -464,6 +468,18 @@ mod tests {
                 "reserved_producer_name",
             ),
             (
+                DefinitionErrorKind::ReservedConsumerName(
+                    giwri_grammar::Name::new("expansion").unwrap(),
+                ),
+                "reserved_producer_name",
+            ),
+            (
+                DefinitionErrorKind::ReservedConsumerSlot(
+                    giwri_grammar::Name::new("state").unwrap(),
+                ),
+                "reserved_slot_name",
+            ),
+            (
                 DefinitionErrorKind::DuplicateProducerName,
                 "duplicate_producer_name",
             ),
@@ -525,6 +541,14 @@ mod tests {
             (
                 DefinitionErrorKind::InvalidRouteRule(String::new()),
                 "invalid_route_rule",
+            ),
+            (
+                DefinitionErrorKind::InvalidAdmissionPredicate(String::new()),
+                "invalid_admission_predicate",
+            ),
+            (
+                DefinitionErrorKind::InvalidGateOutcome(String::new()),
+                "invalid_gate_outcome",
             ),
             (
                 DefinitionErrorKind::ConflictingSummonRouting,

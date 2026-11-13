@@ -9,7 +9,8 @@
 
 use crate::path_overlap::{Containment, containment};
 use crate::{
-    EnvironmentVariableName, InputDelivery, RuntimeDefinition, SecretDelivery, TypedInput,
+    ConsumerInput, EnvironmentVariableName, InputDelivery, RuntimeDefinition, SecretDelivery,
+    TypedInput,
 };
 use std::fmt;
 
@@ -123,15 +124,38 @@ pub fn validate_typed_input_deliveries(
     runtime: &RuntimeDefinition,
     engine_owned_environment: &[EnvironmentVariableName],
 ) -> Result<(), TypedInputDeliveryError> {
+    let deliveries: Vec<_> = inputs.iter().map(|input| &input.delivery).collect();
+    validate_deliveries(&deliveries, runtime, engine_owned_environment)
+}
+
+/// Apply the same destination checks to consumer-declared inputs.
+///
+/// # Errors
+///
+/// Returns the first conflicting input destination.
+pub fn validate_consumer_input_deliveries(
+    inputs: &[ConsumerInput],
+    runtime: &RuntimeDefinition,
+    engine_owned_environment: &[EnvironmentVariableName],
+) -> Result<(), TypedInputDeliveryError> {
+    let deliveries: Vec<_> = inputs.iter().map(|input| &input.delivery).collect();
+    validate_deliveries(&deliveries, runtime, engine_owned_environment)
+}
+
+fn validate_deliveries(
+    inputs: &[&InputDelivery],
+    runtime: &RuntimeDefinition,
+    engine_owned_environment: &[EnvironmentVariableName],
+) -> Result<(), TypedInputDeliveryError> {
     let reserved_secret_names = runtime_secret_environment_names(runtime);
     for (input_index, input) in inputs.iter().enumerate() {
-        match &input.delivery {
+        match input {
             InputDelivery::Materialized { target, .. } => {
                 for (earlier_input_index, earlier) in inputs[..input_index].iter().enumerate() {
                     let InputDelivery::Materialized {
                         target: earlier_target,
                         ..
-                    } = &earlier.delivery
+                    } = earlier
                     else {
                         continue;
                     };
@@ -151,7 +175,7 @@ pub fn validate_typed_input_deliveries(
                     .enumerate()
                     .find(|(_, earlier)| {
                         matches!(
-                            &earlier.delivery,
+                            earlier,
                             InputDelivery::Environment(earlier_target)
                                 if earlier_target == target
                         )

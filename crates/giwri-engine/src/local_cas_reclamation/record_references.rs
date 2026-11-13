@@ -87,6 +87,9 @@ fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationErro
         RecordKind::BoundaryFailure => BoundaryFailure::DOMAIN,
         RecordKind::StdioFragment => StdioFragment::DOMAIN,
         RecordKind::ReuseDecision => crate::ReuseDecision::DOMAIN,
+        RecordKind::AdmissionDecision => DigestDomain::AdmissionDecision,
+        RecordKind::Exhaustion => DigestDomain::Exhaustion,
+        RecordKind::GroupStop => DigestDomain::GroupStop,
     })
 }
 
@@ -125,6 +128,9 @@ fn decode_typed_body(
         | RecordKind::ReuseDecision => decode_boundary(kind, bytes),
         RecordKind::ExpansionInstance
         | RecordKind::MappedOccurrence
+        | RecordKind::AdmissionDecision
+        | RecordKind::Exhaustion
+        | RecordKind::GroupStop
         | RecordKind::Promotion
         | RecordKind::Interment
         | RecordKind::Resurrection => Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),

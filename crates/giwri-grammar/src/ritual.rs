@@ -984,6 +984,7 @@ impl OutputPolicy {
         let mut successors = BTreeMap::new();
         for (key, entry) in reader.entries() {
             let disposition = Disposition::from_key(key)
+                .filter(|disposition| *disposition != Disposition::Cancelled)
                 .ok_or_else(|| entry.error(DefinitionErrorKind::UnknownKey(key.to_owned())))?;
             let mut names = Vec::new();
             for successor in entry.array()? {
@@ -1145,6 +1146,209 @@ pub struct Summon {
     pub after: Vec<Name>,
 }
 
+fn validate_summon_slots(
+    value: &ValueReader<'_>,
+    boundary: Option<&BoundarySummon>,
+    slots: &BTreeMap<Name, SummonSlot>,
+) -> Result<()> {
+    match boundary {
+        None => {
+            let mut claimed: BTreeSet<StreamName> = BTreeSet::new();
+            for (name, slot) in slots {
+                match &slot.adapter {
+                    None => {
+                        return Err(
+                            value.error(DefinitionErrorKind::MissingCommandSlotPath(name.clone()))
+                        );
+                    }
+                    Some(Adapter::Path(_)) => {}
+                    Some(Adapter::Stream(stream)) => {
+                        // One stream, one slot. Two slots over one stream
+                        // would be two named values assembled from one
+                        // sequence of bytes, and nothing on this surface
+                        // says how those bytes divide. An author who wants
+                        // both streams in one value writes `2>&1` in the
+                        // command, which is the shell's own answer and is
+                        // visible in the recorded argv.
+                        if !claimed.insert(stream.stream) {
+                            return Err(value
+                                .error(DefinitionErrorKind::DuplicateStreamSlot(stream.stream)));
+                        }
+                    }
+                }
+            }
+        }
+        Some(BoundarySummon::Capture(_)) => {
+            if slots.len() != 1 {
+                return Err(value.error(DefinitionErrorKind::CaptureSlotCardinality));
+            }
+            let slot = slots.values().next().expect("one Capture slot");
+            // A Capture's value is engine-produced from project state, so
+            // neither adapter can apply. They are refused apart rather than
+            // together: "a Capture slot has no view path" and "a Capture
+            // has no payload whose streams could be captured" are two
+            // different mistakes, and one message for both would explain
+            // neither.
+            if slot.stream().is_some() {
+                return Err(value.error(DefinitionErrorKind::CaptureSlotStream));
+            }
+            if slot.path().is_some() {
+                return Err(value.error(DefinitionErrorKind::CaptureSlotPath));
+            }
+            if !matches!(slot.kind, SlotKind::File | SlotKind::Tree) {
+                return Err(value.error(DefinitionErrorKind::CaptureSlotKind));
+            }
+        }
+        Some(BoundarySummon::Publish(_)) => {
+            if !slots.is_empty() {
+                return Err(value.error(DefinitionErrorKind::PublishHasSlots));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A Summon using consumer-declared admission. This remains separate from the
+/// active document parser until graph validation and execution support it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsumerSummon {
+    pub command: Vec<String>,
+    pub boundary: Option<BoundarySummon>,
+    pub reuse: Option<ReusePolicy>,
+    pub ambiguous_retry: Option<AmbiguousRetry>,
+    pub runtime: Option<Name>,
+    pub timeout: Option<AuthoredDuration>,
+    pub diagnostic_capture: Option<DiagnosticCapture>,
+    pub control: crate::ConsumerControl,
+    pub bindings: Vec<Binding>,
+    pub slots: BTreeMap<Name, SummonSlot>,
+}
+
+impl ConsumerSummon {
+    /// Parse a complete consumer-declared Summon with located errors.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid fields, retired routing, and unknown keys.
+    pub fn from_authored(value: &toml::Value, location: &str) -> Result<Self> {
+        let value = ValueReader::new(location, value);
+        Self::parse(&value)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let command_entry = reader.optional(summon::COMMAND);
+        let capture_entry = reader.optional(summon::CAPTURE);
+        let publish_entry = reader.optional(summon::PUBLISH);
+        let kinds = usize::from(command_entry.is_some())
+            + usize::from(capture_entry.is_some())
+            + usize::from(publish_entry.is_some());
+        if kinds == 0 {
+            return Err(value.error(DefinitionErrorKind::MissingSummonKind));
+        }
+        if kinds != 1 {
+            return Err(value.error(DefinitionErrorKind::ConflictingSummonKind));
+        }
+        let (command, boundary) = if let Some(entry) = command_entry {
+            (
+                entry
+                    .non_empty_array()?
+                    .iter()
+                    .map(|arg| arg.string().map(str::to_owned))
+                    .collect::<Result<Vec<_>>>()?,
+                None,
+            )
+        } else if let Some(entry) = capture_entry {
+            (
+                Vec::new(),
+                Some(BoundarySummon::Capture(CaptureSummon::parse(&entry)?)),
+            )
+        } else {
+            let entry = publish_entry.expect("exactly one Summon kind is present");
+            (
+                Vec::new(),
+                Some(BoundarySummon::Publish(PublishSummon::parse(&entry)?)),
+            )
+        };
+        let reuse = reader
+            .optional(summon::REUSE)
+            .map(|entry| entry.keyword())
+            .transpose()?;
+        let ambiguous_retry = reader
+            .optional(summon::AMBIGUOUS_RETRY)
+            .map(|entry| entry.keyword())
+            .transpose()?;
+        let runtime = reader
+            .optional(summon::RUNTIME)
+            .map(|entry| entry.name())
+            .transpose()?;
+        let timeout = reader
+            .optional(summon::TIMEOUT)
+            .map(|entry| {
+                AuthoredDuration::parse(entry.string()?)
+                    .map_err(|source| entry.error(DefinitionErrorKind::InvalidTimeout(source)))
+            })
+            .transpose()?;
+        let diagnostic_capture = reader
+            .optional(summon::DIAGNOSTIC_CAPTURE)
+            .map(|entry| entry.keyword())
+            .transpose()?;
+        if let Some(entry) = reader.optional(summon::CAPABILITIES) {
+            return Err(entry.error(DefinitionErrorKind::CapabilitiesOnSummon));
+        }
+        let control = crate::ConsumerControl::parse_from(&mut reader)?;
+        let bindings = reader
+            .optional(summon::BINDING)
+            .map(|entry| {
+                entry
+                    .array()?
+                    .iter()
+                    .map(Binding::parse)
+                    .collect::<Result<Vec<_>>>()
+            })
+            .transpose()?
+            .unwrap_or_default();
+        let mut slots = BTreeMap::new();
+        if let Some(entry) = reader.optional(summon::SLOTS) {
+            for (name, slot) in entry.table()?.entries() {
+                let name = declared_key(name, &slot)?;
+                if matches!(name.as_str(), "state" | "iteration" | "disposition") {
+                    return Err(slot.error(DefinitionErrorKind::ReservedConsumerSlot(name)));
+                }
+                slots.insert(name, SummonSlot::parse(&slot)?);
+            }
+        }
+        let has_command_fields = reuse.is_some()
+            || ambiguous_retry.is_some()
+            || runtime.is_some()
+            || timeout.is_some()
+            || diagnostic_capture.is_some()
+            || control.stdin.is_some()
+            || !control.inputs.is_empty()
+            || control.max_visits.is_some()
+            || !control.state.is_empty()
+            || !bindings.is_empty();
+        if boundary.is_some() && has_command_fields {
+            return Err(value.error(DefinitionErrorKind::CommandFieldOnBoundarySummon));
+        }
+        validate_summon_slots(value, boundary.as_ref(), &slots)?;
+        reader.finish()?;
+        Ok(Self {
+            command,
+            boundary,
+            reuse,
+            ambiguous_retry,
+            runtime,
+            timeout,
+            diagnostic_capture,
+            control,
+            bindings,
+            slots,
+        })
+    }
+}
+
 impl Summon {
     #[allow(clippy::too_many_lines)]
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
@@ -1299,60 +1503,7 @@ impl Summon {
             return Err(value.error(DefinitionErrorKind::CommandFieldOnBoundarySummon));
         }
 
-        match &boundary {
-            None => {
-                let mut claimed: BTreeSet<StreamName> = BTreeSet::new();
-                for (name, slot) in &slots {
-                    match &slot.adapter {
-                        None => {
-                            return Err(value
-                                .error(DefinitionErrorKind::MissingCommandSlotPath(name.clone())));
-                        }
-                        Some(Adapter::Path(_)) => {}
-                        Some(Adapter::Stream(stream)) => {
-                            // One stream, one slot. Two slots over one stream
-                            // would be two named values assembled from one
-                            // sequence of bytes, and nothing on this surface
-                            // says how those bytes divide. An author who wants
-                            // both streams in one value writes `2>&1` in the
-                            // command, which is the shell's own answer and is
-                            // visible in the recorded argv.
-                            if !claimed.insert(stream.stream) {
-                                return Err(value.error(DefinitionErrorKind::DuplicateStreamSlot(
-                                    stream.stream,
-                                )));
-                            }
-                        }
-                    }
-                }
-            }
-            Some(BoundarySummon::Capture(_)) => {
-                if slots.len() != 1 {
-                    return Err(value.error(DefinitionErrorKind::CaptureSlotCardinality));
-                }
-                let slot = slots.values().next().expect("one Capture slot");
-                // A Capture's value is engine-produced from project state, so
-                // neither adapter can apply. They are refused apart rather than
-                // together: "a Capture slot has no view path" and "a Capture
-                // has no payload whose streams could be captured" are two
-                // different mistakes, and one message for both would explain
-                // neither.
-                if slot.stream().is_some() {
-                    return Err(value.error(DefinitionErrorKind::CaptureSlotStream));
-                }
-                if slot.path().is_some() {
-                    return Err(value.error(DefinitionErrorKind::CaptureSlotPath));
-                }
-                if !matches!(slot.kind, SlotKind::File | SlotKind::Tree) {
-                    return Err(value.error(DefinitionErrorKind::CaptureSlotKind));
-                }
-            }
-            Some(BoundarySummon::Publish(_)) => {
-                if !slots.is_empty() {
-                    return Err(value.error(DefinitionErrorKind::PublishHasSlots));
-                }
-            }
-        }
+        validate_summon_slots(value, boundary.as_ref(), &slots)?;
 
         reader.finish()?;
         Ok(Self {
@@ -1544,6 +1695,72 @@ impl Gather {
     }
 }
 
+/// An Expansion site whose item delivery is declared by its template.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsumerExpansion {
+    pub template: Name,
+    pub collection: SlotRef,
+    pub key: Name,
+}
+
+impl ConsumerExpansion {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let template = reader.required(expansion::TEMPLATE)?.name()?;
+        let collection = reader.required(expansion::COLLECTION)?.slot_ref()?;
+        let key = reader.required(expansion::KEY)?.name()?;
+        reader.finish()?;
+        Ok(Self {
+            template,
+            collection,
+            key,
+        })
+    }
+}
+
+/// A Gather with optional consumer-declared cohort outcomes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsumerGather {
+    pub expansion: Name,
+    pub member_slot: Name,
+    pub slots: BTreeMap<Name, GatherSlot>,
+    pub outcomes: Option<BTreeMap<Name, crate::CohortOutcome>>,
+}
+
+impl ConsumerGather {
+    fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let expansion = reader.required(gather::EXPANSION)?.name()?;
+        let member_slot = reader.required(gather::MEMBER_SLOT)?.name()?;
+        let mut slots = BTreeMap::new();
+        for (name, slot) in reader.required(gather::SLOTS)?.table()?.entries() {
+            let name = declared_key(name, &slot)?;
+            if name.as_str() != POPULATION_SLOT {
+                return Err(slot.error(DefinitionErrorKind::UndefinedGatherSlot(name)));
+            }
+            let parsed = GatherSlot::parse(&slot)?;
+            if parsed.kind != SlotKind::Collection {
+                return Err(slot.error(DefinitionErrorKind::UndefinedGatherSlotKind(parsed.kind)));
+            }
+            slots.insert(name, parsed);
+        }
+        if slots.is_empty() {
+            return Err(value.error(DefinitionErrorKind::MissingGatherPopulationSlot));
+        }
+        let outcomes = reader
+            .optional("outcomes")
+            .map(|entry| crate::consumer_control::named_table(&entry, crate::CohortOutcome::parse))
+            .transpose()?;
+        reader.finish()?;
+        Ok(Self {
+            expansion,
+            member_slot,
+            slots,
+            outcomes,
+        })
+    }
+}
+
 /// Validates a TOML key that names a construct or slot.
 fn declared_key(key: &str, value: &ValueReader<'_>) -> Result<Name> {
     Name::new(key).map_err(|error| value.error(DefinitionErrorKind::InvalidName(error)))
@@ -1669,6 +1886,130 @@ impl Ritual {
             || self.expansions.contains_key(name)
             || self.gathers.contains_key(name)
     }
+}
+
+/// The functional Ritual domain using consumer-declared admission.
+///
+/// This authored representation is separate from the active execution path
+/// until its graph validation and runtime semantics are implemented.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConsumerRitual {
+    pub name: Name,
+    pub entries: Vec<Name>,
+    pub default_runtime: Option<Name>,
+    pub diagnostic_capture: Option<DiagnosticCapture>,
+    pub arguments: BTreeMap<Name, ArgumentDefinition>,
+    pub runtimes: BTreeMap<Name, RuntimeDefinition>,
+    pub summons: BTreeMap<Name, ConsumerSummon>,
+    pub expansions: BTreeMap<Name, ConsumerExpansion>,
+    pub gathers: BTreeMap<Name, ConsumerGather>,
+    pub groups: BTreeMap<Name, crate::ConsumerGroup>,
+}
+
+impl ConsumerRitual {
+    /// Parse a whole authored Ritual without performing graph validation.
+    ///
+    /// # Errors
+    ///
+    /// Returns a located error for malformed or unknown declarations.
+    pub fn from_authored(value: &toml::Value, location: &str) -> Result<Self> {
+        let value = ValueReader::new(location, value);
+        let mut reader = value.table()?;
+        let name = reader.required(ritual::NAME)?.name()?;
+        let entries = reader
+            .required(ritual::ENTRIES)?
+            .non_empty_array()?
+            .iter()
+            .map(ValueReader::name)
+            .collect::<Result<Vec<_>>>()?;
+        let default_runtime = reader
+            .optional(ritual::DEFAULT_RUNTIME)
+            .map(|entry| entry.name())
+            .transpose()?;
+        let diagnostic_capture = reader
+            .optional(ritual::DIAGNOSTIC_CAPTURE)
+            .map(|entry| entry.keyword())
+            .transpose()?;
+        let mut arguments = BTreeMap::new();
+        if let Some(entry) = reader.optional(ritual::ARGUMENT) {
+            for (name, definition) in entry.table()?.entries() {
+                arguments.insert(
+                    declared_key(name, &definition)?,
+                    ArgumentDefinition::parse(&definition)?,
+                );
+            }
+        }
+        let mut runtimes = BTreeMap::new();
+        if let Some(entry) = reader.optional(ritual::RUNTIME) {
+            for (name, definition) in entry.table()?.entries() {
+                runtimes.insert(
+                    declared_key(name, &definition)?,
+                    RuntimeDefinition::parse(&definition)?,
+                );
+            }
+        }
+        let mut claimed = BTreeSet::new();
+        let summons = read_consumer_constructs(
+            &mut reader,
+            ritual::SUMMON,
+            &mut claimed,
+            ConsumerSummon::parse,
+        )?;
+        let expansions = read_consumer_constructs(
+            &mut reader,
+            ritual::EXPANSION,
+            &mut claimed,
+            ConsumerExpansion::parse,
+        )?;
+        let gathers = read_consumer_constructs(
+            &mut reader,
+            ritual::GATHER,
+            &mut claimed,
+            ConsumerGather::parse,
+        )?;
+        let groups = read_consumer_constructs(
+            &mut reader,
+            "group",
+            &mut claimed,
+            crate::ConsumerGroup::parse,
+        )?;
+        reader.finish()?;
+        Ok(Self {
+            name,
+            entries,
+            default_runtime,
+            diagnostic_capture,
+            arguments,
+            runtimes,
+            summons,
+            expansions,
+            gathers,
+            groups,
+        })
+    }
+}
+
+fn read_consumer_constructs<T>(
+    reader: &mut TableReader<'_>,
+    key: &'static str,
+    claimed: &mut BTreeSet<Name>,
+    parse: impl Fn(&ValueReader<'_>) -> Result<T>,
+) -> Result<BTreeMap<Name, T>> {
+    let mut constructs = BTreeMap::new();
+    let Some(entry) = reader.optional(key) else {
+        return Ok(constructs);
+    };
+    for (name, construct) in entry.table()?.entries() {
+        let name = declared_key(name, &construct)?;
+        if matches!(name.as_str(), "project" | "invocation" | "expansion") {
+            return Err(construct.error(DefinitionErrorKind::ReservedConsumerName(name)));
+        }
+        if !claimed.insert(name.clone()) {
+            return Err(construct.error(DefinitionErrorKind::DuplicateProducerName));
+        }
+        constructs.insert(name, parse(&construct)?);
+    }
+    Ok(constructs)
 }
 
 /// Reads one keyed construct table, enforcing the shared producer namespace.

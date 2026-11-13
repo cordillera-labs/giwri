@@ -113,7 +113,7 @@ use crate::input_conflict::TerminalDisposition;
 use crate::input_resolution::ResolvedInputSet;
 use crate::materialization_cache::MaterializationCache;
 use crate::process_environment::EffectiveEnvironment;
-use crate::reuse_decision::{ReuseDecision, SubstitutionError, record_substitution};
+use crate::reuse_decision::{ReuseAnswer, ReuseDecision, SubstitutionError, record_substitution};
 use crate::reuse_key::{KeyedInput, ReuseKeyBody};
 use crate::reuse_lookup::{LookupFailure, Substitution, find_substitution};
 use crate::runtime_realization::{RealizationIdentity, RuntimeRealization};
@@ -592,15 +592,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         })
         .map_err(unreadable_histories)?;
 
-        let decision = answer.map(|answer| {
-            ReuseDecision::new(
-                plan.mint_record(RecordKind::ReuseDecision),
-                plan.activation(),
-                key,
-                answer,
-            )
-            .in_continuation(plan.continuation())
-        });
+        let outcome_witnesses = substitution
+            .as_ref()
+            .is_some_and(Substitution::uses_outcome_witnesses);
+        let decision =
+            answer.map(|answer| build_reuse_decision(plan, key, answer, outcome_witnesses));
         if let Some(found) = substitution {
             let decision = decision.expect("a substitution is only found through a decision");
             return self.substitute(plan, &decision, &found);
@@ -790,7 +786,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             plan.activation(),
             found.source(),
             slots,
-        )
+        );
+        let resolution = match found.outcome().cloned() {
+            Some(outcome) => resolution.with_outcome(outcome),
+            None => resolution,
+        }
         .in_continuation(plan.continuation());
         record_substitution(self.content, self.registry, decision, &resolution)
             .map_err(unrecorded_substitution)?;
@@ -1571,6 +1571,32 @@ fn kept<P: PhysicalObjectStore>(
         .preserve(DigestDomain::FileContent, bytes)
         .map_err(SlotObservationError::Storage)?
         .digest())
+}
+
+fn build_reuse_decision(
+    plan: &ActivationPlan,
+    key: Option<crate::reuse_key::ReuseKey>,
+    answer: ReuseAnswer,
+    outcome_witnesses: bool,
+) -> ReuseDecision {
+    let id = plan.mint_record(RecordKind::ReuseDecision);
+    let decision = if outcome_witnesses {
+        match answer {
+            ReuseAnswer::Hit { source, witnesses } => ReuseDecision::hit_with_outcome_witnesses(
+                id,
+                plan.activation(),
+                key,
+                source,
+                witnesses,
+            ),
+            ReuseAnswer::Miss { .. } => {
+                unreachable!("an outcome-bearing witness set can only be a hit")
+            }
+        }
+    } else {
+        ReuseDecision::new(id, plan.activation(), key, answer)
+    };
+    decision.in_continuation(plan.continuation())
 }
 
 /// The one refusal for every way the recorded histories could not be read.
@@ -6068,6 +6094,17 @@ mod tests {
         key: crate::reuse_key::ReuseKey,
         value: &[u8],
     ) -> RecordId {
+        source_of_with_outcome(store, registry, plan, key, value, None)
+    }
+
+    fn source_of_with_outcome(
+        store: &Store,
+        registry: &MemoryRecordRegistry,
+        plan: &ActivationPlan,
+        key: crate::reuse_key::ReuseKey,
+        value: &[u8],
+        outcome: Option<Name>,
+    ) -> RecordId {
         let source_plan = ActivationPlan::of_summon(
             ActivationId::generate(),
             plan.continuation(),
@@ -6112,6 +6149,9 @@ mod tests {
                 held,
             )],
         );
+        let resolution = outcome.map_or(resolution.clone(), |outcome| {
+            resolution.with_outcome(outcome)
+        });
         let body = store
             .preserve(
                 ActivationResolution::DOMAIN,
@@ -6303,7 +6343,14 @@ mod tests {
             .waking()
             .reuse_key()
             .expect("a strong realization identifies the contract");
-        let source = source_of(&engine.store, &registry, &first, key, b"the prior answer");
+        let source = source_of_with_outcome(
+            &engine.store,
+            &registry,
+            &first,
+            key,
+            b"the prior answer",
+            None,
+        );
         let attempts_before = wakings(&engine.store, &registry).len();
         let results_before = registry
             .enumerate(Some(RecordKind::WakingResult))
@@ -6344,11 +6391,17 @@ mod tests {
             }
         );
         assert_eq!(decision.key(), Some(key));
+        assert!(!decision.uses_outcome_witnesses());
+        let recorded_decision =
+            crate::reuse_decision::ReuseDecision::decode(&decision.to_canonical_bytes())
+                .expect("the outcome-witness schema reads back");
+        assert!(!recorded_decision.uses_outcome_witnesses());
         assert_eq!(resolution.activation(), plan.activation());
         assert_eq!(
             resolution.basis(),
             crate::exec_records::Basis::Substitution(source)
         );
+        assert_eq!(resolution.outcome(), None);
         assert_eq!(
             resolution.value(&name("report")),
             Some(giwri_domain::ContentDigest::compute(
@@ -6364,6 +6417,17 @@ mod tests {
                 .expect("a lookup")
                 .is_some()
         );
+        let stored_resolution = registry
+            .lookup(resolution.id())
+            .expect("a lookup")
+            .expect("the substituted resolution is admitted");
+        let stored_bytes = engine
+            .store
+            .load(&stored_resolution.digest())
+            .expect("the substituted resolution body loads");
+        let stored_facts = crate::exec_records::ActivationResolutionFacts::decode(&stored_bytes)
+            .expect("the substituted resolution reads back");
+        assert_eq!(stored_facts.outcome(), None);
 
         // A retry never substitutes, whatever the store holds: the attempt
         // exists because the Activation is being tried again.

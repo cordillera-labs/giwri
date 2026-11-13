@@ -1,0 +1,70 @@
+use giwri_grammar::{AdmissionAtom, AdmissionPredicate};
+
+fn parse(source: &str) -> Result<AdmissionPredicate, giwri_grammar::DefinitionError> {
+    let value: toml::Value = toml::from_str(source).unwrap();
+    AdmissionPredicate::from_authored(&value, "ritual.summon.c.when")
+}
+
+#[test]
+fn parses_nested_alternatives_and_settled_facts() {
+    let predicate = parse("any = [{ producer = 'test', outcome = 'pass' }, { all = [{ exhausted = 'loop' }, { producer = 'a', disposition = 'resolved' }] }]").unwrap();
+    let AdmissionPredicate::Any(alternatives) = predicate else {
+        panic!("expected any")
+    };
+    assert!(matches!(
+        &alternatives[0],
+        AdmissionPredicate::Atom(AdmissionAtom::Outcome { .. })
+    ));
+    assert!(matches!(&alternatives[1], AdmissionPredicate::All(_)));
+}
+
+#[test]
+fn parses_comparisons_and_details() {
+    assert!(matches!(
+        parse("value = 'gate.verdict.answer'\neq = 'yes'").unwrap(),
+        AdmissionPredicate::Atom(AdmissionAtom::Value { .. })
+    ));
+    assert!(matches!(parse("producer = 'build'\ndisposition = 'contract_failed'\ndetail = { code = 'slot_missing', slot = 'file' }").unwrap(), AdmissionPredicate::Atom(AdmissionAtom::Disposition { .. })));
+}
+
+#[test]
+fn rejects_ambiguous_or_malformed_forms() {
+    for source in [
+        "any = []",
+        "all = []",
+        "producer = 'a'",
+        "producer = 'a'\noutcome = 'ok'\ndisposition = 'resolved'",
+        "value = 'gate'\neq = 1",
+        "exhausted = 'loop'\nextra = 1",
+        "producer = 'a'\ndisposition = 'resolved'\ndetail = { code = 'slot_missing' }",
+    ] {
+        assert!(parse(source).is_err(), "invalid predicate: {source}");
+    }
+}
+
+#[test]
+fn value_predicates_share_the_loop_reference_grammar() {
+    let predicate = parse("value = 'review.state.plan.ready'\neq = true").unwrap();
+    let AdmissionPredicate::Atom(AdmissionAtom::Value { path, .. }) = predicate else {
+        panic!("expected value predicate")
+    };
+    assert!(matches!(
+        path.source,
+        giwri_grammar::AdmissionValueSource::State { .. }
+    ));
+    assert_eq!(path.to_string(), "review.state.plan.ready");
+}
+
+#[test]
+fn claimed_nonzero_exit_can_resolve_or_fail_its_slot_contract() {
+    for disposition in ["resolved", "contract_failed", "execution_failed"] {
+        let source = format!(
+            "producer='test'\ndisposition='{disposition}'\nattempt={{kind='exited',exit_code=1}}"
+        );
+        assert!(parse(&source).is_ok(), "{source}");
+    }
+    assert!(
+        parse("producer='test'\ndisposition='resolved'\nattempt={kind='signalled',signal=9}")
+            .is_err()
+    );
+}

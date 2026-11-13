@@ -8,7 +8,7 @@ use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::json_shape::JsonShape;
 use crate::reader::{Result, ValueReader};
 use crate::vocabulary::ritual_document::{carry, max_visits};
-use crate::{Name, SlotKind, SlotRef, ValueSource};
+use crate::{AdmissionValuePath, AdmissionValueSource, Name, SlotKind, SlotRef, ValueSource};
 
 /// The invocation argument that freezes a bounded cycle's visit budget.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,19 +77,7 @@ impl CarryDeclaration {
     // clone-accepted: Carry's parsed fields and closure checks intentionally mirror other typed declarations but enforce back-edge-only next provenance.
     pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let kind_entry = reader.required(carry::KIND)?;
-        let kind_text = kind_entry.string()?;
-        let kind = SlotKind::of_keyword(kind_text).ok_or_else(|| {
-            kind_entry.error(DefinitionErrorKind::UnknownValue {
-                value: kind_text.to_owned(),
-                expected: "\"file\", \"tree\", \"collection\", \"json\"",
-            })
-        })?;
-        let shape = match reader.optional(carry::SHAPE) {
-            Some(entry) if kind == SlotKind::Json => Some(JsonShape::parse(&entry)?),
-            Some(entry) => return Err(entry.error(DefinitionErrorKind::ShapeOnNonJsonSlot)),
-            None => None,
-        };
+        let (kind, shape) = parse_kind_shape(&mut reader)?;
         let first = reader.required(carry::FIRST)?.value_source()?;
         let next_entry = reader.required(carry::NEXT)?;
         let next = next_entry.value_source()?;
@@ -109,6 +97,25 @@ impl CarryDeclaration {
             next,
         })
     }
+}
+
+fn parse_kind_shape(
+    reader: &mut crate::reader::TableReader<'_>,
+) -> Result<(SlotKind, Option<JsonShape>)> {
+    let kind_entry = reader.required(carry::KIND)?;
+    let kind_text = kind_entry.string()?;
+    let kind = SlotKind::of_keyword(kind_text).ok_or_else(|| {
+        kind_entry.error(DefinitionErrorKind::UnknownValue {
+            value: kind_text.to_owned(),
+            expected: "\"file\", \"tree\", \"collection\", \"json\"",
+        })
+    })?;
+    let shape = match reader.optional(carry::SHAPE) {
+        Some(entry) if kind == SlotKind::Json => Some(JsonShape::parse(&entry)?),
+        Some(entry) => return Err(entry.error(DefinitionErrorKind::ShapeOnNonJsonSlot)),
+        None => None,
+    };
+    Ok((kind, shape))
 }
 
 #[cfg(test)]
@@ -161,4 +168,81 @@ mod tests {
             assert!(CarryDeclaration::from_authored(&table(text), "carry.plan").is_err());
         }
     }
+}
+
+/// A loop entry's declared cross-round memory slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateDeclaration {
+    pub kind: SlotKind,
+    pub shape: Option<JsonShape>,
+    pub initial: AdmissionValuePath,
+    pub previous: AdmissionValuePath,
+}
+
+impl StateDeclaration {
+    /// Parse a state slot declaration; membership and value refinement are
+    /// checked against the completed graph.
+    ///
+    /// # Errors
+    ///
+    /// Refuses non-JSON shapes, malformed sources, and state or iteration
+    /// references as either source.
+    pub fn from_authored(
+        value: &toml::Value,
+        location: &str,
+    ) -> std::result::Result<Self, DefinitionError> {
+        Self::parse(&ValueReader::new(location, value))
+    }
+
+    pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
+        let mut reader = value.table()?;
+        let (kind, shape) = parse_kind_shape(&mut reader)?;
+        let initial_entry = reader.required("initial")?;
+        let initial = state_source(&initial_entry)?;
+        if !matches!(
+            &initial.source,
+            AdmissionValueSource::Invocation(_)
+                | AdmissionValueSource::ProjectCapture
+                | AdmissionValueSource::Slot(_)
+        ) {
+            return Err(invalid_state_source(
+                &initial_entry,
+                "initial must name an invocation, project capture, or producer slot",
+            ));
+        }
+        if matches!(&initial.source, AdmissionValueSource::Slot(slot) if matches!(slot.producer.as_str(), "project" | "invocation" | "expansion"))
+        {
+            return Err(invalid_state_source(
+                &initial_entry,
+                "initial must name a declared producer slot",
+            ));
+        }
+        let previous_entry = reader.required("previous")?;
+        let previous = state_source(&previous_entry)?;
+        if !matches!(&previous.source, AdmissionValueSource::Slot(slot) if !matches!(slot.producer.as_str(), "project" | "invocation" | "expansion"))
+        {
+            return Err(invalid_state_source(
+                &previous_entry,
+                "previous must name a member's resolved slot",
+            ));
+        }
+        reader.finish()?;
+        Ok(Self {
+            kind,
+            shape,
+            initial,
+            previous,
+        })
+    }
+}
+
+fn state_source(entry: &ValueReader<'_>) -> Result<AdmissionValuePath> {
+    AdmissionValuePath::parse(entry.string()?)
+        .map_err(|error| invalid_state_source(entry, &error.to_string()))
+}
+
+fn invalid_state_source(entry: &ValueReader<'_>, message: &str) -> DefinitionError {
+    entry.error(DefinitionErrorKind::InvalidRecurrenceAnnotation(
+        message.to_owned(),
+    ))
 }
