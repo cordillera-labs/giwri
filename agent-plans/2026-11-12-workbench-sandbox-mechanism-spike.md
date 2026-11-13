@@ -5,6 +5,15 @@
 **Consumes:** [interactive Workbench plan](2026-11-12-interactive-workbench-sessions.md), [Waking isolation](../docs/execution-sandbox-isolation.md), [Waking resource ceilings](../docs/waking-resource-ceiling-semantics.md), [execution-view semantics](../docs/storage-and-execution-view-semantics.md), [packaging and host integration](../docs/packaging-and-host-integration.md), and [dispatch contract](../docs/workbench-session-ritual-dispatch-contract.md).
 **Deliverable:** a measured GO / CONDITIONAL GO / NO GO decision with runnable fixtures, host-environment evidence, and a smallest-safe-mechanism recommendation. **This is a spike, not authorization to implement a production session daemon.**
 
+## Implementation checkpoint — first probe layer (2026-11-12)
+
+Executable harness: [`tools/workbench-spike/s0.py`](../tools/workbench-spike/s0.py), [collector tests](../tools/workbench-spike/test_s0.py), [run instructions](../tools/workbench-spike/README.md).
+
+- **Implemented as mechanism probes:** passive Linux host inventory; S0-01 util-linux user/mount namespace launch/refusal marker (not the packaged GIWRI helper); S0-02 controlling PTY resize/SIGINT and reaping (not sandboxed); S0-09 single-file CoW/reflink attempt with ordinary-copy fallback and immutable-source checks; S0-16 opt-in unprivileged cgroup-v2 PID-controller test with safe refusal when unavailable.
+- **Collector self-tests:** seven hermetic unit tests passed on the available Linux container. Exercise output observed successful user/mount namespace creation, PTY interruption, and correct copy fallback with `FICLONE` unsupported (errno 95); the active cgroup test refused because that container was run as UID 0. These are **container mechanism observations, not target-host validation**.
+- **Not implemented / unqualified:** actual GIWRI helper isolation conformance; whole-descendant CPU/memory/storage quotas; verified systemd delegation; Senashul native privileged adapter; concurrent snapshot quiescence and crash tests; real Ritual dispatch S0-15; host A/B/C coverage. **No GO decision.**
+- **Next executable slice:** prove process-tree ownership and safe cleanup under a delegated cgroup and real namespace confinement, and compare real host A with clean systemd VM B. Do not turn a `not_available` or `refused` observation into a passed requirement.
+
 ## S0 hypothesis and boundaries
 
 A Linux execution host running as a dedicated unprivileged OS identity, **with optional narrowly brokered host preparation where necessary**, can maintain a long-lived, interactive, private development environment with a PTY, arbitrary child processes, native coding-agent harnesses, and a private mutable workspace. It can enforce a declared session-level protection profile, take a consistent project snapshot for a normal GIWRI Ritual, and safely terminate or recover after disconnection and host failure. The UI and session processes are independent: closing Tauri does not kill work; losing the host *may* end processes but cannot erase durable session history or worktree.
