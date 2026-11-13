@@ -504,7 +504,8 @@ pub use bounded_causal_walk::{
     CausalFact, CausalSlotResolution, CausalWalkError, VisitStep, resolve_bounded_causal_slot,
 };
 pub use exit_gate_classification::{
-    ExitGateClassification, ExitGateClassificationError, classify_exit_gate,
+    ExitGateClassification, ExitGateClassificationError, OutcomeSetExitClassification,
+    OutcomeSetExitError, classify_exit_gate, classify_exit_outcome_set,
 };
 pub use projection::{
     Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,
