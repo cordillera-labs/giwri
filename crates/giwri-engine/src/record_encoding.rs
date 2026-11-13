@@ -188,6 +188,7 @@ pub(crate) struct BodyReader<'body> {
     claimed: RefCell<Vec<bool>>,
 }
 
+// clone-accepted: full-record and projection-record wrappers share a small schema check but deliberately differ in their closed-body verification obligations.
 impl<'body> BodyReader<'body> {
     /// Reads a top-level record body, refusing an unrecognized layout schema.
     ///

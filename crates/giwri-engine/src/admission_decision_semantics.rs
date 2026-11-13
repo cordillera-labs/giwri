@@ -579,6 +579,7 @@ fn key_value(key: &AdmissionDecisionKey) -> CanonicalJson {
     ])
 }
 
+// clone-accepted: AdmissionDecision keys preserve their own anchor and scope invariants; sharing GroupStop's decoder would couple distinct authoritative record contracts.
 fn decode_key(reader: &BodyReader<'_>) -> Result<AdmissionDecisionKey, RecordDecodeError> {
     let scope = typed_reference(
         reader,
@@ -1214,6 +1215,7 @@ fn require_kind(id: RecordId, expected: RecordKind) -> Result<(), AdmissionSeman
     }
 }
 
+// clone-accepted: the staged admission codec independently validates canonical key identities; sharing GroupStop's small helper would couple versioned record families.
 fn has_duplicates(ids: &[RecordId]) -> bool {
     let mut rendered = ids.iter().map(ToString::to_string).collect::<Vec<_>>();
     rendered.sort();

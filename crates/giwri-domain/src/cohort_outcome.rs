@@ -39,6 +39,7 @@ pub enum CohortSelection {
 /// Panics if a cohort has more than `u64::MAX` members on a target whose
 /// address space permits such a slice.
 #[must_use]
+// clone-accepted: preserve the historical scalar-member evaluator separately from 0.6 set-valued cohorts so the existing record interpretation stays intact.
 pub fn select_cohort_outcome(
     outcomes: &[CohortForm<'_>],
     results: &[&str],
@@ -93,6 +94,7 @@ pub fn select_cohort_outcome(
 ///
 /// Panics only if the platform can hold more than u64::MAX members.
 #[must_use]
+// clone-accepted: set-valued cohorts count each member once by label intersection; a distinct entrypoint avoids changing scalar-member semantics during migration.
 pub fn select_cohort_outcome_members(
     outcomes: &[CohortForm<'_>],
     members: &[&[&str]],

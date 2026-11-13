@@ -36,7 +36,6 @@ pub struct ActivationResolutionFacts {
     observed_at: Option<ObservationTimestamp>,
 }
 
-// clone-accepted: the projection and full-value record intentionally share a small read API; a trait would couple distinct record views just to avoid trivial getters.
 impl ActivationResolutionFacts {
     /// The resolution facts one recorded `ActivationResolution` body states.
     ///
@@ -369,7 +368,6 @@ pub struct ActivationResolution {
     slots: Vec<SlotCandidate>,
 }
 
-// clone-accepted: the projection and full-value record intentionally share a small read API; a trait would couple distinct record views just to avoid trivial getters.
 impl ActivationResolution {
     /// The identity domain this family's canonical bodies are digested in.
     pub const DOMAIN: DigestDomain = DigestDomain::ActivationResolution;
@@ -659,6 +657,7 @@ impl ActivationResolution {
     }
 }
 
+// clone-accepted: the versioned ActivationResolution decoder must retain its own layout and compatibility checks independently of ReuseDecision's similar schema dispatcher.
 fn resolution_schema(body: &CanonicalJson) -> Result<i32, RecordDecodeError> {
     let members = body.members().ok_or(RecordDecodeError::NotARecordBody)?;
     let schema = members

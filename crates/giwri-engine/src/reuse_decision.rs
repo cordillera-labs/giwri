@@ -409,6 +409,7 @@ impl ReuseDecision {
     }
 }
 
+// clone-accepted: the ReuseDecision schema switch owns its layout refusals separately from ActivationResolution's independently versioned decoder.
 fn reuse_decision_schema(body: &CanonicalJson) -> Result<i32, RecordDecodeError> {
     let members = body.members().ok_or(RecordDecodeError::NotARecordBody)?;
     let schema = members

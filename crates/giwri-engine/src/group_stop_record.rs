@@ -194,6 +194,7 @@ impl GroupStopRecord {
     ///
     /// Refuses malformed/noncanonical bytes, unknown fields, unsupported
     /// schemas, and locally invalid key shapes.
+    // clone-accepted: GroupStop decoder preserves its own canonical key and anchor checks; sharing AdmissionDecision's similar code would couple authority contracts.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let value = parsed(bytes)?;
         let record = BodyReader::of_record_schema(&value, Self::SCHEMA, |reader| {
@@ -298,6 +299,7 @@ fn validate_anchors(anchors: &[RecordId]) -> Result<(), RecordDecodeError> {
     Ok(())
 }
 
+// clone-accepted: GroupStop's own canonical-key validation remains local instead of linking this versioned record protocol to staged AdmissionDecision code.
 fn has_duplicates(ids: &[RecordId]) -> bool {
     let mut rendered = ids.iter().map(ToString::to_string).collect::<Vec<_>>();
     rendered.sort();
