@@ -215,6 +215,8 @@ def cgroup_probe_active() -> dict[str, Any]:
     parent, reason = cgroup_location()
     if parent is None:
         return result("S0-16", "not_available", reason=reason)
+    if os.geteuid() == 0:
+        return result("S0-16", "refused", reason="active cgroup experiment must be run as an unprivileged user")
     if "pids" not in (read(parent / "cgroup.controllers") or "").split():
         return result("S0-16", "not_available", reason="pids controller not offered at this level")
     import secrets
@@ -278,7 +280,12 @@ def main() -> int:
             evidence["cases"].append(cgroup_probe_active())
     rendered = json.dumps(evidence, indent=2, sort_keys=True) + "\n"
     if args.output:
-        args.output.write_text(rendered, encoding="utf-8")
+        # Host capability evidence may identify local installation details.
+        # Refuse symlink targets and force private permissions on existing files.
+        fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as destination:
+            os.fchmod(destination.fileno(), 0o600)
+            destination.write(rendered)
     print(rendered, end="")
     # Do not treat unavailable/refused kernel facilities as a passed product
     # gate. Failure here is a broken *probe*, not a product qualification.
