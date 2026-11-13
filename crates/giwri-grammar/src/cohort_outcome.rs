@@ -2,8 +2,8 @@
 
 use crate::Name;
 use crate::error::{DefinitionError, DefinitionErrorKind};
-use crate::vocabulary::ritual_document::cohort_outcome as authored;
 use crate::reader::{Result, ValueReader};
+use crate::vocabulary::ritual_document::cohort_outcome as authored;
 use giwri_domain::{CohortForm, CohortSelection, CountThreshold, select_cohort_outcome};
 use std::collections::BTreeSet;
 

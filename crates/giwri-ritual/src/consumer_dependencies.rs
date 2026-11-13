@@ -18,12 +18,19 @@ pub enum ConsumerDependencySource {
 /// previous-visit classification and located diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConsumerDependencyUse {
-    Input { index: usize, optional: bool },
+    Input {
+        index: usize,
+        optional: bool,
+    },
     /// A selected source is required only when its classifier label holds;
     /// never interpret this as an optional historical read.
-    GuardedInput { index: usize },
+    GuardedInput {
+        index: usize,
+    },
     /// Classifier proof must settle even when guarded source is excluded.
-    InputGuard { index: usize },
+    InputGuard {
+        index: usize,
+    },
     Stdin,
     When,
     Again,
@@ -71,7 +78,11 @@ pub fn consumer_dependencies(control: &ConsumerControl) -> Vec<ConsumerDependenc
         // Selection depends on the classifier's current occurrence, even
         // when the guarded value itself is proven absent.
         if let Some(guard) = &input.when {
-            predicate_dependencies(guard, ConsumerDependencyUse::InputGuard { index }, &mut dependencies);
+            predicate_dependencies(
+                guard,
+                ConsumerDependencyUse::InputGuard { index },
+                &mut dependencies,
+            );
         }
     }
     if let Some(stdin) = &control.stdin {

@@ -4,10 +4,10 @@
 //! one delivery adapter: materialized view path, process environment, or (as
 //! a separate Summon-level declaration) immutable-file standard input.
 
+use crate::AdmissionPredicate;
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::{TableReader, ValueReader};
 use crate::vocabulary::ritual_document::{input, stdin};
-use crate::AdmissionPredicate;
 use crate::{
     AccessMode, AdmissionValuePath, EnvironmentVariableName, SlotRef, ValueSource, ViewPath,
 };

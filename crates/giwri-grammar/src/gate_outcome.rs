@@ -1,8 +1,8 @@
 //! Locally checked selectors for a Summon's declared outcomes.
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
-use crate::vocabulary::ritual_document::gate_outcome as authored;
 use crate::reader::{Result, ValueReader};
+use crate::vocabulary::ritual_document::gate_outcome as authored;
 use crate::{Name, OutputPath, RouteComparison};
 use std::collections::BTreeSet;
 

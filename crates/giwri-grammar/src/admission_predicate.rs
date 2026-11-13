@@ -1,8 +1,8 @@
 //! Authored consumer admission predicates, before cross-graph validation.
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
-use crate::vocabulary::ritual_document::admission_predicate as authored;
 use crate::reader::{Result, ValueReader};
+use crate::vocabulary::ritual_document::admission_predicate as authored;
 use crate::{AdmissionValuePath, Disposition, Name, RouteAttempt, RouteComparison, RouteDetail};
 
 /// A predicate over settled facts. Each child of `Any` becomes an alternative

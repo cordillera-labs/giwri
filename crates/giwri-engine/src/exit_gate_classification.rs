@@ -152,7 +152,6 @@ pub fn classify_exit_gate(
     })
 }
 
-
 /// Set-valued exit classification for the 0.6 consumer-admission runtime.
 ///
 /// This is additive to the historical singleton classifier. The caller passes
@@ -218,12 +217,16 @@ pub fn classify_exit_outcome_set(
         conditional_slots.extend(outcome.slots.iter().flatten().cloned());
     }
     if let Some(overlap) = common_slots.intersection(&conditional_slots).next() {
-        return Err(OutcomeSetExitError::CommonSlotIsConditional(overlap.clone()));
+        return Err(OutcomeSetExitError::CommonSlotIsConditional(
+            overlap.clone(),
+        ));
     }
     let mut observed = BTreeMap::new();
     for slot in observations {
         if observed.insert(slot.slot().clone(), slot.clone()).is_some() {
-            return Err(OutcomeSetExitError::DuplicateObservation(slot.slot().clone()));
+            return Err(OutcomeSetExitError::DuplicateObservation(
+                slot.slot().clone(),
+            ));
         }
     }
 
@@ -245,9 +248,9 @@ pub fn classify_exit_outcome_set(
         .collect();
     if *code != 0 && selected.is_empty() {
         return Ok(OutcomeSetExitClassification {
-            classification: TerminalClassification::detailed(
-                DispositionDetail::unclaimed_exit(*code),
-            ),
+            classification: TerminalClassification::detailed(DispositionDetail::unclaimed_exit(
+                *code,
+            )),
             outcomes: None,
             selection: None,
             resolved_slots: Vec::new(),

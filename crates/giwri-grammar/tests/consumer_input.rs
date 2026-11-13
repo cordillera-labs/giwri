@@ -64,10 +64,9 @@ fn guarded_current_occurrence_input_has_distinct_contract_from_historical_option
     .unwrap();
     assert!(!guarded.optional());
     assert!(guarded.when.is_some());
-    let historical = parse(
-        "from = 'selected.report'\ntarget = '/in/report'\naccess = 'read'\noptional = true",
-    )
-    .unwrap();
+    let historical =
+        parse("from = 'selected.report'\ntarget = '/in/report'\naccess = 'read'\noptional = true")
+            .unwrap();
     assert!(historical.optional());
     assert!(historical.when.is_none());
 }

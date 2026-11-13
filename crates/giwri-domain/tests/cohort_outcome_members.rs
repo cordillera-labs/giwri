@@ -1,7 +1,5 @@
 //! A multi-label member is one occurrence, not a bag of independent votes.
-use giwri_domain::{
-    CohortForm, CohortSelection, CountThreshold, select_cohort_outcome_members,
-};
+use giwri_domain::{CohortForm, CohortSelection, CountThreshold, select_cohort_outcome_members};
 
 fn cases<'a>() -> [CohortForm<'a>; 2] {
     [

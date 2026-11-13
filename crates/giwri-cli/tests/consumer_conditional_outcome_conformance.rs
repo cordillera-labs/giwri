@@ -113,7 +113,11 @@ when = { producer = "classify", outcome = "auth" }
 "#,
     );
     assert_eq!(attempted(&result, "classify"), 1, "{result}");
-    assert_eq!(recorded(&result, "unselected"), 0, "no synthetic skipped Activation: {result}");
+    assert_eq!(
+        recorded(&result, "unselected"),
+        0,
+        "no synthetic skipped Activation: {result}"
+    );
     assert_eq!(result["payload"]["outcome"]["failures"], 0, "{result}");
 }
 
@@ -157,7 +161,11 @@ fn selected_conditional_input_is_a_required_current_occurrence_value() {
 #[test]
 fn unselected_conditional_input_is_proven_absent_not_skipped_or_historical() {
     let result = run_ritual(&conditional_join(false));
-    assert_eq!(recorded(&result, "selected"), 0, "no invented skipped record: {result}");
+    assert_eq!(
+        recorded(&result, "selected"),
+        0,
+        "no invented skipped record: {result}"
+    );
     assert_eq!(attempted(&result, "join"), 1, "{result}");
     assert_eq!(result["payload"]["outcome"]["failures"], 0, "{result}");
 }

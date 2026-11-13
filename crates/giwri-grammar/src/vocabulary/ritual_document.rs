@@ -398,7 +398,15 @@ pub mod admission_predicate {
     pub const VALUE: &str = "value";
     pub const EXHAUSTED: &str = "exhausted";
     pub const KEYS: &[&str] = &[
-        ALL, ANY, PRODUCER, OUTCOME, DISPOSITION, DETAIL, ATTEMPT, VALUE, EXHAUSTED,
+        ALL,
+        ANY,
+        PRODUCER,
+        OUTCOME,
+        DISPOSITION,
+        DETAIL,
+        ATTEMPT,
+        VALUE,
+        EXHAUSTED,
     ];
 }
 

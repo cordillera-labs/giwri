@@ -78,7 +78,6 @@ pub fn select_cohort_outcome(
     }
 }
 
-
 /// Select a cohort outcome from set-valued member results in the 0.6 model.
 ///
 /// Each complete member contributes at most one vote to each criterion,

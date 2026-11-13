@@ -1,8 +1,8 @@
 //! Consumer-declared static or expansion-backed concurrency groups.
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
-use crate::vocabulary::ritual_document::consumer_group as authored;
 use crate::reader::{Result, ValueReader};
+use crate::vocabulary::ritual_document::consumer_group as authored;
 use crate::{CohortOutcome, CohortThreshold, Name};
 use std::collections::{BTreeMap, BTreeSet};
 

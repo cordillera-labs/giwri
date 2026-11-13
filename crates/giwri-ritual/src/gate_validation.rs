@@ -138,7 +138,10 @@ pub fn validate_consumer_gate(
             // A selector source must be unconditional, never supplied only
             // by a label that the same selector would have to establish.
             if outcomes.values().any(|other| {
-                other.slots.as_ref().is_some_and(|slots| slots.contains(&path.slot))
+                other
+                    .slots
+                    .as_ref()
+                    .is_some_and(|slots| slots.contains(&path.slot))
             }) {
                 return Err(ConsumerGateError::InvalidValuePath {
                     outcome: name.clone(),
@@ -161,4 +164,3 @@ pub fn validate_consumer_gate(
     }
     Ok(())
 }
-

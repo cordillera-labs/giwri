@@ -1,8 +1,8 @@
 //! Consumer-declared inputs and control on one Summon.
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
-use crate::vocabulary::ritual_document::consumer_control as authored;
 use crate::reader::{Result, TableReader, ValueReader};
+use crate::vocabulary::ritual_document::consumer_control as authored;
 use crate::{
     AdmissionAtom, AdmissionPredicate, ConsumerInput, ConsumerStdin, Disposition, GateOutcome,
     MaxVisitsDeclaration, Name, StateDeclaration,

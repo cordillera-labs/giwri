@@ -1,7 +1,7 @@
 //! Guards are admission evidence, not historical optional reads.
 //! This tests the staged production graph and admission compiler directly.
 use giwri_grammar::{ConsumerRitual, Name};
-use giwri_ritual::{compile_consumer_admissions, ConsumerGraph, ConsumerGraphNode};
+use giwri_ritual::{ConsumerGraph, ConsumerGraphNode, compile_consumer_admissions};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn n(value: &str) -> Name {
@@ -34,15 +34,15 @@ input = [{ from = 'selected.report', target = '/in/report', access = 'read', whe
 fn admission_waits_for_classifier_even_if_guarded_source_is_excluded() {
     let ritual = specimen();
     let graph = ConsumerGraph::from_ritual(&ritual).unwrap();
-    let analyzed = graph.analyze_loops(&BTreeMap::new(), &BTreeSet::new()).unwrap();
+    let analyzed = graph
+        .analyze_loops(&BTreeMap::new(), &BTreeSet::new())
+        .unwrap();
     assert!(
         analyzed.previous_inputs.is_empty(),
         "guarded sources are not classified as optional historical reads"
     );
-    let admissions = compile_consumer_admissions(
-        &ritual, &graph, &analyzed.previous_inputs, 100,
-    )
-    .unwrap();
+    let admissions =
+        compile_consumer_admissions(&ritual, &graph, &analyzed.previous_inputs, 100).unwrap();
     let join = &admissions[&n("join")].first;
     assert_eq!(join.len(), 1);
     assert_eq!(join[0].requirements, BTreeSet::from([node("classify")]));
