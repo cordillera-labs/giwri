@@ -7,6 +7,7 @@
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::{TableReader, ValueReader};
 use crate::vocabulary::ritual_document::{input, stdin};
+use crate::AdmissionPredicate;
 use crate::{
     AccessMode, AdmissionValuePath, EnvironmentVariableName, SlotRef, ValueSource, ViewPath,
 };
@@ -205,6 +206,8 @@ pub struct ConsumerInput {
     pub delivery: InputDelivery,
     /// `None` records that the author omitted the default `false`.
     pub optional_declared: Option<bool>,
+    /// An authored current-occurrence outcome guard, unlike historical optionality.
+    pub when: Option<AdmissionPredicate>,
 }
 
 impl ConsumerInput {
@@ -250,12 +253,25 @@ impl ConsumerInput {
                 })
             })
             .transpose()?;
+        let when = reader
+            .optional("when")
+            .map(|entry| AdmissionPredicate::from_authored(entry.value(), entry.location()))
+            .transpose()?;
+        if when.is_some()
+            && (matches!(optional_declared, Some(true))
+                || matches!(source, ConsumerInputSource::Evidence(_)))
+        {
+            return Err(value.error(DefinitionErrorKind::InvalidTypedInput(
+                "a guarded current-occurrence input must be required semantic data, not optional historical evidence".to_owned(),
+            )));
+        }
         let delivery = parse_delivery(&mut reader, value)?;
         reader.finish()?;
         Ok(Self {
             source,
             delivery,
             optional_declared,
+            when,
         })
     }
 
