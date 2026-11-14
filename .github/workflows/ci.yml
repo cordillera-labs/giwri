@@ -189,6 +189,7 @@ jobs:
           bash ./scripts/rules-check.test.sh
           bash ./scripts/rules-check.sh
           bash ./scripts/ci-classify.test.sh
+          bash ./scripts/security-bump-cargo.test.sh
       - name: Duplication ratchet
         # Blocking: a production clone occurrence with no clone-accepted
         # marker, a stale or empty marker, or a percentage over the ceiling
