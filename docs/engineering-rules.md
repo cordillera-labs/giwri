@@ -518,21 +518,30 @@ not a guarantee; the initial compilation may be substantially slower.
 `scripts/smoke.test.sh` mocks only the Cargo command to witness selection
 and false-green refusal without a Rust build. The CI `smoke` job runs the same **real test selection** after
 `quality-preflight` and before the four expensive code jobs:
-`quality`, `test`, `desktop`, and `coverage-library`. Those jobs explicitly
-require smoke success for code changes. The `quality` job remains visible
-and fails if smoke failed or was skipped unexpectedly, rather than turning a
-required status into a green or skipped result. Docs-only changes bypass smoke
-and continue to run the usual repository-rule preflight. `package-deb`
-retains the existing requirements of full quality, tests and coverage.
-CI's `scripts/ci-smoke-graph.test.py` challenges these graph dependencies
-with broken-edge fixtures; preflight and `scripts/check.sh` run this witness
-alongside `smoke.test.sh`.
+`quality-checks`, `test`, `desktop`, and `coverage-library`. Those jobs
+require successful real smoke tests for code changes. The full workspace suite
+runs **once**, in `test`; `quality-checks` holds the existing Clippy, portable
+compile, dylint, supply-chain and complexity steps.
 
-`quality` deliberately still executes the full test suite as well as the
-dedicated `test` job: removing that duplication requires the repository owner
-to first confirm `test` is protected as a required status, and prove a red
-test job blocks merging (see the existing staged change and `DEFERRED.md`).
-A fast local check must not silently erase an existing required merge gate.
+The existing required **`quality`** status is a short final aggregator, not
+a second build: it waits for preflight, smoke, quality-checks, full tests,
+desktop and coverage, then uses `scripts/ci-quality-gate.sh` to require
+success for every applicable job. It runs with `if: !cancelled()`, so a red or
+unexpectedly skipped upstream gate causes **red `quality`**, not a missing or
+green status. This preserves the original branch-protection protection even
+if `test` is not itself listed in the required checks; the result of the
+dedicated `test` job is now a mandatory input to `quality`.
+Docs-only changes run repository-rule preflight and explicitly require that
+smoke and expensive jobs were skipped; they still publish the `quality`
+verdict. `package-deb` retains its release/dispatch guard and explicit
+full-quality, test and coverage dependencies.
+
+`scripts/ci-smoke-graph.test.py` rejects missing graph edges and a duplicate
+full test suite; `scripts/ci-quality-gate.test.sh` challenges success/failure,
+skips, missing results and the docs-only path. Both run in preflight and
+`scripts/check.sh`. This resolves the original staged CI job-split workaround
+without requiring a branch-protection change or serializing static checks after
+full tests.
 
 Smoke **does not** replace the root and satellite workspace tests, kernel/
 crash conformance, LLVM coverage, license/security audits, or CI's merge gates.
@@ -588,7 +597,7 @@ A change touching both docs and code is a code change; the fast path answers `tr
 
 A job skipped by an `if:` guard reports as skipped, which is the visible, distinct-from-passed state this section's opening paragraph asks for -- not silence, and not a lowered bar. The classifier itself fails safe: an unresolvable base revision, an unrecognized event, or a diff the script cannot compute all answer `docs_only=false`, and a `classify` job that fails outright (a bad SHA, a checkout error, a defect in the script) sends every Rust job to the full gate rather than skip it, because a skipped job that ought to have run would satisfy a required check on a revision that was never actually inspected.
 
-For a code change, CI runs the fast checks in `quality-preflight` before starting the build-heavy jobs: repository rules, the duplication witness and ratchet, and formatting. `quality`, `test`, `desktop`, and `coverage-library` all depend on that preflight, so a failure withholds their expensive work; the required `quality` check turns a failed preflight into a visible failure instead of being skipped. Once preflight passes, those jobs retain their independent parallelism. The docs-only route still runs repository rules in preflight and skips its Rust-only checks and build jobs.
+For a code change, CI runs repository rules, the duplication witness and ratchet, and formatting in `quality-preflight`, followed by real smoke tests. After successful smoke, `quality-checks`, `test`, `desktop`, and `coverage-library` can run independently in parallel; failures withhold the next stage instead of burning runner time. The required `quality` aggregator then reports the outcomes of all applicable jobs, including the full suite once in `test`. Docs-only revisions run only preflight and the final status aggregator.
 
 A second narrowing is deliberately excluded from this classification: which crates a code change's `test` job actually needs to re-run. Affected-crate incremental testing is a real further reduction of wasted work, but the workspace-wide coverage gate cannot be run over a subset without changing what it asserts, so it is deferred (see `DEFERRED.md`) rather than folded into this classifier.
 

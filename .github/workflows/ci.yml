@@ -193,6 +193,7 @@ jobs:
           # without building the Rust workspace.
           bash ./scripts/smoke.test.sh
           python3 ./scripts/ci-smoke-graph.test.py
+          bash ./scripts/ci-quality-gate.test.sh
       - name: Duplication ratchet
         # Blocking: a production clone occurrence with no clone-accepted
         # marker, a stale or empty marker, or a percentage over the ceiling
@@ -245,34 +246,15 @@ jobs:
       - name: Real smoke tests
         run: bash ./scripts/smoke.sh
 
-  quality:
-    name: quality
+  quality_checks:
+    name: quality-checks
     needs: [classify, preflight, smoke]
-    # Keep this required check visible when either fast prerequisite fails:
-    # the early steps convert preflight or smoke failures into a quality
-    # failure rather than a skipped required status. Docs-only is unaffected.
-    if: ${{ !cancelled() }}
+    # Heavy static/supply-chain checks run alongside full tests and coverage
+    # after real smoke passed. The required 'quality' job is now a small
+    # aggregator that retains branch-protection semantics without testing twice.
+    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
     runs-on: [self-hosted, linux]
-    # These runners provide a real sandbox, so a skipped sandbox criterion here
-    # is a regression rather than a host that cannot measure. Without this the
-    # suites skip by early return, which cargo reports as passing: a suite that
-    # had silently stopped measuring anything would look exactly like one
-    # measuring everything.
-    env:
-      GIWRI_REQUIRE_SANDBOX: "1"
     steps:
-      - name: Fail if quality preflight did not pass
-        if: ${{ !cancelled() && needs.preflight.result != 'success' }}
-        run: |
-          echo "quality preflight failed; build-heavy gates are withheld" >&2
-          exit 1
-      - name: Fail if real smoke tests did not pass
-        # Do not turn a failed/skipped smoke stage into a green required
-        # quality check. Docs-only revisions intentionally skip smoke.
-        if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.smoke.result != 'success' }}
-        run: |
-          echo "real smoke tests did not pass; full quality gate withheld" >&2
-          exit 1
       - uses: actions/checkout@v7
       - name: Install Rust toolchain
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
@@ -285,17 +267,6 @@ jobs:
       - name: Clippy
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: cargo +stable clippy --workspace --all-targets --all-features -- -D warnings
-      - name: Workspace tests
-        # Stage one of the job split (agent-plans/2026-09-05-ci-docs-only-fast-path-and-job-split.md,
-        # rule 5): this step stays here, redundant with the new `test` job's
-        # own run, until the owner adds `test` to the required-status-check
-        # set and a deliberately-red `test` has been observed to block a
-        # merge. Only the follow-up branch (stage two) removes it. Coverage is
-        # intentionally --lib and cannot stand in for execution of Cargo
-        # integration tests or doctests; keep ordinary test execution as an
-        # independent merge gate.
-        if: ${{ needs.classify.outputs.docs_only != 'true' }}
-        run: cargo +stable test --workspace --all-features
       - name: Portable sandbox compile (non-Linux target)
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: |
@@ -481,6 +452,28 @@ jobs:
         run: command -v cargo-llvm-cov >/dev/null 2>&1 || cargo +stable install cargo-llvm-cov --version "=0.9.0" --locked
       - name: Require library coverage gate
         run: ./scripts/coverage.sh
+
+  quality:
+    name: quality
+    # Preserve the existing required status while avoiding the old second
+    # full test run. This small job explicitly verifies every applicable
+    # upstream result; it must run after a failure to report red, not skipped.
+    # Docs-only changes still report green after preflight-only validation.
+    needs: [classify, preflight, smoke, quality_checks, test, desktop, coverage]
+    if: ${{ !cancelled() }}
+    runs-on: [self-hosted, linux]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require all applicable CI gates
+        env:
+          GIWRI_CI_DOCS_ONLY: ${{ needs.classify.outputs.docs_only }}
+          GIWRI_CI_PREFLIGHT: ${{ needs.preflight.result }}
+          GIWRI_CI_SMOKE: ${{ needs.smoke.result }}
+          GIWRI_CI_QUALITY_CHECKS: ${{ needs.quality_checks.result }}
+          GIWRI_CI_TEST: ${{ needs.test.result }}
+          GIWRI_CI_DESKTOP: ${{ needs.desktop.result }}
+          GIWRI_CI_COVERAGE: ${{ needs.coverage.result }}
+        run: bash ./scripts/ci-quality-gate.sh
 
   package:
     # This job only *constructs* the .deb (build + cargo-deb + upload); it does

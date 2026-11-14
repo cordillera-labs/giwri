@@ -37,8 +37,8 @@ def guard(job: str) -> str:
 def violations(source: str) -> list[str]:
     found = sections(source)
     errors: list[str] = []
-    required = {"classify", "preflight", "smoke", "quality", "test",
-                "desktop", "coverage", "package"}
+    required = {"classify", "preflight", "smoke", "quality_checks",
+                "quality", "test", "desktop", "coverage", "package"}
     if not required.issubset(found):
         return ["missing CI jobs: " + ", ".join(sorted(required - found.keys()))]
 
@@ -55,17 +55,36 @@ def violations(source: str) -> list[str]:
     if "bash ./scripts/require-git-floor.sh" not in smoke:
         errors.append("smoke must refuse hosts below the Git provenance floor")
 
+    quality_checks = found["quality_checks"]
+    if needs(quality_checks) != ["classify", "preflight", "smoke"]:
+        errors.append("quality-checks must wait for smoke")
+    if ("needs.smoke.result == 'success'" not in guard(quality_checks)
+            or "needs.preflight.result == 'success'" not in guard(quality_checks)
+            or "needs.classify.outputs.docs_only != 'true'" not in guard(quality_checks)):
+        errors.append("quality-checks must require successful smoke and preflight")
+
     quality = found["quality"]
-    if needs(quality) != ["classify", "preflight", "smoke"]:
-        errors.append("quality must wait for smoke")
+    expected = ["classify", "preflight", "smoke", "quality_checks",
+                "test", "desktop", "coverage"]
+    if needs(quality) != expected:
+        errors.append("required quality must aggregate every complete verification gate")
     if "!cancelled()" not in guard(quality):
-        errors.append("quality must still report failure when its prerequisite fails")
-    if ("needs.smoke.result != 'success'" not in quality
-            or "needs.classify.outputs.docs_only != 'true'" not in quality
-            or "real smoke tests did not pass" not in quality):
-        errors.append("quality must fail visibly on smoke failure, except docs-only")
-    if "cargo +stable test --workspace --all-features" not in quality:
-        errors.append("quality retains duplicate workspace tests until branch protection is verified")
+        errors.append("required quality must still report failure when a prerequisite fails")
+    if "run: bash ./scripts/ci-quality-gate.sh" not in quality:
+        errors.append("required quality must inspect results through the fail-closed verdict script")
+    for needed in ("preflight", "smoke", "quality_checks", "test", "desktop", "coverage"):
+        binding = "GIWRI_CI_" + needed.upper() + ": ${{ needs." + needed + ".result }}"
+        if binding not in quality:
+            errors.append(f"required quality has no result binding for {needed}")
+    if "GIWRI_CI_DOCS_ONLY: ${{ needs.classify.outputs.docs_only }}" not in quality:
+        errors.append("required quality must preserve docs-only classification")
+    if "cargo +stable test --workspace --all-features" in quality:
+        errors.append("required quality must not re-run workspace tests")
+
+    # Exactly one full workspace test runner, in the dedicated test job.
+    suite = "cargo +stable test --workspace --all-features"
+    if suite not in found["test"] or source.count(suite) != 1:
+        errors.append("workspace tests must run exactly once, in the test job")
 
     for name in ("test", "desktop", "coverage"):
         job = found[name]
@@ -106,9 +125,15 @@ def main() -> int:
     mutations = (
         ("smoke", "run: bash ./scripts/smoke.sh", "run: true"),
         ("smoke", "needs.classify.outputs.docs_only != 'true'", "true"),
-        ("quality", "needs: [classify, preflight, smoke]", "needs: [classify, preflight]"),
-        ("quality", "needs.smoke.result != 'success'", "needs.smoke.result == 'success'"),
+        ("quality_checks", "needs: [classify, preflight, smoke]",
+         "needs: [classify, preflight]"),
+        ("quality_checks", "needs.smoke.result == 'success'", "true"),
+        ("quality", "needs: [classify, preflight, smoke, quality_checks, test, desktop, coverage]",
+         "needs: [classify, preflight, smoke, test, desktop, coverage]"),
+        ("quality", "run: bash ./scripts/ci-quality-gate.sh", "run: true"),
+        ("quality", "GIWRI_CI_TEST: ${{ needs.test.result }}", "GIWRI_CI_TEST: success"),
         ("test", "needs: [classify, preflight, smoke]", "needs: [classify, preflight]"),
+        ("test", "cargo +stable test --workspace --all-features", "echo no full suite"),
         ("desktop", "needs.smoke.result == 'success'", "true"),
         ("coverage", "needs.smoke.result == 'success'", "true"),
     )
