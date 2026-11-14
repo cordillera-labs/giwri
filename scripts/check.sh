@@ -30,6 +30,8 @@ bash ./scripts/ci-classify.test.sh
 # The optional smoke script itself is not repeated here (the full test suite
 # below already runs its real cases). Check its selection/fail-closed witness.
 bash ./scripts/smoke.test.sh
+# Witness that fast real smoke execution stays ahead of every expensive CI gate.
+python3 ./scripts/ci-smoke-graph.test.py
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 bash ./scripts/require-git-floor.sh
 cargo test --workspace --all-features

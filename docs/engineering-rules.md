@@ -516,8 +516,24 @@ under one minute **when compiled artifacts are warm**, a target to measure,
 not a guarantee; the initial compilation may be substantially slower.
 
 `scripts/smoke.test.sh` mocks only the Cargo command to witness selection
-and false-green refusal without a Rust build. CI preflight and
-`scripts/check.sh` run that witness; the full suite runs the real tests.
+and false-green refusal without a Rust build. The CI `smoke` job runs the same **real test selection** after
+`quality-preflight` and before the four expensive code jobs:
+`quality`, `test`, `desktop`, and `coverage-library`. Those jobs explicitly
+require smoke success for code changes. The `quality` job remains visible
+and fails if smoke failed or was skipped unexpectedly, rather than turning a
+required status into a green or skipped result. Docs-only changes bypass smoke
+and continue to run the usual repository-rule preflight. `package-deb`
+retains the existing requirements of full quality, tests and coverage.
+CI's `scripts/ci-smoke-graph.test.py` challenges these graph dependencies
+with broken-edge fixtures; preflight and `scripts/check.sh` run this witness
+alongside `smoke.test.sh`.
+
+`quality` deliberately still executes the full test suite as well as the
+dedicated `test` job: removing that duplication requires the repository owner
+to first confirm `test` is protected as a required status, and prove a red
+test job blocks merging (see the existing staged change and `DEFERRED.md`).
+A fast local check must not silently erase an existing required merge gate.
+
 Smoke **does not** replace the root and satellite workspace tests, kernel/
 crash conformance, LLVM coverage, license/security audits, or CI's merge gates.
 Nor does it implement the deferred affected-crate incremental CI classifier.

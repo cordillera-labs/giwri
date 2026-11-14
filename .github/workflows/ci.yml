@@ -189,8 +189,10 @@ jobs:
           bash ./scripts/rules-check.test.sh
           bash ./scripts/rules-check.sh
           bash ./scripts/ci-classify.test.sh
-          # Validates the optional local smoke gate without compiling Rust.
+          # Validate smoke selection and the CI fail-closed dependency graph
+          # without building the Rust workspace.
           bash ./scripts/smoke.test.sh
+          python3 ./scripts/ci-smoke-graph.test.py
       - name: Duplication ratchet
         # Blocking: a production clone occurrence with no clone-accepted
         # marker, a stale or empty marker, or a percentage over the ceiling
@@ -217,12 +219,38 @@ jobs:
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: cargo +stable fmt --all --check
 
+  smoke:
+    name: smoke
+    needs: [classify, preflight]
+    # Real, existing Rust/CLI contracts run before the full quality, test,
+    # desktop and instrumented-coverage builds. A docs-only change skips this
+    # stage; preflight failure never starts expensive work.
+    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
+    runs-on: [self-hosted, linux]
+    env:
+      # Same sandbox expectation as the full workspace test job. A host that
+      # cannot test its required isolation must not report success.
+      GIWRI_REQUIRE_SANDBOX: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust toolchain
+        run: |
+          command -v rustup >/dev/null 2>&1 || \
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal
+      - name: Host Git meets the provenance floor
+        run: bash ./scripts/require-git-floor.sh
+      - name: Real smoke tests
+        run: bash ./scripts/smoke.sh
+
   quality:
     name: quality
-    needs: [classify, preflight]
-    # Keep this required check visible when its fast prerequisite fails: the
-    # first step below converts that failure into a quality failure rather than
-    # allowing GitHub to report this required job as skipped.
+    needs: [classify, preflight, smoke]
+    # Keep this required check visible when either fast prerequisite fails:
+    # the early steps convert preflight or smoke failures into a quality
+    # failure rather than a skipped required status. Docs-only is unaffected.
     if: ${{ !cancelled() }}
     runs-on: [self-hosted, linux]
     # These runners provide a real sandbox, so a skipped sandbox criterion here
@@ -237,6 +265,13 @@ jobs:
         if: ${{ !cancelled() && needs.preflight.result != 'success' }}
         run: |
           echo "quality preflight failed; build-heavy gates are withheld" >&2
+          exit 1
+      - name: Fail if real smoke tests did not pass
+        # Do not turn a failed/skipped smoke stage into a green required
+        # quality check. Docs-only revisions intentionally skip smoke.
+        if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.smoke.result != 'success' }}
+        run: |
+          echo "real smoke tests did not pass; full quality gate withheld" >&2
           exit 1
       - uses: actions/checkout@v7
       - name: Install Rust toolchain
@@ -312,10 +347,10 @@ jobs:
 
   test:
     name: test
-    needs: [classify, preflight]
-    # A failed classify fails safe to the full gate; a failed fast quality
-    # preflight withholds the expensive workspace build.
-    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
+    needs: [classify, preflight, smoke]
+    # A failed classify takes the full code route; unsuccessful preflight or
+    # smoke keeps the complete workspace test suite off the runners.
+    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
     runs-on: [self-hosted, linux]
     # These runners provide a real sandbox, so a skipped sandbox criterion here
     # is a regression rather than a host that cannot measure. Without this the
@@ -353,10 +388,10 @@ jobs:
     # needs the WebKitGTK development libraries. This job is where the desktop
     # application answers for itself.
     name: desktop
-    needs: [classify, preflight]
-    # A failed classify fails safe to the full gate; a failed fast quality
-    # preflight withholds the desktop build and dependency installation.
-    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
+    needs: [classify, preflight, smoke]
+    # Failed preflight or real smoke tests withhold the expensive desktop
+    # build and dependency installation; docs-only skips desktop as before.
+    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
@@ -419,10 +454,10 @@ jobs:
 
   coverage:
     name: coverage-library
-    needs: [classify, preflight]
-    # A failed classify fails safe to the full gate; a failed fast quality
-    # preflight withholds the instrumented workspace build.
-    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
+    needs: [classify, preflight, smoke]
+    # Failed preflight or smoke withholds the instrumented workspace build.
+    # The full library coverage threshold is unchanged.
+    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
