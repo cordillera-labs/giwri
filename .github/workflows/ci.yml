@@ -189,6 +189,8 @@ jobs:
           bash ./scripts/rules-check.test.sh
           bash ./scripts/rules-check.sh
           bash ./scripts/ci-classify.test.sh
+          # Validates the optional local smoke gate without compiling Rust.
+          bash ./scripts/smoke.test.sh
       - name: Duplication ratchet
         # Blocking: a production clone occurrence with no clone-accepted
         # marker, a stale or empty marker, or a percentage over the ceiling

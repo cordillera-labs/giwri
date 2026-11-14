@@ -504,6 +504,24 @@ Normal test execution and coverage are independent gates. CI and
 integration, and doctest targets actually execute; `scripts/coverage.sh` then
 measures the narrower instrumented library-coverage contract described above.
 
+### Local smoke verification is a deliberately smaller contract
+
+`bash ./scripts/smoke.sh` is a **manual, optional, warm-build iteration gate**.
+It selects existing grammar, durable-registry and real-CLI integration tests:
+authored-surface refusal, durable reopening, Capture/Publish overwrite refusal,
+mixed terminal-outcome classification, and `giwri why` over recorded history.
+The script reports time per selected target and total wall time, and refuses
+zero-test matches, ignored-only matches, and missing test output. Its target is
+under one minute **when compiled artifacts are warm**, a target to measure,
+not a guarantee; the initial compilation may be substantially slower.
+
+`scripts/smoke.test.sh` mocks only the Cargo command to witness selection
+and false-green refusal without a Rust build. CI preflight and
+`scripts/check.sh` run that witness; the full suite runs the real tests.
+Smoke **does not** replace the root and satellite workspace tests, kernel/
+crash conformance, LLVM coverage, license/security audits, or CI's merge gates.
+Nor does it implement the deferred affected-crate incremental CI classifier.
+
 ## Silence is not success
 
 A successful check, a skipped check, and a check that never ran are distinct states. Local tooling and CI should make that distinction visible.
