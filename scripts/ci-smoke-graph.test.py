@@ -81,6 +81,12 @@ def violations(source: str) -> list[str]:
     if "cargo +stable test --workspace --all-features" in quality:
         errors.append("required quality must not re-run workspace tests")
 
+    # Permission-sensitive Rust tests must never land on root-runner jobs.
+    # The same hosts must also supply the sandbox used by smoke and tests.
+    for name in ("smoke", "test", "coverage"):
+        if "runs-on: [self-hosted, linux, unprivileged]" not in found[name]:
+            errors.append(f"{name} requires an unprivileged runner")
+
     # Exactly one full workspace test runner, in the dedicated test job.
     suite = "cargo +stable test --workspace --all-features"
     if suite not in found["test"] or source.count(suite) != 1:
@@ -136,6 +142,8 @@ def main() -> int:
         ("test", "cargo +stable test --workspace --all-features", "echo no full suite"),
         ("desktop", "needs.smoke.result == 'success'", "true"),
         ("coverage", "needs.smoke.result == 'success'", "true"),
+        ("coverage", "runs-on: [self-hosted, linux, unprivileged]",
+         "runs-on: [self-hosted, linux]"),
     )
     for job, old, new in mutations:
         broken = mutate_job(source, job, old, new)

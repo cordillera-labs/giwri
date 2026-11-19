@@ -227,7 +227,7 @@ jobs:
     # desktop and instrumented-coverage builds. A docs-only change skips this
     # stage; preflight failure never starts expensive work.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
-    runs-on: [self-hosted, linux]
+    runs-on: [self-hosted, linux, unprivileged]
     env:
       # Same sandbox expectation as the full workspace test job. A host that
       # cannot test its required isolation must not report success.
@@ -322,7 +322,7 @@ jobs:
     # A failed classify takes the full code route; unsuccessful preflight or
     # smoke keeps the complete workspace test suite off the runners.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
-    runs-on: [self-hosted, linux]
+    runs-on: [self-hosted, linux, unprivileged]
     # These runners provide a real sandbox, so a skipped sandbox criterion here
     # is a regression rather than a host that cannot measure. Without this the
     # suites skip by early return, which cargo reports as passing: a suite that
@@ -429,7 +429,7 @@ jobs:
     # Failed preflight or smoke withholds the instrumented workspace build.
     # The full library coverage threshold is unchanged.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
-    runs-on: [self-hosted, linux]
+    runs-on: [self-hosted, linux, unprivileged]
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust toolchain
