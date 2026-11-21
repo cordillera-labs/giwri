@@ -211,6 +211,15 @@ ${out}"
   fi
 }
 
+# The output of a run that succeeded carries $1 (a warning or a note).
+expect_output_with() {
+  local needle="$1" what="$2"
+  if [[ "${out}" != *"${needle}"* ]]; then
+    fail "${what}: expected output mentioning '${needle}'. Output:
+${out}"
+  fi
+}
+
 last_round_file() {
   ls "$1"/*.json | sort | tail -n 1
 }
@@ -321,6 +330,95 @@ if ! grep -Eq '^ *3 +converged +0 +0 +0 +0' <<< "${out}"; then
   fail "--assess row for round 3 not found. Output:
 ${out}"
 fi
+
+# ---------------------------------------------------------------------------
+# Finding class: a repeated class at a repeated location is a warning, and a
+# line at the round cap without convergence carries a note
+# ---------------------------------------------------------------------------
+
+# Adds a class to one finding object (stdin).
+with_class() {
+  jq -c --arg class "$1" '. + {class: $class}'
+}
+
+# A finding that cites the doc at a chosen section.
+finding_at() {
+  local id="$1" class="$2" section="$3"
+  finding "${id}" minor "[{\"kind\":\"doc\",\"path\":\"docs/example.md\",\"section\":\"${section}\",\"quote\":\"$([[ "${section}" == Limits ]] && echo 'The limit is three.' || echo 'Unrelated text.')\"}]" \
+    | with_class "${class}"
+}
+
+class_line() {
+  local repo="$1" f1="$2" f2="$3" dir="${1}/${review_rel}" h1
+  h1="$(round_body "${repo}" 1 "" findings "[${f1}]" '[]' | write_round "${dir}" 1)"
+  round_body "${repo}" 2 "${h1}" findings "[${f2}]" '[]' | write_round "${dir}" 2 > /dev/null
+}
+
+repo="${tmp_dir}/class-repeat"
+new_repo "${repo}"
+class_line "${repo}" "$(finding_at r1-f1 missing-case Limits)" "$(finding_at r2-f1 missing-case Limits)"
+run_verifier "${repo}" "${plan_rel}"
+expect_pass 'a repeated class and location is a warning, not a fault'
+expect_output_with 'warning' 'a repeated class and location is reported'
+expect_output_with 'r2-f1' 'the warning names the repeating finding'
+expect_output_with 'r1-f1' 'the warning names the recorded finding it repeats'
+
+repo="${tmp_dir}/class-other-class"
+new_repo "${repo}"
+class_line "${repo}" "$(finding_at r1-f1 missing-case Limits)" "$(finding_at r2-f1 invariant-break Limits)"
+run_verifier "${repo}" "${plan_rel}"
+expect_pass 'a different class at the same location'
+if [[ "${out}" == *warning* ]]; then fail "a different class warned. Output:
+${out}"; fi
+
+repo="${tmp_dir}/class-other-place"
+new_repo "${repo}"
+class_line "${repo}" "$(finding_at r1-f1 missing-case Limits)" "$(finding_at r2-f1 missing-case Other)"
+run_verifier "${repo}" "${plan_rel}"
+expect_pass 'the same class at another location'
+if [[ "${out}" == *warning* ]]; then fail "a different location warned. Output:
+${out}"; fi
+
+repo="${tmp_dir}/class-absent"
+new_repo "${repo}"
+class_line "${repo}" "$(finding r1-f1 minor "$(doc_evidence)")" "$(finding r2-f1 minor "$(doc_evidence)")"
+run_verifier "${repo}" "${plan_rel}"
+expect_pass 'findings without a class'
+if [[ "${out}" == *warning* ]]; then fail "findings without a class warned. Output:
+${out}"; fi
+
+repo="${tmp_dir}/class-invalid"
+new_repo "${repo}"
+class_line "${repo}" "$(finding_at r1-f1 'Not A Slug' Limits)" "$(finding_at r2-f1 missing-case Limits)"
+run_verifier "${repo}" "${plan_rel}"
+expect_fail_with 'class' 'a class that is not a lowercase hyphenated slug'
+
+# The round cap note: three rounds, none converged.
+cap_note='round cap reached: is the approach wrong?'
+repo="${tmp_dir}/cap-note"
+new_repo "${repo}"
+dir="${repo}/${review_rel}"
+h1="$(round_body "${repo}" 1 "" findings "[$(finding r1-f1 minor "$(doc_evidence)")]" '[]' | write_round "${dir}" 1)"
+h2="$(round_body "${repo}" 2 "${h1}" findings "[$(finding r2-f1 minor "$(doc_evidence)")]" '[]' | write_round "${dir}" 2)"
+run_verifier "${repo}" "${plan_rel}"
+expect_pass 'two open rounds'
+if [[ "${out}" == *"${cap_note}"* ]]; then fail "two rounds printed the cap note. Output:
+${out}"; fi
+round_body "${repo}" 3 "${h2}" findings "[$(finding r3-f1 minor "$(doc_evidence)")]" '[]' | write_round "${dir}" 3 > /dev/null
+run_verifier "${repo}" "${plan_rel}"
+expect_pass 'the cap note does not change the exit status'
+expect_output_with "${cap_note}" 'three rounds and no converged round'
+run_verifier "${repo}" --all
+expect_pass '--all over a line at the cap'
+expect_output_with "${cap_note}" '--all surfaces the cap note'
+
+repo="${tmp_dir}/cap-note-converged"
+new_repo "${repo}"
+converging_line "${repo}"
+run_verifier "${repo}" "${plan_rel}"
+expect_pass 'a converged three-round line'
+if [[ "${out}" == *"${cap_note}"* ]]; then fail "a converged line printed the cap note. Output:
+${out}"; fi
 
 # ---------------------------------------------------------------------------
 # Raw-file identity

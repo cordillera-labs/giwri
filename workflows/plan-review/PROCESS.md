@@ -44,6 +44,16 @@ Under the shell/manual form of the process an exact snapshot is a full 40-hex Gi
 10. **Check the plan's layout** against the separation rule below: strip the `## Review history` section and read what remains as a guided execution plan. Any review residue outside that section — a finding id, a round number, a probe or record name, a "superseded" narrative, a checklist note that points at the history — is a finding like any other, because it is what the eventual Ritual's mechanical strip will leave behind.
 11. **Append the convergence assessment** described below. It is a reading of the whole review line, not a verdict about this round, and it is what tells the maintainer whether another round is the right next step at all.
 
+### Rounds 2 and later: the brief
+
+The brief for round 2 and every later round names three things, and the reviewer works from them rather than from a fresh read of the whole plan:
+
+1. **The diff since the previous round.** The change between the revision the previous round reviewed and the revision under review. A reviewer reads that diff in full, and re-reads the rest of the plan only where the diff touches it.
+2. **The open findings.** Every finding that is open or reopened, reconstructed from the whole line (step 4). Each is re-examined (step 5) before any new finding is raised.
+3. **The recorded findings, by id, class, and location.** A reviewer never repeats a recorded finding. A defect that an earlier finding already names is a transition on that finding (`reopened`), not a new one.
+
+Each new finding names its bug class in `class`: a lowercase hyphenated slug for the kind of defect, not the instance (`missing-case`, `double-homed-definition`, `unstated-assumption`). The class is what lets the next fold close every member of it (see "Between rounds") and lets the verifier warn when a new finding repeats the class and location of a recorded one. A finding raised against a class that is already recorded at the same location is a sign that the previous fold closed an instance, so the reviewer says so in the finding rather than restating the defect.
+
 ### Evidence
 
 Every finding and every closing or reopening transition carries evidence of one of three kinds:
@@ -206,6 +216,8 @@ not converged after 10 automated rounds
     -> operator may revise architecture, grant another bounded budget,
        defer/reject the plan, or stop
 ```
+
+A lower, earlier signal applies to a line of three rounds with none converged. The verifier prints the note "round cap reached: is the approach wrong?", and add-round denies round 4 and later unless the maintainer passes `--override-round-cap` with a reason, which the round file records. The note leaves the exit status unchanged, and a line opened before 2026-11-22 is grandfathered (see the README, "Round cap"). The reviewer's and the maintainer's question at the cap is the one in "What a reviewer must not do": whether the decision, not the wording, is the defect.
 
 Reaching the ceiling never means "round 10 implies approval" and never mechanically rejects the plan. The ceiling is expected to become a typed Ritual argument (`max_review_rounds`, default 10) once Ritual arguments exist; the README records that direction.
 

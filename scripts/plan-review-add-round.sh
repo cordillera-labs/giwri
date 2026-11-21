@@ -4,6 +4,7 @@
 #
 #   scripts/plan-review-add-round.sh --plan <plan.md> --candidate <body.json>
 #       --git-revision <full 40-hex sha> [--project-capture <tree:...>]
+#       [--override-round-cap <reason>]
 #
 # A reviewer produces a candidate body: schema/process, reviewer metadata,
 # verdict, assessment, transitions, findings, questions, optional notes;
@@ -29,6 +30,14 @@
 # finalization (reviewer.waking, retrieval of the recorded round slot
 # through file-or-tree Publish) is R2 work and is refused here.
 #
+# Round cap: round 4 and later is denied unless --override-round-cap carries
+# a non-empty one-line reason, which is recorded in the round file as
+# round_cap_override. The cap applies to a line whose first round's reviewed
+# revision has a author date (UTC) on or after ROUND_CAP_CUTOFF_DATE; an
+# earlier line is grandfathered. A line that cannot be dated (a first round
+# with no reachable revision) is capped. An override given where the cap does
+# not apply is not recorded.
+#
 # Every candidate string is data: there is no eval, command evidence is
 # never executed, and paths reach git only after the verifier's checks.
 set -euo pipefail
@@ -49,8 +58,16 @@ die() {
   exit 1
 }
 
+# Lines whose first round predates this date (YYYY-MM-DD, UTC) are
+# grandfathered: they were opened before the cap existed.
+readonly ROUND_CAP_CUTOFF_DATE='2026-11-22'
+# The first round that needs an override.
+readonly ROUND_CAP_FIRST_CAPPED=4
+
 plan=""
 candidate=""
+override_reason=""
+override_given=false
 git_revision=""
 project_capture=""
 while (($# > 0)); do
@@ -65,8 +82,14 @@ while (($# > 0)); do
       esac
       shift
       ;;
+    --override-round-cap)
+      (($# >= 2)) || die '--override-round-cap needs a value: the reason for the extra round'
+      override_reason="$2"
+      override_given=true
+      shift
+      ;;
     -h | --help)
-      sed -n '2,33p' "${BASH_SOURCE[0]}" | sed -e 's/^# \{0,1\}//'
+      sed -n '2,42p' "${BASH_SOURCE[0]}" | sed -e 's/^# \{0,1\}//'
       exit 0
       ;;
     *) die "unknown argument $1" ;;
@@ -115,7 +138,7 @@ plan_review_check_file_limits "${candidate}" "plan-review-add-round: candidate $
 owned="$(jq -r '
   if type != "object" then "candidate body is not a JSON object"
   else
-    ( [ keys[] | select(. == "round" or . == "previous_round_hash" or . == "reviewed_snapshot" or . == "plan") ] ) as $owned
+    ( [ keys[] | select(. == "round" or . == "previous_round_hash" or . == "reviewed_snapshot" or . == "plan" or . == "round_cap_override") ] ) as $owned
     | if ($owned | length) > 0 then "candidate carries " + ($owned | join(", ")) + ": these fields are owned by add-round and attached from trusted evidence, never authored by the reviewer"
       elif (.reviewer | type) == "object" and .reviewer.waking != null then "candidate carries reviewer.waking " + (.reviewer.waking | tojson) + ": a Waking id is attached only from machine-readable GIWRI execution evidence (R2), never authored by the reviewer"
       else "" end
@@ -134,6 +157,26 @@ if [[ -d "${review_dir}" ]] && [[ -n "$(find "${review_dir}" -mindepth 1 -maxdep
   last_name="$(basename "${last}")"
   round=$((10#${last_name:0:4} + 1))
   previous_hash="\"sha256:$(plan_review_sha256 < "${last}")\""
+fi
+
+# 2b. The round cap. The line's first round dates the line.
+cap_reason_json=null
+if ((round >= ROUND_CAP_FIRST_CAPPED)); then
+  first_round_file="$(find "${review_dir}" -mindepth 1 -maxdepth 1 -name '0001-*.json' -print | head -n 1)"
+  first_revision="$(jq -r '.reviewed_snapshot.git_revision // empty' "${first_round_file}")"
+  line_date=""
+  if [[ "${first_revision}" =~ ^[0-9a-f]{40}$ ]]; then
+    line_date="$(TZ=UTC git -C "${repo_root}" show -s --format=%ad --date=format-local:%Y-%m-%d "${first_revision}" 2> /dev/null || true)"
+  fi
+  if [[ -z "${line_date}" || ! "${line_date}" < "${ROUND_CAP_CUTOFF_DATE}" ]]; then
+    reason_trimmed="${override_reason//[[:space:]]/}"
+    if [[ "${override_given}" == false ]]; then
+      die "round cap: round ${round} is past the cap of $((ROUND_CAP_FIRST_CAPPED - 1)) rounds; is the approach wrong? Pass --override-round-cap <reason> to add it anyway"
+    fi
+    [[ -n "${reason_trimmed}" ]] || die '--override-round-cap needs a non-empty reason'
+    [[ "${override_reason}" != *$'\n'* ]] || die '--override-round-cap reason must be one line'
+    cap_reason_json="$(jq -n --arg r "${override_reason}" '$r')"
+  fi
 fi
 
 # 3. Prove a proposed Git correspondence for a captured tree by pristine
@@ -175,6 +218,7 @@ jq -S --indent 2 \
   --argjson round "${round}" \
   --argjson prev "${previous_hash}" \
   --argjson capture "${capture_json}" \
+  --argjson cap_reason "${cap_reason_json}" \
   --arg rev "${git_revision}" \
   --arg plan "${plan}" \
   --arg content "${content_hash}" \
@@ -186,7 +230,7 @@ jq -S --indent 2 \
     previous_round_hash: $prev,
     reviewed_snapshot: { project_capture: $capture, git_revision: $rev },
     plan: { path: $plan, content_hash: $content, review_content_hash: $review }
-  }' "${candidate}" > "${staged}"
+  } + (if $cap_reason == null then {} else { round_cap_override: $cap_reason } end)' "${candidate}" > "${staged}"
 hash="$(plan_review_sha256 < "${staged}")"
 final="${review_dir}/$(printf '%04d' "${round}")-${hash}.json"
 if ! ln "${staged}" "${final}" 2> /dev/null; then

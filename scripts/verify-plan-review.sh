@@ -32,6 +32,12 @@
 #                            is a plan claimed as reviewed and must also
 #                            pass the three --require-* checks
 #
+# Advisories (reporting only, never a fault, exit status unchanged): a
+# warning when a new finding's class and location (the path of its first
+# source or doc citation, with the section for a doc) repeat those of a
+# finding recorded earlier on the line; a note when the line has three or
+# more rounds and none converged ("round cap reached").
+#
 # Security posture: every record string is data. There is no eval, no
 # command substitution over record content, and command evidence is never
 # executed. Resource limits (scripts/lib/plan-review-limits.sh) are enforced
@@ -67,7 +73,7 @@ peel_kind="com""mit"
 unit_sep=$'\x1f'
 
 usage() {
-  sed -n '2,33p' "${BASH_SOURCE[0]}" | sed -e 's/^# \{0,1\}//'
+  sed -n '2,39p' "${BASH_SOURCE[0]}" | sed -e 's/^# \{0,1\}//'
 }
 
 die() {
@@ -162,6 +168,10 @@ if [[ "${all_lines}" == true ]]; then
       printf '%s\n' "${line_out}" >&2
       all_failures=$((all_failures + 1))
       continue
+    fi
+    # A line's warnings and notes come before its final summary line.
+    if [[ "${line_out}" == *$'\n'* ]]; then
+      printf '%s\n' "${line_out%$'\n'*}" >&2
     fi
     verdict="${line_out##*latest verdict }"
     if [[ "${verdict}" == converged ]]; then
@@ -521,6 +531,11 @@ holding_findings() {
   done
 }
 assess_rows=()
+advisories=()
+# class and location of each recorded finding -> its id, for the repeat warning.
+declare -A class_location_seen=()
+declare -A finding_class=()
+declare -A finding_located=()
 latest_verdict=""
 latest_converged_review_hash=""
 latest_converged_round=0
@@ -543,7 +558,7 @@ for ((n = 1; n <= round_count; n++)); do
   reopened_this_round=()
   introduced_this_round=()
   declare -A transitioned_this_round=()
-  while IFS="${unit_sep}" read -r kind a b c _rest; do
+  while IFS="${unit_sep}" read -r kind a b c d _rest; do
     case "${kind}" in
       transition)
         id="${a}"
@@ -569,9 +584,29 @@ for ((n = 1; n <= round_count; n++)); do
           || die "${label}: finding ${id} is introduced in round ${n} but is not prefixed r${n}-"
         finding_state[${id}]=open
         finding_severity[${id}]="${b}"
+        finding_class[${id}]="$(decode_field "${d}")"
         introduced_this_round+=("${id}")
         new_count=$((new_count + 1))
         if [[ "${b}" == blocking ]]; then blocking_count=$((blocking_count + 1)); fi
+        ;;
+      evidence)
+        # The first source or doc citation of a classed finding is its
+        # location; a later finding with the same class there is a repeat.
+        [[ "${a}" == "finding "* ]] || continue
+        id="${a#finding }"
+        [[ -n "${finding_class[${id}]:-}" && -z "${finding_located[${id}]:-}" ]] || continue
+        case "${b}" in
+          source) location="$(decode_field "${c}")" ;;
+          doc) location="$(decode_field "${c}")#$(decode_field "${d}")" ;;
+          *) continue ;;
+        esac
+        finding_located[${id}]=1
+        key="${finding_class[${id}]} @ ${location}"
+        if [[ -n "${class_location_seen[${key}]:-}" ]]; then
+          advisories+=("warning: ${label}: finding ${id} repeats class ${finding_class[${id}]} at ${location}, already recorded as ${class_location_seen[${key}]}; name the class, not the instance")
+        else
+          class_location_seen[${key}]="${id}"
+        fi
         ;;
     esac
   done < "${records}"
@@ -636,6 +671,13 @@ if [[ "${require_current_plan}" == true ]]; then
   if [[ "${current_review}" != "${latest_converged_review_hash}" ]]; then
     die "${plan_rel}: --require-current-plan: the current plan's review-content hash ${current_review} is not the ${latest_converged_review_hash} reviewed by converged round ${latest_converged_round}; substantive content changed after review"
   fi
+fi
+
+if ((round_count >= 3 && latest_converged_round == 0)); then
+  advisories+=("note: ${review_rel}: ${round_count} rounds and none converged: round cap reached: is the approach wrong?")
+fi
+if ((${#advisories[@]} > 0)); then
+  printf 'verify-plan-review: %s\n' "${advisories[@]}" >&2
 fi
 
 if [[ "${assess}" == true ]]; then

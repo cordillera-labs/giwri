@@ -65,7 +65,10 @@ PLAN
 The limit is three.
 DOC
   git -C "${repo}" add -A
-  git -C "${repo}" "${vcs_record}" -q -m 'fixture'
+  # The fixture revision's author date decides whether the round cap
+  # applies to a line; FIXTURE_REVISION_DATE selects it.
+  local when="${FIXTURE_REVISION_DATE:-2026-01-01T12:00:00Z}"
+  git -C "${repo}" "${vcs_record}" -q --date "${when}" -m 'fixture'
 }
 
 sha_of() {
@@ -249,6 +252,86 @@ big="${tmp_dir}/big.json"
 { printf '{"a":"'; head -c 8193 /dev/zero | tr '\0' 'x'; printf '"}\n'; } > "${big}"
 run_add_round "${repo}" --plan "${plan_rel}" --candidate "${big}" --git-revision "${rev}"
 expect_fail_with 'string-length' 'a candidate over the string-length limit'
+
+# ---------------------------------------------------------------------------
+# Round cap: round 4 and later need an explicit override with a reason, on
+# lines whose first round is dated on or after the cutoff (2026-11-22)
+# ---------------------------------------------------------------------------
+
+# Adds $2 minor-finding rounds (verdict findings) to the line of repo $1.
+add_open_rounds() {
+  local capped_repo="$1" count="$2" capped_rev n capped_cand
+  capped_rev="$(sha_of "${capped_repo}")"
+  for ((n = 1; n <= count; n++)); do
+    capped_cand="${tmp_dir}/cap-cand-${n}.json"
+    candidate findings "[$(finding "r${n}-f1" minor "${doc_evidence}")]" '[]' > "${capped_cand}"
+    run_add_round "${capped_repo}" --plan "${plan_rel}" --candidate "${capped_cand}" --git-revision "${capped_rev}"
+    expect_pass "cap fixture round ${n}"
+  done
+}
+
+cap_repo="${tmp_dir}/cap"
+FIXTURE_REVISION_DATE='2026-11-22T00:00:00Z' new_repo "${cap_repo}"
+cap_rev="$(sha_of "${cap_repo}")"
+add_open_rounds "${cap_repo}" 3
+cap_cand="${tmp_dir}/cap-cand-4.json"
+candidate findings "[$(finding r4-f1 minor "${doc_evidence}")]" '[]' > "${cap_cand}"
+cap_before="$(round_files "${cap_repo}")"
+
+run_add_round "${cap_repo}" --plan "${plan_rel}" --candidate "${cap_cand}" --git-revision "${cap_rev}"
+expect_fail_with 'round cap' 'round 4 without an override'
+expect_fail_with '--override-round-cap' 'the cap diagnostic names the override flag'
+run_add_round "${cap_repo}" --plan "${plan_rel}" --candidate "${cap_cand}" --git-revision "${cap_rev}" --override-round-cap ''
+expect_fail_with 'non-empty reason' 'round 4 with an empty override reason'
+run_add_round "${cap_repo}" --plan "${plan_rel}" --candidate "${cap_cand}" --git-revision "${cap_rev}" --override-round-cap '   '
+expect_fail_with 'non-empty reason' 'round 4 with a blank override reason'
+run_add_round "${cap_repo}" --plan "${plan_rel}" --candidate "${cap_cand}" --git-revision "${cap_rev}" --override-round-cap
+expect_fail_with 'needs a value' 'round 4 with a flag and no value'
+if [[ "$(round_files "${cap_repo}")" != "${cap_before}" ]]; then
+  fail 'a denied round 4 left a round file behind'
+fi
+
+jq '.round_cap_override = "self-authored"' "${cap_cand}" > "${tmp_dir}/cap-owned.json"
+run_add_round "${cap_repo}" --plan "${plan_rel}" --candidate "${tmp_dir}/cap-owned.json" --git-revision "${cap_rev}"
+expect_fail_with 'owned by add-round' 'a reviewer-authored round_cap_override'
+
+run_add_round "${cap_repo}" --plan "${plan_rel}" --candidate "${cap_cand}" --git-revision "${cap_rev}" \
+  --override-round-cap 'owner approved a fourth round for the storage question'
+expect_pass 'round 4 with an override reason'
+cap_fourth="$(round_files "${cap_repo}" | sed -n '4p')"
+if [[ "$(jq -r '.round_cap_override // empty' "${cap_fourth}")" != 'owner approved a fourth round for the storage question' ]]; then
+  fail 'the override reason was not recorded in the round file'
+fi
+if [[ -n "$(jq -r '.round_cap_override // empty' "$(round_files "${cap_repo}" | sed -n '1p')")" ]]; then
+  fail 'round 1 carries a round_cap_override it did not need'
+fi
+run_verifier_on_cap() {
+  set +e
+  out="$(GIWRI_REPO_ROOT="${cap_repo}" bash "${verifier}" "${plan_rel}" 2>&1)"
+  status=$?
+  set -e
+}
+run_verifier_on_cap
+expect_pass 'a line with a recorded override verifies'
+
+# An override given where no cap applies is not recorded.
+cap_early="${tmp_dir}/cap-early"
+FIXTURE_REVISION_DATE='2026-11-22T00:00:00Z' new_repo "${cap_early}"
+candidate findings "[$(finding r1-f1 minor "${doc_evidence}")]" '[]' > "${tmp_dir}/cap-early.json"
+run_add_round "${cap_early}" --plan "${plan_rel}" --candidate "${tmp_dir}/cap-early.json" \
+  --git-revision "$(sha_of "${cap_early}")" --override-round-cap 'not needed'
+expect_pass 'an override on round 1'
+if [[ -n "$(jq -r '.round_cap_override // empty' "$(round_files "${cap_early}" | head -n 1)")" ]]; then
+  fail 'an override was recorded on a round the cap does not reach'
+fi
+
+# Grandfathered: a line whose first round predates the cutoff is not capped.
+old_repo="${tmp_dir}/cap-old"
+FIXTURE_REVISION_DATE='2026-11-21T23:59:59Z' new_repo "${old_repo}"
+add_open_rounds "${old_repo}" 5
+if [[ "$(round_files "${old_repo}" | wc -l)" -ne 5 ]]; then
+  fail 'a grandfathered line did not accept rounds 4 and 5 without an override'
+fi
 
 # ---------------------------------------------------------------------------
 # Capture-backed rounds: a Git revision is attached only by pristine
