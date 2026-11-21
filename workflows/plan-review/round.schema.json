@@ -75,6 +75,11 @@
       "type": "array",
       "items": { "$ref": "#/$defs/question" }
     },
+    "round_cap_override": {
+      "description": "Optional. The reason the maintainer gave for adding a round past the round cap (workflows/plan-review/PROCESS.md, \"Convergence and automated budget\"). Attached only by add-round, from its --override-round-cap flag, on a capped line's round 4 or later; never authored by the reviewer. The verifier checks its shape only.",
+      "type": "string",
+      "pattern": "^.+$"
+    },
     "notes": {
       "description": "Optional free text about the round's own provenance (for example that it was reconstructed from a historical review rather than produced by the process). Non-normative; never read by the verifier beyond its type.",
       "type": "string"
@@ -213,7 +218,12 @@
           "items": { "$ref": "#/$defs/evidence" }
         },
         "recommendation": { "enum": ["fix", "reject", "defer"] },
-        "proposal": { "type": "string" }
+        "proposal": { "type": "string" },
+        "class": {
+          "description": "Optional. The bug class the finding is an instance of, as a lowercase hyphenated slug (for example missing-case or double-homed-definition). The verifier warns when a new finding repeats the class and location of a recorded finding on the same line.",
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        }
       }
     },
     "transition": {

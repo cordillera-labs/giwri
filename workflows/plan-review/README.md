@@ -48,10 +48,13 @@ verdict                findings | converged
 assessment             another-round | question-the-decision | simplify | close-the-class | split-the-plan
                        | spike-first | verify | freeze-and-execute | stop
 transitions[]          { finding, state: resolved|reopened|rejected|deferred, evidence[] }
-findings[]             { id: r<round>-f<n>, severity: blocking|should-fix|minor, summary, evidence[], recommendation: fix|reject|defer, proposal }
+findings[]             { id: r<round>-f<n>, severity: blocking|should-fix|minor, summary, evidence[], recommendation: fix|reject|defer, proposal, class? }
 questions[]            { id, summary, context? }
+round_cap_override?    one-line reason; attached by add-round on a capped line's round 4 or later
 notes?                 free text
 ```
+
+`class` is the finding's bug class as a lowercase hyphenated slug. `round_cap_override` is owned by add-round (see "Round cap" below). Both are optional, so every round recorded before they existed stays valid.
 
 `assessment` is the convergence assessment of round step 11 (`PROCESS.md`); the verifier checks membership only and relates it to no other field. `reviewer.tier` is asserted and unverified; a consumer may cap it with its own trust configuration.
 
@@ -73,7 +76,7 @@ Executing a plan, recording a round in its review history, or approving it there
 
 ### Candidate versus finalized round
 
-A reviewer produces a **candidate body**: `schema`, `process`, `reviewer` (with `waking: null` and a `tier`), `verdict`, `assessment`, `transitions`, `findings`, `questions`, optional `notes`. It must not carry `round`, `previous_round_hash`, `reviewed_snapshot`, or `plan` — add-round owns those and refuses a candidate that asserts them, because they are the facts a reviewer cannot truthfully manufacture. `reviewer.tier` and `assessment` are the reviewer's to state and are not owned fields.
+A reviewer produces a **candidate body**: `schema`, `process`, `reviewer` (with `waking: null` and a `tier`), `verdict`, `assessment`, `transitions`, `findings`, `questions`, optional `notes`. It must not carry `round`, `previous_round_hash`, `reviewed_snapshot`, `plan`, or `round_cap_override` — add-round owns those and refuses a candidate that asserts them, because they are the facts a reviewer cannot truthfully manufacture. `reviewer.tier` and `assessment` are the reviewer's to state and are not owned fields.
 
 A candidate may omit `schema` and `process`; add-round then attaches `plan-review-round/1` and `plan-review/1`, the one supported pair.
 
@@ -100,6 +103,8 @@ Stages, in order, for a review directory:
 
 `--all` is the CI entry point and the whole contribution policy in one flag: every `agent-plans/*.review/` line under the repository root verifies structurally, and a line whose latest verdict is `converged` is a plan the tree claims as reviewed and must also pass the three `--require-*` checks. Each line is judged by a fresh invocation of the same script, so the per-line checks have one implementation. It takes no target and combines with no other flag.
 
+**Advisories** never change the exit status. The verifier prints a `warning` when a new finding's `class` and location repeat those of a finding recorded earlier on the line; the location is the path of the finding's first `source` or `doc` citation, with the section for a `doc`, and a finding with no class or no such citation is not compared. It prints a `note`, "round cap reached: is the approach wrong?", when a line holds three or more rounds and none converged. Both go to standard error, ahead of the summary line.
+
 `--assess` prints one row per round — verdict, new findings, blocking findings, premise failures (`rejected` transitions), open findings after the round, and the recorded `assessment` — and never fails verification. It is the derivable part of the `PROCESS.md` convergence assessment; the rest is read by hand.
 
 The layout check is the `PROCESS.md` plan-layout rule: exactly one `## Review history` H2, last in the file; no line above it and no checklist line anywhere matching the residue lexicon (`REVIEW_RESIDUE_LEXICON` at the top of the verifier). The heading and the expression that finds it live in `scripts/lib/plan-review-content.sh`, shared with the review-content hash.
@@ -110,12 +115,18 @@ Every record string is data. There is no `eval`, no command substitution over re
 
 ```text
 scripts/plan-review-add-round.sh --plan <agent-plans/plan.md> --candidate <body.json>
-    --git-revision <full 40-hex id> [--project-capture <tree:...>]
+    --git-revision <full 40-hex id> [--project-capture <tree:...>] [--override-round-cap <reason>]
 ```
 
 Add-round is trusted operator-side repository tooling, not an engine operation. It verifies the existing line, refuses a candidate that asserts an owned field or a `reviewer.waking`, attaches `schema`/`process` when the candidate omits them, attaches the next round number, the prior file's hash, the reviewed snapshot, and the two plan hashes re-derived from the plan bytes **at the named revision**, serializes once under the frozen convention, hashes the bytes, creates `<NNNN>-<hash>.json` without ever overwriting, and re-runs the full verifier. A round that fails verification is removed again.
 
 Only Git-addressable rounds can be finalized today. `--git-revision` is required and is never inferred from `HEAD` — a clean worktree after the review is not proof that `HEAD` is what was reviewed. `--project-capture` may be attached only beside a proposed revision that a pristine re-capture proves: the revision is checked out into a fresh detached worktree, `giwri --json capture` runs there (`GIWRI_BIN` names the binary), and the printed `tree:` must equal the proposed identity; a mismatch refuses the invocation, naming both trees, and creates nothing. Waking-backed finalization (`reviewer.waking`, retrieval of the recorded round slot through file-or-tree Publish) is the GIWRI-native phase of the plan and is refused here.
+
+### Round cap
+
+Add-round denies round 4 and later unless `--override-round-cap <reason>` carries a non-empty one-line reason, which it records in the round file as `round_cap_override`. Three rounds that have not converged are a signal that the approach, not the wording, is wrong (`PROCESS.md`, "Convergence and automated budget"); the flag makes continuing a stated decision.
+
+The cap applies to a line whose first round's reviewed revision has a author date (UTC) on or after `ROUND_CAP_CUTOFF_DATE` (`2026-11-22`, a constant at the top of `scripts/plan-review-add-round.sh`). A line opened earlier is grandfathered, including lines that already hold more than three rounds. A line whose first round names no reachable revision cannot be dated and is capped. An override given where the cap does not apply is not recorded. The verifier does not enforce the cap, so a line that exceeds it stays valid; it only reports the note below.
 
 ## Trusted verifier in CI
 

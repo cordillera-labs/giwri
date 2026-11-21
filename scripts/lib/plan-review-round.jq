@@ -15,7 +15,7 @@
 #   meta <round> <previous_round_hash> <project_capture> <git_revision>
 #        <plan.path> <plan.content_hash> <plan.review_content_hash>
 #        <verdict> <reviewer.kind> <assessment> <reviewer.tier>
-#   finding <id> <severity> <recommendation>
+#   finding <id> <severity> <recommendation> <class>   (class empty when absent)
 #   transition <finding> <state>
 #   evidence <owner> <kind> <path> <line|section|artifact> <quote>
 #   question <id>
@@ -177,6 +177,6 @@ def evidence_records($owner):
        $v.plan.review_content_hash, $v.verdict, $v.reviewer.kind,
        $v.assessment, $v.reviewer.tier] | record ),
     ( $v.transitions[] | .finding as $f | (["transition", $f, .state] | record), (.evidence | evidence_records("transition \($f)")) ),
-    ( $v.findings[] | .id as $id | (["finding", $id, .severity, .recommendation] | record), (.evidence | evidence_records("finding \($id)")) ),
+    ( $v.findings[] | .id as $id | (["finding", $id, .severity, .recommendation, .class] | record), (.evidence | evidence_records("finding \($id)")) ),
     ( $v.questions[] | ["question", .id] | record )
   )
