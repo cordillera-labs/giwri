@@ -223,7 +223,7 @@ jobs:
     # first step below converts that failure into a quality failure rather than
     # allowing GitHub to report this required job as skipped.
     if: ${{ !cancelled() }}
-    runs-on: [self-hosted, linux]
+    runs-on: [self-hosted, linux, kernel-sandbox]
     # These runners provide a real sandbox, so a skipped sandbox criterion here
     # is a regression rather than a host that cannot measure. Without this the
     # suites skip by early return, which cargo reports as passing: a suite that
@@ -315,7 +315,7 @@ jobs:
     # A failed classify fails safe to the full gate; a failed fast quality
     # preflight withholds the expensive workspace build.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
-    runs-on: [self-hosted, linux]
+    runs-on: [self-hosted, linux, kernel-sandbox]
     # These runners provide a real sandbox, so a skipped sandbox criterion here
     # is a regression rather than a host that cannot measure. Without this the
     # suites skip by early return, which cargo reports as passing: a suite that
