@@ -2,6 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
+mod topology;
+pub use topology::*;
+
 pub const PROTOCOL_VERSION: u32 = 1;
 
 /// Stable machine-readable warning payload: a located condition that is valid

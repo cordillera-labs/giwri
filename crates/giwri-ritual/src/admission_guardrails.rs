@@ -170,11 +170,27 @@ fn check_again_gates(
 }
 
 /// Whether `node` is a member of `item`, or the exhaustion of a loop inside it.
-fn belongs_to(model: &AdmissionModel, node: usize, item: usize) -> bool {
+pub(crate) fn belongs_to(model: &AdmissionModel, node: usize, item: usize) -> bool {
     model.loops[item].members.contains(&node)
         || model.nodes[node]
             .exhaustion_of
             .is_some_and(|inner| model.encloses(item, inner))
+}
+
+/// Every way a node is admitted on the facts of a loop it is not in, as
+/// (alternative, anchor, loop), in the order the exit rule visits them.
+pub(crate) fn exit_anchors(model: &AdmissionModel, node: usize) -> Vec<(usize, usize, usize)> {
+    let mut found = Vec::new();
+    for (position, alternative) in model.first[node].iter().enumerate() {
+        for &anchor in &alternative.frontier {
+            for item in 0..model.loops.len() {
+                if belongs_to(model, anchor, item) && !belongs_to(model, node, item) {
+                    found.push((position, anchor, item));
+                }
+            }
+        }
+    }
+    found
 }
 
 /// Leaving a loop towards a continuation needs a fact that occurs once.
@@ -184,26 +200,21 @@ fn check_exit_gates(
     node: usize,
     refusals: &mut Vec<ConsumerRefusal>,
 ) {
-    for alternative in &model.first[node] {
-        for &anchor in &alternative.frontier {
-            for item in 0..model.loops.len() {
-                if belongs_to(model, anchor, item)
-                    && !belongs_to(model, node, item)
-                    && model.reaches_continuation(node, item)
-                    && !exit_is_gated(model, scopes, node, alternative, anchor, item)
-                {
-                    refusals.push(ConsumerRefusal::new(
-                        Code::ExitNotGated,
-                        model.location(node),
-                        format!(
-                            "{} leaves {} and can reach a continuation, but {} occurs on every visit; anchor it on an outcome or on the loop's exhaustion",
-                            model.describe(node),
-                            model.describe_scope(Some(item)),
-                            model.describe(anchor)
-                        ),
-                    ));
-                }
-            }
+    for (position, anchor, item) in exit_anchors(model, node) {
+        let alternative = &model.first[node][position];
+        if model.reaches_continuation(node, item)
+            && !exit_is_gated(model, scopes, node, alternative, anchor, item)
+        {
+            refusals.push(ConsumerRefusal::new(
+                Code::ExitNotGated,
+                model.location(node),
+                format!(
+                    "{} leaves {} and can reach a continuation, but {} occurs on every visit; anchor it on an outcome or on the loop's exhaustion",
+                    model.describe(node),
+                    model.describe_scope(Some(item)),
+                    model.describe(anchor)
+                ),
+            ));
         }
     }
 }

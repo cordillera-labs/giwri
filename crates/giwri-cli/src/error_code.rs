@@ -14,7 +14,7 @@ use crate::exec_error::ExecErrorKind;
 use giwri_domain::CanonicalJsonError;
 use giwri_grammar::{CaptureWarningKind, DefinitionErrorKind};
 use giwri_lore::LoreErrorKind;
-use giwri_ritual::{ConsumerRefusalCode, GraphErrorKind, NormalizationErrorKind};
+use giwri_ritual::{ConsumerRefusalCode, GraphErrorKind, NormalizationErrorKind, TopologyReport};
 
 /// The stable machine code for one [`GiwriError`], whichever layer produced
 /// it.
@@ -296,6 +296,23 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::ProjectNotInitialized => "project_not_initialized",
         CliErrorKind::NoEnclosingProject => "no_enclosing_project",
         CliErrorKind::MalformedLocalConfig(_) => "malformed_local_config",
+        CliErrorKind::SchemaHasNoTopology => "schema_has_no_topology",
+    }
+}
+
+/// The stable code of one report a static topology carries.
+pub(crate) const fn topology_report_code(report: TopologyReport) -> &'static str {
+    match report {
+        TopologyReport::CohortCoverageGap => "cohort_coverage_gap",
+        TopologyReport::CohortCoverageUnexamined => "cohort_coverage_unexamined",
+        TopologyReport::CohortUncountedResult => "cohort_uncounted_result",
+        TopologyReport::CohortVacuousOutcome => "cohort_vacuous_outcome",
+        TopologyReport::ContinuationOnlyOnFinalVisit => "continuation_only_on_final_visit",
+        TopologyReport::SideBranchPerVisit => "side_branch_per_visit",
+        TopologyReport::TimingDependentInput => "timing_dependent_input",
+        TopologyReport::UnhandledExhaustion => "unhandled_exhaustion",
+        TopologyReport::UnhandledFailure => "unhandled_failure",
+        TopologyReport::UnhandledOutcome => "unhandled_outcome",
     }
 }
 
@@ -1765,6 +1782,43 @@ mod tests {
         ];
         for (kind, expected) in cases {
             assert_eq!((kind, warning_code(kind)), (kind, *expected));
+        }
+    }
+
+    #[test]
+    fn a_schema_without_a_topology_and_every_topology_report_have_stable_codes() {
+        let refusal: GiwriError =
+            CliError::new("giwri_schema", CliErrorKind::SchemaHasNoTopology).into();
+        assert_eq!(code(&refusal), "schema_has_no_topology");
+        let reports = [
+            (TopologyReport::CohortCoverageGap, "cohort_coverage_gap"),
+            (
+                TopologyReport::CohortCoverageUnexamined,
+                "cohort_coverage_unexamined",
+            ),
+            (
+                TopologyReport::CohortUncountedResult,
+                "cohort_uncounted_result",
+            ),
+            (
+                TopologyReport::CohortVacuousOutcome,
+                "cohort_vacuous_outcome",
+            ),
+            (
+                TopologyReport::ContinuationOnlyOnFinalVisit,
+                "continuation_only_on_final_visit",
+            ),
+            (TopologyReport::SideBranchPerVisit, "side_branch_per_visit"),
+            (
+                TopologyReport::TimingDependentInput,
+                "timing_dependent_input",
+            ),
+            (TopologyReport::UnhandledExhaustion, "unhandled_exhaustion"),
+            (TopologyReport::UnhandledFailure, "unhandled_failure"),
+            (TopologyReport::UnhandledOutcome, "unhandled_outcome"),
+        ];
+        for (report, expected) in reports {
+            assert_eq!(topology_report_code(report), expected);
         }
     }
 }

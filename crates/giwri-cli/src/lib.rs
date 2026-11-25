@@ -120,6 +120,7 @@ mod document_loading;
 mod error_code;
 mod exec_error;
 mod execute;
+mod graph_command;
 mod history_association;
 mod identity_payload;
 mod init_command;

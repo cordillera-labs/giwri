@@ -45,6 +45,7 @@ mod consumer_refusal_sources;
 mod consumer_ritual_validation;
 mod consumer_scopes;
 mod consumer_state;
+mod consumer_topology;
 mod declaration_normalization;
 mod document_identity;
 mod document_normalization;
@@ -109,6 +110,14 @@ pub use consumer_scopes::{
     is_once_fact_on_continuing_visits, lift_fact_scope,
 };
 pub use consumer_state::{StateContractError, StateSourceSide, validate_state_contracts};
+pub use consumer_topology::{
+    ConsumerTopology, TopologyAlternative, TopologyAnchor, TopologyCase, TopologyCaseKind,
+    TopologyCeilings, TopologyClaim, TopologyClaimKind, TopologyCohort, TopologyCohortOutcome,
+    TopologyCondition, TopologyCoverage, TopologyDiagnostic, TopologyEdge, TopologyEdgeKind,
+    TopologyExit, TopologyFailFast, TopologyLeaf, TopologyLoop, TopologyNode, TopologyNodeKind,
+    TopologyOutcomes, TopologyProducer, TopologyReport, TopologyRole, TopologyTest,
+    TopologyThreshold,
+};
 pub use declaration_normalization::{
     normalized_argument_definition_record, normalized_argument_definitions_record,
     normalized_carry_declaration_record, normalized_carry_declarations_record,

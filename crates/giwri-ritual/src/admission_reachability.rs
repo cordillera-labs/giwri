@@ -20,7 +20,7 @@ use crate::{
     is_once_fact_on_continuing_visits, lift_fact_scope,
 };
 use giwri_domain::Disposition;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Largest number of abstract states one scope may have.
 pub const MAX_SCOPE_STATES: usize = 100_000;
@@ -152,9 +152,37 @@ struct Continuation<'m> {
     exits: Vec<Exit<'m>>,
 }
 
+/// How a claimant takes up a settled fact (§6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum ClaimBy {
+    /// It is admitted by this first-visit alternative.
+    First(usize),
+    /// The next visit of its loop is admitted by this `again` alternative.
+    Again(usize),
+    /// This `again` alternative held on a final visit, so it records the
+    /// loop's exhaustion.
+    Exhaustion(usize),
+    /// It reads the fact through an optional, guarded, previous-visit, or
+    /// template input.
+    Read,
+}
+
+/// One claim a reachable state makes on one class of a producer's results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct Claim {
+    pub(crate) claimant: usize,
+    pub(crate) by: ClaimBy,
+    pub(crate) producer: usize,
+    pub(crate) class: usize,
+}
+
 /// What the checks over every explored state found.
 #[derive(Debug, Default)]
 pub(crate) struct Findings {
+    /// Every claim some reachable state makes.
+    pub(crate) claims: HashSet<Claim>,
+    /// Every (node, class) some reachable state settles.
+    pub(crate) occurred: HashSet<(usize, usize)>,
     pub(crate) refusals: Vec<ConsumerRefusal>,
     /// Optional inputs some admitting state bypasses, as (reader, input).
     pub(crate) bypassed: BTreeSet<(usize, usize)>,
@@ -846,7 +874,17 @@ impl Reachability<'_> {
         let state = &scope.states[index];
         let later = &scope.admissible_later[index];
         let entry = scope.item.map(|item| self.model.loops[item].entry);
+        if let Some(item) = scope.item
+            && self.exhausted(scope, state)
+        {
+            findings
+                .occurred
+                .insert((self.model.loops[item].exhaustion, 0));
+        }
         for (position, &node) in scope.locals.iter().enumerate() {
+            if let Status::Settled(class) = self.status(scope, state, node, None) {
+                findings.occurred.insert((node, class));
+            }
             if Some(node) != entry
                 && matches!(
                     self.model.nodes[node].kind,
@@ -885,10 +923,12 @@ impl Reachability<'_> {
                 findings.satisfied.insert((node, Phase::First, position));
             }
         }
-        let holding = model.first[node]
-            .iter()
-            .filter(|alternative| self.admits(scope, state, node, alternative, entering))
-            .count();
+        let admitting: Vec<usize> = (0..model.first[node].len())
+            .filter(|&position| {
+                self.admits(scope, state, node, &model.first[node][position], entering)
+            })
+            .collect();
+        let holding = admitting.len();
         if holding >= 2 {
             findings.refuse(
                 Code::NonExclusiveAlternatives,
@@ -901,6 +941,9 @@ impl Reachability<'_> {
         }
         if holding == 0 || !unadmitted {
             return;
+        }
+        for &position in &admitting {
+            self.note_admission(scope, state, node, position, entering, findings);
         }
         for (position, input) in model.nodes[node].inputs.iter().enumerate() {
             let read = (node, position);
@@ -938,6 +981,97 @@ impl Reachability<'_> {
         }
     }
 
+    /// Record what one admitting alternative anchors on and consumes.
+    fn note_admission(
+        &self,
+        scope: &Scope,
+        state: &State,
+        node: usize,
+        position: usize,
+        entering: bool,
+        findings: &mut Findings,
+    ) {
+        let model = self.model;
+        let described = &model.nodes[node];
+        let alternative = &model.first[node][position];
+        let by = ClaimBy::First(position);
+        let anchors = alternative
+            .frontier
+            .iter()
+            .copied()
+            .chain(alternative.atoms.iter().map(|atom| atom.producer));
+        // A site's anchor is its collection, which it consumes only as a slot.
+        if described.kind != NodeKind::Site {
+            for anchor in anchors {
+                self.note_claim(scope, state, node, by, anchor, findings);
+            }
+        }
+        let required = described
+            .inputs
+            .iter()
+            .filter(|input| !input.optional && input.guard.is_none())
+            .map(|input| &input.source);
+        let initial = described
+            .states
+            .iter()
+            .filter(|_| entering)
+            .map(|declared| &declared.initial);
+        for source in required.chain(initial).chain(&described.collection) {
+            self.note_consumed(scope, state, node, by, source, findings);
+        }
+        for input in &described.inputs {
+            let current = input
+                .source
+                .producer()
+                .is_some_and(|producer| !input.previous || model.upstream_in_visit(producer, node));
+            let selected = input.guard.as_ref().is_none_or(|(classifier, label)| {
+                self.settled_result(scope, state, *classifier)
+                    .is_some_and(|result| result.labels.contains(label))
+            });
+            if (input.optional || input.guard.is_some()) && current && selected {
+                self.note_consumed(scope, state, node, ClaimBy::Read, &input.source, findings);
+            }
+        }
+    }
+
+    /// Record a claim on a source that is a settled fact supplied here.
+    fn note_consumed(
+        &self,
+        scope: &Scope,
+        state: &State,
+        claimant: usize,
+        by: ClaimBy,
+        source: &ModelSource,
+        findings: &mut Findings,
+    ) {
+        if let Some(producer) = source.producer()
+            && source.is_fact()
+            && self.supplied(scope, state, claimant, source)
+        {
+            self.note_claim(scope, state, claimant, by, producer, findings);
+        }
+    }
+
+    /// Record a claim on whatever `producer` settled with in this state.
+    fn note_claim(
+        &self,
+        scope: &Scope,
+        state: &State,
+        claimant: usize,
+        by: ClaimBy,
+        producer: usize,
+        findings: &mut Findings,
+    ) {
+        if let Status::Settled(class) = self.status(scope, state, producer, None) {
+            findings.claims.insert(Claim {
+                claimant,
+                by,
+                producer,
+                class,
+            });
+        }
+    }
+
     /// A member's presence depends on timing when it can be cancelled in a
     /// state that admits the reader.
     fn note_timing(
@@ -972,6 +1106,14 @@ impl Reachability<'_> {
                 continue;
             }
             for input in &model.nodes[template].inputs {
+                self.note_consumed(
+                    scope,
+                    state,
+                    template,
+                    ClaimBy::Read,
+                    &input.source,
+                    findings,
+                );
                 let Some(producer) = input.source.producer() else {
                     continue;
                 };
@@ -1054,6 +1196,15 @@ impl Reachability<'_> {
                 .iter()
                 .map(|&position| (entry, Phase::Again, position)),
         );
+        if state.last {
+            for &position in &deciding {
+                let by = ClaimBy::Exhaustion(position);
+                let exhaustion = model.loops[item].exhaustion;
+                for atom in &model.again[entry][position].atoms {
+                    self.note_claim(scope, state, exhaustion, by, atom.producer, findings);
+                }
+            }
+        }
         if deciding.len() >= 2 {
             findings.refuse(
                 Code::NonExclusiveAlternatives,
@@ -1087,6 +1238,14 @@ impl Reachability<'_> {
         });
         if supplied {
             findings.supplied.insert(item);
+            for &position in &deciding {
+                let alternative = &model.again[entry][position];
+                let atoms = alternative.atoms.iter().map(|atom| atom.producer);
+                for producer in alternative.frontier.iter().copied().chain(atoms) {
+                    let by = ClaimBy::Again(position);
+                    self.note_claim(scope, state, entry, by, producer, findings);
+                }
+            }
         }
         self.check_previous_reads(scope, index, continuation, supplied, findings);
         self.check_exits(scope, state, continuation, findings);
@@ -1123,6 +1282,8 @@ impl Reachability<'_> {
             {
                 continue;
             }
+            let source = &input.source;
+            self.note_consumed(scope, state, node, ClaimBy::Read, source, findings);
             self.note_timing(scope, state, read, producer, findings);
             if !self.decided(scope, state, producer, later) {
                 findings.refuse(

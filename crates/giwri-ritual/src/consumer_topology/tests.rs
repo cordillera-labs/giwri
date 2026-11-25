@@ -1,0 +1,361 @@
+//! The topology of Rituals the CLI fixtures do not exercise: ordering
+//! comparisons, attempts, stdin, Publish, every count-outcome form, coverage
+//! gaps, and side branches.
+
+use super::*;
+use crate::ValidatedConsumerRitual;
+
+const HEAD: &str = "[ritual]\nname = \"r\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n";
+const FILE: &str = "binding = [{ kind = \"create\", path = \"/out/\" }]\nslots.f = { path = \"/out/f\", kind = \"file\" }\n";
+const JSON: &str = "binding = [{ kind = \"create\", path = \"/out/\" }]\nslots.v = { path = \"/out/v.json\", kind = \"json\", shape = { type = \"object\", fields = { n = { type = \"integer\", min = 0, max = 9 } } } }\n";
+
+fn summon(name: &str, body: &str) -> String {
+    format!("[ritual.summon.{name}]\ncommand = [\"x\"]\n{body}")
+}
+
+fn topology(parts: &[&str]) -> ConsumerTopology {
+    topology_of("[\"a\"]", parts)
+}
+
+fn topology_of(entries: &str, parts: &[&str]) -> ConsumerTopology {
+    let head = HEAD.replace("[\"a\"]", entries);
+    let source = format!("{head}{}", parts.concat());
+    let value: toml::Value = toml::from_str(&source).unwrap();
+    let ritual = ConsumerRitual::from_authored(&value["ritual"], "ritual").unwrap();
+    ValidatedConsumerRitual::validate(ritual)
+        .unwrap_or_else(|refusal| panic!("{refusal:?}"))
+        .topology()
+        .clone()
+}
+
+fn edge(topology: &ConsumerTopology, kind: TopologyEdgeKind) -> &TopologyEdge {
+    topology
+        .edges
+        .iter()
+        .find(|edge| edge.kind == kind)
+        .unwrap_or_else(|| panic!("no {kind:?} edge in {:?}", topology.edges))
+}
+
+fn codes(topology: &ConsumerTopology) -> BTreeSet<TopologyReport> {
+    topology
+        .diagnostics
+        .iter()
+        .map(|found| found.code)
+        .collect()
+}
+
+use std::collections::BTreeSet;
+
+#[test]
+fn a_value_comparison_and_an_attempt_are_canonical_records() {
+    let topology = topology(&[
+        &summon("a", JSON),
+        &summon("b", "when = { value = \"a.v.n\", gt = 3 }\n"),
+        &summon(
+            "c",
+            "when = { producer = \"a\", disposition = \"execution_failed\", attempt = { kind = \"exited\", exit_code = 2 } }\n",
+        ),
+    ]);
+    let when: Vec<_> = topology
+        .edges
+        .iter()
+        .filter(|edge| edge.kind == TopologyEdgeKind::When)
+        .collect();
+    assert_eq!(when.len(), 2);
+    let Some(TopologyTest::Value { path, comparison }) = when
+        .iter()
+        .find(|edge| edge.target == "b")
+        .map(|edge| &edge.condition.as_ref().unwrap().test)
+    else {
+        panic!("{when:?}");
+    };
+    assert_eq!(path, "a.v.n");
+    assert_eq!(
+        comparison.to_canonical_bytes(),
+        br#"{"operator":"gt","threshold":3}"#
+    );
+    let Some(TopologyTest::Disposition { attempt, .. }) = when
+        .iter()
+        .find(|edge| edge.target == "c")
+        .map(|edge| &edge.condition.as_ref().unwrap().test)
+    else {
+        panic!("{when:?}");
+    };
+    assert!(attempt.is_some());
+    let records: Vec<_> = when
+        .iter()
+        .map(|edge| conditions::record(edge.condition.as_ref().unwrap()).to_canonical_bytes())
+        .collect();
+    assert!(records.iter().all(|record| !record.is_empty()));
+}
+
+#[test]
+fn stdin_and_publish_edges_name_what_they_read() {
+    let topology = topology(&[
+        &summon("a", FILE),
+        &summon("b", "stdin = { from = \"a.f\" }\n"),
+        "[ritual.summon.p]\npublish = { from = \"a.f\", destination = \"out.txt\" }\n",
+    ]);
+    assert_eq!(
+        edge(&topology, TopologyEdgeKind::Stdin).reads.as_deref(),
+        Some("a.f")
+    );
+    assert_eq!(
+        edge(&topology, TopologyEdgeKind::Publish).reads.as_deref(),
+        Some("a.f")
+    );
+}
+
+#[test]
+fn every_count_outcome_form_is_spelled_as_authored() {
+    let member = "outcomes.ok = { exit = 0 }\noutcomes.bad = { exit = 1 }\n";
+    let topology = topology_of(
+        "[\"a\", \"b\", \"c\", \"d\"]",
+        &[
+            &summon("a", member),
+            &summon("b", member),
+            &summon("c", member),
+            &summon("d", member),
+            "[ritual.group.g]\nmembers = [\"a\", \"b\"]\nfail-fast = { stop-on = [\"bad\"], tolerate = \"50%\" }\noutcomes.fine = { all = \"ok\" }\noutcomes.halted = \"stopped\"\n",
+            "[ritual.group.h]\nmembers = [\"c\", \"d\"]\noutcomes.most = { at-least = 2, of = [\"ok\"] }\noutcomes.some = { any = \"bad\" }\n",
+            &summon(
+                "e",
+                "when = { all = [{ producer = \"g\", outcome = \"fine\" }, { producer = \"h\", outcome = \"most\" }] }\n",
+            ),
+        ],
+    );
+    let cohort = &topology.cohorts[0];
+    assert_eq!(cohort.kind, TopologyNodeKind::Group);
+    assert_eq!(
+        cohort.fail_fast.as_ref().unwrap().tolerate,
+        TopologyThreshold::Percent("50%".to_owned())
+    );
+    let forms: Vec<_> = cohort.outcomes.iter().map(|outcome| outcome.form).collect();
+    assert_eq!(forms, ["all", "stopped"]);
+    let forms: Vec<_> = topology.cohorts[1]
+        .outcomes
+        .iter()
+        .map(|outcome| outcome.form)
+        .collect();
+    assert_eq!(forms, ["at_least", "any"]);
+    assert_eq!(
+        topology.cohorts[1].outcomes[0].threshold,
+        Some(TopologyThreshold::Count(2))
+    );
+    // A member that fails leaves `h` matching nothing, so it can settle
+    // `contract_failed`.
+    assert!(codes(&topology).contains(&TopologyReport::CohortCoverageGap));
+    let gate = topology
+        .producers
+        .iter()
+        .find(|producer| producer.producer == "h")
+        .unwrap();
+    assert!(gate.cases.iter().any(|case| case.name == "contract_failed"));
+    assert!(codes(&topology).contains(&TopologyReport::UnhandledOutcome));
+}
+
+#[test]
+fn an_empty_outcome_and_a_fewer_than_count_are_spelled() {
+    let topology = topology(&[
+        &summon(
+            "a",
+            "binding = [{ kind = \"create\", path = \"/out/\" }]\nslots.items = { path = \"/out/items\", kind = \"collection\" }\n",
+        ),
+        "[ritual.expansion.each]\ntemplate = \"t\"\ncollection = \"a.items\"\nkey = \"id\"\n",
+        &summon(
+            "t",
+            &format!(
+                "input = [{{ from = \"expansion.item\", target = \"/in/item.json\", access = \"read\" }}]\n{JSON}outcomes.ok = {{ exit = 0 }}\n"
+            ),
+        ),
+        "[ritual.gather.all]\nexpansion = \"each\"\nmember-slot = \"v\"\nslots.population = { kind = \"collection\" }\noutcomes.none = \"empty\"\noutcomes.few = { fewer-than = 2, of = [\"ok\"] }\noutcomes.many = { at-least = 2, of = [\"ok\"] }\n",
+    ]);
+    let cohort = &topology.cohorts[0];
+    assert_eq!(cohort.kind, TopologyNodeKind::Gather);
+    let forms: BTreeSet<_> = cohort.outcomes.iter().map(|outcome| outcome.form).collect();
+    assert_eq!(forms, BTreeSet::from(["empty", "fewer_than", "at_least"]));
+    let roles = &topology
+        .nodes
+        .iter()
+        .find(|node| node.id == "t")
+        .unwrap()
+        .roles;
+    assert_eq!(roles, &[TopologyRole::Template]);
+}
+
+const LOOP: &str =
+    "[ritual.argument.n]\nkind = \"json\"\nshape = { type = \"integer\", min = 1, max = 3 }\n";
+const DECIDE: &str = "input = [{ from = \"a.iteration.number\", env = \"N\" }]\noutcomes.more = { exit = 0 }\noutcomes.stop = { exit = 1 }\n";
+
+#[test]
+fn a_side_branch_runs_on_every_visit() {
+    let topology = topology(&[
+        LOOP,
+        &summon(
+            "a",
+            "max_visits = { from = \"invocation.n\" }\nagain = { producer = \"d\", outcome = \"more\" }\n",
+        ),
+        &summon("d", DECIDE),
+        &summon("s", "when = { producer = \"d\", outcome = \"more\" }\n"),
+        &summon("z", "when = { producer = \"d\", outcome = \"stop\" }\n"),
+    ]);
+    assert_eq!(topology.loops[0].side_branches, ["s"]);
+    let side = topology.nodes.iter().find(|node| node.id == "s").unwrap();
+    assert_eq!(side.roles, [TopologyRole::SideBranch]);
+    assert_eq!(
+        side.scope.as_ref().map(ToString::to_string).as_deref(),
+        Some("a")
+    );
+    let found: Vec<_> = topology
+        .diagnostics
+        .iter()
+        .filter(|found| found.code == TopologyReport::SideBranchPerVisit)
+        .collect();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].nodes, ["a", "s"]);
+}
+
+#[test]
+fn a_continuation_only_member_anchored_before_the_decision_runs_on_the_final_visit() {
+    let topology = topology_of(
+        "[\"b\"]",
+        &[
+            LOOP,
+            &summon(
+                "a",
+                "max_visits = { from = \"invocation.n\" }\nagain = { producer = \"d\", outcome = \"more\" }\nstate.x = { kind = \"file\", initial = \"b.f\", previous = \"m.f\" }\n",
+            ),
+            &summon("b", FILE),
+            &summon("d", DECIDE),
+            &summon(
+                "m",
+                &format!("{FILE}input = [{{ from = \"a.iteration.number\", env = \"N\" }}]\n"),
+            ),
+            &summon("z", "when = { producer = \"d\", outcome = \"stop\" }\n"),
+        ],
+    );
+    assert!(
+        codes(&topology).contains(&TopologyReport::ContinuationOnlyOnFinalVisit),
+        "{:?}",
+        topology.diagnostics
+    );
+}
+
+#[test]
+fn one_condition_shared_by_two_alternatives_is_one_edge() {
+    let ok = "outcomes.ok = { exit = 0 }\n";
+    let topology = topology_of(
+        "[\"a\", \"b\"]",
+        &[
+            &summon("a", ok),
+            &summon("b", &format!("{ok}outcomes.bad = {{ exit = 1 }}\n")),
+            &summon(
+                "e",
+                "when = { any = [{ all = [{ producer = \"a\", outcome = \"ok\" }, { producer = \"b\", outcome = \"ok\" }] }, { all = [{ producer = \"a\", outcome = \"ok\" }, { producer = \"b\", outcome = \"bad\" }] }] }\n",
+            ),
+        ],
+    );
+    let shared: Vec<_> = topology
+        .edges
+        .iter()
+        .filter(|edge| edge.source == "a" && edge.kind == TopologyEdgeKind::When)
+        .collect();
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0].alternatives, [0, 1]);
+}
+
+#[test]
+fn coverage_too_large_to_examine_is_reported_unless_it_is_exhaustive() {
+    let item = "binding = [{ kind = \"create\", path = \"/out/\" }]\nslots.items = { path = \"/out/items\", kind = \"collection\" }\n";
+    let template = format!(
+        "input = [{{ from = \"expansion.item\", target = \"/in/item.json\", access = \"read\" }}]\n{JSON}outcomes.ok = {{ exit = 0 }}\noutcomes.bad = {{ exit = 1 }}\n"
+    );
+    let gather = |outcomes: &str| {
+        topology(&[
+            &summon("a", item),
+            "[ritual.expansion.each]\ntemplate = \"t\"\ncollection = \"a.items\"\nkey = \"id\"\n",
+            &summon("t", &template),
+            &format!(
+                "[ritual.gather.all]\nexpansion = \"each\"\nmember-slot = \"v\"\nslots.population = {{ kind = \"collection\" }}\n{outcomes}"
+            ),
+        ])
+    };
+    let covering = gather(
+        "outcomes.fine = { all = \"ok\" }\noutcomes.not = { at-least = 1, of = [\"bad\", \"execution_failed\", \"contract_failed\"] }\n",
+    );
+    assert!(
+        codes(&covering).contains(&TopologyReport::CohortCoverageUnexamined),
+        "{:?}",
+        covering.diagnostics
+    );
+    let complementary = gather(
+        "outcomes.fine = { all = \"ok\" }\noutcomes.not = { fewer-than = \"100%\", of = [\"ok\"] }\n",
+    );
+    assert!(!codes(&complementary).contains(&TopologyReport::CohortCoverageUnexamined));
+}
+
+#[test]
+fn a_complementary_pair_under_a_stop_needs_a_stopped_outcome() {
+    let member = "outcomes.ok = { exit = 0 }\noutcomes.bad = { exit = 1 }\n";
+    let topology = topology_of(
+        "[\"a\", \"b\"]",
+        &[
+            &summon("a", member),
+            &summon("b", member),
+            "[ritual.group.g]\nmembers = [\"a\", \"b\"]\nfail-fast = { stop-on = [\"bad\"] }\noutcomes.fine = { all = \"ok\" }\noutcomes.not = { fewer-than = \"100%\", of = [\"ok\"] }\n",
+            &summon("e", "when = { producer = \"g\", outcome = \"fine\" }\n"),
+        ],
+    );
+    let gate = topology
+        .producers
+        .iter()
+        .find(|producer| producer.producer == "g")
+        .unwrap();
+    assert!(gate.cases.iter().all(|case| !case.name.is_empty()));
+}
+
+#[test]
+fn every_keyword_is_distinct() {
+    let roles = [
+        TopologyRole::CohortGate,
+        TopologyRole::ContinuationOnly,
+        TopologyRole::ExitConsumer,
+        TopologyRole::LeadIn,
+        TopologyRole::LoopEntry,
+        TopologyRole::Member,
+        TopologyRole::RitualEntry,
+        TopologyRole::SideBranch,
+        TopologyRole::Template,
+    ];
+    let spelled: BTreeSet<_> = roles.iter().map(|role| role.keyword()).collect();
+    assert_eq!(spelled.len(), roles.len());
+    let kinds = [
+        TopologyEdgeKind::Again,
+        TopologyEdgeKind::CohortMember,
+        TopologyEdgeKind::Collection,
+        TopologyEdgeKind::Exhaustion,
+        TopologyEdgeKind::Gather,
+        TopologyEdgeKind::GuardedInput,
+        TopologyEdgeKind::Initial,
+        TopologyEdgeKind::Input,
+        TopologyEdgeKind::InputGuard,
+        TopologyEdgeKind::OptionalInput,
+        TopologyEdgeKind::Previous,
+        TopologyEdgeKind::PreviousVisitInput,
+        TopologyEdgeKind::Publish,
+        TopologyEdgeKind::Stdin,
+        TopologyEdgeKind::Template,
+        TopologyEdgeKind::When,
+    ];
+    let spelled: BTreeSet<_> = kinds.iter().map(|kind| kind.keyword()).collect();
+    assert_eq!(spelled.len(), kinds.len());
+    let nodes = [
+        TopologyNodeKind::Summon,
+        TopologyNodeKind::Group,
+        TopologyNodeKind::Site,
+        TopologyNodeKind::Gather,
+        TopologyNodeKind::Exhaustion,
+    ];
+    let spelled: BTreeSet<_> = nodes.iter().map(|kind| kind.keyword()).collect();
+    assert_eq!(spelled.len(), nodes.len());
+}

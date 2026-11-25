@@ -98,32 +98,31 @@ pub struct ConsumerGraph {
     optional_inputs: BTreeSet<(Name, usize)>,
     optional_sources: BTreeMap<(Name, usize), ConsumerGraphNode>,
     loop_entries: BTreeMap<Name, bool>,
+    cohorts: BTreeMap<Name, crate::CohortAnalysis>,
 }
 
 fn refuse_overlap(
     cohort: &Name,
     analysis: Result<crate::CohortAnalysis, crate::ConsumerCohortError>,
-) -> Result<(), ConsumerGraphError> {
+) -> Result<crate::CohortAnalysis, ConsumerGraphError> {
     let analysis = analysis.map_err(|error| ConsumerGraphError::InvalidCohort {
         group: cohort.clone(),
         error,
     })?;
-    analysis
-        .overlaps
-        .into_iter()
-        .next()
-        .map_or(Ok(()), |overlap| {
-            Err(ConsumerGraphError::OverlappingCohort {
-                group: cohort.clone(),
-                overlap,
-            })
-        })
+    match analysis.overlaps.first() {
+        Some(overlap) => Err(ConsumerGraphError::OverlappingCohort {
+            group: cohort.clone(),
+            overlap: overlap.clone(),
+        }),
+        None => Ok(analysis),
+    }
 }
 
 fn validate_authored_cohorts(
     ritual: &giwri_grammar::ConsumerRitual,
     alphabets: &crate::ResultAlphabets,
-) -> Result<(), ConsumerGraphError> {
+) -> Result<BTreeMap<Name, crate::CohortAnalysis>, ConsumerGraphError> {
+    let mut found = BTreeMap::new();
     for (name, group) in &ritual.groups {
         if let Some(site_name) = group
             .members
@@ -143,7 +142,7 @@ fn validate_authored_cohorts(
                     error,
                 },
             )?;
-            refuse_overlap(
+            let analysis = refuse_overlap(
                 name,
                 crate::analyze_dynamic_cohort(
                     alphabets,
@@ -152,9 +151,11 @@ fn validate_authored_cohorts(
                     group.fail_fast.as_ref(),
                 ),
             )?;
+            found.insert(name.clone(), analysis);
             continue;
         }
-        refuse_overlap(name, crate::analyze_static_cohort(ritual, alphabets, name))?;
+        let analysis = refuse_overlap(name, crate::analyze_static_cohort(ritual, alphabets, name))?;
+        found.insert(name.clone(), analysis);
     }
     for (name, gather) in &ritual.gathers {
         if let Some(outcomes) = &gather.outcomes {
@@ -176,13 +177,14 @@ fn validate_authored_cohorts(
             let site = ritual.expansions.get(&gather.expansion).ok_or_else(|| {
                 ConsumerGraphError::UnknownNode(ConsumerGraphNode::Named(gather.expansion.clone()))
             })?;
-            refuse_overlap(
+            let analysis = refuse_overlap(
                 name,
                 crate::analyze_dynamic_cohort(alphabets, &site.template, outcomes, None),
             )?;
+            found.insert(name.clone(), analysis);
         }
     }
-    Ok(())
+    Ok(found)
 }
 
 fn undeliverable_input_producer(input: &ConsumerInput) -> Option<Name> {
@@ -417,6 +419,11 @@ impl ConsumerGraph {
             .map(|edge| (&edge.source, &edge.target, &edge.usage))
     }
 
+    /// What outcome analysis found for each cohort that declares outcomes.
+    pub(crate) const fn cohort_analyses(&self) -> &BTreeMap<Name, crate::CohortAnalysis> {
+        &self.cohorts
+    }
+
     /// Assemble dependencies directly from the complete authored Ritual.
     ///
     /// # Errors
@@ -460,7 +467,7 @@ impl ConsumerGraph {
         }
         let alphabets =
             crate::derive_result_alphabets(ritual).map_err(ConsumerGraphError::InvalidResults)?;
-        validate_authored_cohorts(ritual, &alphabets)?;
+        let cohorts = validate_authored_cohorts(ritual, &alphabets)?;
         let (controls, sites) = graph_declarations(ritual);
         let gathers = ritual
             .gathers
@@ -468,6 +475,7 @@ impl ConsumerGraph {
             .map(|(name, gather)| (name.clone(), gather.expansion.clone()))
             .collect();
         let mut graph = Self::from_parts(&controls, &sites, &gathers, &ritual.groups)?;
+        graph.cohorts = cohorts;
         for (name, summon) in &ritual.summons {
             for dependency in summon_dependencies(summon) {
                 if let (ConsumerDependencySource::Node(producer), ConsumerDependencyUse::Publish) =
@@ -534,6 +542,7 @@ impl ConsumerGraph {
             optional_inputs: BTreeSet::new(),
             optional_sources: BTreeMap::new(),
             loop_entries,
+            cohorts: BTreeMap::new(),
         };
         graph.add_summons(controls, sites)?;
         graph.add_cohorts(controls, sites, gathers, groups)?;

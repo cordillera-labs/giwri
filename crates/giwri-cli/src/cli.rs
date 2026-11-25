@@ -72,6 +72,12 @@ pub enum Command {
         #[command(flatten)]
         file: FileArgs,
     },
+    /// Describe the static topology of a 0.6.0 Ritual: nodes, edges, loops,
+    /// cohorts, claimants, diagnostics, and work ceilings.
+    Graph {
+        #[command(flatten)]
+        file: FileArgs,
+    },
     /// Report the static plan, derived edges, and wiring of a Ritual root
     /// document.
     Inspect {
@@ -534,6 +540,7 @@ mod tests {
             Command::Status => "status".to_owned(),
             Command::Validate { .. } => "validate".to_owned(),
             Command::Inspect { .. } => "inspect".to_owned(),
+            Command::Graph { .. } => "graph".to_owned(),
             Command::Why { question, .. } => format!(
                 "why.{}",
                 match question {
@@ -1221,5 +1228,12 @@ mod tests {
             .is_err(),
             "a mode this build does not implement is not read as the default"
         );
+    }
+
+    #[test]
+    fn graph_parses_its_document() {
+        let cli = Cli::try_parse_from(["giwri", "--json", "graph", "r.toml"]).unwrap();
+        assert!(cli.json);
+        assert_eq!(shape(&cli.command), "graph");
     }
 }

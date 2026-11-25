@@ -33,6 +33,8 @@ pub struct CohortAnalysis {
     /// The gap report is incomplete. It is a coverage report, never a refusal;
     /// `overlaps` is always exact.
     pub gaps_truncated: bool,
+    /// Every feasible membership satisfies some outcome.
+    pub exhaustive: bool,
     pub uncounted: BTreeSet<MemberResult>,
     pub vacuous_at_zero: BTreeSet<Name>,
 }
@@ -95,7 +97,41 @@ pub fn analyze_cohort_outcomes(
         fail_fast,
         &mut report,
     );
+    report.exhaustive = (report.gaps.is_empty() && !report.gaps_truncated)
+        || (complementary(outcomes) && (fail_fast.is_none() || declares_stopped(outcomes)));
     report
+}
+
+fn declares_stopped(outcomes: &BTreeMap<Name, CohortOutcome>) -> bool {
+    outcomes
+        .values()
+        .any(|rule| matches!(rule, CohortOutcome::Stopped))
+}
+
+/// Whether two count forms are exact complements: one always holds where a
+/// count form is evaluated at all.
+fn complementary(outcomes: &BTreeMap<Name, CohortOutcome>) -> bool {
+    let least = |rule: &CohortOutcome| match rule {
+        CohortOutcome::AtLeast { threshold, of } => Some((threshold.effective(), of.clone())),
+        CohortOutcome::All(name) => {
+            CountThreshold::percentage("100%").map(|all| (all, BTreeSet::from([name.clone()])))
+        }
+        CohortOutcome::Any(name) => {
+            Some((CountThreshold::count(1), BTreeSet::from([name.clone()])))
+        }
+        _ => None,
+    };
+    let below: Vec<_> = outcomes
+        .values()
+        .filter_map(|rule| match rule {
+            CohortOutcome::FewerThan { threshold, of } => Some((threshold.effective(), of.clone())),
+            _ => None,
+        })
+        .collect();
+    outcomes
+        .values()
+        .filter_map(least)
+        .any(|form| below.contains(&form))
 }
 
 fn stops(fail_fast: Option<&FailFast>, result: &MemberResult) -> bool {

@@ -135,6 +135,23 @@ fn classified_test_record(test: &ClassifiedTest) -> Result<CanonicalJson, Canoni
 }
 
 fn comparison_record(comparison: &RouteComparison) -> Result<CanonicalJson, CanonicalJsonError> {
+    comparison_record_with(comparison, CanonicalJson::exact_integer)
+}
+
+/// The canonical record of a comparison whose ordering thresholds are already
+/// known to be exact, as every parsed threshold is; one that is not would be
+/// clamped rather than refused.
+pub(crate) fn exact_comparison_record(comparison: &RouteComparison) -> CanonicalJson {
+    let Ok(record) = comparison_record_with(comparison, |threshold| {
+        Ok::<_, std::convert::Infallible>(CanonicalJson::saturating_integer(i128::from(threshold)))
+    });
+    record
+}
+
+fn comparison_record_with<E>(
+    comparison: &RouteComparison,
+    threshold: impl Fn(i64) -> Result<CanonicalJson, E>,
+) -> Result<CanonicalJson, E> {
     let (operator, operand) = match comparison {
         RouteComparison::Eq(value) => ("eq", member("value", value.clone())),
         RouteComparison::In(values) => (
@@ -144,22 +161,10 @@ fn comparison_record(comparison: &RouteComparison) -> Result<CanonicalJson, Cano
                 CanonicalJson::array(canonical_set(values.clone())),
             ),
         ),
-        RouteComparison::Lt(value) => (
-            "lt",
-            member("threshold", CanonicalJson::exact_integer(*value)?),
-        ),
-        RouteComparison::Le(value) => (
-            "le",
-            member("threshold", CanonicalJson::exact_integer(*value)?),
-        ),
-        RouteComparison::Gt(value) => (
-            "gt",
-            member("threshold", CanonicalJson::exact_integer(*value)?),
-        ),
-        RouteComparison::Ge(value) => (
-            "ge",
-            member("threshold", CanonicalJson::exact_integer(*value)?),
-        ),
+        RouteComparison::Lt(value) => ("lt", member("threshold", threshold(*value)?)),
+        RouteComparison::Le(value) => ("le", member("threshold", threshold(*value)?)),
+        RouteComparison::Gt(value) => ("gt", member("threshold", threshold(*value)?)),
+        RouteComparison::Ge(value) => ("ge", member("threshold", threshold(*value)?)),
     };
     Ok(CanonicalJson::object_of_distinct_members(vec![
         member("operator", CanonicalJson::string(operator)),
@@ -167,7 +172,7 @@ fn comparison_record(comparison: &RouteComparison) -> Result<CanonicalJson, Cano
     ]))
 }
 
-fn detail_record(detail: &RouteDetail) -> CanonicalJson {
+pub(crate) fn detail_record(detail: &RouteDetail) -> CanonicalJson {
     let mut members = vec![member("code", CanonicalJson::string(detail.code.keyword()))];
     if let Some(evidence) = &detail.evidence {
         match evidence {
@@ -185,7 +190,7 @@ fn detail_record(detail: &RouteDetail) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(members)
 }
 
-fn attempt_record(attempt: RouteAttempt) -> CanonicalJson {
+pub(crate) fn attempt_record(attempt: RouteAttempt) -> CanonicalJson {
     match attempt {
         RouteAttempt::Exited(code) => CanonicalJson::object_of_distinct_members(vec![
             member("kind", CanonicalJson::string("exited")),

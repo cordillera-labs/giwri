@@ -20,13 +20,28 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Largest number of alternatives one `when` or `again` may normalize to.
 pub const MAX_ADMISSION_ALTERNATIVES: usize = 256;
 
+/// What kind of fact source a dependency-graph node is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NodeKind {
+pub enum NodeKind {
     Summon,
     Group,
     Site,
     Gather,
     Exhaustion,
+}
+
+impl NodeKind {
+    /// The stable spelling of the kind.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Summon => "summon",
+            Self::Group => "group",
+            Self::Site => "expansion",
+            Self::Gather => "gather",
+            Self::Exhaustion => "exhaustion",
+        }
+    }
 }
 
 /// What an input, state side, or collection reads.
@@ -119,6 +134,8 @@ impl ModelAtom {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ModelAlternative {
+    /// The normalized conditions `atoms` was indexed from.
+    pub(crate) conditions: Vec<AdmissionCondition>,
     pub(crate) atoms: Vec<ModelAtom>,
     pub(crate) requirements: BTreeSet<usize>,
     pub(crate) frontier: BTreeSet<usize>,
@@ -191,6 +208,8 @@ pub(crate) struct AdmissionModel {
     pub(crate) scope: Vec<Option<usize>>,
     pub(crate) first: Vec<Vec<ModelAlternative>>,
     pub(crate) again: Vec<Vec<ModelAlternative>>,
+    /// Members consumed only by back edges of their loop's entry.
+    pub(crate) continuation_only: Vec<bool>,
     /// Continuation-only members that run only when a continuation follows.
     pub(crate) runs_before_continuation: Vec<bool>,
     /// Optional inputs read as previous-visit because some state bypasses
@@ -255,6 +274,7 @@ impl AdmissionModel {
             loops,
             first: vec![Vec::new(); count],
             again: vec![Vec::new(); count],
+            continuation_only: vec![false; count],
             runs_before_continuation: vec![false; count],
             bypassed: bypassed
                 .iter()
@@ -286,7 +306,12 @@ impl AdmissionModel {
     }
 
     fn named(&self, name: &Name) -> usize {
-        self.index[&ConsumerGraphNode::Named(name.clone())]
+        self.index_of(&ConsumerGraphNode::Named(name.clone()))
+    }
+
+    /// The model node a dependency-graph node is.
+    pub(crate) fn index_of(&self, node: &ConsumerGraphNode) -> usize {
+        self.index[node]
     }
 
     fn alternative(
@@ -303,6 +328,7 @@ impl AdmissionModel {
                 .iter()
                 .filter_map(|condition| self.atom(condition, alphabets))
                 .collect(),
+            conditions: alternative.atoms,
             requirements: indices(alternative.requirements),
             frontier: indices(alternative.frontier),
             decision_point: indices(alternative.decision_point),
@@ -408,6 +434,7 @@ impl AdmissionModel {
                 .flat_map(|alternative| alternative.decision_point.iter().copied())
                 .collect();
             for member in kept {
+                self.continuation_only[member] = true;
                 self.runs_before_continuation[member] =
                     self.first[member].iter().all(|alternative| {
                         alternative.frontier.iter().all(|&anchor| {

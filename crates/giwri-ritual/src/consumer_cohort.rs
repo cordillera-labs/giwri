@@ -62,6 +62,16 @@ impl std::error::Error for ConsumerCohortError {}
 /// declares no bound of its own.
 pub const MAX_EXPANSION_POPULATION: u64 = 1_000;
 
+/// Every size an expansion's population can have.
+pub(crate) const EXPANSION_POPULATIONS: std::ops::RangeInclusive<u64> =
+    0..=MAX_EXPANSION_POPULATION;
+
+/// Every size a static membership can have: its own.
+pub(crate) fn static_population(members: usize) -> std::ops::RangeInclusive<u64> {
+    let size = u64::try_from(members).expect("membership fits in u64");
+    size..=size
+}
+
 /// Analyze a static group's outcomes using the union of its members' possible results.
 ///
 /// # Errors
@@ -113,10 +123,9 @@ pub fn analyze_static_cohort(
         }
         alphabet.extend(member_alphabet(alphabets, member)?);
     }
-    let size = u64::try_from(group.members.len()).expect("membership fits in u64");
     Ok(analyze_cohort_outcomes(
         &group.outcomes,
-        size..=size,
+        static_population(group.members.len()),
         &alphabet,
         group.fail_fast.as_ref(),
     ))
@@ -136,7 +145,7 @@ pub fn analyze_dynamic_cohort(
 ) -> Result<CohortAnalysis, ConsumerCohortError> {
     Ok(analyze_cohort_outcomes(
         outcomes,
-        0..=MAX_EXPANSION_POPULATION,
+        EXPANSION_POPULATIONS,
         &member_alphabet(alphabets, template)?,
         fail_fast,
     ))

@@ -1,0 +1,234 @@
+{
+  "ceilings": {
+    "activations": {
+      "limit": 100000,
+      "nodes": [
+        {
+          "count": 3,
+          "id": "job"
+        }
+      ],
+      "total": 3
+    },
+    "expansion_population": {
+      "limit": 1000
+    },
+    "loop_depth": {
+      "deepest": 1,
+      "limit": 8
+    }
+  },
+  "claimants": [
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "success",
+          "name": "ok"
+        },
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "continuation",
+              "claimant": "job",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "exhaustion",
+              "claimant": "job.exhaustion",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "retry"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "job"
+    },
+    {
+      "cases": [
+        {
+          "case": "exhaustion",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "exhausted",
+          "name": "exhausted"
+        }
+      ],
+      "producer": "job.exhaustion"
+    }
+  ],
+  "cohorts": [],
+  "diagnostics": [
+    {
+      "code": "unhandled_exhaustion",
+      "edges": [],
+      "location": "ritual.summon.job.max_visits",
+      "message": "the exhaustion of 'job' is handled by nothing and ends as an exhausted leaf",
+      "nodes": [
+        "job.exhaustion"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.job",
+      "message": "results of 'job' ending contract_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "job"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.job",
+      "message": "results of 'job' ending execution_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "job"
+      ]
+    },
+    {
+      "code": "unhandled_outcome",
+      "edges": [],
+      "location": "ritual.summon.job.outcomes.ok",
+      "message": "results of 'job' resolving 'ok' are claimed by nothing and end as a success leaf",
+      "nodes": [
+        "job"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": true,
+      "condition": {
+        "any_of": [
+          "retry"
+        ],
+        "producer": "job",
+        "test": "outcome"
+      },
+      "kind": "again",
+      "source": "job",
+      "target": "job"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "retry"
+        ],
+        "producer": "job",
+        "test": "outcome"
+      },
+      "kind": "exhaustion",
+      "source": "job",
+      "target": "job.exhaustion"
+    }
+  ],
+  "giwri_schema": "0.6.0",
+  "loops": [
+    {
+      "again": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "retry"
+              ],
+              "producer": "job",
+              "test": "outcome"
+            }
+          ],
+          "decision_point": [
+            "job"
+          ],
+          "frontier": [
+            "job"
+          ]
+        }
+      ],
+      "back_edges": [
+        0
+      ],
+      "budget": {
+        "argument": "rounds",
+        "maximum": 3
+      },
+      "continuation_only": [],
+      "entry": "job",
+      "exits": [],
+      "members": [
+        "job"
+      ],
+      "order": 0,
+      "parent": null,
+      "side_branches": []
+    }
+  ],
+  "nodes": [
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": []
+        }
+      ],
+      "id": "job",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "ok"
+          ],
+          [
+            "retry"
+          ]
+        ],
+        "labels": [
+          "ok",
+          "retry"
+        ]
+      },
+      "roles": [
+        "loop_entry",
+        "ritual_entry"
+      ],
+      "scope": "job"
+    },
+    {
+      "alternatives": [],
+      "id": "job.exhaustion",
+      "kind": "exhaustion",
+      "owner": "job",
+      "roles": [],
+      "scope": "job"
+    }
+  ],
+  "ritual": "exact-reuse-retry",
+  "topology_schema": 1
+}

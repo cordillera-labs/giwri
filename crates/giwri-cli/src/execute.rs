@@ -222,6 +222,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         } => return dispatch_store_stats(&cli, out, err),
         Command::Validate { file } => (file, DocumentCommand::Validate),
         Command::Inspect { file } => (file, DocumentCommand::Inspect),
+        Command::Graph { file } => (file, DocumentCommand::Graph),
         // The `why` family splits here rather than downstream. A
         // recorded-history question names no Ritual document and reads
         // `--project` as the project root the engine substrate lives beneath,
@@ -288,6 +289,7 @@ fn dispatch_document_command(
 enum DocumentCommand<'a> {
     Validate,
     Inspect,
+    Graph,
     Why(StaticQuestion<'a>),
 }
 
@@ -982,6 +984,7 @@ fn run_command(
                 render_success(json, warnings, payload, consumer_summary_line)
             }
         }),
+        DocumentCommand::Graph => crate::graph_command::graph(path, json, warnings),
         DocumentCommand::Inspect => {
             let loaded = load(path)?;
             let payload = inspect_payload(&loaded);

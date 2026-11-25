@@ -6,6 +6,7 @@ use crate::admission_reachability::{ExplorationLimits, Findings, Reachability};
 use crate::admission_scopes::{ScopeFacts, check_scopes, place_non_members};
 use crate::consumer_contracts::check_contracts;
 use crate::consumer_graph::graph_declarations;
+use crate::consumer_topology::{ConsumerTopology, Validation, describe};
 use crate::{
     ConsumerGraph, ConsumerGraphNode, ConsumerLoopAnalysis, ConsumerRefusal,
     ConsumerRefusalCode as Code, ConsumerWorkCeiling, MAX_EXPANSION_POPULATION,
@@ -28,6 +29,7 @@ pub struct ValidatedConsumerRitual {
     scopes: BTreeMap<Name, Name>,
     work: ConsumerWorkCeiling,
     timing_dependent: BTreeSet<(Name, usize)>,
+    topology: ConsumerTopology,
 }
 
 impl ValidatedConsumerRitual {
@@ -54,7 +56,17 @@ impl ValidatedConsumerRitual {
         let scopes = analysis.side_branch_scopes();
         let loops = graph.analyze_loops(&scopes, &analysis.bypassed)?;
         let work = check_work(&ritual, &loops, &analysis.model)?;
+        let topology = describe(&Validation {
+            ritual: &ritual,
+            graph: &graph,
+            model: &analysis.model,
+            findings: &analysis.findings,
+            alphabets: &analysis.alphabets,
+            side_branches: &scopes,
+            work: &work,
+        });
         Ok(Self {
+            topology,
             edges: graph
                 .edges()
                 .map(|(source, target, _)| (source.clone(), target.clone()))
@@ -99,6 +111,13 @@ impl ValidatedConsumerRitual {
         &self.work
     }
 
+    /// The static topology of the Ritual (plan §7.4), read off this
+    /// validation's own results.
+    #[must_use]
+    pub const fn topology(&self) -> &ConsumerTopology {
+        &self.topology
+    }
+
     /// Optional inputs whose presence depends on when a stop cancelled their
     /// producer, as (consumer, input index).
     #[must_use]
@@ -113,6 +132,8 @@ pub(crate) struct Analysis {
     scopes: ScopeFacts,
     pub(crate) findings: Findings,
     bypassed: BTreeSet<(Name, usize)>,
+    /// The result alphabets the analysis was run under.
+    pub(crate) alphabets: ResultAlphabets,
 }
 
 impl Analysis {
@@ -278,6 +299,7 @@ fn analyze_once(
         scopes: facts,
         findings: Findings::default(),
         bypassed: bypassed.clone(),
+        alphabets: alphabets.clone(),
     };
     let undeliverable = undeliverable_inputs(ritual, graph, &loops, &analysis)?;
     let mut model = analysis.model;
@@ -299,6 +321,7 @@ fn analyze_once(
         scopes: analysis.scopes,
         findings,
         bypassed: analysis.bypassed,
+        alphabets: analysis.alphabets,
     })
 }
 

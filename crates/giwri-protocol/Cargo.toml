@@ -10,8 +10,7 @@ repository.workspace = true
 
 [dependencies]
 serde.workspace = true
-
-[dev-dependencies]
+# A topology condition compares against an authored JSON literal.
 serde_json.workspace = true
 
 [lints]

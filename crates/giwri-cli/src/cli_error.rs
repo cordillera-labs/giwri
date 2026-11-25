@@ -9,7 +9,7 @@
 use crate::exec_error::ExecError;
 use giwri_domain::{LogicalPathError, OperationMessageError, RecordIdError};
 use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
-use giwri_grammar::{DefinitionError, NameError};
+use giwri_grammar::{CONSUMER_SCHEMA_VERSION, DefinitionError, NameError};
 use giwri_lore::LoreError;
 use giwri_ritual::{ConsumerRefusal, GraphError, IdentityError, NormalizationError};
 use std::fmt;
@@ -87,6 +87,9 @@ pub enum CliErrorKind {
     /// vocabulary does not admit. Located at the file itself, because the
     /// operator's next action is to edit it.
     MalformedLocalConfig(String),
+    /// `graph`: the document is on the executable 0.5 surface, which has no
+    /// static topology document. Located at its `giwri_schema` key.
+    SchemaHasNoTopology,
 }
 
 impl fmt::Display for CliErrorKind {
@@ -166,6 +169,10 @@ impl fmt::Display for CliErrorKind {
             Self::MalformedLocalConfig(message) => write!(
                 f,
                 "this machine-local configuration cannot be read: {message}"
+            ),
+            Self::SchemaHasNoTopology => write!(
+                f,
+                "only a giwri_schema \"{CONSUMER_SCHEMA_VERSION}\" Ritual has a static topology"
             ),
         }
     }

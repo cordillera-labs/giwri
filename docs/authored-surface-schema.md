@@ -5,9 +5,14 @@ grammar. The owner-approved [consumer-declared admission plan](../agent-plans/20
 specifies the replacement 0.6 surface, amended by [conditional outcome sets and causal eligibility](conditional-outcomes-and-causal-eligibility.md).
 
 A root document with `giwri_schema = "0.6.0"` is parsed and completely checked by
-`giwri validate`, and by nothing else. Every command that would execute,
-inspect, record, or explain it refuses with `schema_not_executable` until the
-0.6 engine exists. `giwri validate` reports no `normalized_definition` or
+`giwri validate` and `giwri graph`, and by nothing else. `giwri graph` renders
+the validated Ritual's static topology (plan §7.4): a text view, or under
+`--json` the canonical `StaticTopology` document (topology schema 1) with its
+nodes, edges, loops, cohorts, claimants, diagnostics, and work ceilings. It
+carries no source locations and no definition digest yet. A 0.5.1 document has
+no topology, and `giwri graph` refuses it with `schema_has_no_topology`. Every
+command that would execute, inspect, record, or explain a 0.6.0 document
+refuses with `schema_not_executable` until the 0.6 engine exists. `giwri validate` reports no `normalized_definition` or
 `elaborated_graph` identity for it, because the canonical records they name are
 not defined yet. `giwri.toml` is still a 0.5.1 document.
 
