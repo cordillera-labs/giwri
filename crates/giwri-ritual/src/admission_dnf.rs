@@ -1,5 +1,13 @@
 //! Distribution of admission predicates into alternatives.
 
+use crate::ConsumerGraphNode;
+use giwri_domain::Disposition;
+use giwri_grammar::{
+    AdmissionAtom, AdmissionValuePath, AdmissionValueSource, Name, RouteAttempt, RouteComparison,
+    RouteDetail,
+};
+use std::collections::BTreeSet;
+
 /// An admission predicate with application-specific settled-fact atoms.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AdmissionPredicate<A> {
@@ -73,6 +81,109 @@ pub fn normalize_admission<A: Clone>(
     }
 }
 
+/// One settled-fact test of a normalized alternative.
+///
+/// It differs from [`giwri_grammar::AdmissionAtom`] in one respect: an
+/// outcome test carries the set of labels it accepts. A disjunction of labels
+/// of one completed classifier is a single membership test over that
+/// classifier's immutable outcome set, so labels that hold together cannot
+/// become competing alternatives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdmissionCondition {
+    /// The producer resolved with at least one of these labels.
+    Outcome {
+        producer: Name,
+        any_of: BTreeSet<Name>,
+    },
+    Disposition {
+        producer: Name,
+        disposition: Disposition,
+        detail: Option<RouteDetail>,
+        attempt: Option<RouteAttempt>,
+    },
+    Value {
+        path: AdmissionValuePath,
+        comparison: RouteComparison,
+    },
+    Exhausted(Name),
+}
+
+impl From<&AdmissionAtom> for AdmissionCondition {
+    fn from(atom: &AdmissionAtom) -> Self {
+        match atom {
+            AdmissionAtom::Outcome { producer, outcome } => Self::Outcome {
+                producer: producer.clone(),
+                any_of: BTreeSet::from([outcome.clone()]),
+            },
+            AdmissionAtom::Disposition {
+                producer,
+                disposition,
+                detail,
+                attempt,
+            } => Self::Disposition {
+                producer: producer.clone(),
+                disposition: *disposition,
+                detail: detail.clone(),
+                attempt: *attempt,
+            },
+            AdmissionAtom::Value { path, comparison } => Self::Value {
+                path: path.clone(),
+                comparison: comparison.clone(),
+            },
+            AdmissionAtom::Exhausted(entry) => Self::Exhausted(entry.clone()),
+        }
+    }
+}
+
+impl AdmissionCondition {
+    /// The graph node whose settlement this condition tests. Values supplied
+    /// before any Summon runs have none.
+    #[must_use]
+    pub fn node(&self) -> Option<ConsumerGraphNode> {
+        match self {
+            Self::Outcome { producer, .. } | Self::Disposition { producer, .. } => {
+                Some(ConsumerGraphNode::Named(producer.clone()))
+            }
+            Self::Exhausted(name) => Some(ConsumerGraphNode::Exhaustion(name.clone())),
+            Self::Value { path, .. } => match &path.source {
+                AdmissionValueSource::Slot(slot) => {
+                    Some(ConsumerGraphNode::Named(slot.producer.clone()))
+                }
+                AdmissionValueSource::Disposition(name)
+                | AdmissionValueSource::State { entry: name, .. }
+                | AdmissionValueSource::Iteration { entry: name, .. } => {
+                    Some(ConsumerGraphNode::Named(name.clone()))
+                }
+                AdmissionValueSource::Invocation(_)
+                | AdmissionValueSource::ProjectCapture
+                | AdmissionValueSource::ExpansionItem => None,
+            },
+        }
+    }
+}
+
+/// The one membership test a disjunction of one classifier's labels denotes.
+fn one_classifier(children: &[giwri_grammar::AdmissionPredicate]) -> Option<AdmissionCondition> {
+    let mut classifier: Option<&Name> = None;
+    let mut any_of = BTreeSet::new();
+    for child in children {
+        let giwri_grammar::AdmissionPredicate::Atom(AdmissionAtom::Outcome { producer, outcome }) =
+            child
+        else {
+            return None;
+        };
+        if classifier.is_some_and(|first| first != producer) {
+            return None;
+        }
+        classifier = Some(producer);
+        any_of.insert(outcome.clone());
+    }
+    classifier.map(|producer| AdmissionCondition::Outcome {
+        producer: producer.clone(),
+        any_of,
+    })
+}
+
 /// Normalize the grammar's settled-fact predicate to alternatives.
 ///
 /// # Errors
@@ -81,18 +192,22 @@ pub fn normalize_admission<A: Clone>(
 pub fn normalize_authored_admission(
     predicate: &giwri_grammar::AdmissionPredicate,
     limit: usize,
-) -> Result<Vec<Vec<giwri_grammar::AdmissionAtom>>, AlternativeLimitExceeded> {
+) -> Result<Vec<Vec<AdmissionCondition>>, AlternativeLimitExceeded> {
     fn convert(
         predicate: &giwri_grammar::AdmissionPredicate,
-    ) -> AdmissionPredicate<giwri_grammar::AdmissionAtom> {
+    ) -> AdmissionPredicate<AdmissionCondition> {
         match predicate {
-            giwri_grammar::AdmissionPredicate::Atom(atom) => AdmissionPredicate::Atom(atom.clone()),
+            giwri_grammar::AdmissionPredicate::Atom(atom) => {
+                AdmissionPredicate::Atom(AdmissionCondition::from(atom))
+            }
             giwri_grammar::AdmissionPredicate::All(children) => {
                 AdmissionPredicate::All(children.iter().map(convert).collect())
             }
-            giwri_grammar::AdmissionPredicate::Any(children) => {
-                AdmissionPredicate::Any(children.iter().map(convert).collect())
-            }
+            giwri_grammar::AdmissionPredicate::Any(children) => one_classifier(children)
+                .map_or_else(
+                    || AdmissionPredicate::Any(children.iter().map(convert).collect()),
+                    AdmissionPredicate::Atom,
+                ),
         }
     }
     normalize_admission(&convert(predicate), limit)

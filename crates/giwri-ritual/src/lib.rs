@@ -22,11 +22,17 @@ extern crate self as giwri_ritual;
 mod admission_conformance;
 mod admission_dnf;
 mod admission_frontier;
+mod admission_guardrails;
 mod admission_loops;
+mod admission_model;
+mod admission_reachability;
+mod admission_results;
+mod admission_scopes;
 mod cohort_validation;
 mod consumer_budget;
 mod consumer_cohort;
 mod consumer_cohort_model;
+mod consumer_contracts;
 mod consumer_dependencies;
 mod consumer_exact_reuse;
 mod consumer_graph;
@@ -34,8 +40,9 @@ mod consumer_group_admission;
 mod consumer_input_validation;
 mod consumer_loop_validation;
 mod consumer_predicate_validation;
-mod consumer_reachability;
-mod consumer_result_alphabet;
+mod consumer_refusal;
+mod consumer_refusal_sources;
+mod consumer_ritual_validation;
 mod consumer_scopes;
 mod consumer_state;
 mod declaration_normalization;
@@ -53,24 +60,36 @@ mod static_plan;
 mod undeliverable_fixpoint;
 
 pub use admission_dnf::{
-    AdmissionPredicate, AlternativeLimitExceeded, normalize_admission, normalize_authored_admission,
+    AdmissionCondition, AdmissionPredicate, AlternativeLimitExceeded, normalize_admission,
+    normalize_authored_admission,
 };
 pub use admission_frontier::{AdmissionSkeleton, AgainFrontiers, SkeletonError};
 pub use admission_loops::{
     AdmissionLoop, LoopDeclaration, LoopForestError, compute_loop_forest,
     compute_loop_forest_from_skeletons,
 };
-pub use cohort_validation::{CohortAnalysis, CohortGap, CohortOverlap, analyze_cohort_outcomes};
+pub use admission_model::MAX_ADMISSION_ALTERNATIVES;
+pub use admission_reachability::{MAX_SCOPE_STATES, MAX_SCOPE_TRANSITIONS};
+pub use admission_results::{
+    MAX_RESULT_CLASSES, NodeResult, ResultAlphabetError, ResultAlphabets, derive_result_alphabets,
+    result_tests,
+};
+pub use cohort_validation::{
+    CohortAnalysis, CohortGap, CohortOverlap, MemberResult, analyze_cohort_outcomes,
+};
 pub use consumer_budget::{
     ConsumerWorkCeiling, ConsumerWorkError, LoopBudgetError, MAX_CONSUMER_ACTIVATIONS,
     MAX_CONSUMER_LOOP_DEPTH, analyze_work_ceiling, validate_loop_budgets,
 };
-pub use consumer_cohort::{ConsumerCohortError, analyze_static_cohort};
+pub use consumer_cohort::{
+    ConsumerCohortError, MAX_EXPANSION_POPULATION, analyze_dynamic_cohort, analyze_static_cohort,
+};
 pub use consumer_cohort_model::{
     ConsumerCohortMembers, ConsumerCohortModel, ConsumerCohortModelError, compile_consumer_cohorts,
 };
 pub use consumer_dependencies::{
     ConsumerDependency, ConsumerDependencySource, ConsumerDependencyUse, consumer_dependencies,
+    summon_dependencies,
 };
 pub use consumer_exact_reuse::{ExactReuseError, validate_exact_reuse};
 pub use consumer_graph::{
@@ -83,19 +102,8 @@ pub use consumer_group_admission::{
 pub use consumer_input_validation::{ConsumerInputError, validate_consumer_inputs};
 pub use consumer_loop_validation::{ConsumerLoopValidationError, validate_consumer_loops};
 pub use consumer_predicate_validation::{ConsumerPredicateError, validate_consumer_predicates};
-pub use consumer_reachability::{
-    LoopExecutionPhase, LoopExecutionState, LoopExecutionTransition, LoopVisitResult,
-    MAX_SINGLE_EXIT_LOOP_ABSTRACT_STATES, MAX_SINGLE_EXIT_LOOP_TRANSITIONS,
-    RestrictedLoopReachability, RestrictedLoopReachabilityError, explore_single_exit_gate_loop,
-    explore_single_exit_gate_loop_with_limits, explore_single_exit_gate_loop_with_state_limit,
-};
-pub use consumer_result_alphabet::{
-    AlphabetIndependentSummonResult, DerivedExitResult, ExitResultAlphabetError,
-    ExitResultPredicateRequirements, ExitResultRequirementScanError, ResolvedExitOutcome,
-    SummonResultContext, compile_exit_alphabet_independent_results,
-    compile_exit_disposition_results, compile_resolved_exit_outcomes,
-    derive_exit_result_predicate_requirements,
-};
+pub use consumer_refusal::{ConsumerRefusal, ConsumerRefusalCode};
+pub use consumer_ritual_validation::ValidatedConsumerRitual;
 pub use consumer_scopes::{
     FactSettlement, NonMemberScopeError, compute_non_member_scope,
     is_once_fact_on_continuing_visits, lift_fact_scope,
@@ -107,7 +115,7 @@ pub use declaration_normalization::{
     normalized_max_visits_record, normalized_typed_input_record, normalized_typed_inputs_record,
     normalized_typed_stdin_record,
 };
-pub use document_identity::{DocumentIdentity, IdentityError};
+pub use document_identity::{ConsumerDocumentIdentity, DocumentIdentity, IdentityError};
 pub use document_normalization::{
     NormalizationError, NormalizationErrorKind, normalized_fault_overlay_record,
     normalized_ritual_record, normalized_run_metadata_record,

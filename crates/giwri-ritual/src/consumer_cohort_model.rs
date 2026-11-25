@@ -1,5 +1,8 @@
 //! Cohort inputs for abstract result and reachability analysis.
 
+use crate::admission_results::disposition_name;
+use crate::{ConsumerCohortError, MemberResult, ResultAlphabets};
+use giwri_domain::Disposition;
 use giwri_grammar::{CohortOutcome, ConsumerRitual, FailFast, Name};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,17 +20,19 @@ pub struct ConsumerCohortModel {
     pub fail_fast: Option<FailFast>,
     /// Absence denotes an ordinary Gather with no declared outcome gate.
     pub outcomes: Option<BTreeMap<Name, CohortOutcome>>,
-    /// Possible member results by static member, or by template for a site.
-    pub member_alphabets: BTreeMap<Name, BTreeSet<Name>>,
+    /// Possible member results by static member, or by template for a site,
+    /// including `cancelled` where a stop can cancel members.
+    pub member_alphabets: BTreeMap<Name, BTreeSet<MemberResult>>,
 }
 
 /// A cohort refers to an undeclared or structurally invalid member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConsumerCohortModelError {
-    UnknownMember(Name),
     UnknownSite(Name),
     InvalidExpansionGroup(Name),
     TemplateMember(Name),
+    /// A member's results cannot be counted.
+    Member(ConsumerCohortError),
 }
 
 /// Compile cohort membership and possible member-result alphabets.
@@ -41,6 +46,7 @@ pub enum ConsumerCohortModelError {
 /// Refuses unknown members and sites or an invalid dynamic group shape.
 pub fn compile_consumer_cohorts(
     ritual: &ConsumerRitual,
+    alphabets: &ResultAlphabets,
 ) -> Result<BTreeMap<Name, ConsumerCohortModel>, ConsumerCohortModelError> {
     let mut result = BTreeMap::new();
     for (name, group) in &ritual.groups {
@@ -69,14 +75,14 @@ pub fn compile_consumer_cohorts(
             }
             ConsumerCohortMembers::Static(group.members.clone())
         };
-        let alphabets = member_alphabets(ritual, &members, group.fail_fast.is_some())?;
+        let member_alphabets = member_alphabets(alphabets, &members, group.fail_fast.is_some())?;
         result.insert(
             name.clone(),
             ConsumerCohortModel {
                 members,
                 fail_fast: group.fail_fast.clone(),
                 outcomes: Some(group.outcomes.clone()),
-                member_alphabets: alphabets,
+                member_alphabets,
             },
         );
     }
@@ -93,14 +99,14 @@ pub fn compile_consumer_cohorts(
             .groups
             .values()
             .any(|group| group.fail_fast.is_some() && group.members.contains(&gather.expansion));
-        let alphabets = member_alphabets(ritual, &members, can_cancel)?;
+        let member_alphabets = member_alphabets(alphabets, &members, can_cancel)?;
         result.insert(
             name.clone(),
             ConsumerCohortModel {
                 members,
                 fail_fast: None,
                 outcomes: gather.outcomes.clone(),
-                member_alphabets: alphabets,
+                member_alphabets,
             },
         );
     }
@@ -108,10 +114,10 @@ pub fn compile_consumer_cohorts(
 }
 
 fn member_alphabets(
-    ritual: &ConsumerRitual,
+    alphabets: &ResultAlphabets,
     members: &ConsumerCohortMembers,
     can_cancel: bool,
-) -> Result<BTreeMap<Name, BTreeSet<Name>>, ConsumerCohortModelError> {
+) -> Result<BTreeMap<Name, BTreeSet<MemberResult>>, ConsumerCohortModelError> {
     let names: Vec<_> = match members {
         ConsumerCohortMembers::Static(names) => names.iter().collect(),
         ConsumerCohortMembers::Expansion { template, .. } => vec![template],
@@ -119,14 +125,12 @@ fn member_alphabets(
     names
         .into_iter()
         .map(|name| {
-            let summon = ritual
-                .summons
-                .get(name)
-                .ok_or_else(|| ConsumerCohortModelError::UnknownMember(name.clone()))?;
-            Ok((
-                name.clone(),
-                crate::consumer_cohort::member_alphabet(summon, can_cancel),
-            ))
+            let mut results = crate::consumer_cohort::member_alphabet(alphabets, name)
+                .map_err(ConsumerCohortModelError::Member)?;
+            if can_cancel {
+                results.insert(BTreeSet::from([disposition_name(Disposition::Cancelled)]));
+            }
+            Ok((name.clone(), results))
         })
         .collect()
 }

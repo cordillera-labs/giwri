@@ -1,27 +1,26 @@
 //! Pure pieces of the computed-scope analysis.
 
-use giwri_grammar::Name;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Refusal from deriving a free node's scope from explicitly lifted facts.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NonMemberScopeError {
+pub enum NonMemberScopeError<L> {
     /// Supplied lifted frontier scopes do not lie on one nesting chain (§5.2).
     NotOneChain,
     /// A supplied lifted scope is absent from the traversed loop-parent chains.
-    UnknownLoop(Name),
+    UnknownLoop(L),
     /// A traversed parent chain contains a loop.
-    CyclicParent(Name),
+    CyclicParent(L),
 }
 
 /// What the abstract scope state says about one producer in one reachable
 /// state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FactSettlement {
     /// The producer is visible but has not settled yet.
     Unsettled,
     /// The producer settled with this result identity.
-    Settled(u16),
+    Settled(usize),
     /// The scope state cannot determine the producer's settlement.
     Unknown,
 }
@@ -39,7 +38,7 @@ pub enum FactSettlement {
 #[must_use]
 pub fn is_once_fact_on_continuing_visits(
     observations: &[(bool, FactSettlement)],
-    fact_results: &BTreeSet<u16>,
+    fact_results: &BTreeSet<usize>,
 ) -> bool {
     !observations.iter().any(|(continuing, settlement)| {
         *continuing
@@ -59,18 +58,18 @@ pub fn is_once_fact_on_continuing_visits(
 /// only applies that classification to the parent chain; it does not compute
 /// fact alphabets, once-fact status, or reachability. `None` means the producer
 /// starts at root, and lifting an inner fact through every once scope also
-/// returns root. The helper is not wired into active validation.
+/// returns root.
 ///
 /// # Errors
 ///
 /// Refuses an unknown traversed loop or a cycle among traversed parents. It
 /// does not inspect parent-map entries beyond the first loop where the fact is
 /// not once.
-pub fn lift_fact_scope(
-    loop_parents: &BTreeMap<Name, Option<Name>>,
-    producer_scope: Option<Name>,
-    once_scopes: &BTreeSet<Name>,
-) -> Result<Option<Name>, NonMemberScopeError> {
+pub fn lift_fact_scope<L: Clone + Ord>(
+    loop_parents: &BTreeMap<L, Option<L>>,
+    producer_scope: Option<L>,
+    once_scopes: &BTreeSet<L>,
+) -> Result<Option<L>, NonMemberScopeError<L>> {
     let Some(mut current) = producer_scope else {
         return Ok(None);
     };
@@ -98,18 +97,17 @@ pub fn lift_fact_scope(
 /// `alternatives` must contain the scope of each frontier fact after the
 /// reference model's once-fact lifting analysis. This helper checks the
 /// §5.2 one-chain condition and selects the deepest scope, but does not derive
-/// frontier facts, once-fact status, or reachability. It is deliberately not
-/// wired into active validation.
+/// frontier facts, once-fact status, or reachability.
 ///
 /// # Errors
 ///
 /// Refuses incomparable scopes, unknown loops, and cyclic parent relations.
 /// Only parent chains reached from a supplied `Some(scope)` are checked; unused
 /// entries in `loop_parents` are not inspected.
-pub fn compute_non_member_scope(
-    loop_parents: &BTreeMap<Name, Option<Name>>,
-    alternatives: &[Vec<Option<Name>>],
-) -> Result<Option<Name>, NonMemberScopeError> {
+pub fn compute_non_member_scope<L: Clone + Ord>(
+    loop_parents: &BTreeMap<L, Option<L>>,
+    alternatives: &[Vec<Option<L>>],
+) -> Result<Option<L>, NonMemberScopeError<L>> {
     let scopes: BTreeSet<_> = alternatives
         .iter()
         .flat_map(|facts| facts.iter().flatten().cloned())
@@ -153,4 +151,22 @@ pub fn compute_non_member_scope(
             })
         })
         .cloned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cyclic_parent_relation_is_refused() {
+        let parents = BTreeMap::from([(0, Some(1)), (1, Some(0))]);
+        assert_eq!(
+            lift_fact_scope(&parents, Some(0), &BTreeSet::from([0, 1])),
+            Err(NonMemberScopeError::CyclicParent(0))
+        );
+        assert_eq!(
+            compute_non_member_scope(&parents, &[vec![Some(0)]]),
+            Err(NonMemberScopeError::CyclicParent(0))
+        );
+    }
 }

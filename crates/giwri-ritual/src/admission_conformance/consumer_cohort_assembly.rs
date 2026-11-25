@@ -1,5 +1,13 @@
 use giwri_grammar::{ConsumerRitual, Name};
-use giwri_ritual::{ConsumerCohortError, analyze_static_cohort};
+use giwri_ritual::{
+    CohortAnalysis, ConsumerCohortError, analyze_dynamic_cohort, analyze_static_cohort,
+    derive_result_alphabets,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+fn analyze(ritual: &ConsumerRitual, group: &str) -> Result<CohortAnalysis, ConsumerCohortError> {
+    analyze_static_cohort(ritual, &derive_result_alphabets(ritual).unwrap(), &n(group))
+}
 
 fn ritual(body: &str) -> ConsumerRitual {
     let value: toml::Value =
@@ -15,11 +23,15 @@ fn static_group_uses_member_results_and_exact_fixed_population() {
     let ritual = ritual(
         "[summon.a]\ncommand=['true']\noutcomes.pass={exit=0}\noutcomes.fail={exit=1}\n[summon.b]\ncommand=['true']\noutcomes.pass={exit=0}\noutcomes.fail={exit=1}\n[group.g]\nmembers=['a','b']\noutcomes.pass={all='pass'}\noutcomes.fail={fewer-than='100%',of='pass'}",
     );
-    let report = analyze_static_cohort(&ritual, &n("g")).unwrap();
+    let report = analyze(&ritual, "g").unwrap();
     assert!(report.overlaps.is_empty());
     assert_eq!(report.gaps, [] as [giwri_ritual::CohortGap; 0]);
-    assert!(report.uncounted.contains(&n("execution_failed")));
-    assert!(report.uncounted.contains(&n("fail")));
+    assert!(
+        report
+            .uncounted
+            .contains(&BTreeSet::from([n("execution_failed")]))
+    );
+    assert!(report.uncounted.contains(&BTreeSet::from([n("fail")])));
 }
 
 #[test]
@@ -38,11 +50,11 @@ fn rejects_invalid_members_and_fail_fast_declarations() {
             "unsafe",
         ),
     ] {
-        let error = analyze_static_cohort(&ritual(body), &n("g")).unwrap_err();
+        let error = analyze(&ritual(body), "g").unwrap_err();
         assert!(error.to_string().contains(expected), "{error}");
     }
     assert!(matches!(
-        analyze_static_cohort(&ritual("[summon.a]\ncommand=['true']"), &n("none")),
+        analyze(&ritual("[summon.a]\ncommand=['true']"), "none"),
         Err(ConsumerCohortError::UnknownGroup(_))
     ));
 }
@@ -53,4 +65,54 @@ fn graph_rejects_overlapping_static_group_outcomes() {
         "[summon.a]\ncommand=['true']\n[group.g]\nmembers=['a']\noutcomes.one={at-least=0,of='resolved'}\noutcomes.two={at-least=0,of='execution_failed'}",
     );
     assert!(giwri_ritual::ConsumerGraph::from_ritual(&ritual).is_err());
+}
+
+#[test]
+fn a_member_outcome_spelled_like_a_disposition_is_refused() {
+    let named = ritual(
+        "[summon.a]\ncommand=['true']\noutcomes.execution_failed={exit=1}\noutcomes.ok={exit=0}\n[group.g]\nmembers=['a']\noutcomes.done={all='ok'}",
+    );
+    let error = analyze(&named, "g").unwrap_err();
+    assert!(error.to_string().contains("execution_failed"), "{error}");
+}
+
+#[test]
+fn a_dynamic_cohort_needs_a_known_template() {
+    let alphabets = derive_result_alphabets(&ritual("[summon.a]\ncommand=['true']")).unwrap();
+    assert!(matches!(
+        analyze_dynamic_cohort(&alphabets, &n("none"), &BTreeMap::new(), None),
+        Err(ConsumerCohortError::UnknownMember(_))
+    ));
+}
+
+#[test]
+fn group_and_gather_outcomes_are_checked_over_every_population() {
+    let sited = |body: &str| {
+        ritual(&format!(
+            "[summon.a]\ncommand=['true']\nslots.items={{kind='collection',path='/out'}}\n[summon.worker]\ncommand=['true']\ninput=[{{from='expansion.item',target='/item',access='read'}}]\nslots.result={{kind='file',path='/out'}}\n[expansion.site]\ntemplate='worker'\ncollection='a.items'\nkey='id'\n[runtime.r]\n{body}"
+        ))
+        .clone()
+    };
+    for (body, accepted) in [
+        (
+            "[gather.all]\nexpansion='site'\nmember-slot='result'\nslots.population={kind='collection'}\noutcomes.most={at-least='50%',of='resolved'}\noutcomes.few={fewer-than='50%',of='resolved'}",
+            true,
+        ),
+        (
+            "[gather.all]\nexpansion='site'\nmember-slot='result'\nslots.population={kind='collection'}\noutcomes.most={at-least='50%',of='resolved'}\noutcomes.few={at-least='50%',of='execution_failed'}",
+            false,
+        ),
+        (
+            "[group.all]\nmembers=['site']\nfail-fast={stop-on=['execution_failed']}\noutcomes.most={at-least=0,of='resolved'}\noutcomes.few={at-least=1,of='resolved'}",
+            false,
+        ),
+    ] {
+        let mut ritual = sited(body);
+        ritual.default_runtime = Some(n("r"));
+        assert_eq!(
+            giwri_ritual::ConsumerGraph::from_ritual(&ritual).is_ok(),
+            accepted,
+            "{body}"
+        );
+    }
 }

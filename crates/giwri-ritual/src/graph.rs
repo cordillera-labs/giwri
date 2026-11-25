@@ -7,7 +7,7 @@
 //! supplying the input's declared source class.
 
 #[path = "graph_structural.rs"]
-mod structural;
+pub(crate) mod structural;
 
 pub use structural::{
     DerivedEdge, EdgeBinding, EffectivePolicy, ProducerKind, RelationKind, StructuralRelation,

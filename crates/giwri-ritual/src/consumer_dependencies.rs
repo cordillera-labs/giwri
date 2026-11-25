@@ -1,8 +1,8 @@
 //! Dependency references extracted from consumer declarations.
 
 use giwri_grammar::{
-    AdmissionAtom, AdmissionPredicate, AdmissionValueSource, ConsumerControl, ConsumerInputSource,
-    Name,
+    AdmissionAtom, AdmissionPredicate, AdmissionValueSource, BoundarySummon, ConsumerControl,
+    ConsumerInputSource, ConsumerSummon, Name,
 };
 
 /// The producer of a dependency. Expansion items are resolved to their site
@@ -32,6 +32,8 @@ pub enum ConsumerDependencyUse {
         index: usize,
     },
     Stdin,
+    /// The resolved value a Publish Summon writes out.
+    Publish,
     When,
     Again,
     Initial(Name),
@@ -47,6 +49,23 @@ pub enum ConsumerDependencyUse {
 pub struct ConsumerDependency {
     pub source: ConsumerDependencySource,
     pub usage: ConsumerDependencyUse,
+}
+
+/// Every reference of one Summon: its control declarations plus, for a Publish
+/// boundary, the value it publishes. A Publish declares no inputs, so without
+/// this its source would not order it at all.
+#[must_use]
+pub fn summon_dependencies(summon: &ConsumerSummon) -> Vec<ConsumerDependency> {
+    let mut dependencies = consumer_dependencies(&summon.control);
+    if let Some(BoundarySummon::Publish(publish)) = &summon.boundary
+        && !publish.from.producer.is_reserved_producer()
+    {
+        dependencies.push(ConsumerDependency {
+            source: ConsumerDependencySource::Node(publish.from.producer.clone()),
+            usage: ConsumerDependencyUse::Publish,
+        });
+    }
+    dependencies
 }
 
 /// Extract a Summon's references without guessing scope, previous-visit

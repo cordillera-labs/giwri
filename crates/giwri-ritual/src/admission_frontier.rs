@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkeletonError<N> {
     UnknownNode(N),
-    Cycle,
+    /// The node precedes itself.
+    Cycle(N),
 }
 
 /// The two distinct frontiers of an `again` alternative.
@@ -58,7 +59,7 @@ impl<N: Ord + Clone> AdmissionSkeleton<N> {
                 }
             }
             if reached.contains(&node) {
-                return Err(SkeletonError::Cycle);
+                return Err(SkeletonError::Cycle(node));
             }
             descendants.insert(node, reached);
         }

@@ -1,9 +1,13 @@
-//! Exhaustive cohort outcome analysis over result equivalence classes.
+//! Cohort outcome analysis over member-result classes.
 
 use giwri_domain::CountThreshold;
 use giwri_grammar::{CohortOutcome, FailFast, Name};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
+
+/// The labels one member can contribute to a cohort: several authored outcomes
+/// at once, or the one engine disposition it ended with.
+pub type MemberResult = BTreeSet<Name>;
 
 /// A pair of outcomes simultaneously true for a feasible membership.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -17,7 +21,7 @@ pub struct CohortOverlap {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CohortGap {
     pub members: u64,
-    pub results: BTreeMap<Name, u64>,
+    pub results: BTreeMap<MemberResult, u64>,
     pub stopped: bool,
 }
 
@@ -26,40 +30,38 @@ pub struct CohortGap {
 pub struct CohortAnalysis {
     pub overlaps: BTreeSet<CohortOverlap>,
     pub gaps: Vec<CohortGap>,
-    /// More gap examples existed than the report retained.
+    /// The gap report is incomplete. It is a coverage report, never a refusal;
+    /// `overlaps` is always exact.
     pub gaps_truncated: bool,
-    pub uncounted: BTreeSet<Name>,
+    pub uncounted: BTreeSet<MemberResult>,
     pub vacuous_at_zero: BTreeSet<Name>,
 }
 
 const MAX_GAPS: usize = 10_000;
+const MAX_GAP_DISTRIBUTIONS: usize = 100_000;
 
-/// Analyze each feasible membership against the complete member-result alphabet.
+/// Analyze each feasible membership against the member-result alphabet.
 ///
-/// Results with identical membership in every count and stop set share one
-/// representative; every distribution of those representatives is examined.
-/// Stopped and empty outcomes have the same precedence as runtime selection.
+/// Each member is counted once by a form that names any of its labels, however
+/// many it names. Stopped and empty outcomes have the same precedence as
+/// runtime selection, so neither can overlap a count form.
 #[must_use]
 pub fn analyze_cohort_outcomes(
     outcomes: &BTreeMap<Name, CohortOutcome>,
     members: RangeInclusive<u64>,
-    alphabet: &BTreeSet<Name>,
+    alphabet: &BTreeSet<MemberResult>,
     fail_fast: Option<&FailFast>,
 ) -> CohortAnalysis {
-    let names: Vec<_> = outcomes.keys().collect();
-    let rules: Vec<_> = outcomes.values().collect();
-    let mut classes = BTreeMap::<Vec<bool>, Name>::new();
     let mut report = CohortAnalysis::default();
+    let mut classes = BTreeMap::<Vec<bool>, MemberResult>::new();
     for result in alphabet {
-        let mut signature: Vec<_> = rules.iter().map(|rule| counts(rule, result)).collect();
-        let stopped = fail_fast.is_some_and(|ff| ff.stop_on.contains(result));
-        if !stopped && !signature.iter().any(|counted| *counted) {
+        let mut signature: Vec<_> = outcomes.values().map(|rule| counts(rule, result)).collect();
+        signature.push(stops(fail_fast, result));
+        if !signature.iter().any(|counted| *counted) {
             report.uncounted.insert(result.clone());
         }
-        signature.push(stopped);
         classes.entry(signature).or_insert_with(|| result.clone());
     }
-    let classes: Vec<_> = classes.into_iter().collect();
     if members.contains(&0) {
         for (name, rule) in outcomes {
             if count_holds(rule, 0, 0) == Some(true) {
@@ -67,93 +69,184 @@ pub fn analyze_cohort_outcomes(
             }
         }
     }
-    let mut visit = |n, distribution: &[u64]| {
-        let stopped_count = classes
-            .iter()
-            .zip(distribution)
-            .filter(|((signature, _), _)| signature[rules.len()])
-            .map(|(_, count)| count)
-            .sum();
-        let stopped = fail_fast.is_some_and(|ff| {
-            ff.tolerate
-                .as_ref()
-                .map_or_else(
-                    || CountThreshold::count(0),
-                    giwri_grammar::CohortThreshold::effective,
-                )
-                .exceeded(stopped_count, n)
-        });
-        let matches: Vec<usize> = if stopped {
-            rules
-                .iter()
-                .position(|rule| matches!(rule, CohortOutcome::Stopped))
-                .into_iter()
-                .collect()
-        } else if n == 0
-            && rules
-                .iter()
-                .any(|rule| matches!(rule, CohortOutcome::Empty))
-        {
-            rules
-                .iter()
-                .position(|rule| matches!(rule, CohortOutcome::Empty))
-                .into_iter()
-                .collect()
-        } else {
-            rules
-                .iter()
-                .enumerate()
-                .filter_map(|(index, rule)| {
-                    let count = classes
-                        .iter()
-                        .zip(distribution)
-                        .filter(|((signature, _), _)| signature[index])
-                        .map(|(_, count)| count)
-                        .sum();
-                    (count_holds(rule, count, n) == Some(true)).then_some(index)
-                })
-                .collect()
-        };
-        if matches.is_empty() {
-            if report.gaps.len() < MAX_GAPS {
-                let results = classes
-                    .iter()
-                    .zip(distribution)
-                    .filter(|(_, count)| **count > 0)
-                    .map(|((_, result), count)| (result.clone(), *count))
-                    .collect();
-                report.gaps.push(CohortGap {
-                    members: n,
-                    results,
-                    stopped,
-                });
-            } else {
-                report.gaps_truncated = true;
-            }
+    let rules: Vec<_> = outcomes.iter().collect();
+    let empty_declared = outcomes
+        .values()
+        .any(|rule| matches!(rule, CohortOutcome::Empty));
+    for (index, (first, first_rule)) in rules.iter().enumerate() {
+        for (second, second_rule) in &rules[index + 1..] {
+            let pair = PairClasses::new(first_rule, second_rule, alphabet, fail_fast);
+            let overlapping = members
+                .clone()
+                .filter(|&n| !(n == 0 && empty_declared) && pair.can_both_hold(n, fail_fast));
+            report
+                .overlaps
+                .extend(overlapping.map(|members| CohortOverlap {
+                    members,
+                    first: (*first).clone(),
+                    second: (*second).clone(),
+                }));
         }
-        for (i, first) in matches.iter().enumerate() {
-            for second in matches.iter().skip(i + 1) {
-                report.overlaps.insert(CohortOverlap {
-                    members: n,
-                    first: names[*first].clone(),
-                    second: names[*second].clone(),
-                });
-            }
-        }
-    };
-    for n in members {
-        let mut distribution = vec![0; classes.len()];
-        compositions(n, 0, &mut distribution, &mut |counts| visit(n, counts));
     }
+    collect_gaps(
+        outcomes,
+        members,
+        &classes.into_iter().collect::<Vec<_>>(),
+        fail_fast,
+        &mut report,
+    );
     report
 }
 
-fn counts(rule: &CohortOutcome, result: &Name) -> bool {
+fn stops(fail_fast: Option<&FailFast>, result: &MemberResult) -> bool {
+    fail_fast.is_some_and(|rule| !rule.stop_on.is_disjoint(result))
+}
+
+fn stop_fires(fail_fast: Option<&FailFast>, count: u64, n: u64) -> bool {
+    fail_fast.is_some_and(|rule| {
+        rule.tolerate
+            .as_ref()
+            .map_or_else(
+                || CountThreshold::count(0),
+                giwri_grammar::CohortThreshold::effective,
+            )
+            .exceeded(count, n)
+    })
+}
+
+/// Member classes as one pair of count forms tells them apart.
+struct PairClasses<'a> {
+    first: &'a CohortOutcome,
+    second: &'a CohortOutcome,
+    /// Indexed by `[counted by first][counted by second]`: whether the class
+    /// exists without, and only with, a result that counts toward the stop.
+    free: [[bool; 2]; 2],
+    stopping: [[bool; 2]; 2],
+}
+
+impl<'a> PairClasses<'a> {
+    fn new(
+        first: &'a CohortOutcome,
+        second: &'a CohortOutcome,
+        alphabet: &BTreeSet<MemberResult>,
+        fail_fast: Option<&FailFast>,
+    ) -> Self {
+        let mut free = [[false; 2]; 2];
+        let mut stopping = [[false; 2]; 2];
+        for result in alphabet {
+            let class = if stops(fail_fast, result) {
+                &mut stopping
+            } else {
+                &mut free
+            };
+            class[usize::from(counts(first, result))][usize::from(counts(second, result))] = true;
+        }
+        Self {
+            first,
+            second,
+            free,
+            stopping,
+        }
+    }
+
+    /// Whether some membership of size `n` makes both forms hold without
+    /// firing the stop.
+    ///
+    /// Count forms are intervals of their count, so once the number of members
+    /// counted by both is fixed, the rest is a bounded sum: take the least of
+    /// each remaining class, then fill up to `n`, spending stop results last.
+    fn can_both_hold(&self, n: u64, fail_fast: Option<&FailFast>) -> bool {
+        let (Some(first), Some(second)) = (interval(self.first, n), interval(self.second, n))
+        else {
+            return false;
+        };
+        let exists = |a: usize, b: usize| self.free[a][b] || self.stopping[a][b];
+        let costs = |a: usize, b: usize| !self.free[a][b];
+        // Members counted by both forms, when no member is counted by one alone.
+        let least = u64::max(
+            if exists(1, 0) { 0 } else { first.0 },
+            if exists(0, 1) { 0 } else { second.0 },
+        );
+        let most = if exists(1, 1) {
+            first.1.min(second.1)
+        } else {
+            0
+        };
+        (least..=most).any(|both| {
+            // Members counted only by the first, only by the second, by neither.
+            let bounds = [
+                (
+                    first.0.saturating_sub(both),
+                    first.1.checked_sub(both),
+                    1,
+                    0,
+                ),
+                (
+                    second.0.saturating_sub(both),
+                    second.1.checked_sub(both),
+                    0,
+                    1,
+                ),
+                (0, Some(n), 0, 0),
+            ];
+            let mut left = n - both;
+            let mut stopped = if costs(1, 1) { both } else { 0 };
+            let mut spare = Vec::new();
+            for (least, most, a, b) in bounds {
+                let Some(most) = most else { return false };
+                let most = if exists(a, b) { most } else { 0 };
+                if least > most || least > left {
+                    return false;
+                }
+                left -= least;
+                if costs(a, b) {
+                    stopped += least;
+                }
+                spare.push((costs(a, b), most - least));
+            }
+            spare.sort_unstable();
+            for (stopping, room) in spare {
+                let taken = room.min(left);
+                left -= taken;
+                if stopping {
+                    stopped += taken;
+                }
+            }
+            left == 0 && !stop_fires(fail_fast, stopped, n)
+        })
+    }
+}
+
+/// The inclusive range of counts for which a count form holds at size `n`.
+fn interval(rule: &CohortOutcome, n: u64) -> Option<(u64, u64)> {
+    // Every form is monotone in its count, so one boundary decides it.
+    let holds = |count: u64| count_holds(rule, count, n);
+    let boundary = |changed: &dyn Fn(u64) -> bool| {
+        let (mut low, mut high) = (0, n + 1);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if changed(middle) {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        low
+    };
+    let (least, end) = if holds(n)? {
+        (boundary(&|count| holds(count) == Some(true)), n + 1)
+    } else {
+        (0, boundary(&|count| holds(count) != Some(true)))
+    };
+    (least < end).then(|| (least, end - 1))
+}
+
+fn counts(rule: &CohortOutcome, result: &MemberResult) -> bool {
     match rule {
         CohortOutcome::AtLeast { of, .. } | CohortOutcome::FewerThan { of, .. } => {
-            of.contains(result)
+            !of.is_disjoint(result)
         }
-        CohortOutcome::All(name) | CohortOutcome::Any(name) => name == result,
+        CohortOutcome::All(name) | CohortOutcome::Any(name) => result.contains(name),
         CohortOutcome::Empty | CohortOutcome::Stopped => false,
     }
 }
@@ -170,20 +263,127 @@ fn count_holds(rule: &CohortOutcome, count: u64, n: u64) -> Option<bool> {
     }
 }
 
-fn compositions(remaining: u64, index: usize, counts: &mut [u64], visit: &mut impl FnMut(&[u64])) {
+/// How many members ended with each result.
+pub(crate) type MemberTally<'a> = [(&'a MemberResult, u64)];
+
+fn tally(results: &MemberTally<'_>, matches: impl Fn(&MemberResult) -> bool) -> u64 {
+    results
+        .iter()
+        .filter(|(result, _)| matches(result))
+        .map(|(_, members)| members)
+        .sum()
+}
+
+/// The outcomes a complete set of member results satisfies, by position in
+/// `outcomes`. Validated cohorts satisfy at most one; none is unmatched.
+pub(crate) fn satisfied_outcomes(
+    outcomes: &BTreeMap<Name, CohortOutcome>,
+    results: &MemberTally<'_>,
+    fail_fast: Option<&FailFast>,
+) -> Vec<usize> {
+    let n = tally(results, |_| true);
+    let position = |wanted: &CohortOutcome| {
+        outcomes
+            .values()
+            .position(|outcome| outcome == wanted)
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    if stop_fires(
+        fail_fast,
+        tally(results, |result| stops(fail_fast, result)),
+        n,
+    ) {
+        return position(&CohortOutcome::Stopped);
+    }
+    let empty = position(&CohortOutcome::Empty);
+    if n == 0 && !empty.is_empty() {
+        return empty;
+    }
+    outcomes
+        .values()
+        .enumerate()
+        .filter(|(_, rule)| {
+            count_holds(rule, tally(results, |result| counts(rule, result)), n) == Some(true)
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// Whether the fail-fast stop has fired over the members settled so far.
+pub(crate) fn stopped_over(fail_fast: &FailFast, settled: &MemberTally<'_>, members: u64) -> bool {
+    let count = tally(settled, |result| stops(Some(fail_fast), result));
+    stop_fires(Some(fail_fast), count, members)
+}
+
+fn collect_gaps(
+    outcomes: &BTreeMap<Name, CohortOutcome>,
+    members: RangeInclusive<u64>,
+    classes: &[(Vec<bool>, MemberResult)],
+    fail_fast: Option<&FailFast>,
+    report: &mut CohortAnalysis,
+) {
+    let mut budget = MAX_GAP_DISTRIBUTIONS;
+    for n in members {
+        let mut distribution = vec![0; classes.len()];
+        let complete = compositions(n, 0, &mut distribution, &mut budget, &mut |counts| {
+            let results: Vec<(&MemberResult, u64)> = classes
+                .iter()
+                .zip(counts)
+                .filter(|(_, count)| **count > 0)
+                .map(|((_, result), count)| (result, *count))
+                .collect();
+            if !satisfied_outcomes(outcomes, &results, fail_fast).is_empty() {
+                return;
+            }
+            if report.gaps.len() == MAX_GAPS {
+                report.gaps_truncated = true;
+                return;
+            }
+            let stopped = tally(&results, |result| stops(fail_fast, result));
+            report.gaps.push(CohortGap {
+                members: n,
+                results: results
+                    .iter()
+                    .map(|(result, count)| ((*result).clone(), *count))
+                    .collect(),
+                stopped: stop_fires(fail_fast, stopped, n),
+            });
+        });
+        if !complete {
+            report.gaps_truncated = true;
+            return;
+        }
+    }
+}
+
+/// Visit every way to distribute `remaining` members over the classes, until
+/// the budget is spent. Returns whether every distribution was visited.
+fn compositions(
+    remaining: u64,
+    index: usize,
+    counts: &mut [u64],
+    budget: &mut usize,
+    visit: &mut impl FnMut(&[u64]),
+) -> bool {
+    if *budget == 0 {
+        return false;
+    }
     if index == counts.len() {
         if remaining == 0 {
+            *budget -= 1;
             visit(counts);
         }
-        return;
+        return true;
     }
     if index + 1 == counts.len() {
         counts[index] = remaining;
+        *budget -= 1;
         visit(counts);
-        return;
+        return true;
     }
-    for value in 0..=remaining {
+    (0..=remaining).all(|value| {
         counts[index] = value;
-        compositions(remaining - value, index + 1, counts, visit);
-    }
+        compositions(remaining - value, index + 1, counts, budget, visit)
+    })
 }

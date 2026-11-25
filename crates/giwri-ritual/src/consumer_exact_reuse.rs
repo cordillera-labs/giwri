@@ -130,7 +130,7 @@ fn varies_with_entry(source: &AdmissionValueSource, entry: &Name) -> bool {
 fn predicate_nodes(predicate: &AdmissionPredicate, out: &mut BTreeSet<ConsumerGraphNode>) {
     match predicate {
         AdmissionPredicate::Atom(atom) => {
-            if let Some(node) = crate::consumer_group_admission::atom_node(atom) {
+            if let Some(node) = crate::AdmissionCondition::from(atom).node() {
                 out.insert(node);
             }
         }

@@ -14,9 +14,9 @@ use crate::graph_error::{GraphError, GraphErrorKind};
 use crate::recurrence::InferredCycle;
 use giwri_grammar::ViewPath;
 use giwri_grammar::{
-    AccessMode, BindingKind, BoundarySummon, Disposition, InputDelivery, InputEntry, InputSource,
-    InputValueSource, ReusePolicy, Ritual, RouteWhen, RuntimeDefinition, SlotKind, Summon,
-    ValueSource as SemanticValueSource,
+    AccessMode, Binding, BindingKind, BoundarySummon, Disposition, InputDelivery, InputEntry,
+    InputSource, InputValueSource, ReusePolicy, Ritual, RouteWhen, RuntimeDefinition, SlotKind,
+    Summon, ValueSource as SemanticValueSource,
 };
 use giwri_grammar::{Containment, containment, equal_scope_join, refines};
 use giwri_grammar::{Name, RESERVED_PROJECT_SLOT, SlotRef};
@@ -204,7 +204,19 @@ impl ValidatedRitual {
     /// unresolvable reference, repeated input entry, illegal activation root,
     /// chant circle, unreachable Summon, or incoherent declared scope.
     pub fn validate(ritual: Ritual) -> Result<Self, GraphError> {
-        let runtimes = resolve_runtimes(&ritual)?;
+        let runtimes = resolve_runtimes(
+            ritual.default_runtime.as_ref(),
+            &ritual.runtimes,
+            ritual
+                .summons
+                .iter()
+                .filter(|(_, summon)| summon.boundary().is_none())
+                .map(|(summon, declared)| RuntimeRequest {
+                    summon,
+                    runtime: declared.runtime.as_ref(),
+                    reuse: declared.reuse,
+                }),
+        )?;
         resolve_input_references(&ritual)?;
         check_duplicate_inputs(&ritual)?;
         resolve_expansions(&ritual)?;
@@ -363,12 +375,16 @@ impl ValidatedRitual {
 /// There are exactly two sources of a selection and no implicit third one. A
 /// Ritual that declares no `default-runtime` requires every Summon to select
 /// one by name, exactly as entry roots are declared rather than inferred.
-fn resolve_runtimes(ritual: &Ritual) -> Result<BTreeMap<Name, Name>, GraphError> {
+pub(crate) fn resolve_runtimes<'a>(
+    default_runtime: Option<&Name>,
+    runtimes: &BTreeMap<Name, RuntimeDefinition>,
+    requests: impl IntoIterator<Item = RuntimeRequest<'a>>,
+) -> Result<BTreeMap<Name, Name>, GraphError> {
     // A dangling default is refused whether or not any Summon falls back to
     // it: an unusable default is an authoring error at the line that wrote it,
     // not a latent one that surfaces when a Summon later omits its selection.
-    if let Some(default) = &ritual.default_runtime
-        && !ritual.runtimes.contains_key(default)
+    if let Some(default) = default_runtime
+        && !runtimes.contains_key(default)
     {
         return Err(GraphError::new(
             "ritual.default-runtime",
@@ -377,13 +393,15 @@ fn resolve_runtimes(ritual: &Ritual) -> Result<BTreeMap<Name, Name>, GraphError>
     }
 
     let mut selection = BTreeMap::new();
-    for (name, summon) in &ritual.summons {
-        if summon.boundary().is_some() {
-            continue;
-        }
-        let selected = match &summon.runtime {
+    for RuntimeRequest {
+        summon: name,
+        runtime,
+        reuse,
+    } in requests
+    {
+        let selected = match runtime {
             Some(reference) => {
-                if !ritual.runtimes.contains_key(reference) {
+                if !runtimes.contains_key(reference) {
                     return Err(GraphError::new(
                         format!("ritual.summon.{name}.runtime"),
                         GraphErrorKind::UndeclaredRuntime(reference.clone()),
@@ -391,7 +409,7 @@ fn resolve_runtimes(ritual: &Ritual) -> Result<BTreeMap<Name, Name>, GraphError>
                 }
                 reference.clone()
             }
-            None => ritual.default_runtime.clone().ok_or_else(|| {
+            None => default_runtime.cloned().ok_or_else(|| {
                 GraphError::new(
                     format!("ritual.summon.{name}"),
                     GraphErrorKind::UnselectedRuntime(name.clone()),
@@ -403,10 +421,7 @@ fn resolve_runtimes(ritual: &Ritual) -> Result<BTreeMap<Name, Name>, GraphError>
         // are in hand: the Summon that declared `exact` and the exact Runtime
         // definition whose capabilities decide effect authority. Asking later
         // would mean resolving the selection a second time.
-        let definition = &ritual.runtimes[&selected];
-        if summon.reuse == Some(ReusePolicy::Exact)
-            && summon.has_external_effect_authority(definition)
-        {
+        if reuse == Some(ReusePolicy::Exact) && runtimes[&selected].grants_external_effect() {
             return Err(GraphError::new(
                 format!("ritual.summon.{name}.reuse"),
                 GraphErrorKind::EffectfulExactReuse {
@@ -418,6 +433,14 @@ fn resolve_runtimes(ritual: &Ritual) -> Result<BTreeMap<Name, Name>, GraphError>
         selection.insert(name.clone(), selected);
     }
     Ok(selection)
+}
+
+/// One command Summon's Runtime selection. Boundary Summons select none.
+pub(crate) struct RuntimeRequest<'a> {
+    pub(crate) summon: &'a Name,
+    /// The explicit selection, or `None` for the Ritual's default.
+    pub(crate) runtime: Option<&'a Name>,
+    pub(crate) reuse: Option<ReusePolicy>,
 }
 
 /// Resolves every `from` and `evidence-from` reference of every Summon.
@@ -1139,7 +1162,7 @@ fn check_reachability(
 }
 
 /// One path scope a Summon's execution view is composed from.
-struct DeclaredScope {
+pub(crate) struct DeclaredScope {
     path: ViewPath,
     kind: BindingKind,
     location: String,
@@ -1154,9 +1177,22 @@ struct DeclaredScope {
 /// implied, and its declared bindings.
 ///
 fn summon_scopes(name: &Name, summon: &Summon) -> Vec<DeclaredScope> {
+    delivery_scopes(
+        name,
+        summon.typed_inputs.iter().map(|input| &input.delivery),
+        &summon.bindings,
+    )
+}
+
+/// The scopes of one Summon's deliveries and declared bindings.
+pub(crate) fn delivery_scopes<'a>(
+    name: &Name,
+    deliveries: impl Iterator<Item = &'a InputDelivery>,
+    bindings: &[Binding],
+) -> Vec<DeclaredScope> {
     let mut scopes = Vec::new();
-    for (index, input) in summon.typed_inputs.iter().enumerate() {
-        if let InputDelivery::Materialized { target, .. } = &input.delivery {
+    for (index, delivery) in deliveries.enumerate() {
+        if let InputDelivery::Materialized { target, .. } = delivery {
             scopes.push(DeclaredScope {
                 path: target.clone(),
                 kind: BindingKind::Read,
@@ -1165,7 +1201,7 @@ fn summon_scopes(name: &Name, summon: &Summon) -> Vec<DeclaredScope> {
             });
         }
     }
-    for (index, binding) in summon.bindings.iter().enumerate() {
+    for (index, binding) in bindings.iter().enumerate() {
         scopes.push(DeclaredScope {
             path: binding.path.clone(),
             kind: binding.kind,
@@ -1196,7 +1232,7 @@ fn check_declared_scopes(ritual: &Ritual) -> Result<(), GraphError> {
     Ok(())
 }
 
-fn check_scope_composition(scopes: &[DeclaredScope]) -> Result<(), GraphError> {
+pub(crate) fn check_scope_composition(scopes: &[DeclaredScope]) -> Result<(), GraphError> {
     for (index, later) in scopes.iter().enumerate() {
         for earlier in &scopes[..index] {
             check_scope_pair(earlier, later)?;

@@ -1,193 +1,192 @@
 use giwri_domain::{DetailCode, Disposition};
-use giwri_grammar::{ConsumerSummon, Name};
+use giwri_grammar::{ConsumerRitual, Name};
 use giwri_ritual::{
-    ExitResultAlphabetError, ExitResultPredicateRequirements, ExitResultRequirementScanError,
-    ResolvedExitOutcome, SummonResultContext, compile_exit_alphabet_independent_results,
-    compile_exit_disposition_results, compile_resolved_exit_outcomes,
-    derive_exit_result_predicate_requirements,
+    AdmissionCondition, ConsumerRefusalCode, NodeResult, ResultAlphabetError, ResultAlphabets,
+    ValidatedConsumerRitual, derive_result_alphabets, result_tests,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn name(value: &str) -> Name {
     Name::new(value).unwrap()
 }
 
-fn summon(text: &str) -> ConsumerSummon {
-    let value: toml::Value = toml::from_str(text).unwrap();
-    ConsumerSummon::from_authored(&value, "ritual.summon.worker").unwrap()
+fn names(values: &[&str]) -> BTreeSet<Name> {
+    values.iter().map(|value| name(value)).collect()
 }
 
-fn ritual(text: &str) -> giwri_grammar::ConsumerRitual {
+fn ritual(text: &str) -> ConsumerRitual {
     let value: toml::Value = toml::from_str(text).unwrap();
-    giwri_grammar::ConsumerRitual::from_authored(&value, "ritual").unwrap()
+    ConsumerRitual::from_authored(&value, "ritual").unwrap()
 }
 
-fn no_unsupported_predicates() -> ExitResultPredicateRequirements {
-    ExitResultPredicateRequirements {
-        detail_specific: false,
-        physical_attempt: false,
-        retained_evidence: false,
-        value_specific: false,
+/// A Ritual of one command Summon `worker`, and readers naming what they test.
+fn worker(body: &str, tests: &[&str]) -> ConsumerRitual {
+    use std::fmt::Write as _;
+    let mut text = format!(
+        "name='t'\nentries=['worker']\ndefault-runtime='r'\n[runtime.r]\n[summon.worker]\ncommand=['worker']\n{body}\n"
+    );
+    for (index, test) in tests.iter().enumerate() {
+        writeln!(
+            text,
+            "[summon.reader{index}]\ncommand=['reader']\nwhen={{{test}}}"
+        )
+        .unwrap();
     }
+    ritual(&text)
 }
+
+fn alphabets(ritual: &ConsumerRitual) -> ResultAlphabets {
+    derive_result_alphabets(ritual).unwrap()
+}
+
+fn derived(ritual: &ConsumerRitual, node: &str) -> Vec<NodeResult> {
+    alphabets(ritual).derived[&name(node)].clone()
+}
+
+fn labelled<'a>(results: &'a [NodeResult], label: &str) -> &'a NodeResult {
+    results
+        .iter()
+        .find(|result| result.labels.contains(&name(label)))
+        .unwrap()
+}
+
+/// Dispositions of every result carrying no authored label.
+fn failures(results: &[NodeResult]) -> BTreeSet<Disposition> {
+    results
+        .iter()
+        .map(|result| result.disposition)
+        .filter(|disposition| *disposition != Disposition::Resolved)
+        .collect()
+}
+
+const GATED: &str = "slots.shared={kind='file',path='/out/shared'}\nslots.approval={kind='file',path='/out/approval'}\nslots.audit={kind='file',path='/out/audit'}\n";
 
 #[test]
 fn exit_gate_compiles_claimed_nonzero_and_outcome_specific_slots() {
-    let with_slot = summon(
-        "command=['worker']\nslots.shared={kind='file',path='/out/shared'}\nslots.approval={kind='file',path='/out/approval'}\nslots.audit={kind='file',path='/out/audit'}\noutcomes.approved={exit=7,slots=['approval']}\noutcomes.denied={exit=0,slots=['audit']}",
+    let with_slot = worker(
+        &format!(
+            "{GATED}outcomes.approved={{exit=7,slots=['approval']}}\noutcomes.denied={{exit=0,slots=['audit']}}"
+        ),
+        &["producer='worker',disposition='execution_failed',detail={code='unclaimed_exit'}"],
     );
-    let alphabet = compile_exit_alphabet_independent_results(
-        &with_slot,
-        SummonResultContext::Ordinary,
-        &BTreeSet::new(),
-    )
-    .unwrap();
-    let claimed_nonzero = alphabet
-        .iter()
-        .find(|result| result.outcome.as_ref() == Some(&name("approved")))
-        .unwrap();
+    let alphabet = derived(&with_slot, "worker");
+    let claimed_nonzero = labelled(&alphabet, "approved");
     assert_eq!(claimed_nonzero.disposition, Disposition::Resolved);
-    assert_eq!(
-        claimed_nonzero.slots,
-        BTreeSet::from([name("approval"), name("shared")])
-    );
-    let denied = alphabet
-        .iter()
-        .find(|result| result.outcome.as_ref() == Some(&name("denied")))
-        .unwrap();
+    assert_eq!(claimed_nonzero.slots, names(&["approval", "shared"]));
+    let denied = labelled(&alphabet, "denied");
     assert_eq!(denied.disposition, Disposition::Resolved);
-    assert_eq!(
-        denied.slots,
-        BTreeSet::from([name("audit"), name("shared")])
-    );
+    assert_eq!(denied.slots, names(&["audit", "shared"]));
+    // The one declared test is the unclaimed exit's detail.
     let unclaimed = alphabet
         .iter()
-        .find(|result| result.detail == Some(DetailCode::UnclaimedExit))
+        .find(|result| result.tests == BTreeSet::from([0]))
         .unwrap();
     assert_eq!(unclaimed.disposition, Disposition::ExecutionFailed);
-    assert_eq!(unclaimed.outcome, None);
+    assert!(unclaimed.labels.is_empty());
     assert!(unclaimed.slots.is_empty());
 }
 
 #[test]
 fn exact_resolved_exit_subset_preserves_claimed_codes_and_slot_sets() {
-    let summon = summon(
-        "command=['worker']\nslots.shared={kind='file',path='/out/shared'}\nslots.approval={kind='file',path='/out/approval'}\nslots.audit={kind='file',path='/out/audit'}\noutcomes.approved={exit=7,slots=['approval']}\noutcomes.denied={exit=[0,3],slots=['audit']}",
+    let codes = [0, 3, 7];
+    let tests = codes.map(|code| {
+        format!(
+            "producer='worker',disposition='resolved',attempt={{kind='exited',exit_code={code}}}"
+        )
+    });
+    let ritual = worker(
+        &format!(
+            "{GATED}outcomes.approved={{exit=7,slots=['approval']}}\noutcomes.denied={{exit=[0,3],slots=['audit']}}"
+        ),
+        &tests.each_ref().map(String::as_str),
     );
+    let alphabets = alphabets(&ritual);
+    let declared = &alphabets.tests[&name("worker")];
+    let code_of = |test: usize| {
+        codes.into_iter().find(|code| {
+            matches!(&declared[test], AdmissionCondition::Disposition { attempt, .. }
+                if attempt == &Some(giwri_grammar::RouteAttempt::Exited(*code)))
+        })
+    };
+    let mut resolved: BTreeMap<_, BTreeSet<i32>> = BTreeMap::new();
+    for result in &alphabets.derived[&name("worker")] {
+        if result.disposition == Disposition::Resolved {
+            resolved
+                .entry((result.labels.clone(), result.slots.clone()))
+                .or_default()
+                .extend(result.tests.iter().map(|test| code_of(*test).unwrap()));
+        }
+    }
     assert_eq!(
-        compile_resolved_exit_outcomes(&summon, SummonResultContext::Ordinary).unwrap(),
-        vec![
-            ResolvedExitOutcome {
-                name: name("approved"),
-                exit_codes: BTreeSet::from([7]),
-                slots: BTreeSet::from([name("approval"), name("shared")]),
-            },
-            ResolvedExitOutcome {
-                name: name("denied"),
-                exit_codes: BTreeSet::from([0, 3]),
-                slots: BTreeSet::from([name("audit"), name("shared")]),
-            },
-        ]
+        resolved,
+        BTreeMap::from([
+            (
+                (names(&["approved"]), names(&["approval", "shared"])),
+                BTreeSet::from([7])
+            ),
+            (
+                (names(&["denied"]), names(&["audit", "shared"])),
+                BTreeSet::from([0, 3])
+            ),
+        ])
     );
 }
 
+const SLOTLESS: &str = "outcomes.ok={exit=0}\noutcomes.retry={exit=75}";
+
 #[test]
 fn derived_disposition_abstraction_adds_only_applicable_static_failures() {
-    let slotless = summon("command=['worker']\noutcomes.ok={exit=0}\noutcomes.retry={exit=75}");
-    let slotless_results = compile_exit_disposition_results(
-        &slotless,
-        SummonResultContext::Ordinary,
-        no_unsupported_predicates(),
-    )
-    .unwrap();
+    let slotless = worker(SLOTLESS, &[]);
     assert_eq!(
-        slotless_results
-            .iter()
-            .filter(|result| result.outcome.is_none())
-            .map(|result| result.disposition)
-            .collect::<BTreeSet<_>>(),
+        failures(&derived(&slotless, "worker")),
         BTreeSet::from([Disposition::ExecutionFailed])
     );
 
-    let slot_and_overlap = summon(
-        "command=['worker']\ninput=[{from='up.a',target='/in/tree',access='read'},{from='up.b',target='/in/tree/file',access='read'}]\nslots.output={kind='file',path='/out/output'}\noutcomes.ok={exit=0}\noutcomes.retry={exit=75}",
+    let slot_and_overlap = worker(
+        &format!(
+            "input=[{{from='up.a',target='/in/tree',access='read'}},{{from='up.b',target='/in/tree/file',access='read'}}]\nslots.output={{kind='file',path='/out/output'}}\n{SLOTLESS}"
+        ),
+        &[],
     );
-    let results = compile_exit_disposition_results(
-        &slot_and_overlap,
-        SummonResultContext::Ordinary,
-        no_unsupported_predicates(),
-    )
-    .unwrap();
+    let results = derived(&slot_and_overlap, "worker");
     assert_eq!(
-        results
-            .iter()
-            .filter(|result| result.outcome.is_none())
-            .map(|result| result.disposition)
-            .collect::<BTreeSet<_>>(),
+        failures(&results),
         BTreeSet::from([
             Disposition::ExecutionFailed,
             Disposition::ContractFailed,
             Disposition::InputConflicted,
         ])
     );
-    let ok = results
-        .iter()
-        .find(|result| result.outcome.as_ref() == Some(&name("ok")))
-        .unwrap();
-    assert_eq!(ok.slots, BTreeSet::from([name("output")]));
+    assert_eq!(labelled(&results, "ok").slots, names(&["output"]));
 
-    assert_eq!(
-        compile_exit_disposition_results(
-            &slotless,
-            SummonResultContext::Ordinary,
-            ExitResultPredicateRequirements {
-                detail_specific: true,
-                physical_attempt: false,
-                retained_evidence: false,
-                value_specific: false,
-            },
+    // Each test the staged compiler could not classify now has its own class,
+    // beside one that fails it.
+    for (body, test) in [
+        (
+            SLOTLESS,
+            "producer='worker',disposition='execution_failed',detail={code='nonzero_exit'}",
         ),
-        Err(ExitResultAlphabetError::DetailPredicatesUnsupported)
-    );
-    assert_eq!(
-        compile_exit_disposition_results(
-            &slotless,
-            SummonResultContext::Ordinary,
-            ExitResultPredicateRequirements {
-                detail_specific: false,
-                physical_attempt: true,
-                retained_evidence: false,
-                value_specific: false,
-            },
+        (
+            SLOTLESS,
+            "producer='worker',disposition='execution_failed',attempt={kind='timed_out'}",
         ),
-        Err(ExitResultAlphabetError::AttemptPredicatesUnsupported)
-    );
-    assert_eq!(
-        compile_exit_disposition_results(
-            &slotless,
-            SummonResultContext::Ordinary,
-            ExitResultPredicateRequirements {
-                detail_specific: false,
-                physical_attempt: false,
-                retained_evidence: true,
-                value_specific: false,
-            },
+        (
+            "slots.verdict={kind='json',path='/out/v',shape={type='boolean'}}",
+            "value='worker.verdict',eq=true",
         ),
-        Err(ExitResultAlphabetError::RetainedEvidenceUnsupported)
-    );
-    assert_eq!(
-        compile_exit_disposition_results(
-            &slotless,
-            SummonResultContext::Ordinary,
-            ExitResultPredicateRequirements {
-                detail_specific: false,
-                physical_attempt: false,
-                retained_evidence: false,
-                value_specific: true,
-            },
-        ),
-        Err(ExitResultAlphabetError::ValuePredicatesUnsupported)
-    );
+    ] {
+        let results = derived(&worker(body, &[test]), "worker");
+        let told_apart = |satisfied: BTreeSet<usize>| {
+            results
+                .iter()
+                .filter(|result| result.tests == satisfied)
+                .map(|result| result.disposition)
+                .collect::<BTreeSet<_>>()
+        };
+        let passing = told_apart(BTreeSet::from([0]));
+        assert_eq!(passing.len(), 1, "{test}");
+        assert!(told_apart(BTreeSet::new()).is_superset(&passing), "{test}");
+    }
 }
 
 #[test]
@@ -195,14 +194,32 @@ fn requirement_scan_finds_nested_detail_again_attempt_and_evidence_reads() {
     let value_ritual = ritual(
         "name='scan'\nentries=['worker']\n[summon.worker]\ncommand=['worker']\nslots.output={kind='json',path='/out/output',shape={type='object',fields={ready={type='boolean'}}}}\noutcomes.ok={exit=0}\noutcomes.retry={exit=75}\nwhen={any=[{all=[{producer='worker',disposition='contract_failed',detail={code='slot_missing',slot='output'}},{producer='other',disposition='execution_failed',attempt={kind='timed_out'}}]},{producer='other',outcome='ok'}]}\nagain={any=[{producer='worker',disposition='execution_failed',attempt={kind='exited',exit_code=7}},{value='worker.output.ready',eq=true},{value='worker.disposition',eq='resolved'},{value='worker.state.plan',eq='x'},{value='worker.iteration.number',gt=1}]}\n[summon.reader]\ncommand=['reader']\ninput=[{evidence-from='worker.output',target='/in/evidence',access='read'}]",
     );
+    let found = result_tests(&value_ritual);
+    let tests = &found[&name("worker")];
+    assert_eq!(tests.len(), 3, "{tests:?}");
+    assert!(matches!(
+        &tests[0],
+        AdmissionCondition::Disposition { detail: Some(detail), attempt: None, .. }
+            if detail.code == DetailCode::SlotMissing
+    ));
+    assert!(matches!(
+        &tests[1],
+        AdmissionCondition::Disposition {
+            detail: None,
+            attempt: Some(giwri_grammar::RouteAttempt::Exited(7)),
+            ..
+        }
+    ));
+    assert!(matches!(&tests[2], AdmissionCondition::Value { .. }));
+    // Values that are not slots have no class; the Ritual is refused instead.
     assert_eq!(
-        derive_exit_result_predicate_requirements(&value_ritual, &name("worker")),
-        Ok(ExitResultPredicateRequirements {
-            detail_specific: true,
-            physical_attempt: true,
-            retained_evidence: true,
-            value_specific: true,
-        })
+        ValidatedConsumerRitual::validate(worker(
+            SLOTLESS,
+            &["value='worker.disposition',eq='resolved'"]
+        ))
+        .unwrap_err()
+        .code(),
+        ConsumerRefusalCode::UnsupportedValueTest
     );
 }
 
@@ -211,19 +228,26 @@ fn requirement_scan_ignores_other_producers_and_refuses_unsupported_sources() {
     let value_ritual = ritual(
         "name='scan'\nentries=['worker']\n[summon.worker]\ncommand=['worker']\noutcomes.ok={exit=0}\noutcomes.retry={exit=75}\n[summon.reader]\ncommand=['reader']\nwhen={all=[{producer='other',disposition='contract_failed',detail={code='slot_missing',slot='x'}},{producer='other',disposition='execution_failed',attempt={kind='timed_out'}},{value='other.output.ready',eq=true},{value='other.disposition',eq='resolved'},{value='other.state.plan',eq='x'},{value='other.iteration.number',gt=1}]}\ninput=[{evidence-from='other.output',target='/in/evidence',access='read'}]",
     );
-    assert_eq!(
-        derive_exit_result_predicate_requirements(&value_ritual, &name("worker")),
-        Ok(no_unsupported_predicates())
-    );
+    assert_eq!(result_tests(&value_ritual).get(&name("worker")), None);
 
+    // A boundary Summon, which the staged compiler refused, has its own table.
     let boundary = ritual(
-        "name='boundary'\nentries=['observe']\n[summon.observe]\ncapture={source='external/'}\nslots.snapshot={kind='tree'}",
+        "name='boundary'\nentries=['observe']\n[summon.observe]\ncapture={source='external/'}\nslots.snapshot={kind='tree'}\n[summon.deliver]\npublish={from='observe.snapshot',destination='out'}",
+    );
+    let observed = derived(&boundary, "observe");
+    assert_eq!(observed.len(), 2);
+    assert_eq!(
+        failures(&observed),
+        BTreeSet::from([Disposition::ExecutionFailed])
+    );
+    assert!(
+        observed
+            .iter()
+            .any(|result| result.slots == names(&["snapshot"]))
     );
     assert_eq!(
-        derive_exit_result_predicate_requirements(&boundary, &name("observe")),
-        Err(ExitResultRequirementScanError::UnsupportedProducer(name(
-            "observe"
-        )))
+        failures(&derived(&boundary, "deliver")),
+        BTreeSet::from([Disposition::ExecutionFailed, Disposition::PublishAmbiguous])
     );
 }
 
@@ -232,161 +256,269 @@ fn requirement_scan_derives_ordinary_context_from_the_complete_ritual() {
     let ordinary = ritual(
         "name='ordinary'\nentries=['worker']\n[summon.worker]\ncommand=['worker']\noutcomes.ok={exit=0}\noutcomes.retry={exit=75}",
     );
-    assert_eq!(
-        derive_exit_result_predicate_requirements(&ordinary, &name("worker")),
-        Ok(no_unsupported_predicates())
-    );
+    assert!(result_tests(&ordinary).is_empty());
+    let expected = derived(&ordinary, "worker");
 
+    // Grouped members and templates, which the staged compiler refused, settle
+    // in the same ways; their group or Gather is a separate node.
     let grouped = ritual(
         "name='grouped'\nentries=['worker']\n[summon.worker]\ncommand=['worker']\noutcomes.ok={exit=0}\noutcomes.retry={exit=75}\n[group.cohort]\nmembers=['worker']\noutcomes.ok={all='ok'}",
     );
+    assert_eq!(derived(&grouped, "worker"), expected);
+    let cohort = derived(&grouped, "cohort");
+    assert_eq!(labelled(&cohort, "ok").disposition, Disposition::Resolved);
     assert_eq!(
-        derive_exit_result_predicate_requirements(&grouped, &name("worker")),
-        Err(ExitResultRequirementScanError::UnsupportedProducer(name(
-            "worker"
-        )))
+        failures(&cohort),
+        BTreeSet::from([Disposition::ContractFailed])
     );
 
     let template = ritual(
         "name='template'\nentries=['source']\n[summon.source]\ncommand=['source']\nslots.items={kind='collection',path='/out/items'}\n[summon.worker]\ncommand=['worker']\noutcomes.ok={exit=0}\noutcomes.retry={exit=75}\n[expansion.site]\ntemplate='worker'\ncollection='source.items'\nkey='id'",
     );
-    assert_eq!(
-        derive_exit_result_predicate_requirements(&template, &name("worker")),
-        Err(ExitResultRequirementScanError::UnsupportedProducer(name(
-            "worker"
-        )))
-    );
+    assert_eq!(derived(&template, "worker"), expected);
+    assert_eq!(failures(&derived(&template, "site")), BTreeSet::new());
 }
 
 #[test]
 fn alphabet_independent_overapprox_includes_reference_model_failures() {
-    let with_slot = summon(
-        "command=['worker']\nslots.output={kind='file',path='/out/output'}\noutcomes.ok={exit=0}\noutcomes.retry={exit=75}",
+    let missing = "producer='worker',disposition='contract_failed',detail={code='slot_missing'}";
+    let unclaimed =
+        "producer='worker',disposition='execution_failed',detail={code='unclaimed_exit'}";
+    let with_slot = worker(
+        &format!("slots.output={{kind='file',path='/out/output'}}\n{SLOTLESS}"),
+        &[missing, unclaimed],
     );
-    let alphabet = compile_exit_alphabet_independent_results(
-        &with_slot,
-        SummonResultContext::Ordinary,
-        &BTreeSet::from([DetailCode::SlotMissing]),
-    )
-    .unwrap();
-    for disposition in [
-        Disposition::ExecutionFailed,
-        Disposition::InputConflicted,
-        Disposition::ContractFailed,
+    let found = alphabets(&with_slot);
+    let alphabet = &found.all_failures[&name("worker")];
+    assert_eq!(
+        failures(alphabet),
+        BTreeSet::from([
+            Disposition::ExecutionFailed,
+            Disposition::InputConflicted,
+            Disposition::ContractFailed,
+        ])
+    );
+    for (disposition, test) in [
+        (Disposition::ContractFailed, 0),
+        (Disposition::ExecutionFailed, 1),
     ] {
-        assert!(
-            alphabet
-                .iter()
-                .any(|result| { result.disposition == disposition && result.outcome.is_none() })
+        for satisfied in [BTreeSet::from([test]), BTreeSet::new()] {
+            assert!(
+                alphabet.iter().any(|result| {
+                    result.disposition == disposition && result.tests == satisfied
+                })
+            );
+        }
+    }
+    // A detail this Summon cannot report is refused where it is tested.
+    let refused = |body: &str, test: &str| {
+        ValidatedConsumerRitual::validate(worker(body, &[test]))
+            .unwrap_err()
+            .code()
+    };
+    let slotted = format!("slots.output={{kind='file',path='/out/output'}}\n{SLOTLESS}");
+    for test in [
+        "producer='worker',disposition='cancelled',detail={code='group_stop'}",
+        "producer='worker',disposition='contract_failed',detail={code='outcome_unmatched'}",
+        "producer='worker',disposition='contract_failed',detail={code='gather_outcome_unmatched'}",
+    ] {
+        assert_eq!(
+            refused(&slotted, test),
+            ConsumerRefusalCode::UnsatisfiableAdmission,
+            "{test}"
         );
     }
-    assert!(alphabet.iter().any(|result| {
-        result.disposition == Disposition::ContractFailed
-            && result.detail == Some(DetailCode::SlotMissing)
-    }));
-    assert!(alphabet.iter().any(|result| {
-        result.disposition == Disposition::ExecutionFailed
-            && result.detail == Some(DetailCode::UnclaimedExit)
-    }));
     assert_eq!(
-        compile_exit_alphabet_independent_results(
-            &with_slot,
-            SummonResultContext::Ordinary,
-            &BTreeSet::from([DetailCode::GroupStop]),
-        ),
-        Err(ExitResultAlphabetError::UnsupportedDetailCode(
-            DetailCode::GroupStop
-        ))
+        refused(SLOTLESS, missing),
+        ConsumerRefusalCode::UnsatisfiableAdmission
     );
-    assert_eq!(
-        compile_exit_alphabet_independent_results(
-            &with_slot,
-            SummonResultContext::Ordinary,
-            &BTreeSet::from([DetailCode::OutcomeUnmatched]),
-        ),
-        Err(ExitResultAlphabetError::UnsupportedDetailCode(
-            DetailCode::OutcomeUnmatched
-        ))
+    // Lifting still sees the failure the derived table excludes.
+    let slotless = alphabets(&worker(SLOTLESS, &[]));
+    assert!(
+        slotless.all_failures[&name("worker")]
+            .iter()
+            .any(|result| result.disposition == Disposition::ContractFailed
+                && result.labels.is_empty()
+                && result.tests.is_empty())
     );
-    let slotless = summon("command=['worker']\noutcomes.ok={exit=0}\noutcomes.retry={exit=75}");
-    assert_eq!(
-        compile_exit_alphabet_independent_results(
-            &slotless,
-            SummonResultContext::Ordinary,
-            &BTreeSet::from([DetailCode::SlotMissing]),
-        ),
-        Err(ExitResultAlphabetError::UnsupportedDetailCode(
-            DetailCode::SlotMissing
-        ))
-    );
-    let slotless_overapprox = compile_exit_alphabet_independent_results(
-        &slotless,
-        SummonResultContext::Ordinary,
-        &BTreeSet::new(),
-    )
-    .unwrap();
-    assert!(slotless_overapprox.iter().any(|result| {
-        result.disposition == Disposition::ContractFailed
-            && result.outcome.is_none()
-            && result.detail.is_none()
-    }));
 }
 
 #[test]
-fn value_gates_and_boundary_summons_are_explicitly_unsupported() {
-    let value_gate = summon(
-        "command=['worker']\nslots.verdict={kind='json',path='/out/verdict',shape={type='boolean'}}\noutcomes.yes={value='verdict',eq=true}\noutcomes.no={value='verdict',eq=false}",
+fn value_gates_and_boundary_summons_have_complete_alphabets() {
+    // The staged compiler refused these three; each now has a complete table.
+    let value_gate = worker(
+        "slots.verdict={kind='json',path='/out/verdict',shape={type='boolean'}}\noutcomes.yes={value='verdict',eq=true}\noutcomes.no={value='verdict',eq=false}",
+        &[],
+    );
+    let results = derived(&value_gate, "worker");
+    let resolved: Vec<_> = results
+        .iter()
+        .filter(|result| result.disposition == Disposition::Resolved)
+        .map(|result| result.labels.clone())
+        .collect();
+    assert_eq!(resolved, [names(&["no"]), names(&["yes"])]);
+    assert_eq!(
+        failures(&results),
+        BTreeSet::from([Disposition::ExecutionFailed, Disposition::ContractFailed])
+    );
+    let capture = ritual(
+        "name='c'\nentries=['capture']\n[summon.capture]\ncapture={source='external/'}\nslots.snapshot={kind='tree'}",
     );
     assert_eq!(
-        compile_exit_alphabet_independent_results(
-            &value_gate,
-            SummonResultContext::Ordinary,
-            &BTreeSet::new()
+        failures(&derived(&capture, "capture")),
+        BTreeSet::from([Disposition::ExecutionFailed])
+    );
+}
+
+#[test]
+fn a_boundary_gate_is_refused() {
+    for key in [
+        "outcomes.ok={exit=0}\noutcomes.no={exit=1}",
+        "again={producer='capture',disposition='resolved'}",
+    ] {
+        let ritual = ritual(&format!(
+            "name='c'\nentries=['capture']\n[argument.n]\nkind='json'\nshape={{type='integer',min=1,max=2}}\n[summon.capture]\ncapture={{source='external/'}}\nslots.snapshot={{kind='tree'}}\n{key}"
+        ));
+        assert_eq!(
+            ValidatedConsumerRitual::validate(ritual)
+                .unwrap_err()
+                .code(),
+            ConsumerRefusalCode::InvalidBoundary
+        );
+    }
+}
+
+#[test]
+fn every_region_a_comparison_divides_a_field_into_has_a_class() {
+    let classes = |shape: &str, tests: &[&str]| {
+        let tests: Vec<String> = tests
+            .iter()
+            .map(|test| format!("value='worker.v',{test}"))
+            .collect();
+        let tests: Vec<&str> = tests.iter().map(String::as_str).collect();
+        derived(
+            &worker(
+                &format!("slots.v={{kind='json',path='/out/v',shape={shape}}}"),
+                &tests,
+            ),
+            "worker",
+        )
+        .into_iter()
+        .filter(|result| result.disposition == Disposition::Resolved)
+        .map(|result| result.tests)
+        .collect::<BTreeSet<_>>()
+    };
+    let set = |sets: &[&[usize]]| -> BTreeSet<BTreeSet<usize>> {
+        sets.iter()
+            .map(|set| set.iter().copied().collect())
+            .collect()
+    };
+    let integer = "{type='integer',min=0,max=9}";
+    assert_eq!(classes(integer, &["lt=3", "ge=5"]), set(&[&[0], &[], &[1]]));
+    assert_eq!(classes(integer, &["le=3", "gt=3"]), set(&[&[0], &[1]]));
+    assert_eq!(
+        classes(integer, &["eq=3", "in=[3,4]"]),
+        set(&[&[0, 1], &[1], &[]])
+    );
+    // A comparison the shape cannot satisfy has no class.
+    assert_eq!(classes(integer, &["gt=9"]), set(&[&[]]));
+    assert_eq!(classes("{type='boolean'}", &["eq=true"]), set(&[&[0], &[]]));
+    assert_eq!(
+        classes(
+            "{type='enum',values=['a','b']}",
+            &["eq='a'", "in=['a','b']"]
         ),
-        Err(ExitResultAlphabetError::ValueSelectorsUnsupported)
+        set(&[&[0, 1], &[1]])
     );
     assert_eq!(
-        compile_resolved_exit_outcomes(&value_gate, SummonResultContext::Ordinary),
-        Err(ExitResultAlphabetError::ValueSelectorsUnsupported)
+        classes("{type='string',max_bytes=8}", &["eq='a'", "eq='b'"]),
+        set(&[&[0], &[1], &[]])
     );
-    let capture: toml::Value =
-        toml::from_str("capture={source='external/'}\nslots.snapshot={kind='tree'}").unwrap();
-    let boundary = ConsumerSummon::from_authored(&capture, "ritual.summon.capture").unwrap();
-    assert_eq!(
-        compile_exit_alphabet_independent_results(
-            &boundary,
-            SummonResultContext::Ordinary,
-            &BTreeSet::new()
+}
+
+#[test]
+fn detail_evidence_and_never_launched_reasons_are_told_apart() {
+    let slotted = "slots.output={kind='file',path='/out/output'}";
+    let results = derived(
+        &worker(
+            slotted,
+            &[
+                "producer='worker',disposition='contract_failed',detail={code='slot_missing'}",
+                "producer='worker',disposition='contract_failed',detail={code='slot_missing',slot='output'}",
+            ],
         ),
-        Err(ExitResultAlphabetError::BoundarySummonUnsupported)
+        "worker",
     );
+    let contract: BTreeSet<_> = results
+        .iter()
+        .filter(|result| result.disposition == Disposition::ContractFailed)
+        .map(|result| result.tests.clone())
+        .collect();
     assert_eq!(
-        compile_resolved_exit_outcomes(&boundary, SummonResultContext::Ordinary),
-        Err(ExitResultAlphabetError::BoundarySummonUnsupported)
+        contract,
+        BTreeSet::from([BTreeSet::new(), BTreeSet::from([0]), BTreeSet::from([0, 1])])
     );
-    let command = summon("command=['worker']\noutcomes.yes={exit=0}\noutcomes.no={exit=1}");
-    assert_eq!(
-        compile_exit_alphabet_independent_results(
-            &command,
-            SummonResultContext::CohortMember,
-            &BTreeSet::new()
+    let results = derived(
+        &worker(
+            "",
+            &[
+                "producer='worker',disposition='execution_failed',attempt={kind='never_launched',category='sandbox_unavailable'}",
+                "producer='worker',disposition='execution_failed',attempt={kind='never_launched',category='sandbox_unavailable',reason='userns-denied'}",
+            ],
         ),
-        Err(ExitResultAlphabetError::CohortMemberUnsupported)
+        "worker",
     );
+    let tests: BTreeSet<_> = results.iter().map(|result| result.tests.clone()).collect();
     assert_eq!(
-        compile_exit_alphabet_independent_results(
-            &command,
-            SummonResultContext::ExpansionTemplate,
-            &BTreeSet::new()
-        ),
-        Err(ExitResultAlphabetError::ExpansionTemplateUnsupported)
+        tests,
+        BTreeSet::from([BTreeSet::new(), BTreeSet::from([0]), BTreeSet::from([0, 1])])
     );
-    assert_eq!(
-        compile_resolved_exit_outcomes(&command, SummonResultContext::CohortMember),
-        Err(ExitResultAlphabetError::CohortMemberUnsupported)
+}
+
+#[test]
+fn an_alphabet_that_cannot_be_enumerated_is_refused() {
+    use std::fmt::Write as _;
+    let mut fields = String::new();
+    let mut tests = Vec::new();
+    for index in 0..13 {
+        write!(fields, "f{index}={{type='boolean'}},").unwrap();
+        tests.push(format!("value='worker.v.f{index}',eq=true"));
+    }
+    let body = format!(
+        "slots.v={{kind='json',path='/out/v',shape={{type='object',fields={{{}}}}}}}",
+        fields.trim_end_matches(',')
     );
+    let tests: Vec<&str> = tests.iter().map(String::as_str).collect();
     assert_eq!(
-        compile_resolved_exit_outcomes(&command, SummonResultContext::ExpansionTemplate),
-        Err(ExitResultAlphabetError::ExpansionTemplateUnsupported)
+        derive_result_alphabets(&worker(&body, &tests)),
+        Err(ResultAlphabetError::TooManyClasses(name("worker")))
+    );
+    for (shape, path) in [
+        ("{type='any'}", "worker.v"),
+        ("{type='object',fields={a={type='boolean'}}}", "worker.v"),
+        ("{type='boolean'}", "worker.v.a"),
+    ] {
+        assert_eq!(
+            derive_result_alphabets(&worker(
+                &format!("slots.v={{kind='json',path='/out/v',shape={shape}}}"),
+                &[&format!("value='{path}',eq=true")],
+            )),
+            Err(ResultAlphabetError::UncomparableField(name("worker"))),
+            "{shape}"
+        );
+    }
+    // Failure classes count against the same limit.
+    let codes: Vec<String> = (1..=65)
+        .flat_map(|code| {
+            [
+                format!("producer='worker',disposition='execution_failed',attempt={{kind='exited',exit_code={code}}}"),
+                format!("producer='worker',disposition='execution_failed',detail={{code='nonzero_exit',exit_code={code}}}"),
+            ]
+        })
+        .collect();
+    let codes: Vec<&str> = codes.iter().map(String::as_str).collect();
+    assert_eq!(
+        derive_result_alphabets(&worker("", &codes)),
+        Err(ResultAlphabetError::TooManyClasses(name("worker")))
     );
 }

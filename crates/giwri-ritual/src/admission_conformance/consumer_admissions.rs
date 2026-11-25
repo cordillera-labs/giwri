@@ -77,7 +77,11 @@ fn cohort_models_distinguish_static_groups_and_dynamic_gathers() {
     ))
     .unwrap();
     let ritual = ConsumerRitual::from_authored(&document["ritual"], "ritual").unwrap();
-    let cohorts = giwri_ritual::compile_consumer_cohorts(&ritual).unwrap();
+    let cohorts = giwri_ritual::compile_consumer_cohorts(
+        &ritual,
+        &giwri_ritual::derive_result_alphabets(&ritual).unwrap(),
+    )
+    .unwrap();
     assert!(
         matches!(&cohorts[&n("test_shards")].members, giwri_ritual::ConsumerCohortMembers::Static(members) if members.len() == 3)
     );
@@ -93,6 +97,13 @@ fn gather_population_alphabet_includes_cancelled_members_under_fail_fast() {
     let text = "name='test'\nentries=['source']\n[summon.source]\ncommand=['true']\nslots.items={kind='collection',path='/out'}\n[summon.worker]\ncommand=['true']\ninput=[{from='expansion.item',target='/item',access='read'}]\n[expansion.site]\ntemplate='worker'\ncollection='source.items'\nkey='id'\n[group.g]\nmembers=['site']\nfail-fast={stop-on=['execution_failed']}\noutcomes.stopped='stopped'\n[gather.results]\nexpansion='site'\nmember-slot='result'\nslots.population={kind='collection'}";
     let value: toml::Value = toml::from_str(text).unwrap();
     let ritual = ConsumerRitual::from_authored(&value, "ritual").unwrap();
-    let cohorts = giwri_ritual::compile_consumer_cohorts(&ritual).unwrap();
-    assert!(cohorts[&n("results")].member_alphabets[&n("worker")].contains(&n("cancelled")));
+    let cohorts = giwri_ritual::compile_consumer_cohorts(
+        &ritual,
+        &giwri_ritual::derive_result_alphabets(&ritual).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        cohorts[&n("results")].member_alphabets[&n("worker")]
+            .contains(&BTreeSet::from([n("cancelled")]))
+    );
 }

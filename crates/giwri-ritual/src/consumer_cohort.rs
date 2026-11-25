@@ -1,11 +1,11 @@
 //! Cohort analysis inputs derived from authored static group members.
 
-use crate::{CohortAnalysis, analyze_cohort_outcomes};
+use crate::{CohortAnalysis, MemberResult, ResultAlphabets, analyze_cohort_outcomes};
 use giwri_grammar::{
-    AmbiguousRetry, BoundarySummon, CohortOutcome, ConsumerRitual, ConsumerSummon, GateSelector,
-    InputDelivery, Name, containment,
+    AmbiguousRetry, BoundarySummon, CohortOutcome, ConsumerRitual, ConsumerSummon, FailFast,
+    GateSelector, InputDelivery, Name, containment,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// Why an authored group cannot yet be analyzed as a static cohort.
@@ -19,6 +19,7 @@ pub enum ConsumerCohortError {
     UnsafeMember(Name),
     EffectfulMember(Name),
     MissingRuntime(Name),
+    OutcomeNamedLikeDisposition { member: Name, outcome: Name },
 }
 
 impl fmt::Display for ConsumerCohortError {
@@ -45,24 +46,36 @@ impl fmt::Display for ConsumerCohortError {
             Self::MissingRuntime(name) => {
                 write!(f, "fail-fast member '{name}' has no resolved Runtime")
             }
+            Self::OutcomeNamedLikeDisposition { member, outcome } => write!(
+                f,
+                "cohort member '{member}' names an outcome '{outcome}', which count forms could not tell from the engine disposition"
+            ),
         }
     }
 }
 impl std::error::Error for ConsumerCohortError {}
 
+/// Largest population one expansion site may have under schema 0.6.
+///
+/// Count outcomes are checked for every population from empty to this size,
+/// and the work ceiling multiplies a template by it. A site's collection
+/// declares no bound of its own.
+pub const MAX_EXPANSION_POPULATION: u64 = 1_000;
+
 /// Analyze a static group's outcomes using the union of its members' possible results.
 ///
 /// # Errors
 ///
-/// Refuses unknown members, dynamic populations, invalid stopped outcomes, and
-/// fail-fast members that cannot be fenced safely. A dynamic group's size is
-/// determined by the future expansion population and must be analyzed separately.
+/// Refuses unknown members, dynamic populations, invalid stopped outcomes,
+/// fail-fast members that cannot be fenced safely, and member outcomes that a
+/// count form could not tell from an engine disposition.
 ///
 /// # Panics
 ///
 /// Panics if a platform can hold more than `u64::MAX` group members.
 pub fn analyze_static_cohort(
     ritual: &ConsumerRitual,
+    alphabets: &ResultAlphabets,
     group_name: &Name,
 ) -> Result<CohortAnalysis, ConsumerCohortError> {
     let group = ritual
@@ -98,7 +111,7 @@ pub fn analyze_static_cohort(
         if group.fail_fast.is_some() {
             validate_fenceable(ritual, member, summon)?;
         }
-        alphabet.extend(member_alphabet(summon, group.fail_fast.is_some()));
+        alphabet.extend(member_alphabet(alphabets, member)?);
     }
     let size = u64::try_from(group.members.len()).expect("membership fits in u64");
     Ok(analyze_cohort_outcomes(
@@ -107,6 +120,58 @@ pub fn analyze_static_cohort(
         &alphabet,
         group.fail_fast.as_ref(),
     ))
+}
+
+/// Analyze count outcomes over every population a template can have.
+///
+/// # Errors
+///
+/// Refuses a template outcome a count form could not tell from an engine
+/// disposition.
+pub fn analyze_dynamic_cohort(
+    alphabets: &ResultAlphabets,
+    template: &Name,
+    outcomes: &BTreeMap<Name, CohortOutcome>,
+    fail_fast: Option<&FailFast>,
+) -> Result<CohortAnalysis, ConsumerCohortError> {
+    Ok(analyze_cohort_outcomes(
+        outcomes,
+        0..=MAX_EXPANSION_POPULATION,
+        &member_alphabet(alphabets, template)?,
+        fail_fast,
+    ))
+}
+
+/// What one member can contribute, as sets of simultaneous labels.
+///
+/// `cancelled` is absent: it follows only a stop, and a fired stop takes
+/// precedence over every count form.
+pub(crate) fn member_alphabet(
+    alphabets: &ResultAlphabets,
+    member: &Name,
+) -> Result<BTreeSet<MemberResult>, ConsumerCohortError> {
+    let results = alphabets
+        .derived
+        .get(member)
+        .ok_or_else(|| ConsumerCohortError::UnknownMember(member.clone()))?;
+    if let Some(outcome) = results
+        .iter()
+        .flat_map(|result| &result.labels)
+        .find(|label| {
+            giwri_domain::Disposition::ALL
+                .iter()
+                .any(|disposition| disposition.key() == label.as_str())
+        })
+    {
+        return Err(ConsumerCohortError::OutcomeNamedLikeDisposition {
+            member: member.clone(),
+            outcome: outcome.clone(),
+        });
+    }
+    Ok(results
+        .iter()
+        .map(crate::NodeResult::member_labels)
+        .collect())
 }
 
 pub(crate) fn validate_fenceable(
@@ -132,44 +197,6 @@ pub(crate) fn validate_fenceable(
         }
     }
     Ok(())
-}
-
-pub(crate) fn member_alphabet(summon: &ConsumerSummon, can_cancel: bool) -> BTreeSet<Name> {
-    let mut results = BTreeSet::new();
-    match &summon.boundary {
-        Some(BoundarySummon::Capture(_)) => {
-            add_member_result(&mut results, "execution_failed");
-            add_member_result(&mut results, "resolved");
-        }
-        Some(BoundarySummon::Publish(_)) => {
-            add_member_result(&mut results, "execution_failed");
-            add_member_result(&mut results, "resolved");
-            add_member_result(&mut results, "publish_ambiguous");
-        }
-        None => {
-            if summon.control.outcomes.is_none() {
-                add_member_result(&mut results, "resolved");
-            }
-            results.extend(
-                command_failure_dispositions(summon)
-                    .into_iter()
-                    .map(|disposition| {
-                        Name::new(disposition.key()).expect("fixed result is a name")
-                    }),
-            );
-        }
-    }
-    if can_cancel {
-        add_member_result(&mut results, "cancelled");
-    }
-    if let Some(outcomes) = &summon.control.outcomes {
-        results.extend(outcomes.keys().cloned());
-    }
-    results
-}
-
-fn add_member_result(results: &mut BTreeSet<Name>, value: &str) {
-    results.insert(Name::new(value).expect("fixed result is a name"));
 }
 
 /// Static disposition classes for an ordinary command Summon. These are the

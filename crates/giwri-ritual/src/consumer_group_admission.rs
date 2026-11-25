@@ -1,10 +1,11 @@
 //! Co-admission and ordering checks for static concurrency groups.
 
 use crate::{
-    AdmissionSkeleton, ConsumerDependencySource, ConsumerDependencyUse, ConsumerGraph,
-    ConsumerGraphError, ConsumerGraphNode, consumer_dependencies, normalize_authored_admission,
+    AdmissionCondition, AdmissionSkeleton, ConsumerDependencySource, ConsumerDependencyUse,
+    ConsumerGraph, ConsumerGraphError, ConsumerGraphNode, normalize_authored_admission,
+    summon_dependencies,
 };
-use giwri_grammar::{AdmissionAtom, AdmissionValueSource, ConsumerControl, ConsumerRitual, Name};
+use giwri_grammar::{ConsumerRitual, ConsumerSummon, Name};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A failure to prove that a static group is admitted together.
@@ -29,7 +30,7 @@ pub enum GroupAdmissionError {
 /// One normalized alternative and its causal requirements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsumerAdmissionAlternative {
-    pub atoms: Vec<AdmissionAtom>,
+    pub atoms: Vec<AdmissionCondition>,
     pub requirements: BTreeSet<ConsumerGraphNode>,
     pub frontier: BTreeSet<ConsumerGraphNode>,
     /// Empty for first-visit admissions; atom-only frontier for continuations.
@@ -66,10 +67,9 @@ pub fn compile_consumer_admissions(
         {
             continue;
         }
-        let control = &summon.control;
-        let first = alternatives(name, control, &skeleton, previous_inputs, limit, false)?;
-        let again = if control.again.is_some() {
-            alternatives(name, control, &skeleton, previous_inputs, limit, true)?
+        let first = alternatives(name, summon, &skeleton, previous_inputs, limit, false)?;
+        let again = if summon.control.again.is_some() {
+            alternatives(name, summon, &skeleton, previous_inputs, limit, true)?
         } else {
             Vec::new()
         };
@@ -147,7 +147,7 @@ pub fn validate_group_admissions(
             }
             let alternatives = alternatives(
                 member,
-                &summon.control,
+                summon,
                 &skeleton,
                 previous_inputs,
                 alternative_limit,
@@ -171,12 +171,13 @@ pub fn validate_group_admissions(
 
 fn alternatives(
     member: &Name,
-    control: &ConsumerControl,
+    summon: &ConsumerSummon,
     skeleton: &AdmissionSkeleton<ConsumerGraphNode>,
     previous_inputs: &BTreeSet<(Name, usize)>,
     limit: usize,
     continuing: bool,
 ) -> Result<Vec<ConsumerAdmissionAlternative>, GroupAdmissionError> {
+    let control = &summon.control;
     let when = if continuing {
         control.again.clone()
     } else {
@@ -196,7 +197,7 @@ fn alternatives(
         }
         vec![Vec::new()]
     };
-    let requirements: BTreeSet<_> = consumer_dependencies(control)
+    let requirements: BTreeSet<_> = summon_dependencies(summon)
         .into_iter()
         .filter_map(|dependency| {
             let state_source = matches!(
@@ -207,7 +208,9 @@ fn alternatives(
                 ConsumerDependencyUse::Input { index, optional } => {
                     !optional && !previous_inputs.contains(&(member.clone(), index))
                 }
-                ConsumerDependencyUse::InputGuard { .. } | ConsumerDependencyUse::Stdin => true,
+                ConsumerDependencyUse::InputGuard { .. }
+                | ConsumerDependencyUse::Stdin
+                | ConsumerDependencyUse::Publish => true,
                 ConsumerDependencyUse::Initial(_) => !continuing && control.max_visits.is_some(),
                 ConsumerDependencyUse::Previous(_) => continuing,
                 _ => false,
@@ -230,13 +233,13 @@ fn alternatives(
         .into_iter()
         .map(|atoms| {
             let mut all = requirements.clone();
-            all.extend(atoms.iter().filter_map(atom_node));
+            all.extend(atoms.iter().filter_map(AdmissionCondition::node));
             let frontier = skeleton
                 .frontier(&all)
                 .map_err(|error| GroupAdmissionError::Graph(ConsumerGraphError::Skeleton(error)))?;
             let decision_point = if continuing {
                 skeleton
-                    .frontier(&atoms.iter().filter_map(atom_node).collect())
+                    .frontier(&atoms.iter().filter_map(AdmissionCondition::node).collect())
                     .map_err(|error| {
                         GroupAdmissionError::Graph(ConsumerGraphError::Skeleton(error))
                     })?
@@ -251,26 +254,4 @@ fn alternatives(
             })
         })
         .collect()
-}
-
-pub(crate) fn atom_node(atom: &AdmissionAtom) -> Option<ConsumerGraphNode> {
-    match atom {
-        AdmissionAtom::Outcome { producer, .. } | AdmissionAtom::Disposition { producer, .. } => {
-            Some(ConsumerGraphNode::Named(producer.clone()))
-        }
-        AdmissionAtom::Exhausted(name) => Some(ConsumerGraphNode::Exhaustion(name.clone())),
-        AdmissionAtom::Value { path, .. } => match &path.source {
-            AdmissionValueSource::Slot(slot) => {
-                Some(ConsumerGraphNode::Named(slot.producer.clone()))
-            }
-            AdmissionValueSource::Disposition(name)
-            | AdmissionValueSource::State { entry: name, .. }
-            | AdmissionValueSource::Iteration { entry: name, .. } => {
-                Some(ConsumerGraphNode::Named(name.clone()))
-            }
-            AdmissionValueSource::Invocation(_)
-            | AdmissionValueSource::ProjectCapture
-            | AdmissionValueSource::ExpansionItem => None,
-        },
-    }
 }

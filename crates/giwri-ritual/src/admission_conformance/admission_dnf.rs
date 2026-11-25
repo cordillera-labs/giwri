@@ -1,5 +1,12 @@
 //! Predicate alternatives preserve their atoms and authored ordering.
-use giwri_ritual::{AdmissionPredicate as P, normalize_admission};
+use giwri_grammar::Name;
+use giwri_ritual::{
+    AdmissionCondition, AdmissionPredicate as P, ConsumerGraphNode, normalize_admission,
+};
+
+fn n(value: &str) -> Name {
+    Name::new(value).unwrap()
+}
 
 #[test]
 fn conjunction_distributes_over_alternatives() {
@@ -55,4 +62,70 @@ fn normalizes_the_parsed_consumer_predicate() {
     assert_eq!(alternatives[0].len(), 2);
     assert_eq!(alternatives[0][0], alternatives[1][0]);
     assert_ne!(alternatives[0][1], alternatives[1][1]);
+}
+
+fn authored(text: &str) -> Vec<Vec<AdmissionCondition>> {
+    let value: toml::Value = toml::from_str(text).unwrap();
+    let parsed = giwri_grammar::AdmissionPredicate::from_authored(&value, "when").unwrap();
+    giwri_ritual::normalize_authored_admission(&parsed, 8).unwrap()
+}
+
+fn labels(producer: &str, labels: &[&str]) -> AdmissionCondition {
+    AdmissionCondition::Outcome {
+        producer: n(producer),
+        any_of: labels.iter().map(|label| n(label)).collect(),
+    }
+}
+
+#[test]
+fn a_disjunction_of_one_classifiers_labels_is_one_membership_test() {
+    assert_eq!(
+        authored("any = [{ producer = 'c', outcome = 'x' }, { producer = 'c', outcome = 'y' }]"),
+        vec![vec![labels("c", &["x", "y"])]]
+    );
+    assert_eq!(
+        authored(
+            "all = [{ exhausted = 'l' }, { any = [{ producer = 'c', outcome = 'y' }, { producer = 'c', outcome = 'x' }] }]"
+        ),
+        vec![vec![
+            AdmissionCondition::Exhausted(n("l")),
+            labels("c", &["x", "y"])
+        ]]
+    );
+}
+
+#[test]
+fn disjunctions_over_several_facts_stay_competing_alternatives() {
+    for text in [
+        "any = [{ producer = 'c', outcome = 'x' }, { producer = 'd', outcome = 'y' }]",
+        "any = [{ producer = 'c', outcome = 'x' }, { producer = 'c', disposition = 'execution_failed' }]",
+        "any = [{ producer = 'c', outcome = 'x' }, { all = [{ producer = 'c', outcome = 'y' }] }]",
+    ] {
+        assert_eq!(authored(text).len(), 2, "{text}");
+    }
+}
+
+#[test]
+fn every_condition_names_the_node_it_tests() {
+    let node = |text: &str| authored(text)[0][0].node();
+    let named = |name: &str| Some(ConsumerGraphNode::Named(n(name)));
+    assert_eq!(node("producer = 'c'\noutcome = 'x'"), named("c"));
+    assert_eq!(node("producer = 'c'\ndisposition = 'resolved'"), named("c"));
+    assert_eq!(node("value = 'c.slot.field'\neq = true"), named("c"));
+    assert_eq!(
+        node("value = 'c.disposition.outcome'\neq = 'x'"),
+        named("c")
+    );
+    assert_eq!(node("value = 'c.state.s'\neq = 'x'"), named("c"));
+    assert_eq!(node("value = 'c.iteration.number'\neq = 1"), named("c"));
+    assert_eq!(
+        node("exhausted = 'l'"),
+        Some(ConsumerGraphNode::Exhaustion(n("l")))
+    );
+    for text in [
+        "value = 'invocation.a'\neq = 1",
+        "value = 'expansion.item.a'\neq = 1",
+    ] {
+        assert_eq!(node(text), None, "{text}");
+    }
 }

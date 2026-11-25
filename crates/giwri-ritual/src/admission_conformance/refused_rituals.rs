@@ -1,0 +1,753 @@
+//! One Ritual per way to be refused: which rule, and where.
+
+use super::validated_fixtures::validate;
+use crate::admission_scopes::place_within;
+use crate::consumer_ritual_validation::analyzed;
+use giwri_grammar::ConsumerRitual;
+use giwri_ritual::{ConsumerRefusalCode as Code, derive_result_alphabets};
+use std::collections::BTreeSet;
+
+const HEAD: &str = "[ritual]\nname = \"r\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.argument.n]\nkind = \"json\"\nshape = { type = \"integer\", min = 1, max = 3 }\n";
+
+/// A gate with one JSON slot, one collection, and two exclusive outcomes.
+const GATE: &str = "binding = [{ kind = \"create\", path = \"/out/\" }]
+slots.v = { path = \"/out/v.json\", kind = \"json\", shape = { type = \"object\", fields = { k = { type = \"enum\", values = [\"x\", \"y\"] }, n = { type = \"integer\", min = 0, max = 9 } } } }
+outcomes.x = { value = \"v.k\", eq = \"x\" }
+outcomes.y = { value = \"v.k\", eq = \"y\" }
+";
+const FILE: &str = "binding = [{ kind = \"create\", path = \"/out/\" }]\nslots.f = { path = \"/out/f\", kind = \"file\" }\n";
+const ITEMS: &str = "binding = [{ kind = \"create\", path = \"/out/\" }]\nslots.items = { path = \"/out/items\", kind = \"collection\" }\n";
+
+fn summon(name: &str, body: &str) -> String {
+    format!("[ritual.summon.{name}]\ncommand = [\"x\"]\n{body}")
+}
+
+fn assert_refused(code: Code, location: &str, parts: &[&str]) {
+    let source = format!("{HEAD}{}", parts.concat());
+    let refusal = validate(&source).unwrap_err();
+    assert_eq!(
+        (refusal.code(), refusal.location()),
+        (code, location),
+        "{refusal}\n{source}"
+    );
+    assert!(!refusal.message().is_empty());
+}
+
+fn assert_accepted(parts: &[&str]) {
+    let source = format!("{HEAD}{}", parts.concat());
+    assert_eq!(validate(&source).map(drop), Ok(()), "{source}");
+}
+
+#[test]
+fn a_runtime_must_be_selected_and_declared() {
+    let one = |body: &str| format!("{HEAD}{}", summon("a", body));
+    let code = |source: &str| validate(source).unwrap_err().code();
+    assert_eq!(code(&one("runtime = \"other\"\n")), Code::UndeclaredRuntime);
+    assert_eq!(
+        code(&one("").replace("default-runtime = \"local\"\n", "")),
+        Code::UnselectedRuntime
+    );
+    assert_eq!(
+        code(&one("reuse = \"exact\"\n").replace(
+            "[ritual.runtime.local]\n",
+            "[ritual.runtime.local]\ncapabilities = [\"network\"]\n"
+        )),
+        Code::EffectfulExactReuse
+    );
+}
+
+#[test]
+fn an_expansion_names_a_template_and_a_collection() {
+    let a = summon(
+        "a",
+        &format!("{ITEMS}slots.f = {{ path = \"/out/f\", kind = \"file\" }}\n"),
+    );
+    let item = "input = [{ from = \"expansion.item\", target = \"/in/i\", access = \"read\" }]\n";
+    let t = summon("t", item);
+    let site = |template: &str, collection: &str| {
+        format!(
+            "[ritual.expansion.e]\ntemplate = \"{template}\"\ncollection = \"{collection}\"\nkey = \"key\"\n"
+        )
+    };
+    let refused = |key: &str, parts: &[&str]| {
+        assert_refused(
+            Code::InvalidExpansion,
+            &format!("ritual.expansion.e.{key}"),
+            parts,
+        );
+    };
+    refused("template", &[&a, &t, &site("ghost", "a.items")]);
+    refused("collection", &[&a, &t, &site("t", "ghost.items")]);
+    refused("collection", &[&a, &t, &site("t", "a.f")]);
+    refused("collection", &[&a, &t, &site("t", "a.ghost")]);
+    refused(
+        "template",
+        &[
+            &a,
+            "[ritual.summon.t]\npublish = { from = \"a.f\", destination = \"out.txt\" }\n",
+            &site("t", "a.items"),
+        ],
+    );
+    assert_refused(
+        Code::UnsupportedTemplate,
+        "ritual.expansion.f.template",
+        &[
+            &a,
+            &t,
+            &site("t", "a.items"),
+            &site("t", "a.items").replace("expansion.e", "expansion.f"),
+        ],
+    );
+    for own in [
+        "after = [\"a\"]\n",
+        "max_visits = { from = \"invocation.n\" }\n",
+    ] {
+        assert_refused(
+            Code::UnsupportedTemplate,
+            "ritual.summon.t",
+            &[&a, &t, own, &site("t", "a.items")],
+        );
+    }
+    assert_refused(
+        Code::InvalidTemplate,
+        "ritual.summon.t.input",
+        &[&a, &summon("t", ""), &site("t", "a.items")],
+    );
+    assert_refused(Code::InvalidTemplate, "ritual.summon.t.input", &[&a, &t]);
+    let gather = |slot: &str| {
+        format!(
+            "[ritual.gather.g]\nexpansion = \"e\"\nmember-slot = \"{slot}\"\nslots.population = {{ kind = \"collection\" }}\n"
+        )
+    };
+    assert_refused(
+        Code::InvalidGather,
+        "ritual.gather.g",
+        &[&a, &t, &site("t", "a.items"), &gather("ghost")],
+    );
+    assert_refused(
+        Code::InvalidGather,
+        "ritual.gather.g",
+        &[&a, &gather("ghost")],
+    );
+}
+
+#[test]
+fn a_group_names_distinct_declared_members() {
+    let group = |name: &str, members: &str| {
+        format!(
+            "[ritual.group.{name}]\nmembers = [{members}]\noutcomes.ok = {{ all = \"resolved\" }}\n"
+        )
+    };
+    let (a, b) = (summon("a", FILE), summon("b", "after = [\"a\"]\n"));
+    assert_refused(
+        Code::InvalidGroup,
+        "ritual.group.g.members",
+        &[&a, &b, &group("g", "\"ghost\"")],
+    );
+    assert_refused(
+        Code::UnsupportedGroupMember,
+        "ritual.group.h.members",
+        &[&a, &b, &group("g", "\"b\""), &group("h", "\"b\"")],
+    );
+    // A loop entry is admitted again without the rest of the group.
+    assert_refused(
+        Code::UnsupportedGroupMember,
+        "ritual.group.g.members",
+        &[
+            &a,
+            &summon(
+                "b",
+                "after = [\"a\"]\nmax_visits = { from = \"invocation.n\" }\nagain = { producer = \"h\", outcome = \"x\" }\n",
+            ),
+            &summon("h", &format!("after = [\"b\"]\n{GATE}")),
+            &summon("c", "after = [\"a\"]\n"),
+            &group("g", "\"b\", \"c\""),
+        ],
+    );
+    assert_refused(
+        Code::GroupMemberAncestor,
+        "ritual.group.g.members",
+        &[
+            &a,
+            &b,
+            &summon("c", "after = [\"b\"]\n"),
+            &group("g", "\"b\", \"c\""),
+        ],
+    );
+    assert_refused(
+        Code::GroupMembersNotCoAdmitted,
+        "ritual.group.g.members",
+        &[
+            &summon("a", GATE),
+            &summon("b", "when = { producer = \"a\", outcome = \"x\" }\n"),
+            &summon("c", "when = { producer = \"a\", outcome = \"y\" }\n"),
+            &group("g", "\"b\", \"c\""),
+        ],
+    );
+}
+
+#[test]
+fn a_member_is_read_only_under_unanimity() {
+    let group = "[ritual.group.g]\nmembers = [\"b\", \"c\"]\noutcomes.ok = { all = \"resolved\" }\noutcomes.mixed = { fewer-than = \"100%\", of = \"resolved\" }\n";
+    let b = summon("b", &format!("after = [\"a\"]\n{FILE}"));
+    let c = summon("c", "after = [\"a\"]\n");
+    let read = "input = [{ from = \"b.f\", target = \"/in/f\", access = \"read\" }]\n";
+    let reader = |when: &str| summon("d", &format!("{when}{read}"));
+    let a = summon("a", "");
+    let parts = |reader: &str| {
+        [
+            a.clone(),
+            b.clone(),
+            c.clone(),
+            reader.to_owned(),
+            group.to_owned(),
+        ]
+        .concat()
+    };
+    assert_accepted(&[&parts(&reader(
+        "when = { producer = \"g\", outcome = \"ok\" }\n",
+    ))]);
+    assert_refused(
+        Code::MemberReadNotUnderAll,
+        "ritual.summon.d.input[0]",
+        &[&parts(&reader(""))],
+    );
+    assert_refused(
+        Code::MemberReadNotUnderAll,
+        "ritual.summon.d.input[0]",
+        &[&parts(&reader(
+            "when = { producer = \"g\", outcome = \"mixed\" }\n",
+        ))],
+    );
+    assert_refused(
+        Code::PredicateNamesCohortMember,
+        "ritual.summon.d.when",
+        &[&parts(&summon(
+            "d",
+            "when = { producer = \"b\", disposition = \"resolved\" }\n",
+        ))],
+    );
+}
+
+#[test]
+fn an_input_is_declared_once_and_never_reads_its_own_current_output() {
+    let twice = "input = [{ from = \"a.f\", target = \"/in/f\", access = \"read\" }, { from = \"a.f\", target = \"/in/f\", access = \"read\" }]\n";
+    assert_refused(
+        Code::DuplicateInput,
+        "ritual.summon.b.input[1]",
+        &[&summon("a", FILE), &summon("b", twice)],
+    );
+    for own in [
+        format!("{FILE}input = [{{ from = \"a.f\", target = \"/in/f\", access = \"read\" }}]\n"),
+        format!(
+            "{FILE}input = [{{ from = \"a.disposition\", target = \"/in/f\", access = \"read\" }}]\n"
+        ),
+        format!(
+            "{FILE}input = [{{ evidence-from = \"a.f\", target = \"/in/f\", access = \"read\" }}]\n"
+        ),
+    ] {
+        assert_refused(
+            Code::NonOptionalBackEdgeInput,
+            "ritual.summon.a.input[0]",
+            &[&summon("a", &own)],
+        );
+    }
+    assert_refused(
+        Code::NonOptionalBackEdgeInput,
+        "ritual.summon.a.stdin",
+        &[&summon(
+            "a",
+            &format!("{FILE}stdin = {{ from = \"a.f\" }}\n"),
+        )],
+    );
+    assert_refused(
+        Code::InvalidInput,
+        "ritual.summon.b.input[0]",
+        &[
+            &summon("a", FILE),
+            &summon(
+                "b",
+                "input = [{ from = \"a.ghost\", target = \"/in/f\", access = \"read\" }]\n",
+            ),
+        ],
+    );
+    assert_accepted(&[
+        &summon("a", FILE),
+        &summon("b", "stdin = { from = \"a.f\" }\n"),
+    ]);
+    assert_refused(
+        Code::InvalidInput,
+        "ritual.summon.b.stdin",
+        &[
+            &summon("a", FILE),
+            &summon("b", "stdin = { from = \"a.ghost\" }\n"),
+        ],
+    );
+    assert_refused(
+        Code::UnsupportedOptionalSource,
+        "ritual.summon.b.input[0]",
+        &[
+            &summon("a", ""),
+            &summon(
+                "b",
+                "after = [\"a\"]\ninput = [{ from = \"project.capture\", target = \"/in/f\", access = \"read\", optional = true }]\n",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn inputs_and_bindings_may_not_overlap() {
+    assert_refused(
+        Code::DeclaredScopeConflict,
+        "ritual.summon.b.binding[0].path",
+        &[
+            &summon("a", FILE),
+            &summon(
+                "b",
+                &format!(
+                    "{FILE}input = [{{ from = \"a.f\", target = \"/out/\", access = \"read\" }}]\n"
+                ),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_boundary_summon_neither_decides_nor_loops() {
+    let publish = |extra: &str| {
+        format!(
+            "[ritual.summon.p]\npublish = {{ from = \"a.f\", destination = \"out.txt\" }}\n{extra}"
+        )
+    };
+    let a = summon("a", FILE);
+    assert_accepted(&[&a, &publish("")]);
+    assert_accepted(&[
+        &a,
+        "[ritual.summon.c]\nafter = [\"a\"]\ncapture = { source = \"incoming/\" }\nslots.tree = { kind = \"tree\" }\n",
+    ]);
+    assert_refused(
+        Code::InvalidBoundary,
+        "ritual.summon.p.outcomes",
+        &[&a, &publish("outcomes.x = { exit = 1 }\n")],
+    );
+    assert_refused(
+        Code::InvalidBoundary,
+        "ritual.summon.p.again",
+        &[
+            &a,
+            &publish("again = { producer = \"a\", disposition = \"resolved\" }\n"),
+        ],
+    );
+    for from in ["a.items", "ghost.f", "a.ghost", "p.f"] {
+        assert_refused(
+            Code::InvalidBoundary,
+            "ritual.summon.p.publish.from",
+            &[
+                &a,
+                "slots.items = { path = \"/out/items\", kind = \"collection\" }\n",
+                &publish("").replace("a.f", from),
+            ],
+        );
+    }
+}
+
+#[test]
+fn an_ambiguous_publication_is_never_repeated_automatically() {
+    let a = summon("a", FILE);
+    let publish = "[ritual.summon.p]\npublish = { from = \"a.f\", destination = \"out.txt\" }\n";
+    let again = |when: &str| {
+        format!(
+            "[ritual.summon.q]\npublish = {{ from = \"a.f\", destination = \"other.txt\" }}\nwhen = {{ producer = \"p\", disposition = \"{when}\" }}\n"
+        )
+    };
+    assert_accepted(&[&a, publish, &again("resolved")]);
+    assert_refused(
+        Code::AutomaticRepublish,
+        "ritual.summon.q.when",
+        &[&a, publish, &again("publish_ambiguous")],
+    );
+    let group = |outcome: &str| {
+        format!(
+            "[ritual.group.g]\nmembers = [\"p\"]\noutcomes.ok = {{ all = \"resolved\" }}\noutcomes.other = {{ fewer-than = \"100%\", of = \"resolved\" }}\n[ritual.summon.q]\npublish = {{ from = \"a.f\", destination = \"other.txt\" }}\nwhen = {{ producer = \"g\", outcome = \"{outcome}\" }}\n"
+        )
+    };
+    assert_accepted(&[&a, publish, &group("ok")]);
+    assert_refused(
+        Code::AutomaticRepublish,
+        "ritual.summon.q.when",
+        &[&a, publish, &group("other")],
+    );
+}
+
+#[test]
+fn a_predicate_names_a_declared_fact() {
+    let b = |when: &str| summon("b", &format!("when = {{ {when} }}\n"));
+    let refused = |code: Code, when: &str| {
+        assert_refused(
+            code,
+            "ritual.summon.b.when",
+            &[&summon("a", GATE), &b(when)],
+        );
+    };
+    refused(
+        Code::InvalidPredicate,
+        "producer = \"a\", outcome = \"ghost\"",
+    );
+    refused(Code::InvalidPredicate, "exhausted = \"a\"");
+    refused(
+        Code::UnsupportedValueTest,
+        "value = \"a.disposition.kind\", eq = \"resolved\"",
+    );
+    refused(
+        Code::UnsupportedValueTest,
+        "all = [{ producer = \"a\", outcome = \"x\" }, { value = \"a.disposition.kind\", eq = \"resolved\" }]",
+    );
+    assert_refused(
+        Code::UnsatisfiableAdmission,
+        "ritual.summon.b.when",
+        &[
+            &summon("a", GATE),
+            &b(
+                "all = [{ producer = \"a\", outcome = \"x\" }, { producer = \"a\", outcome = \"y\" }]",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn every_root_is_a_declared_entry() {
+    let two = |entries: &str, parts: &str| {
+        let source = format!("{HEAD}{parts}").replacen("[\"a\"]", entries, 1);
+        let refusal = validate(&source).unwrap_err();
+        (refusal.code(), refusal.location().to_owned())
+    };
+    let (a, b) = (summon("a", FILE), summon("b", "after = [\"a\"]\n"));
+    let entry = |location: &str| (Code::InvalidEntry, location.to_owned());
+    assert_eq!(two("[\"a\", \"ghost\"]", &a), entry("ritual.entries"));
+    assert_eq!(
+        two("[\"a\", \"b\"]", &[a.as_str(), &b].concat()),
+        entry("ritual.entries")
+    );
+    assert_eq!(
+        two("[\"a\"]", &[a.as_str(), &summon("c", "")].concat()),
+        entry("ritual.summon.c")
+    );
+}
+
+#[test]
+fn a_fact_names_a_declared_producer() {
+    assert_refused(
+        Code::UnknownProducer,
+        "ritual",
+        &[&summon("a", ""), &summon("b", "after = [\"ghost\"]\n")],
+    );
+}
+
+/// A loop of `a` and the gate `g`, which decides whether it continues.
+fn looped(entry: &str, rest: &str) -> String {
+    [
+        summon(
+            "a",
+            &format!("{FILE}max_visits = {{ from = \"invocation.n\" }}\nagain = {{ producer = \"g\", outcome = \"x\" }}\n{entry}"),
+        ),
+        summon("g", &format!("after = [\"a\"]\n{GATE}")),
+        rest.to_owned(),
+    ]
+    .concat()
+}
+
+#[test]
+fn a_loop_has_a_budget_and_a_way_back() {
+    assert_accepted(&[&looped("", "")]);
+    assert_refused(
+        Code::BackEdgeWithoutMaxVisits,
+        "ritual.summon.a",
+        &[&looped("", "").replace("max_visits = { from = \"invocation.n\" }\n", "")],
+    );
+    assert_refused(
+        Code::MaxVisitsWithoutBackEdge,
+        "ritual.summon.a",
+        &[&summon("a", "max_visits = { from = \"invocation.n\" }\n")],
+    );
+    assert_refused(
+        Code::InvalidLoopBudget,
+        "ritual",
+        &[&looped("", "").replace("invocation.n", "invocation.ghost")],
+    );
+    assert_refused(
+        Code::BackEdgeOnNonMember,
+        "ritual.summon.b",
+        &[
+            &summon("a", GATE),
+            &summon(
+                "b",
+                "after = [\"a\"]\nmax_visits = { from = \"invocation.n\" }\nagain = { producer = \"a\", outcome = \"x\" }\n",
+            ),
+        ],
+    );
+    assert_refused(
+        Code::UngatedAgain,
+        "ritual.summon.a.again",
+        &[&looped("", "").replace(
+            "again = { producer = \"g\", outcome = \"x\" }",
+            "again = { producer = \"g\", disposition = \"resolved\" }",
+        )],
+    );
+    assert_refused(
+        Code::UnboundedCycle,
+        "ritual.summon.b",
+        &[
+            &summon("a", ""),
+            &summon("b", "after = [\"a\", \"c\"]\n"),
+            &summon("c", "after = [\"b\"]\n"),
+        ],
+    );
+}
+
+#[test]
+fn state_is_carried_around_its_own_loop() {
+    let state = |initial: &str, previous: &str| {
+        format!(
+            "state.s = {{ kind = \"file\", initial = \"{initial}\", previous = \"{previous}\" }}\n"
+        )
+    };
+    let parts = |state: &str| {
+        [
+            summon("a", FILE),
+            summon(
+                "b",
+                &format!(
+                    "{FILE}max_visits = {{ from = \"invocation.n\" }}\nagain = {{ producer = \"g\", outcome = \"x\" }}\n{state}"
+                ),
+            ),
+            summon("g", &format!("after = [\"b\"]\n{GATE}")),
+        ]
+        .concat()
+    };
+    assert_accepted(&[&parts(&state("a.f", "b.f"))]);
+    for (initial, previous) in [("ghost.f", "b.f"), ("a.f", "g.v"), ("g.v", "b.f")] {
+        assert_refused(
+            Code::InvalidState,
+            "ritual.summon.b.state.s",
+            &[&parts(&state(initial, previous))],
+        );
+    }
+    assert_refused(
+        Code::BackEdgeOnNonMember,
+        "ritual.summon.b",
+        &[&parts(&state("a.f", "a.f"))],
+    );
+    assert_refused(
+        Code::UnboundedCycle,
+        "ritual.summon.b",
+        &[&parts(&state("b.f", "b.f"))],
+    );
+}
+
+#[test]
+fn leaving_a_loop_waits_for_its_last_visit() {
+    // `b` has one occurrence per visit, and the next loop would consume all
+    // of them.
+    let second = [
+        summon(
+            "b",
+            "after = [\"g\"]\n",
+        ),
+        summon(
+            "c",
+            "after = [\"b\"]\nmax_visits = { from = \"invocation.n\" }\nagain = { producer = \"h\", outcome = \"x\" }\n",
+        ),
+        summon("h", &format!("after = [\"c\"]\n{GATE}")),
+    ]
+    .concat();
+    assert_refused(
+        Code::ExitNotGated,
+        "ritual.summon.b",
+        &[&looped("", &second)],
+    );
+    assert_accepted(&[&looped(
+        "",
+        &second.replace(
+            "after = [\"g\"]",
+            "when = { producer = \"g\", outcome = \"y\" }",
+        ),
+    )]);
+    assert_refused(
+        Code::ParallelSiblingLoops,
+        "ritual.summon.a",
+        &[&looped(
+            "",
+            &[
+                summon(
+                    "c",
+                    "max_visits = { from = \"invocation.n\" }\nagain = { producer = \"h\", outcome = \"x\" }\n",
+                ),
+                summon("h", &format!("after = [\"c\"]\n{GATE}")),
+                summon("j", "after = [\"a\", \"c\"]\n"),
+            ]
+            .concat(),
+        )],
+    );
+}
+
+#[test]
+fn a_loop_of_one_visit_never_continues() {
+    let source = format!("{HEAD}{}", looped("", "")).replace("max = 3", "max = 1");
+    assert_eq!(validate(&source).map(drop), Ok(()));
+}
+
+#[test]
+fn an_outer_loop_may_continue_without_entering_the_loop_inside_it() {
+    // `g` continues the outer loop itself, or lets the inner loop decide.
+    let inner = [
+        summon(
+            "c",
+            "when = { producer = \"g\", outcome = \"y\" }\nmax_visits = { from = \"invocation.n\" }\nagain = { producer = \"h\", outcome = \"x\" }\n",
+        ),
+        summon("h", &format!("after = [\"c\"]\n{GATE}")),
+        summon("s", "when = { producer = \"h\", outcome = \"y\" }\n"),
+    ]
+    .concat();
+    let nested = looped("", &inner).replacen(
+        "again = { producer = \"g\", outcome = \"x\" }",
+        "again = { any = [{ producer = \"g\", outcome = \"x\" }, { exhausted = \"c\" }] }",
+        1,
+    );
+    assert_accepted(&[&nested]);
+}
+
+/// Two loops in sequence, `a`..`g` and then `c`..`h`.
+fn two_loops(rest: &str) -> String {
+    looped(
+        "",
+        &[
+            summon(
+                "c",
+                "when = { producer = \"g\", outcome = \"y\" }\nmax_visits = { from = \"invocation.n\" }\nagain = { producer = \"h\", outcome = \"x\" }\n",
+            ),
+            summon("h", &format!("after = [\"c\"]\n{GATE}")),
+            rest.to_owned(),
+        ]
+        .concat(),
+    )
+}
+
+#[test]
+fn alternatives_in_unrelated_loops_have_no_common_scope() {
+    // Each alternative holds on every continuing visit of its own loop.
+    let side = summon(
+        "s",
+        "when = { any = [{ all = [{ producer = \"k\", outcome = \"x\" }, { producer = \"g\", outcome = \"x\" }] }, { all = [{ producer = \"k\", outcome = \"y\" }, { producer = \"h\", outcome = \"x\" }] }] }\n",
+    );
+    let loops = two_loops(&side).replacen(
+        "command = [\"x\"]\n",
+        "command = [\"x\"]\nafter = [\"k\"]\n",
+        1,
+    );
+    let source = format!("{HEAD}{}{loops}", summon("k", GATE)).replacen("[\"a\"]", "[\"k\"]", 1);
+    let refusal = validate(&source).unwrap_err();
+    assert_eq!(
+        (refusal.code(), refusal.location()),
+        (Code::ScopesNotOnOneChain, "ritual.summon.s")
+    );
+}
+
+#[test]
+fn a_guarded_input_is_decided_where_it_is_read() {
+    let reader = summon(
+        "j",
+        "input = [{ from = \"z.f\", target = \"/in/f\", access = \"read\", when = { producer = \"g\", outcome = \"x\" } }]\n",
+    );
+    let loops = looped("", &reader).replacen(
+        "command = [\"x\"]\n",
+        "command = [\"x\"]\nafter = [\"z\"]\n",
+        1,
+    );
+    let source = format!("{HEAD}{}{loops}", summon("z", FILE)).replacen("[\"a\"]", "[\"z\"]", 1);
+    let refusal = validate(&source).unwrap_err();
+    assert_eq!(
+        (refusal.code(), refusal.location()),
+        (Code::UnsupportedGuardedInput, "ritual.summon.j.input[0]")
+    );
+}
+
+#[test]
+fn every_node_is_located_by_its_kind() {
+    let value: toml::Value = toml::from_str(include_str!(
+        "../../../giwri-cli/tests/fixtures/admission-feature-loop.toml"
+    ))
+    .unwrap();
+    let ritual = ConsumerRitual::from_authored(&value["ritual"], "ritual").unwrap();
+    let (_, analysis) = analyzed(&ritual, derive_result_alphabets).unwrap();
+    let mut model = analysis.model;
+    let located: BTreeSet<String> = (0..model.nodes.len())
+        .map(|node| model.location(node))
+        .collect();
+    for expected in [
+        "ritual.summon.implement",
+        "ritual.group.test_shards",
+        "ritual.expansion.code_reviews",
+        "ritual.gather.code_review_results",
+    ] {
+        assert!(located.contains(expected), "{expected}");
+    }
+    // Placement is bounded, and running out of rounds is a refusal.
+    let refusal = place_within(&mut model, 0).unwrap_err();
+    assert_eq!(refusal.code(), Code::ScopeNotConverged);
+}
+
+#[test]
+fn alternatives_are_mutually_exclusive() {
+    assert_refused(
+        Code::NonExclusiveAlternatives,
+        "ritual.summon.b.when",
+        &[
+            &summon("a", GATE),
+            &summon(
+                "b",
+                "when = { any = [{ producer = \"a\", outcome = \"x\" }, { producer = \"a\", disposition = \"resolved\" }] }\n",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn more_work_than_the_ceiling_is_refused() {
+    let wide = [
+        looped("", "").replace(FILE, ITEMS),
+        summon(
+            "t",
+            "input = [{ from = \"expansion.item\", target = \"/in/i\", access = \"read\" }]\n",
+        ),
+        "[ritual.expansion.e]\ntemplate = \"t\"\ncollection = \"a.items\"\nkey = \"key\"\n"
+            .to_owned(),
+    ]
+    .concat();
+    assert_accepted(&[&wide]);
+    let source = format!("{HEAD}{wide}").replace("max = 3", "max = 100");
+    let refusal = validate(&source).unwrap_err();
+    assert_eq!(
+        (refusal.code(), refusal.location()),
+        (Code::WorkCeilingExceeded, "ritual")
+    );
+}
+
+#[test]
+fn a_budget_of_too_many_alternatives_is_refused() {
+    let any = (0..9)
+        .map(|_| {
+            "{ any = [{ producer = \"a\", outcome = \"x\" }, { producer = \"b\", outcome = \"y\" }] }"
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    assert_refused(
+        Code::TooManyAlternatives,
+        "ritual.summon.c",
+        &[
+            &summon("a", GATE),
+            &summon("b", &format!("after = [\"a\"]\n{GATE}")),
+            &summon("c", &format!("when = {{ all = [{any}] }}\n")),
+        ],
+    );
+}

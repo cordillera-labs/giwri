@@ -5,6 +5,9 @@ use giwri_grammar::{
     SlotKind,
 };
 
+/// The refusal of a predicate over one member of a group or expansion.
+pub(crate) const NAMES_COHORT_MEMBER: &str = "a predicate cannot name an individual cohort member";
+
 /// A `when` or `again` atom names a missing or unsuitable fact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsumerPredicateError {
@@ -94,7 +97,7 @@ fn check_predicate(
                         .values()
                         .any(|site| &site.template == producer)
             }) {
-                return Err("a predicate cannot name an individual cohort member");
+                return Err(NAMES_COHORT_MEMBER);
             }
             match atom {
                 AdmissionAtom::Outcome { producer, outcome } => {

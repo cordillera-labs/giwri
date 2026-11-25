@@ -28,8 +28,9 @@ use crate::document_normalization::{
 };
 use giwri_domain::CanonicalJson;
 use giwri_domain::{ContentDigest, DigestDomain};
-use giwri_grammar::DefinitionError;
-use giwri_grammar::RitualDocument;
+use giwri_grammar::{
+    ConsumerRitualDocument, DefinitionError, DomainSchemas, FaultOverlay, RitualDocument,
+};
 use std::fmt;
 
 /// Why one authored text has no identity.
@@ -90,8 +91,8 @@ impl DocumentIdentity {
         let identity = Self {
             definition_text: ContentDigest::compute(DigestDomain::DefinitionText, text.as_bytes()),
             normalized_definition: normalized.definition,
-            normalized_fault_overlay: normalized.fault_overlay,
-            normalized_run_metadata: normalized.run_metadata,
+            normalized_fault_overlay: normalized.unchanged.fault_overlay,
+            normalized_run_metadata: normalized.unchanged.run_metadata,
         };
         Ok((identity, document))
     }
@@ -123,11 +124,71 @@ impl DocumentIdentity {
     }
 }
 
+/// The content identities a consumer-declared document has in this build.
+///
+/// There is no normalized-definition identity: the canonical record of the
+/// consumer-declared surface is not defined yet, and an identity taken before
+/// it is would not name the definition an execution will pin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConsumerDocumentIdentity {
+    definition_text: ContentDigest,
+    unchanged: UnchangedIdentities,
+}
+
+impl ConsumerDocumentIdentity {
+    /// Parses `text` and computes the identities of the document it spells,
+    /// returning both, as [`DocumentIdentity::compute`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IdentityError`] when `text` is not a well-formed
+    /// consumer-declared document, or holds metadata or a fault overlay with no
+    /// canonical form.
+    pub fn compute(text: &str) -> Result<(Self, ConsumerRitualDocument), IdentityError> {
+        let document = ConsumerRitualDocument::parse(text).map_err(IdentityError::Definition)?;
+        let unchanged = unchanged_identities(
+            &document.schemas,
+            document.fault_overlay.as_ref(),
+            document.metadata.as_ref(),
+        )
+        .map_err(IdentityError::Normalization)?;
+        let identity = Self {
+            definition_text: ContentDigest::compute(DigestDomain::DefinitionText, text.as_bytes()),
+            unchanged,
+        };
+        Ok((identity, document))
+    }
+
+    /// The exact authored bytes of the whole root document.
+    #[must_use]
+    pub const fn definition_text(&self) -> ContentDigest {
+        self.definition_text
+    }
+
+    /// The content identity of the `[fault_overlay]` domain.
+    #[must_use]
+    pub const fn normalized_fault_overlay(&self) -> Option<ContentDigest> {
+        self.unchanged.fault_overlay
+    }
+
+    /// The content identity of the `[metadata]` domain.
+    #[must_use]
+    pub const fn normalized_run_metadata(&self) -> Option<ContentDigest> {
+        self.unchanged.run_metadata
+    }
+}
+
+/// The identities of the two domains every document surface shares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct UnchangedIdentities {
+    fault_overlay: Option<ContentDigest>,
+    run_metadata: Option<ContentDigest>,
+}
+
 /// The identities taken over a parse alone, with no authored text in reach.
 struct NormalizedIdentities {
     definition: ContentDigest,
-    fault_overlay: Option<ContentDigest>,
-    run_metadata: Option<ContentDigest>,
+    unchanged: UnchangedIdentities,
 }
 
 /// Digests each present domain's canonical record.
@@ -137,25 +198,39 @@ struct NormalizedIdentities {
 fn normalized_identities(
     document: &RitualDocument,
 ) -> Result<NormalizedIdentities, NormalizationError> {
-    let fault_overlay = match &document.fault_overlay {
+    Ok(NormalizedIdentities {
+        unchanged: unchanged_identities(
+            &document.schemas,
+            document.fault_overlay.as_ref(),
+            document.metadata.as_ref(),
+        )?,
+        definition: digest_of(
+            DigestDomain::NormalizedDefinition,
+            &normalized_ritual_record(document),
+        ),
+    })
+}
+
+fn unchanged_identities(
+    schemas: &DomainSchemas,
+    fault_overlay: Option<&FaultOverlay>,
+    metadata: Option<&toml::Table>,
+) -> Result<UnchangedIdentities, NormalizationError> {
+    let fault_overlay = match fault_overlay {
         Some(overlay) => Some(digest_of(
             DigestDomain::NormalizedFaultOverlay,
-            &normalized_fault_overlay_record(&document.schemas, overlay)?,
+            &normalized_fault_overlay_record(schemas, overlay)?,
         )),
         None => None,
     };
-    let run_metadata = match &document.metadata {
+    let run_metadata = match metadata {
         Some(metadata) => Some(digest_of(
             DigestDomain::NormalizedRunMetadata,
             &normalized_run_metadata_record(metadata)?,
         )),
         None => None,
     };
-    Ok(NormalizedIdentities {
-        definition: digest_of(
-            DigestDomain::NormalizedDefinition,
-            &normalized_ritual_record(document),
-        ),
+    Ok(UnchangedIdentities {
         fault_overlay,
         run_metadata,
     })
@@ -168,6 +243,51 @@ fn digest_of(domain: DigestDomain, record: &CanonicalJson) -> ContentDigest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_consumer_document_shares_every_domain_it_does_not_change() {
+        let shared = "[metadata]\nnote = \"x\"\n[fault_overlay]\nroot_seed = \"b7f2\"\nderivation = \"giwri-fault-prng-v1\"\n[[fault_overlay.rule]]\ntarget = \"only\"\nfamily = \"process-kill\"\nprobability = 0.5\n";
+        let summon = "[ritual.summon.only]\ncommand = [\"true\"]\n";
+        let consumer = format!(
+            "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n{summon}{shared}"
+        );
+        let producer = format!(
+            "giwri_schema = \"0.5.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n{summon}{shared}"
+        );
+        let (identity, document) = ConsumerDocumentIdentity::compute(&consumer).unwrap();
+        let (other, _) = DocumentIdentity::compute(&producer).unwrap();
+        assert_eq!(document.ritual.summons.len(), 1);
+        assert_ne!(identity.definition_text(), other.definition_text());
+        assert!(identity.normalized_fault_overlay().is_some());
+        assert_eq!(
+            identity.normalized_fault_overlay(),
+            other.normalized_fault_overlay()
+        );
+        assert!(identity.normalized_run_metadata().is_some());
+        assert_eq!(
+            identity.normalized_run_metadata(),
+            other.normalized_run_metadata()
+        );
+    }
+
+    #[test]
+    fn a_consumer_document_is_refused_like_any_other() {
+        assert!(matches!(
+            ConsumerDocumentIdentity::compute("giwri_schema = "),
+            Err(IdentityError::Definition(_))
+        ));
+        let dated = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\ncommand = [\"true\"]\n[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n";
+        assert!(matches!(
+            ConsumerDocumentIdentity::compute(dated),
+            Err(IdentityError::Normalization(_))
+        ));
+        let overlay = dated
+            .replace("[metadata]\nstarted_at = 2026-08-23T10:00:00Z", "[fault_overlay]\nroot_seed = \"b\"\nderivation = \"d\"\n[[fault_overlay.rule]]\ntarget = \"other\"\nfamily = \"f\"\nprobability = 0.5");
+        assert!(matches!(
+            ConsumerDocumentIdentity::compute(&overlay),
+            Err(IdentityError::Definition(_))
+        ));
+    }
     use giwri_grammar::Name;
     use giwri_grammar::WORKED_EXAMPLE;
     use giwri_grammar::{FaultOverlay, FaultRule};

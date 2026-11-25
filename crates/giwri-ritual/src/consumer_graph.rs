@@ -4,7 +4,7 @@ use crate::{
     AdmissionLoop, AdmissionSkeleton, ConsumerDependencySource, ConsumerDependencyUse,
     LoopDeclaration, LoopForestError, SkeletonError, UndeliverableAnalysisInputs,
     UndeliverableCandidate, UndeliverableEdge, compute_loop_forest_from_skeletons,
-    consumer_dependencies,
+    consumer_dependencies, summon_dependencies,
 };
 use giwri_grammar::{
     AdmissionValueSource, ConsumerControl, ConsumerGroup, ConsumerInput, ConsumerInputSource, Name,
@@ -28,6 +28,7 @@ pub enum ConsumerGraphError {
     InvalidStateContract(crate::StateContractError),
     InvalidInputContract(crate::ConsumerInputError),
     InvalidPredicate(crate::ConsumerPredicateError),
+    InvalidResults(crate::ResultAlphabetError),
     InvalidTemplateItem {
         summon: Name,
         count: usize,
@@ -99,8 +100,29 @@ pub struct ConsumerGraph {
     loop_entries: BTreeMap<Name, bool>,
 }
 
+fn refuse_overlap(
+    cohort: &Name,
+    analysis: Result<crate::CohortAnalysis, crate::ConsumerCohortError>,
+) -> Result<(), ConsumerGraphError> {
+    let analysis = analysis.map_err(|error| ConsumerGraphError::InvalidCohort {
+        group: cohort.clone(),
+        error,
+    })?;
+    analysis
+        .overlaps
+        .into_iter()
+        .next()
+        .map_or(Ok(()), |overlap| {
+            Err(ConsumerGraphError::OverlappingCohort {
+                group: cohort.clone(),
+                overlap,
+            })
+        })
+}
+
 fn validate_authored_cohorts(
     ritual: &giwri_grammar::ConsumerRitual,
+    alphabets: &crate::ResultAlphabets,
 ) -> Result<(), ConsumerGraphError> {
     for (name, group) in &ritual.groups {
         if let Some(site_name) = group
@@ -121,20 +143,18 @@ fn validate_authored_cohorts(
                     error,
                 },
             )?;
+            refuse_overlap(
+                name,
+                crate::analyze_dynamic_cohort(
+                    alphabets,
+                    &site.template,
+                    &group.outcomes,
+                    group.fail_fast.as_ref(),
+                ),
+            )?;
             continue;
         }
-        let analysis = crate::analyze_static_cohort(ritual, name).map_err(|error| {
-            ConsumerGraphError::InvalidCohort {
-                group: name.clone(),
-                error,
-            }
-        })?;
-        if let Some(overlap) = analysis.overlaps.into_iter().next() {
-            return Err(ConsumerGraphError::OverlappingCohort {
-                group: name.clone(),
-                overlap,
-            });
-        }
+        refuse_overlap(name, crate::analyze_static_cohort(ritual, alphabets, name))?;
     }
     for (name, gather) in &ritual.gathers {
         if let Some(outcomes) = &gather.outcomes {
@@ -153,6 +173,13 @@ fn validate_authored_cohorts(
                     name.clone(),
                 ));
             }
+            let site = ritual.expansions.get(&gather.expansion).ok_or_else(|| {
+                ConsumerGraphError::UnknownNode(ConsumerGraphNode::Named(gather.expansion.clone()))
+            })?;
+            refuse_overlap(
+                name,
+                crate::analyze_dynamic_cohort(alphabets, &site.template, outcomes, None),
+            )?;
         }
     }
     Ok(())
@@ -176,11 +203,13 @@ fn undeliverable_input_producer(input: &ConsumerInput) -> Option<Name> {
 fn required_reader_anchor(usage: &ConsumerDependencyUse) -> bool {
     match usage {
         ConsumerDependencyUse::Input { optional, .. } => !optional,
+        ConsumerDependencyUse::Again | ConsumerDependencyUse::Previous(_) => false,
+        // A guarded source is required whenever its label holds, so its
+        // producer can precede the reader.
         ConsumerDependencyUse::GuardedInput { .. }
-        | ConsumerDependencyUse::Again
-        | ConsumerDependencyUse::Previous(_) => false,
-        ConsumerDependencyUse::InputGuard { .. }
+        | ConsumerDependencyUse::InputGuard { .. }
         | ConsumerDependencyUse::Stdin
+        | ConsumerDependencyUse::Publish
         | ConsumerDependencyUse::When
         | ConsumerDependencyUse::Initial(_)
         | ConsumerDependencyUse::Collection
@@ -338,7 +367,56 @@ fn project_undeliverable_candidate(
     }
 }
 
+/// The authored controls and expansion sites a graph is assembled from.
+pub(crate) fn graph_declarations(
+    ritual: &giwri_grammar::ConsumerRitual,
+) -> (
+    BTreeMap<Name, ConsumerControl>,
+    BTreeMap<Name, ConsumerGraphSite>,
+) {
+    let controls = ritual
+        .summons
+        .iter()
+        .map(|(name, summon)| (name.clone(), summon.control.clone()))
+        .collect();
+    let sites = ritual
+        .expansions
+        .iter()
+        .map(|(name, site)| {
+            (
+                name.clone(),
+                ConsumerGraphSite {
+                    template: site.template.clone(),
+                    collection_producer: site.collection.producer.clone(),
+                },
+            )
+        })
+        .collect();
+    (controls, sites)
+}
+
 impl ConsumerGraph {
+    /// Every named node and loop exhaustion, in node order.
+    #[must_use]
+    pub const fn nodes(&self) -> &BTreeSet<ConsumerGraphNode> {
+        &self.nodes
+    }
+
+    /// Every dependency as its source, target, and reason.
+    pub fn edges(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            &ConsumerGraphNode,
+            &ConsumerGraphNode,
+            &ConsumerDependencyUse,
+        ),
+    > {
+        self.edges
+            .iter()
+            .map(|edge| (&edge.source, &edge.target, &edge.usage))
+    }
+
     /// Assemble dependencies directly from the complete authored Ritual.
     ///
     /// # Errors
@@ -380,31 +458,26 @@ impl ConsumerGraph {
                 }
             })?;
         }
-        validate_authored_cohorts(ritual)?;
-        let controls = ritual
-            .summons
-            .iter()
-            .map(|(name, summon)| (name.clone(), summon.control.clone()))
-            .collect();
-        let sites = ritual
-            .expansions
-            .iter()
-            .map(|(name, site)| {
-                (
-                    name.clone(),
-                    ConsumerGraphSite {
-                        template: site.template.clone(),
-                        collection_producer: site.collection.producer.clone(),
-                    },
-                )
-            })
-            .collect();
+        let alphabets =
+            crate::derive_result_alphabets(ritual).map_err(ConsumerGraphError::InvalidResults)?;
+        validate_authored_cohorts(ritual, &alphabets)?;
+        let (controls, sites) = graph_declarations(ritual);
         let gathers = ritual
             .gathers
             .iter()
             .map(|(name, gather)| (name.clone(), gather.expansion.clone()))
             .collect();
-        Self::from_parts(&controls, &sites, &gathers, &ritual.groups)
+        let mut graph = Self::from_parts(&controls, &sites, &gathers, &ritual.groups)?;
+        for (name, summon) in &ritual.summons {
+            for dependency in summon_dependencies(summon) {
+                if let (ConsumerDependencySource::Node(producer), ConsumerDependencyUse::Publish) =
+                    (&dependency.source, &dependency.usage)
+                {
+                    graph.add_named(producer, name, ConsumerDependencyUse::Publish)?;
+                }
+            }
+        }
+        Ok(graph)
     }
 
     /// Assemble a graph with Summons only. Templates require site resolution
@@ -853,7 +926,10 @@ impl ConsumerGraph {
             .map_err(ConsumerGraphError::LoopForest)
     }
 
-    /// Required skeleton omits every optional input and each declared back edge.
+    /// Required skeleton omits every optional input and each declared back
+    /// edge. A guarded input stays: it is required whenever its label holds,
+    /// and it is never a previous-visit read, so its producer is ordered before
+    /// the reader in the same occurrence.
     ///
     /// # Errors
     ///
@@ -867,7 +943,6 @@ impl ConsumerGraph {
                 ConsumerDependencyUse::Again
                     | ConsumerDependencyUse::Previous(_)
                     | ConsumerDependencyUse::Input { optional: true, .. }
-                    | ConsumerDependencyUse::GuardedInput { .. }
             )
         })
     }
