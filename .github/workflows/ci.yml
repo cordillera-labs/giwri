@@ -356,7 +356,9 @@ jobs:
     # A failed classify fails safe to the full gate; a failed fast quality
     # preflight withholds the desktop build and dependency installation.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
-    runs-on: [self-hosted, linux]
+    # Stands in for a desktop capability label: the job needs the WebKitGTK
+    # development libraries, and a runner without them fails the gate.
+    runs-on: [self-hosted, linux, kernel-sandbox]
     steps:
       - uses: actions/checkout@v7
       - name: Node for the desktop application
@@ -430,7 +432,9 @@ jobs:
     # A failed classify fails safe to the full gate; a failed fast quality
     # preflight withholds the instrumented workspace build.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
-    runs-on: [self-hosted, linux]
+    # Non-root: the permission-denied witnesses fail when the runner is root,
+    # which reads and writes through any mode bits.
+    runs-on: [self-hosted, linux, unprivileged]
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust toolchain
