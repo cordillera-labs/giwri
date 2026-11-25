@@ -72,7 +72,6 @@ const EXIT_USAGE: u8 = 2;
 /// non-UTF-8 argument is rejected gracefully here, before [`execute`] or
 /// clap ever sees it: a located message on stderr and exit 2, the same
 /// usage-error shape clap itself uses for a bad flag.
-#[must_use]
 pub fn run() -> ExitCode {
     run_os(
         std::env::args_os(),

@@ -30,7 +30,7 @@ fn assert_refused(code: Code, location: &str, parts: &[&str]) {
         (code, location),
         "{refusal}\n{source}"
     );
-    assert!(!refusal.message().is_empty());
+    assert_ne!(refusal.message(), "");
 }
 
 fn assert_accepted(parts: &[&str]) {

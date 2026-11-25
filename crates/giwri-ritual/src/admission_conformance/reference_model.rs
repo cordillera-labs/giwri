@@ -166,9 +166,16 @@ fn disagreement(case: &toml::Value) -> Option<String> {
     let stricter = unanalyzed && given.iter().any(|code| STRICTER.contains(&code.as_str()));
     given.retain(|code| code != "UnsatisfiableAdmission" && code != "PreviousNotAdmitted");
     let agrees = stricter || given == model || (unanalyzed && given.is_subset(&model));
-    let sound = model.is_empty() || !verdict(&ritual, derive_result_alphabets).0.is_empty();
-    let difference = format!("{name}: {given:?}, but the model says {model:?}");
-    (!agrees || !sound).then_some(difference)
+    // What `giwri validate` itself answers: it refuses whatever the model
+    // refuses, and accepts whatever the model accepts but one specimen.
+    let derived = verdict(&ritual, derive_result_alphabets).0;
+    let accepts = derived.is_empty();
+    let over_limit =
+        name == "per-visit-cohorts" && derived == BTreeSet::from(["StateSpaceTooLarge".to_owned()]);
+    let same_verdict = accepts == model.is_empty() || over_limit;
+    let difference =
+        format!("{name}: {given:?}, derived {derived:?}, but the model says {model:?}");
+    (!agrees || !same_verdict).then_some(difference)
 }
 
 #[test]
