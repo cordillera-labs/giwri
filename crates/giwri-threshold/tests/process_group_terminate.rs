@@ -32,6 +32,9 @@ impl Drop for LeaderGuard {
             // Also runs on assertion failure, so neither the leader nor its
             // same-group child can outlive this test.
             leader.group().end();
+            // Best effort: panicking in a drop that may already be unwinding
+            // would abort and hide the assertion that failed.
+            #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
             let _ = leader.reap();
         }
     }
