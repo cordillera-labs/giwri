@@ -82,10 +82,17 @@ def violations(source: str) -> list[str]:
         errors.append("required quality must not re-run workspace tests")
 
     # Permission-sensitive Rust tests must never land on root-runner jobs.
-    # The same hosts must also supply the sandbox used by smoke and tests.
-    for name in ("smoke", "test", "coverage"):
-        if "runs-on: [self-hosted, linux, unprivileged]" not in found[name]:
-            errors.append(f"{name} requires an unprivileged runner")
+    # Smoke and tests also refuse to skip sandbox criteria, so their host must
+    # grant the kernel namespaces the sandbox needs. Desktop borrows that label
+    # for the one host known to carry the WebKitGTK development libraries.
+    for name, labels in (
+        ("smoke", "unprivileged, kernel-sandbox"),
+        ("test", "unprivileged, kernel-sandbox"),
+        ("coverage", "unprivileged"),
+        ("desktop", "kernel-sandbox"),
+    ):
+        if f"runs-on: [self-hosted, linux, {labels}]\n" not in found[name]:
+            errors.append(f"{name} requires a runner labelled {labels}")
 
     # Exactly one full workspace test runner, in the dedicated test job.
     suite = "cargo +stable test --workspace --all-features"
@@ -143,6 +150,12 @@ def main() -> int:
         ("desktop", "needs.smoke.result == 'success'", "true"),
         ("coverage", "needs.smoke.result == 'success'", "true"),
         ("coverage", "runs-on: [self-hosted, linux, unprivileged]",
+         "runs-on: [self-hosted, linux]"),
+        ("smoke", "runs-on: [self-hosted, linux, unprivileged, kernel-sandbox]",
+         "runs-on: [self-hosted, linux, unprivileged]"),
+        ("test", "runs-on: [self-hosted, linux, unprivileged, kernel-sandbox]",
+         "runs-on: [self-hosted, linux, kernel-sandbox]"),
+        ("desktop", "runs-on: [self-hosted, linux, kernel-sandbox]",
          "runs-on: [self-hosted, linux]"),
     )
     for job, old, new in mutations:

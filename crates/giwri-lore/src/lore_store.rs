@@ -1448,15 +1448,15 @@ mod tests {
         let base_revision_count = destination.history().revisions().count();
         let base_advance_count = destination.history().advances_of(bloodline).len();
         let base_advance_id = destination.history().advances_of(bloodline)[0].id();
-        // Each replica has four records. Interleave their stages, then
-        // replay replicas in the deliberately non-sequential order 2, 0, 1.
-        for ((a, b), c) in observations[0]
-            .records
+        let mut staged_records = observations
             .iter()
-            .zip(&observations[1].records)
-            .zip(&observations[2].records)
-        {
-            for (replica, record) in [(2, c), (0, a), (1, b)] {
+            .map(|branch| branch.records.iter())
+            .collect::<Vec<_>>();
+        for _ in 0..4 {
+            for replica in [2, 0, 1] {
+                let record = staged_records[replica]
+                    .next()
+                    .expect("each replica has four staged branch facts");
                 preserve_revision_payload(&replicas[replica], &destination, record);
                 destination
                     .admit(record)

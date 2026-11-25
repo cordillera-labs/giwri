@@ -480,10 +480,10 @@ expect_output 'gated_helper.rs:10-20' 'classify: the production side of a mixed 
 # guard at all.
 sealed="${tmp_dir}/sealed"
 filler "${sealed}/alpha.rs" 100
-# A dangling source symlink is enumerated by os.walk but cannot be opened,
-# even by root (which can read chmod-000 files on a self-hosted CI runner).
-# This checks the same fail-closed unreadable-source path on every host.
-ln -s 'absent-target.rs' "${sealed}/sealed.rs"
+# chmod 000 is not an unreadability witness when CI runs as root: root can
+# still open the file. A dangling .rs symlink is listed by os.walk as a source,
+# but opening it fails regardless of the runner's effective UID.
+ln -s "${sealed}/missing-target.rs" "${sealed}/sealed.rs"
 sealed_report="${tmp_dir}/sealed-report.json"
 printf 'alpha.rs 1 11 sealed.rs 1 11\n' | write_report "${sealed_report}"
 run_judge "${sealed_report}" "${tmp_dir}/absent-baseline.json" 100 "${sealed}"
