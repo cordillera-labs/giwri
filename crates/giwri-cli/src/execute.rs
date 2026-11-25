@@ -1347,6 +1347,48 @@ mod tests {
     }
 
     #[test]
+    fn a_consumer_declared_ritual_is_validated_and_nothing_else() {
+        let text = concat!(
+            "giwri_schema = \"0.6.0\"\n",
+            "[ritual]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "[ritual.runtime.local]\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+        );
+        let file = fixture(text);
+        let path = file.path().to_str().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().to_str().unwrap();
+        run_args(&["giwri", "--project", root, "init"]);
+        let inside = project.path().join("ritual.toml");
+        std::fs::write(&inside, text).unwrap();
+        let (stdout, stderr) = run_args(&["giwri", "validate", path]);
+        assert!(
+            stdout.starts_with("valid, not executable"),
+            "{stdout}{stderr}"
+        );
+        for command in [
+            vec!["inspect", path],
+            vec!["why", path, "summon", "only"],
+            vec!["--project", root, "awaken", inside.to_str().unwrap()],
+        ] {
+            let mut args = vec!["giwri", "--json"];
+            args.extend(command);
+            let (stdout, _) = run_args(&args);
+            let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(value["error"]["code"], "schema_not_executable", "{args:?}");
+        }
+        let refused = fixture(&text.replace("[\"only\"]", "[\"other\"]"));
+        let (stdout, _) = run_args(&[
+            "giwri",
+            "--json",
+            "validate",
+            refused.path().to_str().unwrap(),
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["error"]["code"], "invalid_entry");
+    }
+
+    #[test]
     fn inspect_reports_a_table_and_a_machine_envelope() {
         let file = fixture(WORKED_EXAMPLE);
         let (stdout, _) = run_args(&["giwri", "inspect", file.path().to_str().unwrap()]);

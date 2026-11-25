@@ -1,7 +1,7 @@
 use giwri_grammar::{ConsumerRitual, Name};
 use giwri_ritual::{
-    CohortAnalysis, ConsumerCohortError, analyze_dynamic_cohort, analyze_static_cohort,
-    derive_result_alphabets,
+    CohortAnalysis, ConsumerCohortError, ConsumerGraphError, analyze_dynamic_cohort,
+    analyze_static_cohort, derive_result_alphabets,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -115,4 +115,34 @@ fn group_and_gather_outcomes_are_checked_over_every_population() {
             "{body}"
         );
     }
+}
+
+#[test]
+fn a_cohort_names_a_declared_expansion_and_template() {
+    let refused = |body: &str| giwri_ritual::ConsumerGraph::from_ritual(&ritual(body)).unwrap_err();
+    let site = "[expansion.site]\ntemplate='worker'\ncollection='a.items'\nkey='id'\n";
+    let gather = "[gather.all]\nexpansion='site'\nmember-slot='result'\nslots.population={kind='collection'}\n";
+    let start = "[summon.a]\ncommand=['true']\nslots.items={kind='collection',path='/out'}\n";
+    let worker = "[summon.worker]\ncommand=['true']\ninput=[{from='expansion.item',target='/item',access='read'}]\nslots.result={kind='file',path='/out'}\n";
+    let group = "[group.g]\nmembers=['site']\nfail-fast={stop-on=['execution_failed']}\noutcomes.ok={all='resolved'}\n";
+    assert!(matches!(
+        refused(&format!("{start}{site}{group}")),
+        ConsumerGraphError::UnknownNode(_)
+    ));
+    assert!(matches!(
+        refused(&format!("{start}{gather}outcomes.ok={{all='resolved'}}")),
+        ConsumerGraphError::UnknownNode(_)
+    ));
+    let populated = format!("{start}{worker}{site}");
+    assert!(matches!(
+        refused(&format!("{populated}{gather}outcomes.ok='stopped'")),
+        ConsumerGraphError::StoppedGatherOutcome(_)
+    ));
+    assert!(matches!(
+        refused(
+            &format!("{populated}{group}{gather}outcomes.ok={{all='resolved'}}\n[runtime.r]")
+                .replace("[summon.worker]", "[summon.worker]\nruntime='r'")
+        ),
+        ConsumerGraphError::GatherOutcomesUnderFailFast(_)
+    ));
 }

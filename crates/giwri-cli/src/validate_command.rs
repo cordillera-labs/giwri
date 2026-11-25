@@ -152,11 +152,11 @@ mod tests {
         );
         let mut file = tempfile::NamedTempFile::new().unwrap();
         file.write_all(text.as_bytes()).unwrap();
-        let Validated::ConsumerDeclared(declared) = load_for_validation(file.path()).unwrap()
-        else {
-            panic!("the document declares the consumer surface");
-        };
-        let payload = consumer_validate_payload(&declared);
+        let mut payload = None;
+        if let Validated::ConsumerDeclared(declared) = load_for_validation(file.path()).unwrap() {
+            payload = Some(consumer_validate_payload(&declared));
+        }
+        let payload = payload.unwrap();
         assert_eq!(
             consumer_summary_line(&payload),
             "valid, not executable by this build: schema 0.6.0, 1 summon(s), 0 edge(s), 1 entry(ies)"

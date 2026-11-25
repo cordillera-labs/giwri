@@ -168,5 +168,13 @@ mod tests {
             compute_non_member_scope(&parents, &[vec![Some(0)]]),
             Err(NonMemberScopeError::CyclicParent(0))
         );
+        assert_eq!(
+            lift_fact_scope(&parents, Some(2), &BTreeSet::new()),
+            Err(NonMemberScopeError::UnknownLoop(2))
+        );
+        assert_eq!(
+            compute_non_member_scope(&parents, &[vec![Some(2)]]),
+            Err(NonMemberScopeError::UnknownLoop(2))
+        );
     }
 }

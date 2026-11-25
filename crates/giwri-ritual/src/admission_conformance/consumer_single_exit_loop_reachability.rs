@@ -514,3 +514,20 @@ fn a_stop_cancels_a_running_member() {
             .any(|state| state.is("one", "cancelled") && state.is("two", "cancelled"))
     );
 }
+
+#[test]
+fn what_a_loop_reads_from_outside_counts_toward_its_limit() {
+    let ritual = ritual(
+        "name='outside'\nentries=['prep']\n[argument.rounds]\nkind='json'\nshape={type='integer',min=1,max=3}\n[summon.prep]\ncommand=['prep']\noutcomes.deep={exit=0}\noutcomes.quick={exit=1}\n[summon.job]\ncommand=['job']\nafter=['prep']\nmax_visits={from='invocation.rounds'}\nagain={producer='job',outcome='retry'}\noutcomes.ok={exit=0}\noutcomes.retry={exit=75}\n[summon.extra]\ncommand=['extra']\nwhen={all=[{producer='job',outcome='retry'},{producer='prep',outcome='deep'}]}",
+    );
+    assert_eq!(refusal(&ritual), None);
+    let (analysis, _) = analysis_of(&ritual);
+    let refusal = Reachability::of_ritual(
+        &analysis.model,
+        &analysis.model.derived,
+        ExplorationLimits::lowered(4, 1_000).unwrap(),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(refusal.location(), "ritual.summon.job");
+}

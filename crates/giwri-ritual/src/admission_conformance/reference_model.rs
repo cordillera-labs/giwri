@@ -157,14 +157,18 @@ fn disagreement(case: &toml::Value) -> Option<String> {
     let document: toml::Value = toml::from_str(case.get("ritual")?.as_str().unwrap()).unwrap();
     let ritual = match ConsumerRitual::from_authored(&document["ritual"], "ritual") {
         Ok(ritual) => ritual,
-        Err(error) => return model.is_empty().then(|| format!("{name}: {error}")),
+        Err(error) => {
+            let unexpected = format!("{name}: {error}");
+            return model.is_empty().then_some(unexpected);
+        }
     };
     let (mut given, unanalyzed) = verdict(&ritual, |ritual| model_alphabets(case, ritual));
     let stricter = unanalyzed && given.iter().any(|code| STRICTER.contains(&code.as_str()));
     given.retain(|code| code != "UnsatisfiableAdmission" && code != "PreviousNotAdmitted");
     let agrees = stricter || given == model || (unanalyzed && given.is_subset(&model));
     let sound = model.is_empty() || !verdict(&ritual, derive_result_alphabets).0.is_empty();
-    (!agrees || !sound).then(|| format!("{name}: {given:?}, but the model says {model:?}"))
+    let difference = format!("{name}: {given:?}, but the model says {model:?}");
+    (!agrees || !sound).then_some(difference)
 }
 
 #[test]
