@@ -185,3 +185,16 @@ This follow-up is implemented and validated in `agent-plans/2026-09-26-capture-m
 - [ ] after-measurement, like-for-like: two code-touching runs after the change, same runners warm, beside the two baseline runs; the number that counts as a regression is stated up front — code-change wall-clock (first job start to last job end) worse than the baseline mean by more than 10% — and expected effects are named so the reading is not post hoc: three post-`classify` jobs now contend for two single-slot runners where two previously filled them exactly, so one of `quality`/`test`/`coverage` always queues — the most probable source of a regression past the threshold; `coverage` gains the serial `classify` hop; `quality` shortens by the test step; `test` may rebuild when it lands on the other runner. The result does not gate this plan; a regression past the threshold is recorded in the `DEFERRED.md` incremental-tests entry as its motivation (rule 9) _(deferred)_
 - [x] `cargo clean` in the worktree after the gate — no `target/` was ever created in this worktree (the Rust gate ran only in CI, per the task briefing), so nothing to clean; confirmed.
 - [ ] runner work-directory growth: `classify`'s deepening accumulates history in the persistent `_work` clone on the self-hosted runners (up to `--deepen=50 × N` per run; the next `fetch-depth: 1` checkout does not prune it, and `ci.yml` has no cleanup step) — measure the clone's size before and after a run, record the accepted bound in the PR body, and add `git gc --prune=now` after the deepen loop if the bound is not acceptable (fifth review; CLAUDE.md's headroom warning) _(deferred)_
+
+
+### Subsequent resolution of stage-two duplicate tests (2026-11-14)
+
+The original plan required `test` to become an independently protected check before
+removing its duplicated workspace suite from `quality`. PR #161 supersedes that
+implementation route: the unchanged required status name `quality` becomes a
+small aggregator depending on smoke, `quality-checks`, `test`, `desktop`, and
+`coverage-library`, explicitly failing on any non-successful applicable
+upstream result. Full tests now execute once in `test`, while Clippy and
+supply-chain checks execute concurrently in `quality-checks`. The historical
+branch-protection observation remains deferred to the owner, but is no longer
+a prerequisite for eliminating test duplication.
