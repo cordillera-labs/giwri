@@ -205,7 +205,7 @@ fn graph_refuses_back_dependencies_without_a_visit_budget() {
 #[test]
 fn plan_review_specimen_builds_its_loop_from_real_controls() {
     let document: toml::Value = toml::from_str(include_str!(
-        "../../giwri-cli/tests/fixtures/admission-review-loop.toml"
+        "../../../giwri-cli/tests/fixtures/admission-review-loop.toml"
     ))
     .unwrap();
     let ritual =
@@ -399,7 +399,7 @@ fn classification_rejects_bypass_claims_for_non_optional_inputs() {
 #[test]
 fn complete_feature_specimen_builds_consumer_dependencies() {
     let document: toml::Value = toml::from_str(include_str!(
-        "../../giwri-cli/tests/fixtures/admission-feature-loop.toml"
+        "../../../giwri-cli/tests/fixtures/admission-feature-loop.toml"
     ))
     .unwrap();
     let ritual =

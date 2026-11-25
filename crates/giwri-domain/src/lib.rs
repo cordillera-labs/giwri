@@ -4,6 +4,11 @@
 //! project-root names the engine reserves for itself, and the workspace's single
 //! JCS encoder.
 
+#[cfg(test)]
+extern crate self as giwri_domain;
+
+#[cfg(test)]
+mod admission_conformance;
 #[macro_use]
 mod serde_string;
 

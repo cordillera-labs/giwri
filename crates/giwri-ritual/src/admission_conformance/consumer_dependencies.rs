@@ -69,7 +69,7 @@ fn keeps_self_references_and_expansion_item_for_later_classification() {
 #[test]
 fn review_loop_extracts_distinct_decision_and_previous_requirements() {
     let document: toml::Value = toml::from_str(include_str!(
-        "../../giwri-cli/tests/fixtures/admission-review-loop.toml"
+        "../../../giwri-cli/tests/fixtures/admission-review-loop.toml"
     ))
     .unwrap();
     let mut fields = document["ritual"]["summon"]["review"]

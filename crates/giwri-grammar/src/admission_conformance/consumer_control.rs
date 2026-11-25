@@ -61,9 +61,9 @@ fn empty_outcome_table_is_distinct_from_no_gate() {
 #[test]
 fn complete_plan_specimens_have_parseable_consumer_declarations() {
     for source in [
-        include_str!("../../giwri-cli/tests/fixtures/admission-repair.toml"),
-        include_str!("../../giwri-cli/tests/fixtures/admission-review-loop.toml"),
-        include_str!("../../giwri-cli/tests/fixtures/admission-feature-loop.toml"),
+        include_str!("../../../giwri-cli/tests/fixtures/admission-repair.toml"),
+        include_str!("../../../giwri-cli/tests/fixtures/admission-review-loop.toml"),
+        include_str!("../../../giwri-cli/tests/fixtures/admission-feature-loop.toml"),
     ] {
         let root: toml::Value = toml::from_str(source).unwrap();
         let summons = root["ritual"]["summon"].as_table().unwrap();

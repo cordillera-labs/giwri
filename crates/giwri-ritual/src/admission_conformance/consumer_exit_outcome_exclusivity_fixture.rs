@@ -3,7 +3,8 @@ use giwri_ritual::{ConsumerGraph, ConsumerGraphError};
 
 #[test]
 fn exit_outcome_fixture_accepts_overlap_and_refuses_mixed_selector_families() {
-    let source = include_str!("../../giwri-cli/tests/fixtures/admission-exit-outcome-overlap.toml");
+    let source =
+        include_str!("../../../giwri-cli/tests/fixtures/admission-exit-outcome-overlap.toml");
     let parse_graph = |source: &str| {
         let value: toml::Value = toml::from_str(source).unwrap();
         let ritual = ConsumerRitual::from_authored(&value["ritual"], "ritual").unwrap();

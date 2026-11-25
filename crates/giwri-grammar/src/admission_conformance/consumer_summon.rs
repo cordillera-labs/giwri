@@ -34,9 +34,9 @@ fn rejects_retired_routing_and_unknown_keys() {
 #[test]
 fn parses_all_summons_in_plan_specimens() {
     for text in [
-        include_str!("../../giwri-cli/tests/fixtures/admission-repair.toml"),
-        include_str!("../../giwri-cli/tests/fixtures/admission-review-loop.toml"),
-        include_str!("../../giwri-cli/tests/fixtures/admission-feature-loop.toml"),
+        include_str!("../../../giwri-cli/tests/fixtures/admission-repair.toml"),
+        include_str!("../../../giwri-cli/tests/fixtures/admission-review-loop.toml"),
+        include_str!("../../../giwri-cli/tests/fixtures/admission-feature-loop.toml"),
     ] {
         let document: toml::Value = toml::from_str(text).unwrap();
         let summons = document["ritual"]["summon"].as_table().unwrap();

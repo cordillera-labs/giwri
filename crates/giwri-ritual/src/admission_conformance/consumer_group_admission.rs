@@ -39,7 +39,7 @@ fn different_alternatives_or_anchors_and_member_ancestry_are_refused() {
 #[test]
 fn feature_loop_static_group_has_common_admission() {
     let document: toml::Value = toml::from_str(include_str!(
-        "../../giwri-cli/tests/fixtures/admission-feature-loop.toml"
+        "../../../giwri-cli/tests/fixtures/admission-feature-loop.toml"
     ))
     .unwrap();
     let ritual = ConsumerRitual::from_authored(&document["ritual"], "ritual").unwrap();

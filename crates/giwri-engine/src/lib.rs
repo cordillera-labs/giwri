@@ -193,7 +193,12 @@
 //! no result proves no workflow payload ran, so it reaches no replay decision
 //! and the Summon's `ambiguous_retry` policy has no jurisdiction over it.
 
+#[cfg(test)]
+extern crate self as giwri_engine;
+
 mod activation;
+#[cfg(test)]
+mod admission_conformance;
 pub mod admission_decision_semantics;
 mod ambiguous;
 mod bootstrap_runtime;

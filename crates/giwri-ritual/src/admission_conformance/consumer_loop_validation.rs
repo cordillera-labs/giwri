@@ -10,8 +10,8 @@ fn parse(text: &str) -> ConsumerRitual {
 #[test]
 fn review_and_feature_specimens_pass_combined_loop_checks() {
     for text in [
-        include_str!("../../giwri-cli/tests/fixtures/admission-review-loop.toml"),
-        include_str!("../../giwri-cli/tests/fixtures/admission-feature-loop.toml"),
+        include_str!("../../../giwri-cli/tests/fixtures/admission-review-loop.toml"),
+        include_str!("../../../giwri-cli/tests/fixtures/admission-feature-loop.toml"),
     ] {
         let ritual = parse(text);
         let graph = ConsumerGraph::from_ritual(&ritual).unwrap();
@@ -37,7 +37,7 @@ fn combined_analysis_refuses_group_with_different_anchors() {
 
 #[test]
 fn review_state_previous_must_be_a_loop_member() {
-    let text = include_str!("../../giwri-cli/tests/fixtures/admission-review-loop.toml")
+    let text = include_str!("../../../giwri-cli/tests/fixtures/admission-review-loop.toml")
         .replace("previous = \"fold.plan\"", "previous = \"prepare.plan\"");
     let ritual = parse(&text);
     let graph = ConsumerGraph::from_ritual(&ritual).unwrap();

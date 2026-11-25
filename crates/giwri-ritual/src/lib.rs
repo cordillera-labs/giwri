@@ -15,6 +15,11 @@
 //! authored vocabulary, so an authored-key rename can never silently alter
 //! recorded bytes.
 
+#[cfg(test)]
+extern crate self as giwri_ritual;
+
+#[cfg(test)]
+mod admission_conformance;
 mod admission_dnf;
 mod admission_frontier;
 mod admission_loops;

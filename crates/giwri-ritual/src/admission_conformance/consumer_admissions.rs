@@ -11,7 +11,7 @@ fn node(value: &str) -> ConsumerGraphNode {
 #[test]
 fn review_continuation_waits_for_fold_but_decides_at_gate() {
     let document: toml::Value = toml::from_str(include_str!(
-        "../../giwri-cli/tests/fixtures/admission-review-loop.toml"
+        "../../../giwri-cli/tests/fixtures/admission-review-loop.toml"
     ))
     .unwrap();
     let ritual = ConsumerRitual::from_authored(&document["ritual"], "ritual").unwrap();
@@ -33,7 +33,7 @@ fn review_continuation_waits_for_fold_but_decides_at_gate() {
 #[test]
 fn self_written_state_remains_a_continuation_requirement() {
     let document: toml::Value = toml::from_str(include_str!(
-        "../../giwri-cli/tests/fixtures/admission-feature-loop.toml"
+        "../../../giwri-cli/tests/fixtures/admission-feature-loop.toml"
     ))
     .unwrap();
     let ritual = ConsumerRitual::from_authored(&document["ritual"], "ritual").unwrap();
@@ -53,7 +53,7 @@ fn self_written_state_remains_a_continuation_requirement() {
 #[test]
 fn expansion_site_is_admitted_from_its_collection_not_its_template() {
     let document: toml::Value = toml::from_str(include_str!(
-        "../../giwri-cli/tests/fixtures/admission-feature-loop.toml"
+        "../../../giwri-cli/tests/fixtures/admission-feature-loop.toml"
     ))
     .unwrap();
     let ritual = ConsumerRitual::from_authored(&document["ritual"], "ritual").unwrap();
@@ -73,7 +73,7 @@ fn expansion_site_is_admitted_from_its_collection_not_its_template() {
 #[test]
 fn cohort_models_distinguish_static_groups_and_dynamic_gathers() {
     let document: toml::Value = toml::from_str(include_str!(
-        "../../giwri-cli/tests/fixtures/admission-feature-loop.toml"
+        "../../../giwri-cli/tests/fixtures/admission-feature-loop.toml"
     ))
     .unwrap();
     let ritual = ConsumerRitual::from_authored(&document["ritual"], "ritual").unwrap();

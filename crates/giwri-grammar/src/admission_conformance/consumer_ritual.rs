@@ -3,9 +3,9 @@ use giwri_grammar::ConsumerRitual;
 #[test]
 fn parses_whole_rituals_from_the_plan() {
     for text in [
-        include_str!("../../giwri-cli/tests/fixtures/admission-repair.toml"),
-        include_str!("../../giwri-cli/tests/fixtures/admission-review-loop.toml"),
-        include_str!("../../giwri-cli/tests/fixtures/admission-feature-loop.toml"),
+        include_str!("../../../giwri-cli/tests/fixtures/admission-repair.toml"),
+        include_str!("../../../giwri-cli/tests/fixtures/admission-review-loop.toml"),
+        include_str!("../../../giwri-cli/tests/fixtures/admission-feature-loop.toml"),
     ] {
         let document: toml::Value = toml::from_str(text).unwrap();
         let ritual = ConsumerRitual::from_authored(&document["ritual"], "ritual").unwrap();

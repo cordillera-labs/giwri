@@ -15,7 +15,7 @@ fn validate(source: &str) -> Result<(), String> {
 
 #[test]
 fn exact_reuse_fixture_is_accepted_only_with_iteration_number() {
-    let source = include_str!("../../giwri-cli/tests/fixtures/admission-exact-reuse.toml");
+    let source = include_str!("../../../giwri-cli/tests/fixtures/admission-exact-reuse.toml");
     validate(source).expect("varying iteration.number input satisfies exact-reuse restriction");
 
     let without_iteration = source.replace(

@@ -21,6 +21,11 @@
 //!
 //! [`vocabulary`] is where every name an author may write is defined, once.
 
+#[cfg(test)]
+extern crate self as giwri_grammar;
+
+#[cfg(test)]
+mod admission_conformance;
 mod admission_predicate;
 mod admission_value;
 mod argument;
