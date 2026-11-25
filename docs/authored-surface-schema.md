@@ -2,7 +2,14 @@
 
 **Version boundary:** The 0.5.1 surface below is the current implemented
 grammar. The owner-approved [consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md)
-specifies the replacement 0.6 surface, amended by [conditional outcome sets and causal eligibility](conditional-outcomes-and-causal-eligibility.md); it is not yet active in the CLI.
+specifies the replacement 0.6 surface, amended by [conditional outcome sets and causal eligibility](conditional-outcomes-and-causal-eligibility.md).
+
+A root document with `giwri_schema = "0.6.0"` is parsed and completely checked by
+`giwri validate`, and by nothing else. Every command that would execute,
+inspect, record, or explain it refuses with `schema_not_executable` until the
+0.6 engine exists. `giwri validate` reports no `normalized_definition` or
+`elaborated_graph` identity for it, because the canonical records they name are
+not defined yet. `giwri.toml` is still a 0.5.1 document.
 
 In that surface, a consumer's required inputs and optional `when` predicate
 declare admission. A loop entry declares `max_visits`, `again`, and optional
@@ -18,6 +25,28 @@ vocabulary. An Expansion template declares its item as an ordinary input from
 `expansion.item`. The 0.6 surface removes `route`, `policy`, `otherwise`,
 `carry`, `visit.*`, a site's `item` key, and Gather `member-outcome`. The full
 grammar, validation rules, and examples are in the plan's §§2 and 4.
+
+### 0.6 static validation limits
+
+`giwri validate` refuses what it cannot analyze, rather than accepting it:
+
+| Limit | Value |
+|---|---|
+| Abstract states in one scope | 100,000 |
+| Transitions between them | 1,000,000 |
+| Result classes of one producer | 4,096 |
+| Alternatives of one predicate, after `any` is expanded | 256 |
+| Loop nesting | 8 |
+| Summon Activations one GraphInstance may admit | 100,000 |
+| Members one Expansion counts for in that ceiling | 1,000 |
+
+It also refuses these forms, which the surface otherwise describes: a value
+test whose source is not a JSON slot; `optional = true` on a source that is not
+a producer's slot, disposition, or retained evidence; a template used by more
+than one Expansion, or one that declares its own admission; a group member that
+belongs to two groups, enters a loop, or lives in another scope than the other
+members; and a guarded input whose reader, classifier, and source are not in one
+scope.
 
 ### Planned 0.6 admission and outcome forms
 

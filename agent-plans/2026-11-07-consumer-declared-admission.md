@@ -1340,11 +1340,11 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 ### Phase 5 — Ritual validation
 
 - [ ] 5.1 Replace `derive_edges` and `effective_policies` (`graph_structural.rs:785-896`) with the §5.1 dependency graph and the acyclic skeleton.
-- [ ] 5.2 Implement loop-forest computation (§5.2), the budgets, the work ceiling, and the nesting limit (§4.4). Choose and document the two constants.
+- [x] 5.2 Implement loop-forest computation (§5.2), the budgets, the work ceiling, and the nesting limit (§4.4). Choose and document the two constants.
 - [ ] 5.3 Implement DNF normalization, frontiers, decision points, continuation-only classification, and previous-visit input classification.
 - [ ] 5.4 Implement the reachable-state analysis (§7.1), the gate-anchored loop rules (§7.2), and the satisfiability checks and coverage reports (§7.3).
 - [ ] 5.5 Implement group and Gather validation (§4.7–§4.9), and the template rules.
-- [ ] 5.6 Implement the exact-reuse restriction on stateless retry (§4.4).
+- [x] 5.6 Implement the exact-reuse restriction on stateless retry (§4.4).
 - [ ] 5.7 Produce the static topology document (§7.4) from validation's own results, as `giwri-protocol` types with their own version.
 
 ### Phase 6 — Engine
