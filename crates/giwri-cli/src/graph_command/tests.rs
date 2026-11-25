@@ -727,3 +727,9 @@ fn a_value_comparison_is_carried_and_shown() {
     let view = String::from_utf8(graph(source, &[]).stdout).unwrap();
     assert!(view.contains("if a a.v.n {"), "{view}");
 }
+
+#[test]
+fn the_text_view_shows_a_disposition_condition() {
+    let view = String::from_utf8(graph(REPAIR, &[]).stdout).unwrap();
+    assert!(view.contains("b -> c when if b contract_failed"), "{view}");
+}
