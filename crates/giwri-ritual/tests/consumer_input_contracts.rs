@@ -44,6 +44,17 @@ fn environment_delivery_does_not_replace_runtime_environment() {
 }
 
 #[test]
+fn a_guarded_current_occurrence_input_is_refused_as_optional_by_the_grammar() {
+    let text = "name='test'\nentries=['source']\n[summon.source]\ncommand=['true']\nslots.file={kind='file',path='/out'}\noutcomes.pick={exit=0}\n[summon.consumer]\ncommand=['true']\ninput=[{from='source.file',target='/in',access='read',optional=true,when={producer='source',outcome='pick'}}]";
+    let value: toml::Value = toml::from_str(text).unwrap();
+    let error = ConsumerRitual::from_authored(&value, "ritual").unwrap_err();
+    assert!(
+        error.to_string().contains("must be required semantic data"),
+        "{error}"
+    );
+}
+
+#[test]
 fn guarded_current_occurrence_inputs_validate_exact_classifier_membership() {
     assert!(graph(
         "input=[{from='source.file',target='/in',access='read',when={producer='source',outcome='pick'}}]"
@@ -51,7 +62,6 @@ fn guarded_current_occurrence_inputs_validate_exact_classifier_membership() {
     for bad in [
         "input=[{from='source.file',target='/in',access='read',when={producer='source',outcome='missing'}}]",
         "input=[{from='source.file',target='/in',access='read',when={producer='source',disposition='resolved'}}]",
-        "input=[{from='source.file',target='/in',access='read',optional=true,when={producer='source',outcome='pick'}}]",
     ] {
         assert!(graph(bad).is_err(), "{bad}");
     }

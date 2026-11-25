@@ -26,10 +26,9 @@ fn empty_operators_and_duplicate_alternatives_follow_the_reference_model() {
         normalize_admission(&P::<&str>::All(vec![]), 1).unwrap(),
         vec![Vec::<&str>::new()]
     );
-    assert!(
-        normalize_admission(&P::<&str>::Any(vec![]), 0)
-            .unwrap()
-            .is_empty()
+    assert_eq!(
+        normalize_admission(&P::<&str>::Any(vec![]), 0).unwrap(),
+        [] as [std::vec::Vec<&str>; 0]
     );
     let duplicate = P::Any(vec![P::Atom("a"), P::Atom("a")]);
     assert_eq!(

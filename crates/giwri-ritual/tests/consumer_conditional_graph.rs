@@ -11,7 +11,7 @@ fn node(value: &str) -> ConsumerGraphNode {
     ConsumerGraphNode::Named(n(value))
 }
 fn specimen() -> ConsumerRitual {
-    let text = r#"
+    let text = r"
 name = 'guarded-fan-in'
 entries = ['classify']
 [summon.classify]
@@ -25,7 +25,7 @@ slots.report = { kind = 'file', path = '/out/report' }
 [summon.join]
 command = ['true']
 input = [{ from = 'selected.report', target = '/in/report', access = 'read', when = { producer = 'classify', outcome = 'pick' } }]
-"#;
+";
     let parsed: toml::Value = toml::from_str(text).unwrap();
     ConsumerRitual::from_authored(&parsed, "ritual").unwrap()
 }

@@ -17,7 +17,7 @@ fn static_group_uses_member_results_and_exact_fixed_population() {
     );
     let report = analyze_static_cohort(&ritual, &n("g")).unwrap();
     assert!(report.overlaps.is_empty());
-    assert!(report.gaps.is_empty());
+    assert_eq!(report.gaps, [] as [giwri_ritual::CohortGap; 0]);
     assert!(report.uncounted.contains(&n("execution_failed")));
     assert!(report.uncounted.contains(&n("fail")));
 }

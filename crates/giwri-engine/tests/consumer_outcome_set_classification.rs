@@ -99,7 +99,10 @@ fn missing_selected_slot_fails_entire_multilabel_result_not_one_branch() {
         DetailCode::SlotMissing
     );
     assert_eq!(result.outcomes, None);
-    assert!(result.resolved_slots.is_empty());
+    assert_eq!(
+        result.resolved_slots,
+        [] as [giwri_engine::SlotCandidate; 0]
+    );
     assert_eq!(result.selection, None);
 }
 

@@ -397,6 +397,30 @@ dual-licensed crates — every identifier in `about.toml` must be either in
 `deny.toml`'s `allow` list or an OR-alternative of a license that is, as
 `about.toml` documents inline).
 
+
+### Routine advisory remediation
+
+`.github/workflows/security-bump-dependencies.yml` audits both the locked pnpm
+workspace and each of the **four** independently gated Cargo workspaces
+(root, Tauri host, dylint, complexity) daily and on operator dispatch. It
+opens or updates one review PR rather than merging dependency changes. pnpm
+repairs are restricted to findings from the live high/critical advisory audit;
+Cargo repairs target exact vulnerable, unsound, or yanked versions from a
+structured RustSec report using conservative per-package `cargo update`
+operations. The scripts never edit `deny.toml`, add advisory ignores, broaden
+Cargo manifest ranges, or run a whole-graph dependency upgrade.
+
+Every proposed graph is re-audited; pnpm requires a frozen lockfile install and
+each Cargo workspace must satisfy its existing complete `cargo-deny` policy
+and locked metadata resolution. An unreachable advisory source, malformed
+report, or missing lockfile is a failure, never an assumed clean bill of
+health. The job may propose partial safe repairs but fails visibly when
+advisories remain. Its self-contained mocked tests run in repository preflight;
+a green mock is evidence for control flow, not a replacement for the real
+advisory and CI gates. The scheduled workflow activates only after it lands on
+`main`.
+
+
 ## The banned VCS persistence verb has one narrow exemption
 
 `scripts/rules-check.sh` rejects the traditional VCS persistence verb (spelled out in the script) wherever it appears, case-insensitively, in GIWRI prose, identifiers, comments, and docs. Some third-party storage backends (for example redb and rusqlite) spell their own transaction-finalization API with that verb, and code calling into those APIs legitimately needs to write the identifier.
@@ -504,6 +528,49 @@ Normal test execution and coverage are independent gates. CI and
 integration, and doctest targets actually execute; `scripts/coverage.sh` then
 measures the narrower instrumented library-coverage contract described above.
 
+### Local smoke verification is a deliberately smaller contract
+
+`bash ./scripts/smoke.sh` is a **manual, optional, warm-build iteration gate**.
+It selects existing grammar, durable-registry and real-CLI integration tests:
+authored-surface refusal, durable reopening, Capture/Publish overwrite refusal,
+mixed terminal-outcome classification, and `giwri why` over recorded history.
+The script reports time per selected target and total wall time, and refuses
+zero-test matches, ignored-only matches, and missing test output. Its target is
+under one minute **when compiled artifacts are warm**, a target to measure,
+not a guarantee; the initial compilation may be substantially slower.
+
+`scripts/smoke.test.sh` mocks only the Cargo command to witness selection
+and false-green refusal without a Rust build. The CI `smoke` job runs the same **real test selection** after
+`quality-preflight` and before the four expensive code jobs:
+`quality-checks`, `test`, `desktop`, and `coverage-library`. Those jobs
+require successful real smoke tests for code changes. The full workspace suite
+runs **once**, in `test`; `quality-checks` holds the existing Clippy, portable
+compile, dylint, supply-chain and complexity steps.
+
+The existing required **`quality`** status is a short final aggregator, not
+a second build: it waits for preflight, smoke, quality-checks, full tests,
+desktop and coverage, then uses `scripts/ci-quality-gate.sh` to require
+success for every applicable job. It runs with `if: !cancelled()`, so a red or
+unexpectedly skipped upstream gate causes **red `quality`**, not a missing or
+green status. This preserves the original branch-protection protection even
+if `test` is not itself listed in the required checks; the result of the
+dedicated `test` job is now a mandatory input to `quality`.
+Docs-only changes run repository-rule preflight and explicitly require that
+smoke and expensive jobs were skipped; they still publish the `quality`
+verdict. `package-deb` retains its release/dispatch guard and explicit
+full-quality, test and coverage dependencies.
+
+`scripts/ci-smoke-graph.test.py` rejects missing graph edges and a duplicate
+full test suite; `scripts/ci-quality-gate.test.sh` challenges success/failure,
+skips, missing results and the docs-only path. Both run in preflight and
+`scripts/check.sh`. This resolves the original staged CI job-split workaround
+without requiring a branch-protection change or serializing static checks after
+full tests.
+
+Smoke **does not** replace the root and satellite workspace tests, kernel/
+crash conformance, LLVM coverage, license/security audits, or CI's merge gates.
+Nor does it implement the deferred affected-crate incremental CI classifier.
+
 ## Silence is not success
 
 A successful check, a skipped check, and a check that never ran are distinct states. Local tooling and CI should make that distinction visible.
@@ -554,7 +621,7 @@ A change touching both docs and code is a code change; the fast path answers `tr
 
 A job skipped by an `if:` guard reports as skipped, which is the visible, distinct-from-passed state this section's opening paragraph asks for -- not silence, and not a lowered bar. The classifier itself fails safe: an unresolvable base revision, an unrecognized event, or a diff the script cannot compute all answer `docs_only=false`, and a `classify` job that fails outright (a bad SHA, a checkout error, a defect in the script) sends every Rust job to the full gate rather than skip it, because a skipped job that ought to have run would satisfy a required check on a revision that was never actually inspected.
 
-For a code change, CI runs the fast checks in `quality-preflight` before starting the build-heavy jobs: repository rules, the duplication witness and ratchet, and formatting. `quality`, `test`, `desktop`, and `coverage-library` all depend on that preflight, so a failure withholds their expensive work; the required `quality` check turns a failed preflight into a visible failure instead of being skipped. Once preflight passes, those jobs retain their independent parallelism. The docs-only route still runs repository rules in preflight and skips its Rust-only checks and build jobs.
+For a code change, CI runs repository rules, the duplication witness and ratchet, and formatting in `quality-preflight`, followed by real smoke tests. After successful smoke, `quality-checks`, `test`, `desktop`, and `coverage-library` can run independently in parallel; failures withhold the next stage instead of burning runner time. The required `quality` aggregator then reports the outcomes of all applicable jobs, including the full suite once in `test`. Docs-only revisions run only preflight and the final status aggregator.
 
 A second narrowing is deliberately excluded from this classification: which crates a code change's `test` job actually needs to re-run. Affected-crate incremental testing is a real further reduction of wasted work, but the workspace-wide coverage gate cannot be run over a subset without changing what it asserts, so it is deferred (see `DEFERRED.md`) rather than folded into this classifier.
 

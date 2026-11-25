@@ -122,7 +122,7 @@ when = { producer = "classify", outcome = "auth" }
 }
 
 fn conditional_join(selected: bool) -> String {
-    let exit = if selected { 0 } else { 1 };
+    let exit = i32::from(!selected);
     // Provisional 0.6 input.when spelling; this conformance test does not
     // claim that the authored schema or durable encoding has been frozen.
     format!(

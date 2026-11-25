@@ -958,6 +958,10 @@ fn schema_three_resolution_round_trips_typed_selection_evidence() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one evidence fixture is varied through every mismatching admitted attempt so each refusal is judged against the same plan"
+)]
 fn an_exit_selected_resolution_requires_matching_admitted_attempt_evidence() {
     let plan = planned();
     let store = store();
@@ -976,7 +980,7 @@ fn an_exit_selected_resolution_requires_matching_admitted_attempt_evidence() {
     admit_attempt_result(
         &store,
         &registry,
-        result_for_attempt(
+        &result_for_attempt(
             RecordId::generate(RecordKind::WakingResult),
             waking,
             plan.activation(),
@@ -1008,7 +1012,7 @@ fn an_exit_selected_resolution_requires_matching_admitted_attempt_evidence() {
     admit_attempt_result(
         &store,
         &mismatched_code_registry,
-        result_for_attempt(
+        &result_for_attempt(
             RecordId::generate(RecordKind::WakingResult),
             waking,
             plan.activation(),
@@ -1038,7 +1042,7 @@ fn an_exit_selected_resolution_requires_matching_admitted_attempt_evidence() {
     admit_attempt_result(
         &store,
         &wrong_waking_registry,
-        result_for_attempt(
+        &result_for_attempt(
             RecordId::generate(RecordKind::WakingResult),
             WakingId::generate(),
             plan.activation(),
@@ -1059,7 +1063,7 @@ fn an_exit_selected_resolution_requires_matching_admitted_attempt_evidence() {
     admit_attempt_result(
         &store,
         &wrong_activation_registry,
-        result_for_attempt(
+        &result_for_attempt(
             RecordId::generate(RecordKind::WakingResult),
             waking,
             ActivationId::generate(),
@@ -1080,7 +1084,7 @@ fn an_exit_selected_resolution_requires_matching_admitted_attempt_evidence() {
     admit_attempt_result(
         &store,
         &physical_failure_registry,
-        result_for_attempt(
+        &result_for_attempt(
             RecordId::generate(RecordKind::WakingResult),
             waking,
             plan.activation(),
@@ -1101,7 +1105,7 @@ fn an_exit_selected_resolution_requires_matching_admitted_attempt_evidence() {
     admit_attempt_result(
         &store,
         &unresolved_registry,
-        result_for_attempt(
+        &result_for_attempt(
             RecordId::generate(RecordKind::WakingResult),
             waking,
             plan.activation(),
@@ -1270,7 +1274,7 @@ fn result_for_attempt(
     )
 }
 
-fn admit_attempt_result(store: &Store, registry: &MemoryRecordRegistry, result: WakingResult) {
+fn admit_attempt_result(store: &Store, registry: &MemoryRecordRegistry, result: &WakingResult) {
     let body = store
         .preserve(WakingResult::DOMAIN, &result.to_canonical_bytes())
         .expect("the attempt result is preserved");

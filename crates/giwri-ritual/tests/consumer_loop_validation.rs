@@ -18,7 +18,10 @@ fn review_and_feature_specimens_pass_combined_loop_checks() {
         let analysis =
             validate_consumer_loops(&ritual, &graph, &BTreeMap::new(), &BTreeSet::new(), 100)
                 .unwrap();
-        assert!(!analysis.loops.is_empty());
+        assert_ne!(
+            analysis.loops,
+            [] as [giwri_ritual::AdmissionLoop<giwri_ritual::ConsumerGraphNode>; 0]
+        );
     }
 }
 

@@ -36,6 +36,10 @@ fn count(visits: &[Value], name: &str) -> usize {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one real-CLI scenario follows three visits, a restart and the reopened history in causal order"
+)]
 fn real_ritual_changes_selected_branches_across_three_visits_and_reopens_history() {
     let project = TempDir::new().unwrap();
     let root = project.path();

@@ -1542,8 +1542,7 @@ pub(super) fn read_branch_resolutions(
         let activation = facts.activation();
         if resolutions.insert(activation, (facts, bytes)).is_some() {
             return Err(format!(
-                "Activation {} has multiple selected resolutions",
-                activation
+                "Activation {activation} has multiple selected resolutions"
             ));
         }
     }
@@ -1674,13 +1673,8 @@ pub(super) fn restore_resolution_state(
             facts.id()
         ));
     }
-    let resolution = restore_activation_resolution(
-        context.content,
-        context.graph,
-        summon_name,
-        facts.clone(),
-        bytes,
-    )?;
+    let resolution =
+        restore_activation_resolution(context.content, context.graph, summon_name, facts, bytes)?;
     projection
         .resolutions
         .insert(summon_name.clone(), resolution.clone());
@@ -1877,7 +1871,7 @@ pub(super) fn restore_activation_resolution(
     content: &ContentStore<LocalObjectStore>,
     graph: &ValidatedRitual,
     summon_name: &Name,
-    facts: giwri_engine::ActivationResolutionFacts,
+    facts: &giwri_engine::ActivationResolutionFacts,
     bytes: &[u8],
 ) -> Result<ActivationResolution, String> {
     let summon = graph
@@ -3527,7 +3521,7 @@ mod tests {
         let bytes = resolution.to_canonical_bytes();
         let facts = giwri_engine::ActivationResolutionFacts::decode(&bytes).unwrap();
 
-        let restored = restore_activation_resolution(&content, &graph, &name, facts, &bytes)
+        let restored = restore_activation_resolution(&content, &graph, &name, &facts, &bytes)
             .expect(
                 "a settled Collection output is valid even while Collection inputs are deferred",
             );

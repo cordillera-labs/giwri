@@ -5491,7 +5491,7 @@ fn resume_refuses_a_branch_that_carries_a_group_stop() {
         .admit(stop.id(), body)
         .expect("the stop is admitted");
     transaction.finalize().expect("the stop is finalized");
-    let before = resume_registry_snapshot(project.path());
+    let before = registry.enumerate(None).expect("the registry reads");
 
     let branch = giwri_engine::reconstruct_branch(
         &content,
@@ -5511,7 +5511,7 @@ fn resume_refuses_a_branch_that_carries_a_group_stop() {
         "{error}"
     );
     assert_eq!(
-        resume_registry_snapshot(project.path()),
+        registry.enumerate(None).expect("the registry reads"),
         before,
         "refusal must not admit a continuation or other record"
     );
@@ -6251,7 +6251,7 @@ fn resume_resolution_restore_validates_slot_names_domains_and_legacy_ownership()
         &content,
         &graph,
         &unknown,
-        unknown_facts,
+        &unknown_facts,
         &unknown_bytes,
     )
     .expect_err("a resolution cannot be projected onto an unknown Summon");
@@ -6295,7 +6295,7 @@ fn resume_resolution_restore_validates_slot_names_domains_and_legacy_ownership()
             .expect("the mismatched resolution remains canonically encoded");
 
         let error =
-            super::resume::restore_activation_resolution(&content, &graph, &build, facts, &bytes)
+            super::resume::restore_activation_resolution(&content, &graph, &build, &facts, &bytes)
                 .expect_err("a resolution inconsistent with the pinned slot contract is refused");
 
         assert!(error.contains(expected), "{error}");
@@ -6318,7 +6318,7 @@ fn resume_resolution_restore_validates_slot_names_domains_and_legacy_ownership()
     let facts = giwri_engine::ActivationResolutionFacts::decode(&bytes)
         .expect("the legacy resolution facts decode");
     let restored =
-        super::resume::restore_activation_resolution(&content, &graph, &build, facts, &bytes)
+        super::resume::restore_activation_resolution(&content, &graph, &build, &facts, &bytes)
             .expect("legacy resolution ownership is preserved as absent");
 
     assert_eq!(restored.continuation(), None);

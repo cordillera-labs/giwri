@@ -26,7 +26,7 @@ fn checks_every_feasible_size_and_empty_precedence() {
     ]);
     let report = analyze_cohort_outcomes(&pair, 0..=3, &alphabet, None);
     assert!(report.overlaps.is_empty());
-    assert!(report.gaps.is_empty());
+    assert_eq!(report.gaps, [] as [giwri_ritual::CohortGap; 0]);
     assert_eq!(report.vacuous_at_zero, BTreeSet::from([n("all")]));
     let overlap = outcomes(&[
         ("all", "{all='pass'}"),
@@ -47,7 +47,7 @@ fn reports_gaps_uncounted_and_accounts_for_fail_fast() {
     let report =
         analyze_cohort_outcomes(&group.outcomes, 2..=2, &alphabet, group.fail_fast.as_ref());
     assert!(report.overlaps.is_empty());
-    assert!(!report.gaps.is_empty());
+    assert_ne!(report.gaps, [] as [giwri_ritual::CohortGap; 0]);
     assert_eq!(report.uncounted, BTreeSet::from([n("crash")]));
     assert!(
         report

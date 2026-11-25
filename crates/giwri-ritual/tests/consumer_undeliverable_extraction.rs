@@ -370,5 +370,8 @@ fn optional_inputs_of_expansion_templates_are_excluded() {
         Vec::new(),
         &BTreeMap::new(),
     );
-    assert!(inputs.candidates.is_empty());
+    assert_eq!(
+        inputs.candidates,
+        [] as [giwri_ritual::UndeliverableCandidate<giwri_ritual::ConsumerGraphNode>; 0]
+    );
 }

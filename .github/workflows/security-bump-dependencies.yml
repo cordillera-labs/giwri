@@ -1,0 +1,113 @@
+name: Dependency security remediation
+
+# The pnpm 12 two-document lockfile has a Dependabot-alert blind spot. The
+# separate GIWRI Cargo workspaces also carry independently reviewed RustSec
+# policies. Audit both ecosystems and propose conservative lockfile repairs.
+on:
+  schedule:
+    - cron: '31 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  # A GITHUB_TOKEN-created PR may not run normal PR CI automatically; explicitly
+  # dispatch the existing full CI workflow for the proposed patch branch.
+  actions: write
+
+concurrency:
+  group: dependency-security-remediation
+  cancel-in-progress: false
+
+jobs:
+  patch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        # Reads the exact pnpm@12.3.4 pin from root package.json.
+      - name: Test security updater against mocked audit responses
+        run: bash ./scripts/security-bump-pnpm.test.sh
+      - name: Install the audited graph without dependency scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Repair high and critical pnpm advisories
+        id: remediation
+        run: bash ./scripts/security-bump-pnpm.sh
+
+      - name: Install pinned RustSec audit and policy tooling
+        run: |
+          command -v rustup >/dev/null 2>&1 || \
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal
+          cargo +stable install cargo-audit --version "=0.22.2" --locked
+          cargo +stable install cargo-deny --version "=0.20.2" --locked
+
+      - name: Test Cargo updater against adversarial audit fixtures
+        run: bash ./scripts/security-bump-cargo.test.sh
+
+      - name: Repair RustSec advisories in all four Cargo workspaces
+        id: cargo_remediation
+        run: bash ./scripts/security-bump-cargo.sh
+
+      - name: Open or update the one security remediation PR
+        id: pr
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: automation/dependency-security-fixes
+          delete-branch: true
+          commit-message: 'chore(security): propose RustSec and pnpm dependency fixes'
+          title: 'chore(security): propose RustSec and pnpm dependency fixes'
+          body: |
+            Automated security remediation from main; one review PR for both
+            pnpm and Cargo. No changes are auto-merged.
+
+            - pnpm: high/critical advisory fixes using lockfile updates, then
+              narrow audit overrides when necessary.
+            - Cargo: RustSec vulnerabilities, unsound and yanked crate versions
+              across the root, Tauri host, dylint and complexity workspaces.
+              Only targeted cargo update -p name@version; never broaden
+              manifest constraints or edit deny.toml exceptions.
+            - Frozen installation, cargo audit, and each workspace's complete
+              cargo-deny policy are checked after the proposed updates.
+
+            Review every changed package and full CI before merging. Remaining
+            advisories or any failed policy gate require manual remediation.
+          add-paths: |
+            package.json
+            apps/giwri-desktop/package.json
+            pnpm-workspace.yaml
+            pnpm-lock.yaml
+            Cargo.lock
+            apps/giwri-desktop/src-tauri/Cargo.lock
+            lints/giwri_lints/Cargo.lock
+            tools/complexity/Cargo.lock
+
+      - name: Trigger full CI on a changed remediation PR
+        if: ${{ steps.pr.outputs.pull-request-operation == 'created' || steps.pr.outputs.pull-request-operation == 'updated' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            -d '{"ref":"automation/dependency-security-fixes"}' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches"
+
+      - name: Flag unpatched advisories for manual attention
+        if: ${{ steps.remediation.outputs.unresolved == 'true' || steps.cargo_remediation.outputs.unresolved == 'true' }}
+        run: |
+          echo 'Unpatched pnpm or RustSec advisories/policy failures remain.' >&2
+          echo 'Review the remediation PR and this workflow audit output.' >&2
+          exit 1

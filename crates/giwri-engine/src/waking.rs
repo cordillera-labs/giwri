@@ -6319,6 +6319,10 @@ mod tests {
     /// and a current-run resolution carrying the source's values under a basis
     /// that names where they came from.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one hit is checked across every record family it must and must not admit"
+    )]
     fn an_eligible_source_resolves_the_activation_without_any_attempt() {
         let engine = engine();
         let registry = MemoryRecordRegistry::new();

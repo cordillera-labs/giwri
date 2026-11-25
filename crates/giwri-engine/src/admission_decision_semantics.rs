@@ -1598,8 +1598,8 @@ mod tests {
             vec![],
         )
         .unwrap();
-        assert!(semantics.matched_alternative().is_empty());
-        assert!(semantics.evaluated_atoms().is_empty());
+        assert_eq!(semantics.matched_alternative(), []);
+        assert_eq!(semantics.evaluated_atoms(), []);
     }
 
     #[test]

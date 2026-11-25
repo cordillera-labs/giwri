@@ -94,7 +94,10 @@ fn missing_outcome_specific_or_shared_slot_is_contract_failure() {
             DetailCode::SlotMissing
         );
         assert!(result.outcome.is_none());
-        assert!(result.resolved_slots.is_empty());
+        assert_eq!(
+            result.resolved_slots,
+            [] as [giwri_engine::SlotCandidate; 0]
+        );
         assert!(result.selection.is_none());
     }
 }

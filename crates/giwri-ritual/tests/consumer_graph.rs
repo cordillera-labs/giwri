@@ -408,12 +408,18 @@ fn complete_feature_specimen_builds_consumer_dependencies() {
 }
 
 #[test]
-fn complete_ritual_graph_refuses_overlapping_gate_selectors() {
-    let text = "name='bad'\nentries=['gate']\n[summon.gate]\ncommand=['true']\noutcomes.a={exit=[0,1]}\noutcomes.b={exit=1}";
-    let value: toml::Value = toml::from_str(text).unwrap();
-    let ritual = giwri_grammar::ConsumerRitual::from_authored(&value, "ritual").unwrap();
+fn complete_ritual_graph_accepts_overlap_and_refuses_mixed_selector_families() {
+    let graph = |outcome_b: &str| {
+        let text = format!(
+            "name='gate'\nentries=['gate']\n[summon.gate]\ncommand=['true']\noutcomes.a={{exit=[0,1]}}\noutcomes.b={outcome_b}"
+        );
+        let value: toml::Value = toml::from_str(&text).unwrap();
+        let ritual = giwri_grammar::ConsumerRitual::from_authored(&value, "ritual").unwrap();
+        ConsumerGraph::from_ritual(&ritual)
+    };
+    graph("{exit=1}").expect("overlapping exit selectors contribute both labels");
     assert!(matches!(
-        ConsumerGraph::from_ritual(&ritual),
+        graph("{value='gate.ready',eq=true}"),
         Err(ConsumerGraphError::InvalidGate { .. })
     ));
 }

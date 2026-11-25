@@ -2001,6 +2001,10 @@ impl BranchFixture {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fixture admits one complete attempt-to-resolution group in its durable order"
+)]
 fn admit_attempt_resolution(
     fixture: &BranchFixture,
     activation_record: RecordId,
