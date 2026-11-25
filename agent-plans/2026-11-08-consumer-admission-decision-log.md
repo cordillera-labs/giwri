@@ -335,3 +335,10 @@ a frozen serialized schema or TOML grammar.
 - Each multi-label cohort member counts once under a typed criterion. Conditional static plus selected Expansion/Gather joins require closed populations and exact mapped occurrence identity, not the mere existence of a similarly named Gather in another visit.
 - Durable proof ownership is the pinned `ActivationResolution` and `ResolvedInputSet` referenced by the consumer `AdmissionDecision`; CAS Preserve is not RecordRegistry authority. The Registry atomically admits decision/Activation/applicable LoopVisit after complete input preservation; recovery uses only facts visible in the selected continuation cut. Exact reuse must verify the full outcome selector contract and preserve current Activation resolution identity.
 - PR #157 now includes the staged authorized 0.6 production ancestry **and** experimental tests, but the active 0.5.1 CLI path has not been rewired. Newly added real-binary tests are not yet verified green. Do not describe the consolidated PR as reference-model-only, claim production conformance, freeze TOML/record schemas, or create another PR for the same effort.
+
+## 2026-11-25 — GroupStop lineage placement (part of plan items 1.3 and 6.4)
+
+- `BranchOwnership::read` decodes `GroupStop` and owns it by its writing continuation, so sibling resumes sharing a scope continuation never see each other's stop (Y1). Recovery refuses a stop whose scope continuation is not the writer or its ancestor, or that names a loop visit or anchor outside the selected lineage.
+- Nothing schedules from a stop yet. `resume` refuses a branch that carries one, so a stopped member cannot be relaunched; reclamation still refuses the family. Items 1.3 and 6.4 stay unchecked.
+- Two `giwri-ritual` tests that required overlapping exit labels to be refused were brought to the 2026-11-12 amendment: overlap is accepted, mixed selector families are refused.
+- The real-CLI 0.6 conformance tests remain red because the active CLI accepts only schema 0.5.1 and has no `giwri graph`.
