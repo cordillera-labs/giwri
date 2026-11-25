@@ -271,8 +271,8 @@ jobs:
         # crate, so these are two invocations rather than one.
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: |
-          cargo install cargo-dylint --version "=6.0.4" --locked
-          cargo install dylint-link --version "=6.0.4" --locked
+          cargo install cargo-dylint --version "=6.3.2" --locked
+          cargo install dylint-link --version "=6.3.2" --locked
       - name: Repository lints (dylint)
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: ./scripts/dylint.sh
