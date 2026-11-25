@@ -189,6 +189,7 @@ jobs:
           bash ./scripts/rules-check.test.sh
           bash ./scripts/rules-check.sh
           bash ./scripts/ci-classify.test.sh
+          bash ./scripts/security-bump-cargo.test.sh
       - name: Duplication ratchet
         # Blocking: a production clone occurrence with no clone-accepted
         # marker, a stale or empty marker, or a percentage over the ceiling
@@ -222,7 +223,7 @@ jobs:
     # first step below converts that failure into a quality failure rather than
     # allowing GitHub to report this required job as skipped.
     if: ${{ !cancelled() }}
-    runs-on: [self-hosted, linux]
+    runs-on: [self-hosted, linux, kernel-sandbox]
     # These runners provide a real sandbox, so a skipped sandbox criterion here
     # is a regression rather than a host that cannot measure. Without this the
     # suites skip by early return, which cargo reports as passing: a suite that
@@ -270,8 +271,8 @@ jobs:
         # crate, so these are two invocations rather than one.
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: |
-          cargo install cargo-dylint --version "=6.0.4" --locked
-          cargo install dylint-link --version "=6.0.4" --locked
+          cargo install cargo-dylint --version "=6.3.2" --locked
+          cargo install dylint-link --version "=6.3.2" --locked
       - name: Repository lints (dylint)
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: ./scripts/dylint.sh
@@ -314,7 +315,7 @@ jobs:
     # A failed classify fails safe to the full gate; a failed fast quality
     # preflight withholds the expensive workspace build.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
-    runs-on: [self-hosted, linux]
+    runs-on: [self-hosted, linux, kernel-sandbox]
     # These runners provide a real sandbox, so a skipped sandbox criterion here
     # is a regression rather than a host that cannot measure. Without this the
     # suites skip by early return, which cargo reports as passing: a suite that
@@ -355,7 +356,9 @@ jobs:
     # A failed classify fails safe to the full gate; a failed fast quality
     # preflight withholds the desktop build and dependency installation.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
-    runs-on: [self-hosted, linux]
+    # Stands in for a desktop capability label: the job needs the WebKitGTK
+    # development libraries, and a runner without them fails the gate.
+    runs-on: [self-hosted, linux, kernel-sandbox]
     steps:
       - uses: actions/checkout@v7
       - name: Node for the desktop application
@@ -402,6 +405,7 @@ jobs:
         run: |
           bash ./scripts/desktop-check.test.sh
           bash ./scripts/node-supply-chain.test.sh
+          bash ./scripts/security-bump-pnpm.test.sh
       - name: Desktop gate
         # One script, the same one scripts/check.sh runs locally, so CI and the
         # local gate cannot drift on what the desktop application is held to:
@@ -418,10 +422,19 @@ jobs:
   coverage:
     name: coverage-library
     needs: [classify, preflight]
+    # Coverage instrumentation is version-sensitive: rustc 1.99.1 gave
+    # 99.02% regions, 100% functions and zero uncovered LCOV lines on main;
+    # rustc 1.100.0 changed the region/function counts on the same source
+    # without a production edit. Hold the measuring instrument constant
+    # until that drift is investigated; do not lower the coverage thresholds.
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
     # A failed classify fails safe to the full gate; a failed fast quality
     # preflight withholds the instrumented workspace build.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
-    runs-on: [self-hosted, linux]
+    # Non-root: the permission-denied witnesses fail when the runner is root,
+    # which reads and writes through any mode bits.
+    runs-on: [self-hosted, linux, unprivileged]
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust toolchain
@@ -430,7 +443,7 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:$PATH"
-          rustup toolchain install stable --profile minimal --component llvm-tools-preview
+          rustup toolchain install 1.99.1 --profile minimal --component llvm-tools-preview
       - name: Host Git meets the provenance floor
         # docs/engineering-rules.md, "Silence is not success": a host whose
         # Git is below the observer's floor is refused here, legibly and in

@@ -33,6 +33,7 @@ ignore = [
     # through glib-macros -> glib -> the gtk3 bindings. Superseded upstream by
     # proc-macro-error2; the gtk-rs 0.18 line has not moved.
     { id = "RUSTSEC-2024-0370", reason = "proc-macro-error, build-time only, via glib-macros -> glib -> gtk/webkit2gtk bindings" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono, unmaintained and not a vulnerability, via oci-client 0.17 -> giwri-engine; oci-client 0.18 still requires it" },
 ]
 
 [licenses]
@@ -45,6 +46,7 @@ allow = [
     "Apache-2.0",
     "MIT",
     "BSD-3-Clause",
+    "BSD-2-Clause",
     "Unicode-3.0",
     "Zlib",
     "CC0-1.0",

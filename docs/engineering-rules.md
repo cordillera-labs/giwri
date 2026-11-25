@@ -397,6 +397,30 @@ dual-licensed crates — every identifier in `about.toml` must be either in
 `deny.toml`'s `allow` list or an OR-alternative of a license that is, as
 `about.toml` documents inline).
 
+
+### Routine advisory remediation
+
+`.github/workflows/security-bump-dependencies.yml` audits both the locked pnpm
+workspace and each of the **four** independently gated Cargo workspaces
+(root, Tauri host, dylint, complexity) daily and on operator dispatch. It
+opens or updates one review PR rather than merging dependency changes. pnpm
+repairs are restricted to findings from the live high/critical advisory audit;
+Cargo repairs target exact vulnerable, unsound, or yanked versions from a
+structured RustSec report using conservative per-package `cargo update`
+operations. The scripts never edit `deny.toml`, add advisory ignores, broaden
+Cargo manifest ranges, or run a whole-graph dependency upgrade.
+
+Every proposed graph is re-audited; pnpm requires a frozen lockfile install and
+each Cargo workspace must satisfy its existing complete `cargo-deny` policy
+and locked metadata resolution. An unreachable advisory source, malformed
+report, or missing lockfile is a failure, never an assumed clean bill of
+health. The job may propose partial safe repairs but fails visibly when
+advisories remain. Its self-contained mocked tests run in repository preflight;
+a green mock is evidence for control flow, not a replacement for the real
+advisory and CI gates. The scheduled workflow activates only after it lands on
+`main`.
+
+
 ## The banned VCS persistence verb has one narrow exemption
 
 `scripts/rules-check.sh` rejects the traditional VCS persistence verb (spelled out in the script) wherever it appears, case-insensitively, in GIWRI prose, identifiers, comments, and docs. Some third-party storage backends (for example redb and rusqlite) spell their own transaction-finalization API with that verb, and code calling into those APIs legitimately needs to write the identifier.

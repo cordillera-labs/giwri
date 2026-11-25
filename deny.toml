@@ -10,6 +10,9 @@
 version = 2
 yanked = "deny"
 unmaintained = "all"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono, unmaintained and not a vulnerability, via oci-client 0.17 -> giwri-engine; oci-client 0.18 still requires it" },
+]
 
 [licenses]
 # The workspace is Apache-2.0. Every dependency must carry a license on this
@@ -21,6 +24,7 @@ allow = [
     "Apache-2.0",
     "MIT",
     "BSD-3-Clause",
+    "BSD-2-Clause",
     "ISC",
     "Unicode-3.0",
     "Zlib",
