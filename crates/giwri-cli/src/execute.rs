@@ -38,11 +38,13 @@
 use crate::capture_warning_report::{capture_warnings, warning_line};
 use crate::cli::{Cli, Command, LocalObjectsForm, StaticQuestion, StoreCommand, WhyTarget};
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
-use crate::document_loading::{load, load_project};
+use crate::document_loading::{Validated, load, load_for_validation, load_project};
 use crate::error_code;
 use crate::inspect_command::{inspect_payload, render_table as render_inspect_table};
 use crate::ritual_command;
-use crate::validate_command::{summary_line, validate_payload};
+use crate::validate_command::{
+    consumer_summary_line, consumer_validate_payload, summary_line, validate_payload,
+};
 use crate::why_command::{
     explain_edge, explain_skipped_if, explain_summon, render_edge, render_skipped_if, render_summon,
 };
@@ -70,6 +72,7 @@ const EXIT_USAGE: u8 = 2;
 /// non-UTF-8 argument is rejected gracefully here, before [`execute`] or
 /// clap ever sees it: a located message on stderr and exit 2, the same
 /// usage-error shape clap itself uses for a bad flag.
+#[must_use]
 pub fn run() -> ExitCode {
     run_os(
         std::env::args_os(),
@@ -970,13 +973,16 @@ fn run_command(
     warnings: Vec<MachineWarning>,
 ) -> Result<String, GiwriError> {
     match command {
-        DocumentCommand::Validate => {
-            let loaded = load(path)?;
-            let payload = validate_payload(&loaded);
-            Ok(render_success(json, warnings, payload, |payload| {
-                summary_line(payload)
-            }))
-        }
+        DocumentCommand::Validate => Ok(match load_for_validation(path)? {
+            Validated::Executable(loaded) => {
+                let payload = validate_payload(&loaded);
+                render_success(json, warnings, payload, summary_line)
+            }
+            Validated::ConsumerDeclared(declared) => {
+                let payload = consumer_validate_payload(&declared);
+                render_success(json, warnings, payload, consumer_summary_line)
+            }
+        }),
         DocumentCommand::Inspect => {
             let loaded = load(path)?;
             let payload = inspect_payload(&loaded);

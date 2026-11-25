@@ -20,7 +20,9 @@
 //! - `giwri validate <file>` — parse and graph-validate a Ritual root
 //!   document. Success prints a one-line summary; `--json` prints a
 //!   [`giwri_protocol::MachineEnvelope`] around
-//!   [`validate_command::ValidatePayload`].
+//!   [`validate_command::ValidatePayload`], or around
+//!   [`validate_command::ConsumerValidatePayload`] for a consumer-declared
+//!   Ritual, which no other command accepts.
 //! - `giwri inspect <file>` — the full static plan, derived edges, and
 //!   expansion/gather wiring. `--json` prints
 //!   [`giwri_protocol::MachineEnvelope`] around
@@ -153,7 +155,10 @@ pub use ritual_command::{
     DivergencePayload, RevisionIdentityPayload, RitualImportPayload, RitualRecordPayload,
     RitualSnapshotPayload, RitualStatusPayload, RitualTrackPayload, run as run_ritual,
 };
-pub use validate_command::{ValidatePayload, summary_line, validate_payload};
+pub use validate_command::{
+    ConsumerValidatePayload, ValidatePayload, consumer_summary_line, consumer_validate_payload,
+    summary_line, validate_payload,
+};
 pub use why_command::{
     ExpansionActivation, PredecessorRouting, WhyBinding, WhyEdge, WhySkippedIf, WhySummon,
     explain_edge, explain_skipped_if, explain_summon, render_edge, render_skipped_if,

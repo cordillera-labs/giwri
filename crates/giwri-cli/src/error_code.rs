@@ -14,7 +14,7 @@ use crate::exec_error::ExecErrorKind;
 use giwri_domain::CanonicalJsonError;
 use giwri_grammar::{CaptureWarningKind, DefinitionErrorKind};
 use giwri_lore::LoreErrorKind;
-use giwri_ritual::{GraphErrorKind, NormalizationErrorKind};
+use giwri_ritual::{ConsumerRefusalCode, GraphErrorKind, NormalizationErrorKind};
 
 /// The stable machine code for one [`GiwriError`], whichever layer produced
 /// it.
@@ -23,6 +23,7 @@ pub fn code(error: &GiwriError) -> &'static str {
     match error {
         GiwriError::Definition(error) => definition_code(error.kind()),
         GiwriError::Graph(error) => graph_code(error.kind()),
+        GiwriError::Admission(error) => admission_code(error.code()),
         GiwriError::Normalization(error) => normalization_code(error.kind()),
         GiwriError::Cli(error) => cli_code(error.kind()),
         GiwriError::Lore(error) => lore_code(error.kind()),
@@ -182,6 +183,77 @@ fn graph_code(kind: &GraphErrorKind) -> &'static str {
         GraphErrorKind::InvalidTypedControl { .. } => "invalid_typed_control",
         GraphErrorKind::RouteTargetHasNoDerivedEdge { .. } => "route_target_has_no_derived_edge",
         GraphErrorKind::InvalidRecurrence { .. } => "invalid_recurrence",
+    }
+}
+
+fn admission_code(code: ConsumerRefusalCode) -> &'static str {
+    match code {
+        ConsumerRefusalCode::UndeclaredRuntime => "undeclared_runtime",
+        ConsumerRefusalCode::UnselectedRuntime => "unselected_runtime",
+        ConsumerRefusalCode::EffectfulExactReuse => "effectful_exact_reuse",
+        ConsumerRefusalCode::DuplicateInput => "duplicate_input",
+        ConsumerRefusalCode::DeclaredScopeConflict => "declared_scope_conflict",
+        ConsumerRefusalCode::InvalidBoundary => "invalid_boundary",
+        ConsumerRefusalCode::InvalidEntry => "invalid_entry",
+        ConsumerRefusalCode::InvalidExpansion => "invalid_expansion",
+        ConsumerRefusalCode::InvalidGather => "invalid_gather",
+        ConsumerRefusalCode::InvalidGroup => "invalid_group",
+        ConsumerRefusalCode::UnknownProducer => "unknown_producer",
+        ConsumerRefusalCode::DuplicateProducer => "duplicate_producer",
+        ConsumerRefusalCode::InvalidLoopBudget => "invalid_loop_budget",
+        ConsumerRefusalCode::InvalidState => "invalid_state",
+        ConsumerRefusalCode::InvalidInput => "invalid_input",
+        ConsumerRefusalCode::InvalidPredicate => "invalid_predicate",
+        ConsumerRefusalCode::PredicateNamesCohortMember => "predicate_names_cohort_member",
+        ConsumerRefusalCode::InvalidTemplate => "invalid_template",
+        ConsumerRefusalCode::InvalidGate => "invalid_gate",
+        ConsumerRefusalCode::InvalidCohort => "invalid_cohort",
+        ConsumerRefusalCode::ResultAlphabetTooLarge => "result_alphabet_too_large",
+        ConsumerRefusalCode::TooManyAlternatives => "too_many_alternatives",
+        ConsumerRefusalCode::UnsupportedValueTest => "unsupported_value_test",
+        ConsumerRefusalCode::UnsupportedOptionalSource => "unsupported_optional_source",
+        ConsumerRefusalCode::UnsupportedTemplate => "unsupported_template",
+        ConsumerRefusalCode::UnsupportedGroupMember => "unsupported_group_member",
+        ConsumerRefusalCode::UnsupportedGuardedInput => "unsupported_guarded_input",
+        ConsumerRefusalCode::UnboundedCycle => "unbounded_cycle",
+        ConsumerRefusalCode::MaxVisitsWithoutBackEdge => "max_visits_without_back_edge",
+        ConsumerRefusalCode::BackEdgeWithoutMaxVisits => "back_edge_without_max_visits",
+        ConsumerRefusalCode::BackEdgeOnNonMember => "back_edge_on_non_member",
+        ConsumerRefusalCode::OverlappingLoops => "overlapping_loops",
+        ConsumerRefusalCode::ParallelSiblingLoops => "parallel_sibling_loops",
+        ConsumerRefusalCode::NonOptionalBackEdgeInput => "non_optional_back_edge_input",
+        ConsumerRefusalCode::OuterVisitUnreachable => "outer_visit_unreachable",
+        ConsumerRefusalCode::UndeliverableInput => "undeliverable_input",
+        ConsumerRefusalCode::PreviousVisitUnstable => "previous_visit_unstable",
+        ConsumerRefusalCode::PreviousNotAdmitted => "previous_not_admitted",
+        ConsumerRefusalCode::WorkCeilingExceeded => "work_ceiling_exceeded",
+        ConsumerRefusalCode::MemberReadNotUnderAll => "member_read_not_under_all",
+        ConsumerRefusalCode::TemplateSlotReadOutside => "template_slot_read_outside",
+        ConsumerRefusalCode::CohortOutcomesOverlap => "cohort_outcomes_overlap",
+        ConsumerRefusalCode::GroupOverExpansionWithoutFailFast => {
+            "group_over_expansion_without_fail_fast"
+        }
+        ConsumerRefusalCode::GatherOutcomesUnderFailFast => "gather_outcomes_under_fail_fast",
+        ConsumerRefusalCode::EffectfulFailFastMember => "effectful_fail_fast_member",
+        ConsumerRefusalCode::UnsafeFailFastMember => "unsafe_fail_fast_member",
+        ConsumerRefusalCode::GroupMembersNotCoAdmitted => "group_members_not_co_admitted",
+        ConsumerRefusalCode::GroupMemberAncestor => "group_member_ancestor",
+        ConsumerRefusalCode::TemplateInputNotAncestor => "template_input_not_ancestor",
+        ConsumerRefusalCode::ScopeNotConverged => "scope_not_converged",
+        ConsumerRefusalCode::ScopesNotOnOneChain => "scopes_not_on_one_chain",
+        ConsumerRefusalCode::ScopeInconsistent => "scope_inconsistent",
+        ConsumerRefusalCode::UniformLiftingViolated => "uniform_lifting_violated",
+        ConsumerRefusalCode::StateSpaceTooLarge => "state_space_too_large",
+        ConsumerRefusalCode::UnsatisfiableAdmission => "unsatisfiable_admission",
+        ConsumerRefusalCode::NonExclusiveAlternatives => "non_exclusive_alternatives",
+        ConsumerRefusalCode::UndecidedOptionalInput => "undecided_optional_input",
+        ConsumerRefusalCode::UndecidedBackEdgeInput => "undecided_back_edge_input",
+        ConsumerRefusalCode::ExitNotExclusiveWithAgain => "exit_not_exclusive_with_again",
+        ConsumerRefusalCode::AgainNamesNestedGate => "again_names_nested_gate",
+        ConsumerRefusalCode::UngatedAgain => "ungated_again",
+        ConsumerRefusalCode::ExitNotGated => "exit_not_gated",
+        ConsumerRefusalCode::AutomaticRepublish => "automatic_republish",
+        ConsumerRefusalCode::ExactReuseWithoutVaryingInput => "exact_reuse_without_varying_input",
     }
 }
 
@@ -956,6 +1028,214 @@ mod tests {
             let error = GiwriError::Graph(GraphError::new("x", kind.clone()));
             assert_eq!((kind, code(&error)), (kind, *expected));
         }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one exhaustive table of admission refusals"
+    )]
+    fn every_admission_refusal_has_a_stable_code() {
+        let cases = [
+            (ConsumerRefusalCode::UndeclaredRuntime, "undeclared_runtime"),
+            (ConsumerRefusalCode::UnselectedRuntime, "unselected_runtime"),
+            (
+                ConsumerRefusalCode::EffectfulExactReuse,
+                "effectful_exact_reuse",
+            ),
+            (ConsumerRefusalCode::DuplicateInput, "duplicate_input"),
+            (
+                ConsumerRefusalCode::DeclaredScopeConflict,
+                "declared_scope_conflict",
+            ),
+            (ConsumerRefusalCode::InvalidBoundary, "invalid_boundary"),
+            (ConsumerRefusalCode::InvalidEntry, "invalid_entry"),
+            (ConsumerRefusalCode::InvalidExpansion, "invalid_expansion"),
+            (ConsumerRefusalCode::InvalidGather, "invalid_gather"),
+            (ConsumerRefusalCode::InvalidGroup, "invalid_group"),
+            (ConsumerRefusalCode::UnknownProducer, "unknown_producer"),
+            (ConsumerRefusalCode::DuplicateProducer, "duplicate_producer"),
+            (
+                ConsumerRefusalCode::InvalidLoopBudget,
+                "invalid_loop_budget",
+            ),
+            (ConsumerRefusalCode::InvalidState, "invalid_state"),
+            (ConsumerRefusalCode::InvalidInput, "invalid_input"),
+            (ConsumerRefusalCode::InvalidPredicate, "invalid_predicate"),
+            (
+                ConsumerRefusalCode::PredicateNamesCohortMember,
+                "predicate_names_cohort_member",
+            ),
+            (ConsumerRefusalCode::InvalidTemplate, "invalid_template"),
+            (ConsumerRefusalCode::InvalidGate, "invalid_gate"),
+            (ConsumerRefusalCode::InvalidCohort, "invalid_cohort"),
+            (
+                ConsumerRefusalCode::ResultAlphabetTooLarge,
+                "result_alphabet_too_large",
+            ),
+            (
+                ConsumerRefusalCode::TooManyAlternatives,
+                "too_many_alternatives",
+            ),
+            (
+                ConsumerRefusalCode::UnsupportedValueTest,
+                "unsupported_value_test",
+            ),
+            (
+                ConsumerRefusalCode::UnsupportedOptionalSource,
+                "unsupported_optional_source",
+            ),
+            (
+                ConsumerRefusalCode::UnsupportedTemplate,
+                "unsupported_template",
+            ),
+            (
+                ConsumerRefusalCode::UnsupportedGroupMember,
+                "unsupported_group_member",
+            ),
+            (
+                ConsumerRefusalCode::UnsupportedGuardedInput,
+                "unsupported_guarded_input",
+            ),
+            (ConsumerRefusalCode::UnboundedCycle, "unbounded_cycle"),
+            (
+                ConsumerRefusalCode::MaxVisitsWithoutBackEdge,
+                "max_visits_without_back_edge",
+            ),
+            (
+                ConsumerRefusalCode::BackEdgeWithoutMaxVisits,
+                "back_edge_without_max_visits",
+            ),
+            (
+                ConsumerRefusalCode::BackEdgeOnNonMember,
+                "back_edge_on_non_member",
+            ),
+            (ConsumerRefusalCode::OverlappingLoops, "overlapping_loops"),
+            (
+                ConsumerRefusalCode::ParallelSiblingLoops,
+                "parallel_sibling_loops",
+            ),
+            (
+                ConsumerRefusalCode::NonOptionalBackEdgeInput,
+                "non_optional_back_edge_input",
+            ),
+            (
+                ConsumerRefusalCode::OuterVisitUnreachable,
+                "outer_visit_unreachable",
+            ),
+            (
+                ConsumerRefusalCode::UndeliverableInput,
+                "undeliverable_input",
+            ),
+            (
+                ConsumerRefusalCode::PreviousVisitUnstable,
+                "previous_visit_unstable",
+            ),
+            (
+                ConsumerRefusalCode::PreviousNotAdmitted,
+                "previous_not_admitted",
+            ),
+            (
+                ConsumerRefusalCode::WorkCeilingExceeded,
+                "work_ceiling_exceeded",
+            ),
+            (
+                ConsumerRefusalCode::MemberReadNotUnderAll,
+                "member_read_not_under_all",
+            ),
+            (
+                ConsumerRefusalCode::TemplateSlotReadOutside,
+                "template_slot_read_outside",
+            ),
+            (
+                ConsumerRefusalCode::CohortOutcomesOverlap,
+                "cohort_outcomes_overlap",
+            ),
+            (
+                ConsumerRefusalCode::GroupOverExpansionWithoutFailFast,
+                "group_over_expansion_without_fail_fast",
+            ),
+            (
+                ConsumerRefusalCode::GatherOutcomesUnderFailFast,
+                "gather_outcomes_under_fail_fast",
+            ),
+            (
+                ConsumerRefusalCode::EffectfulFailFastMember,
+                "effectful_fail_fast_member",
+            ),
+            (
+                ConsumerRefusalCode::UnsafeFailFastMember,
+                "unsafe_fail_fast_member",
+            ),
+            (
+                ConsumerRefusalCode::GroupMembersNotCoAdmitted,
+                "group_members_not_co_admitted",
+            ),
+            (
+                ConsumerRefusalCode::GroupMemberAncestor,
+                "group_member_ancestor",
+            ),
+            (
+                ConsumerRefusalCode::TemplateInputNotAncestor,
+                "template_input_not_ancestor",
+            ),
+            (
+                ConsumerRefusalCode::ScopeNotConverged,
+                "scope_not_converged",
+            ),
+            (
+                ConsumerRefusalCode::ScopesNotOnOneChain,
+                "scopes_not_on_one_chain",
+            ),
+            (ConsumerRefusalCode::ScopeInconsistent, "scope_inconsistent"),
+            (
+                ConsumerRefusalCode::UniformLiftingViolated,
+                "uniform_lifting_violated",
+            ),
+            (
+                ConsumerRefusalCode::StateSpaceTooLarge,
+                "state_space_too_large",
+            ),
+            (
+                ConsumerRefusalCode::UnsatisfiableAdmission,
+                "unsatisfiable_admission",
+            ),
+            (
+                ConsumerRefusalCode::NonExclusiveAlternatives,
+                "non_exclusive_alternatives",
+            ),
+            (
+                ConsumerRefusalCode::UndecidedOptionalInput,
+                "undecided_optional_input",
+            ),
+            (
+                ConsumerRefusalCode::UndecidedBackEdgeInput,
+                "undecided_back_edge_input",
+            ),
+            (
+                ConsumerRefusalCode::ExitNotExclusiveWithAgain,
+                "exit_not_exclusive_with_again",
+            ),
+            (
+                ConsumerRefusalCode::AgainNamesNestedGate,
+                "again_names_nested_gate",
+            ),
+            (ConsumerRefusalCode::UngatedAgain, "ungated_again"),
+            (ConsumerRefusalCode::ExitNotGated, "exit_not_gated"),
+            (
+                ConsumerRefusalCode::AutomaticRepublish,
+                "automatic_republish",
+            ),
+            (
+                ConsumerRefusalCode::ExactReuseWithoutVaryingInput,
+                "exact_reuse_without_varying_input",
+            ),
+        ];
+        for (code, expected) in cases {
+            assert_eq!(admission_code(code), expected);
+        }
+        let distinct: std::collections::BTreeSet<_> = cases.iter().map(|(_, code)| *code).collect();
+        assert_eq!(distinct.len(), cases.len());
     }
 
     #[test]

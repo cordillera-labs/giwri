@@ -6,8 +6,11 @@
 //! only adds what it reports on top of an already-[`Loaded`] document.
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
-use giwri_grammar::ProjectConfig;
-use giwri_ritual::{DocumentIdentity, StaticPlan, ValidatedRitual};
+use giwri_grammar::{ConsumerRitualDocument, ProjectConfig};
+use giwri_ritual::{
+    ConsumerDocumentIdentity, DocumentIdentity, StaticPlan, ValidatedConsumerRitual,
+    ValidatedRitual,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -31,13 +34,7 @@ pub struct Loaded {
 /// read, the document does not parse, one of its domains has no canonical
 /// identity, or its graph does not validate.
 pub fn load(path: &Path) -> Result<Loaded, GiwriError> {
-    let text = fs::read_to_string(path).map_err(|source| {
-        CliError::new(
-            path.display().to_string(),
-            CliErrorKind::UnreadableFile(source.to_string()),
-        )
-    })?;
-    load_text(text)
+    load_text(read(path)?)
 }
 
 /// Parses and validates a Ritual document from already-pinned source text.
@@ -62,6 +59,48 @@ pub(crate) fn load_text(text: String) -> Result<Loaded, GiwriError> {
     })
 }
 
+/// A document `giwri validate` accepted, on either authored surface.
+#[derive(Debug)]
+pub enum Validated {
+    Executable(Box<Loaded>),
+    /// Checked completely, and refused by everything that would run it.
+    ConsumerDeclared(Box<ConsumerDeclared>),
+}
+
+/// A consumer-declared Ritual and the identities its document has.
+#[derive(Debug)]
+pub struct ConsumerDeclared {
+    pub ritual: ValidatedConsumerRitual,
+    pub identity: ConsumerDocumentIdentity,
+}
+
+/// Reads and validates `path` on whichever surface it declares.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] locating the first failure.
+pub fn load_for_validation(path: &Path) -> Result<Validated, GiwriError> {
+    let text = read(path)?;
+    if !ConsumerRitualDocument::is_declared_by(&text) {
+        return Ok(Validated::Executable(Box::new(load_text(text)?)));
+    }
+    let (identity, document) = ConsumerDocumentIdentity::compute(&text)?;
+    let ritual = ValidatedConsumerRitual::validate(document.ritual)?;
+    Ok(Validated::ConsumerDeclared(Box::new(ConsumerDeclared {
+        ritual,
+        identity,
+    })))
+}
+
+fn read(path: &Path) -> Result<String, GiwriError> {
+    Ok(fs::read_to_string(path).map_err(|source| {
+        CliError::new(
+            path.display().to_string(),
+            CliErrorKind::UnreadableFile(source.to_string()),
+        )
+    })?)
+}
+
 /// Reads and parses `path` as a `giwri.toml` project configuration.
 ///
 /// V1 static analysis of a Ritual document does not depend on the project
@@ -73,13 +112,7 @@ pub(crate) fn load_text(text: String) -> Result<Loaded, GiwriError> {
 /// Returns [`GiwriError`] locating the failure: the file could not be read,
 /// or the document does not parse.
 pub fn load_project(path: &Path) -> Result<ProjectConfig, GiwriError> {
-    let text = fs::read_to_string(path).map_err(|source| {
-        CliError::new(
-            path.display().to_string(),
-            CliErrorKind::UnreadableFile(source.to_string()),
-        )
-    })?;
-    Ok(ProjectConfig::parse(&text)?)
+    Ok(ProjectConfig::parse(&read(path)?)?)
 }
 
 /// The Ritual document path named either positionally or with `--file`,
@@ -165,6 +198,7 @@ mod tests {
         match error {
             GiwriError::Definition(_) => "definition",
             GiwriError::Graph(_) => "graph",
+            GiwriError::Admission(_) => "admission",
             GiwriError::Normalization(_) => "normalization",
             GiwriError::Cli(_) => "cli",
             GiwriError::Lore(_) => "lore",
@@ -188,6 +222,50 @@ mod tests {
             crate::exec_error::ExecErrorKind::UndeclaredEntry("build".to_owned()),
         ));
         assert_eq!(layer(&error), "exec");
+    }
+
+    const CONSUMER: &str = concat!(
+        "giwri_schema = \"0.6.0\"\n",
+        "[ritual]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+        "[ritual.runtime.local]\n",
+        "[ritual.summon.only]\ncommand = [\"true\"]\n",
+    );
+
+    #[test]
+    fn validation_accepts_both_surfaces_and_execution_only_one() {
+        let consumer = write_fixture(CONSUMER);
+        let validated = load_for_validation(consumer.path()).unwrap();
+        assert!(format!("{validated:?}").starts_with("ConsumerDeclared"));
+        let refused = load(consumer.path()).unwrap_err();
+        assert_eq!(
+            (layer(&refused), refused.location()),
+            ("definition", "giwri_schema")
+        );
+        assert!(refused.to_string().contains("cannot execute"));
+
+        let executable = write_fixture(MINIMAL);
+        let validated = load_for_validation(executable.path()).unwrap();
+        assert!(format!("{validated:?}").starts_with("Executable"));
+    }
+
+    #[test]
+    fn a_consumer_declared_refusal_names_its_layer() {
+        let text = CONSUMER.replace("entries = [\"only\"]", "entries = [\"other\"]");
+        let error = load_for_validation(write_fixture(&text).path()).unwrap_err();
+        assert_eq!(
+            (layer(&error), error.location()),
+            ("admission", "ritual.entries")
+        );
+        assert!(error.to_string().contains("'other'"));
+        for (text, expected) in [
+            ("giwri_schema = \"0.6.0\"\n", "definition"),
+            ("giwri_schema = ", "definition"),
+        ] {
+            let error = load_for_validation(write_fixture(text).path()).unwrap_err();
+            assert_eq!(layer(&error), expected);
+        }
+        let missing = load_for_validation(Path::new("/nonexistent/ritual.toml")).unwrap_err();
+        assert_eq!(layer(&missing), "cli");
     }
 
     #[test]

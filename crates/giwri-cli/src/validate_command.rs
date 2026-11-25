@@ -1,7 +1,8 @@
 //! `giwri validate`: parse and graph-validate one Ritual root document.
 
-use crate::document_loading::Loaded;
+use crate::document_loading::{ConsumerDeclared, Loaded};
 use crate::identity_payload::{IdentityPayload, identity_payload};
+use giwri_grammar::CONSUMER_SCHEMA_VERSION;
 use serde::{Deserialize, Serialize};
 
 /// The `--json` payload of a successful `validate`.
@@ -42,10 +43,60 @@ pub fn summary_line(payload: &ValidatePayload) -> String {
     )
 }
 
+/// The `--json` payload of a successful `validate` of a consumer-declared
+/// Ritual.
+///
+/// It carries no normalized-definition or elaborated-graph identity: neither is
+/// defined for this surface yet, and nothing in this build executes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConsumerValidatePayload {
+    pub schema: String,
+    pub executable: bool,
+    pub definition_text: String,
+    pub normalized_fault_overlay: Option<String>,
+    pub normalized_run_metadata: Option<String>,
+    pub summon_count: usize,
+    pub edge_count: usize,
+    pub entries: Vec<String>,
+}
+
+/// Builds the payload of an accepted consumer-declared Ritual.
+#[must_use]
+pub fn consumer_validate_payload(declared: &ConsumerDeclared) -> ConsumerValidatePayload {
+    let ritual = declared.ritual.ritual();
+    let identity = &declared.identity;
+    ConsumerValidatePayload {
+        schema: CONSUMER_SCHEMA_VERSION.to_owned(),
+        executable: false,
+        definition_text: identity.definition_text().to_string(),
+        normalized_fault_overlay: identity
+            .normalized_fault_overlay()
+            .map(|digest| digest.to_string()),
+        normalized_run_metadata: identity
+            .normalized_run_metadata()
+            .map(|digest| digest.to_string()),
+        summon_count: ritual.summons.len(),
+        edge_count: declared.ritual.edges().len(),
+        entries: ritual.entries.iter().map(ToString::to_string).collect(),
+    }
+}
+
+/// The one-line human-readable summary of an accepted consumer-declared Ritual.
+#[must_use]
+pub fn consumer_summary_line(payload: &ConsumerValidatePayload) -> String {
+    format!(
+        "valid, not executable by this build: schema {}, {} summon(s), {} edge(s), {} entry(ies)",
+        payload.schema,
+        payload.summon_count,
+        payload.edge_count,
+        payload.entries.len(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document_loading::load;
+    use crate::document_loading::{Validated, load, load_for_validation};
     use std::io::Write as _;
 
     use giwri_grammar::WORKED_EXAMPLE;
@@ -87,5 +138,38 @@ mod tests {
         let payload = validate_payload(&loaded(text));
         assert_eq!(payload.summon_count, 1);
         assert_eq!(payload.edge_count, 0);
+    }
+
+    #[test]
+    fn a_consumer_declared_ritual_reports_no_executable_identity() {
+        let text = concat!(
+            "giwri_schema = \"0.6.0\"\n",
+            "[ritual]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "[ritual.runtime.local]\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+            "[metadata]\nnote = \"x\"\n",
+            "[fault_overlay]\nroot_seed = \"b7f2\"\nderivation = \"giwri-fault-prng-v1\"\n",
+        );
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+        let Validated::ConsumerDeclared(declared) = load_for_validation(file.path()).unwrap()
+        else {
+            panic!("the document declares the consumer surface");
+        };
+        let payload = consumer_validate_payload(&declared);
+        assert_eq!(
+            consumer_summary_line(&payload),
+            "valid, not executable by this build: schema 0.6.0, 1 summon(s), 0 edge(s), 1 entry(ies)"
+        );
+        assert!(!payload.executable);
+        assert!(payload.normalized_fault_overlay.is_some());
+        assert!(payload.normalized_run_metadata.is_some());
+        assert_eq!(payload.entries, vec!["only".to_owned()]);
+        let json = serde_json::to_string(&payload).unwrap();
+        assert!(!json.contains("normalized_definition"));
+        assert_eq!(
+            serde_json::from_str::<ConsumerValidatePayload>(&json).unwrap(),
+            payload
+        );
     }
 }
