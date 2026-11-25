@@ -70,6 +70,23 @@ impl RouteComparison {
         }
     }
 
+    /// Whether one scalar value satisfies this comparison.
+    ///
+    /// The caller establishes compatibility through
+    /// [`Self::is_compatible_with`] first; a value of another scalar type
+    /// satisfies nothing.
+    #[must_use]
+    pub fn accepts(&self, value: &CanonicalJson) -> bool {
+        match self {
+            Self::Eq(expected) => value == expected,
+            Self::In(expected) => expected.contains(value),
+            Self::Lt(threshold) => value.integral().is_some_and(|value| value < *threshold),
+            Self::Le(threshold) => value.integral().is_some_and(|value| value <= *threshold),
+            Self::Gt(threshold) => value.integral().is_some_and(|value| value > *threshold),
+            Self::Ge(threshold) => value.integral().is_some_and(|value| value >= *threshold),
+        }
+    }
+
     /// Parse a standalone table with exactly one comparison operator.
     ///
     /// # Errors
@@ -184,6 +201,24 @@ mod tests {
         assert!(parse("in = [[1]]").is_err());
         assert!(parse("in = []").is_err());
         assert_eq!(scalar_type(&CanonicalJson::null()), Some(ScalarType::Null));
+    }
+
+    #[test]
+    fn a_comparison_accepts_exactly_the_values_it_describes() {
+        let integer = |value| CanonicalJson::exact_integer(value).unwrap();
+        for (text, accepted, refused) in [
+            ("eq = 2", 2, 3),
+            ("in = [1, 2]", 2, 3),
+            ("lt = 3", 2, 3),
+            ("le = 3", 3, 4),
+            ("gt = 3", 4, 3),
+            ("ge = 3", 3, 2),
+        ] {
+            let comparison = parse(text).unwrap();
+            assert!(comparison.accepts(&integer(accepted)), "{text}");
+            assert!(!comparison.accepts(&integer(refused)), "{text}");
+            assert!(!comparison.accepts(&CanonicalJson::string("2")), "{text}");
+        }
     }
 
     #[test]

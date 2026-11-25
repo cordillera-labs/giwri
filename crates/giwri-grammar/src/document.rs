@@ -12,19 +12,21 @@
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::fault_overlay::FaultOverlay;
+use crate::name::Name;
 use crate::reader::{Result, TableReader, ValueReader, parse_document};
-use crate::ritual::Ritual;
+use crate::ritual::{ConsumerRitual, Ritual};
 use crate::vocabulary::documents::SCHEMA_KEY;
 use crate::vocabulary::ritual_document::document;
 use std::fmt;
 
-/// The only authored `giwri_schema` this build accepts.
+/// The authored `giwri_schema` this build executes, and the one it only
+/// validates.
 ///
 /// Defined once, with the rest of the authored grammar, in
 /// [`crate::vocabulary::documents`]; re-exported here because the surface
 /// version is a fact about this module's schema table as much as about the
 /// grammar, and every existing caller reads it at this path.
-pub use crate::vocabulary::documents::SCHEMA_VERSION;
+pub use crate::vocabulary::documents::{CONSUMER_SCHEMA_VERSION, SCHEMA_VERSION};
 
 /// Error returned when an authored surface version is not a V1 semver
 /// version string.
@@ -140,8 +142,9 @@ pub struct DomainSchemas {
 /// construction.
 ///
 /// The table is history, not an acceptance list: it records what each
-/// published constant selected, and a build accepts exactly the newest row —
-/// see [`read_schema_version`].
+/// published constant selected. A build executes exactly the row
+/// [`SCHEMA_VERSION`] names — see [`read_schema_version`] — and validates the
+/// newest, see [`ConsumerRitualDocument`].
 const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
     (
         "0.0.1",
@@ -463,15 +466,43 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
             },
         },
     ),
+    // Consumer-declared admission replaces producer-side routing: a breaking
+    // Ritual-only change, so the authored minor advances. This build validates
+    // the surface and does not execute it, so no normalized-Ritual identity is
+    // taken under this row yet. The project and fault-overlay domains are
+    // untouched.
+    (
+        "0.6.0",
+        DomainSchemas {
+            ritual: SchemaVersion {
+                major: 0,
+                minor: 4,
+                patch: 0,
+            },
+            fault_overlay: SchemaVersion {
+                major: 0,
+                minor: 0,
+                patch: 1,
+            },
+            project: SchemaVersion {
+                major: 0,
+                minor: 3,
+                patch: 0,
+            },
+        },
+    ),
 ];
 
-/// The domain versions [`SCHEMA_VERSION`] selects: the newest row of
-/// [`SCHEMA_TABLE`], resolved at compile time.
+/// The domain versions [`SCHEMA_VERSION`] selects, resolved at compile time.
 ///
-/// That the newest row is the one [`SCHEMA_VERSION`] names is pinned by
+/// That this row is the one [`SCHEMA_VERSION`] names is pinned by
 /// `the_schema_table_pins_what_each_authored_version_selects`, so the accepted
 /// version's resolution needs no runtime search and cannot fail.
-const CURRENT_SCHEMAS: DomainSchemas = SCHEMA_TABLE[SCHEMA_TABLE.len() - 1].1;
+const CURRENT_SCHEMAS: DomainSchemas = SCHEMA_TABLE[SCHEMA_TABLE.len() - 2].1;
+
+/// The domain versions [`CONSUMER_SCHEMA_VERSION`] selects: the newest row,
+/// pinned by the same test.
+const CONSUMER_SCHEMAS: DomainSchemas = SCHEMA_TABLE[SCHEMA_TABLE.len() - 1].1;
 
 /// Reads and validates the authored `giwri_schema`, returning it with the
 /// per-domain versions it selects.
@@ -532,18 +563,15 @@ impl RitualDocument {
     pub fn parse(text: &str) -> std::result::Result<Self, DefinitionError> {
         let document = parse_document("ritual document", text)?;
         let mut reader = TableReader::new("", &document);
-        let (schema_version, schemas) = read_schema_version(&reader.required(SCHEMA_KEY)?)?;
+        let version = reader.required(SCHEMA_KEY)?;
+        if version.value().as_str() == Some(CONSUMER_SCHEMA_VERSION) {
+            return Err(version.error(DefinitionErrorKind::SchemaNotExecutable));
+        }
+        let (schema_version, schemas) = read_schema_version(&version)?;
 
         let ritual = Ritual::parse(&reader.required(document::RITUAL)?)?;
-        let fault_overlay = match reader.optional(document::FAULT_OVERLAY) {
-            Some(entry) => Some(FaultOverlay::parse(&entry, &ritual)?),
-            None => None,
-        };
-        let metadata = match reader.optional(document::METADATA) {
-            Some(entry) => Some(entry.raw_table()?),
-            None => None,
-        };
-        reader.finish()?;
+        let (fault_overlay, metadata) =
+            read_other_domains(reader, &|name| ritual.summons.contains_key(name))?;
 
         Ok(Self {
             schema_version,
@@ -555,11 +583,92 @@ impl RitualDocument {
     }
 }
 
+/// Reads the two domains beside `[ritual]`, which every surface shares.
+fn read_other_domains(
+    mut reader: TableReader<'_>,
+    is_summon: &dyn Fn(&Name) -> bool,
+) -> std::result::Result<(Option<FaultOverlay>, Option<toml::Table>), DefinitionError> {
+    let fault_overlay = match reader.optional(document::FAULT_OVERLAY) {
+        Some(entry) => Some(FaultOverlay::parse(&entry, is_summon)?),
+        None => None,
+    };
+    let metadata = match reader.optional(document::METADATA) {
+        Some(entry) => Some(entry.raw_table()?),
+        None => None,
+    };
+    reader.finish()?;
+    Ok((fault_overlay, metadata))
+}
+
+/// A parsed consumer-declared Ritual root document.
+///
+/// It is a separate type because it has no executable meaning in this build:
+/// nothing that runs, records, or reports on a [`RitualDocument`] can be handed
+/// one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConsumerRitualDocument {
+    /// The authored `giwri_schema`, exactly as declared.
+    pub schema_version: SchemaVersion,
+    /// The per-domain versions [`Self::schema_version`] selects.
+    pub schemas: DomainSchemas,
+    pub ritual: ConsumerRitual,
+    /// Absent when the Ritual is unfaulted.
+    pub fault_overlay: Option<FaultOverlay>,
+    /// Descriptive only, and preserved as an opaque table.
+    pub metadata: Option<toml::Table>,
+}
+
+impl ConsumerRitualDocument {
+    /// Whether `text` declares the consumer-declared surface.
+    ///
+    /// Text that is not TOML, or declares no version, declares no surface;
+    /// parsing it as a [`RitualDocument`] reports why.
+    #[must_use]
+    pub fn is_declared_by(text: &str) -> bool {
+        parse_document("ritual document", text).is_ok_and(|document| {
+            document.get(SCHEMA_KEY).and_then(toml::Value::as_str) == Some(CONSUMER_SCHEMA_VERSION)
+        })
+    }
+
+    /// Parses a consumer-declared Ritual root document.
+    ///
+    /// Like [`RitualDocument::parse`], this is parse plus local validation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DefinitionError`] locating the first authored key that
+    /// violates a local rule of the authored surface.
+    pub fn parse(text: &str) -> std::result::Result<Self, DefinitionError> {
+        let document = parse_document("ritual document", text)?;
+        let mut reader = TableReader::new("", &document);
+        let version = reader.required(SCHEMA_KEY)?;
+        let authored = version.string()?;
+        let schema_version = SchemaVersion::new(authored)
+            .map_err(|error| version.error(DefinitionErrorKind::MalformedSchemaVersion(error)))?;
+        if authored != CONSUMER_SCHEMA_VERSION {
+            return Err(version.error(DefinitionErrorKind::UnsupportedSchemaVersion(
+                authored.to_owned(),
+            )));
+        }
+        let entry = reader.required(document::RITUAL)?;
+        let ritual = ConsumerRitual::from_authored(entry.value(), entry.location())?;
+        let (fault_overlay, metadata) =
+            read_other_domains(reader, &|name| ritual.summons.contains_key(name))?;
+        Ok(Self {
+            schema_version,
+            schemas: CONSUMER_SCHEMAS,
+            ritual,
+            fault_overlay,
+            metadata,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::authored_duration::AuthoredDuration;
-    use crate::name::{Name, SlotRef};
+    use crate::name::SlotRef;
     use crate::ritual::{
         AccessMode, AmbiguousRetry, BindingKind, Capability, Disposition, GatherSlot, InputSource,
         ReusePolicy, SlotKind,
@@ -1146,6 +1255,26 @@ mod tests {
                         },
                     }
                 ),
+                (
+                    "0.6.0",
+                    DomainSchemas {
+                        ritual: SchemaVersion {
+                            major: 0,
+                            minor: 4,
+                            patch: 0
+                        },
+                        fault_overlay: SchemaVersion {
+                            major: 0,
+                            minor: 0,
+                            patch: 1
+                        },
+                        project: SchemaVersion {
+                            major: 0,
+                            minor: 3,
+                            patch: 0
+                        },
+                    }
+                ),
             ]
         );
 
@@ -1164,7 +1293,7 @@ mod tests {
         // an explicit allowlist — moves only the project surface too, for the
         // same reason and with the same consequence. The eleventh — bounded
         // recurrence and typed routing — moves only the Ritual surface.
-        assert_eq!(SCHEMA_TABLE.len(), 12);
+        assert_eq!(SCHEMA_TABLE.len(), 13);
         let (
             first,
             second,
@@ -1287,10 +1416,17 @@ mod tests {
             (twelfth.fault_overlay, twelfth.project),
             "bounded recurrence and typed routing move only the Ritual surface"
         );
+        let consumer = SCHEMA_TABLE[12];
+        assert_ne!(twelfth.ritual, consumer.1.ritual);
         assert_eq!(
-            SCHEMA_TABLE.last().unwrap().0,
-            SCHEMA_VERSION,
-            "the accepted constant is the table's newest row"
+            (twelfth.fault_overlay, twelfth.project),
+            (consumer.1.fault_overlay, consumer.1.project),
+            "consumer-declared admission moves only the Ritual surface"
+        );
+        assert_eq!(
+            (SCHEMA_TABLE[11].0, consumer.0),
+            (SCHEMA_VERSION, CONSUMER_SCHEMA_VERSION),
+            "the executed constant is the row before the validated one"
         );
 
         let row = SCHEMA_TABLE[0].1;
@@ -1298,10 +1434,10 @@ mod tests {
         assert_eq!(copied, row);
         assert!(format!("{row:?}").contains("fault_overlay"));
         assert_eq!(
-            CURRENT_SCHEMAS,
-            SCHEMA_TABLE.last().unwrap().1,
-            "the accepted version resolves to the newest row, with no runtime search"
+            CURRENT_SCHEMAS, twelfth,
+            "the accepted version resolves to its own row, with no runtime search"
         );
+        assert_eq!(CONSUMER_SCHEMAS, consumer.1);
     }
 
     /// Acceptance is `text == SCHEMA_VERSION`, not "`text` appears somewhere in
@@ -1365,6 +1501,58 @@ mod tests {
                 (version, "giwri_schema"),
                 "and the rejection is located at the key the author wrote"
             );
+        }
+    }
+
+    const CONSUMER: &str = concat!(
+        "giwri_schema = \"0.6.0\"\n",
+        "[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+        "[ritual.summon.only]\ncommand = [\"true\"]\n",
+    );
+
+    #[test]
+    fn a_consumer_declared_document_parses_into_its_own_type() {
+        assert!(ConsumerRitualDocument::is_declared_by(CONSUMER));
+        let document = ConsumerRitualDocument::parse(&format!(
+            "{CONSUMER}[metadata]\nnote = \"x\"\n[fault_overlay]\nroot_seed = \"b7f2\"\nderivation = \"giwri-fault-prng-v1\"\n[[fault_overlay.rule]]\ntarget = \"only\"\nfamily = \"process-kill\"\nprobability = 0.5\n"
+        ))
+        .unwrap();
+        assert_eq!(document.schema_version.to_string(), CONSUMER_SCHEMA_VERSION);
+        assert_eq!(document.schemas, CONSUMER_SCHEMAS);
+        assert_eq!(document.ritual.summons.len(), 1);
+        assert_eq!(document.fault_overlay.unwrap().rules.len(), 1);
+        assert_eq!(document.metadata.unwrap().len(), 1);
+        let plain = ConsumerRitualDocument::parse(CONSUMER).unwrap();
+        assert_eq!((plain.fault_overlay, plain.metadata), (None, None));
+    }
+
+    #[test]
+    fn a_consumer_declared_document_is_refused_wherever_one_would_run() {
+        let refused = RitualDocument::parse(CONSUMER).unwrap_err();
+        assert_eq!(refused.kind(), &DefinitionErrorKind::SchemaNotExecutable);
+        assert_eq!(refused.location(), "giwri_schema");
+    }
+
+    #[test]
+    fn only_its_own_version_declares_the_consumer_surface() {
+        for text in [
+            "giwri_schema = ",
+            "",
+            "giwri_schema = 6",
+            "giwri_schema = \"0.5.1\"",
+        ] {
+            assert!(!ConsumerRitualDocument::is_declared_by(text), "{text}");
+            assert!(ConsumerRitualDocument::parse(text).is_err(), "{text}");
+        }
+        for (from, to, location) in [
+            ("0.6.0", "0.6", "giwri_schema"),
+            ("[ritual]", "stray = 1\n[ritual]", "stray"),
+            ("[ritual]", "metadata = 1\n[ritual]", "metadata"),
+            ("[ritual]", "fault_overlay = 1\n[ritual]", "fault_overlay"),
+            ("command", "unknown", "ritual.summon.only"),
+        ] {
+            let error = ConsumerRitualDocument::parse(&CONSUMER.replace(from, to)).unwrap_err();
+            assert!(error.location().starts_with(location), "{error}");
         }
     }
 

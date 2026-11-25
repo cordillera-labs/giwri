@@ -66,6 +66,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::MalformedSchemaVersion(_) => "malformed_schema_version",
         DefinitionErrorKind::MalformedProjectIdentity(_) => "malformed_project_identity",
         DefinitionErrorKind::UnsupportedSchemaVersion(_) => "unsupported_schema_version",
+        DefinitionErrorKind::SchemaNotExecutable => "schema_not_executable",
         DefinitionErrorKind::EmptyList => "empty_list",
         DefinitionErrorKind::InvalidName(_) => "invalid_name",
         DefinitionErrorKind::ReservedProducerName
@@ -453,6 +454,10 @@ mod tests {
                     giwri_domain::ProjectIdError::NotVersion7,
                 ),
                 "malformed_project_identity",
+            ),
+            (
+                DefinitionErrorKind::SchemaNotExecutable,
+                "schema_not_executable",
             ),
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),

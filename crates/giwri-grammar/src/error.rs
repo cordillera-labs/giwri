@@ -5,7 +5,7 @@
 //! document" is not an actionable diagnosis. The location is carried beside
 //! the kind rather than duplicated into each message.
 
-use crate::document::{SCHEMA_VERSION, SchemaVersionError};
+use crate::document::{CONSUMER_SCHEMA_VERSION, SCHEMA_VERSION, SchemaVersionError};
 use crate::name::{Name, NameError, SlotRefError};
 use crate::scope::{CapturePatternError, ViewPathError};
 use crate::secret_requirement::{EnvironmentVariableNameError, SecretFileNameError};
@@ -30,6 +30,9 @@ pub enum DefinitionErrorKind {
     /// nothing.
     MalformedProjectIdentity(ProjectIdError),
     UnsupportedSchemaVersion(String),
+    /// The document is written against a surface this build validates but
+    /// cannot execute.
+    SchemaNotExecutable,
     EmptyList,
     InvalidName(NameError),
     ReservedProducerName,
@@ -196,6 +199,10 @@ impl fmt::Display for DefinitionErrorKind {
             Self::UnsupportedSchemaVersion(version) => write!(
                 f,
                 "unsupported schema version '{version}'; this build accepts '{SCHEMA_VERSION}'"
+            ),
+            Self::SchemaNotExecutable => write!(
+                f,
+                "this build can check a '{CONSUMER_SCHEMA_VERSION}' Ritual with `giwri validate`, but cannot execute, inspect, or record one; it executes '{SCHEMA_VERSION}'"
             ),
             Self::EmptyList => f.write_str("list must declare at least one entry"),
             Self::InvalidName(error) => write!(f, "{error}"),
@@ -452,6 +459,10 @@ mod tests {
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
                 "unsupported schema version '0.0.2'; this build accepts '0.5.1'",
+            ),
+            (
+                DefinitionErrorKind::SchemaNotExecutable,
+                "this build can check a '0.6.0' Ritual with `giwri validate`, but cannot execute, inspect, or record one; it executes '0.5.1'",
             ),
             (
                 DefinitionErrorKind::CaptureBindingOutsideGrant {

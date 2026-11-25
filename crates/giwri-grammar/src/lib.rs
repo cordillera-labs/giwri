@@ -74,7 +74,8 @@ pub use cohort_outcome::{CohortOutcome, CohortThreshold};
 pub use consumer_control::ConsumerControl;
 pub use consumer_group::{ConsumerGroup, FailFast};
 pub use document::{
-    DomainSchemas, RitualDocument, SCHEMA_VERSION, SchemaVersion, SchemaVersionError,
+    CONSUMER_SCHEMA_VERSION, ConsumerRitualDocument, DomainSchemas, RitualDocument, SCHEMA_VERSION,
+    SchemaVersion, SchemaVersionError,
 };
 pub use error::{DefinitionError, DefinitionErrorKind};
 pub use fault_overlay::{FaultOverlay, FaultRule};
