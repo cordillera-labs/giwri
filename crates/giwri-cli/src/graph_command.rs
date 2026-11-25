@@ -442,7 +442,20 @@ fn listed<T: AsRef<str>>(items: impl Iterator<Item = T>) -> String {
 fn condition_text(condition: &TopologyCondition) -> String {
     let test = match &condition.test {
         TopologyTest::Outcome { any_of } => format!("resolved {}", any_of.join(" or ")),
-        TopologyTest::Disposition { disposition, .. } => disposition.clone(),
+        TopologyTest::Disposition {
+            disposition,
+            detail,
+            attempt,
+        } => {
+            let qualifiers = [("detail", detail), ("attempt", attempt)]
+                .into_iter()
+                .filter_map(|(label, value)| {
+                    value.as_ref().map(|value| format!(" {label} {value}"))
+                });
+            std::iter::once(disposition.clone())
+                .chain(qualifiers)
+                .collect()
+        }
         TopologyTest::Value { path, comparison } => format!("{path} {comparison}"),
         TopologyTest::Exhausted => "exhausted".to_owned(),
     };

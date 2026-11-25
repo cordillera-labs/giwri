@@ -3,6 +3,7 @@
 //! The expectations here were written from the plan's §2 and §5 before the
 //! command existed, and run the command in process.
 
+use giwri_protocol::{TopologyCondition, TopologyTest};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
@@ -731,5 +732,27 @@ fn a_value_comparison_is_carried_and_shown() {
 #[test]
 fn the_text_view_shows_a_disposition_condition() {
     let view = String::from_utf8(graph(REPAIR, &[]).stdout).unwrap();
-    assert!(view.contains("b -> c when if b contract_failed"), "{view}");
+    // The two alternatives differ only in their detail, so the view must show it.
+    for code in ["slot_kind_mismatch", "slot_missing"] {
+        let edge = format!(
+            "b -> c when if b contract_failed detail {{\"code\":\"{code}\",\"slot\":\"file\"}}"
+        );
+        assert!(view.contains(&edge), "{view}");
+    }
+}
+
+#[test]
+fn the_text_view_shows_an_attempt_condition() {
+    let condition = TopologyCondition {
+        producer: "b".to_owned(),
+        test: TopologyTest::Disposition {
+            disposition: "execution_failed".to_owned(),
+            detail: None,
+            attempt: Some(serde_json::json!({ "kind": "exited", "code": 3 })),
+        },
+    };
+    assert_eq!(
+        super::condition_text(&condition),
+        "b execution_failed attempt {\"code\":3,\"kind\":\"exited\"}"
+    );
 }
