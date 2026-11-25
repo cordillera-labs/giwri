@@ -207,9 +207,7 @@ fn alternatives(
                 ConsumerDependencyUse::Input { index, optional } => {
                     !optional && !previous_inputs.contains(&(member.clone(), index))
                 }
-                ConsumerDependencyUse::GuardedInput { .. } => false,
-                ConsumerDependencyUse::InputGuard { .. } => true,
-                ConsumerDependencyUse::Stdin => true,
+                ConsumerDependencyUse::InputGuard { .. } | ConsumerDependencyUse::Stdin => true,
                 ConsumerDependencyUse::Initial(_) => !continuing && control.max_visits.is_some(),
                 ConsumerDependencyUse::Previous(_) => continuing,
                 _ => false,

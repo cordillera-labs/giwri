@@ -91,7 +91,7 @@ pub fn select_cohort_outcome(
 ///
 /// # Panics
 ///
-/// Panics only if the platform can hold more than u64::MAX members.
+/// Panics only if the platform can hold more than `u64::MAX` members.
 #[must_use]
 // clone-accepted: set-valued cohorts count each member once by label intersection; a distinct entrypoint avoids changing scalar-member semantics during migration.
 pub fn select_cohort_outcome_members(

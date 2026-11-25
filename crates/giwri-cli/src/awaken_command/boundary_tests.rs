@@ -5454,6 +5454,70 @@ fn a_side_branch_process_overlaps_the_next_recurrent_activation() {
 }
 
 #[test]
+fn resume_refuses_a_branch_that_carries_a_group_stop() {
+    let (project, root, _, _, _) = interrupted_linear_before_report_waking();
+    let anchored = held(project.path());
+    let config = crate::project_resolution::read_anchored_project(&anchored)
+        .expect("the current project configuration reads");
+    let observation = DurabilityObservation::unobserved();
+    let (content, index) =
+        open_content_substrate(project.path(), &observation).expect("the substrate opens");
+    let registry = DurableRecordRegistry::observed_by_with_content_index(
+        content.clone(),
+        observation,
+        index.as_ref(),
+    );
+    let root_record = super::resume::continuation_record_id(root);
+    let stop = giwri_engine::GroupStopRecord::new(
+        RecordId::generate(RecordKind::GroupStop),
+        root_record,
+        giwri_engine::GroupStopKey::new(
+            root_record,
+            Name::new("test_shards").expect("the group name is valid"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("the group occurrence key is locally valid"),
+    )
+    .expect("the stop is locally valid");
+    let body = content
+        .preserve(
+            giwri_engine::GroupStopRecord::DOMAIN,
+            &stop.to_canonical_bytes(),
+        )
+        .expect("the stop body is preserved");
+    let mut transaction = registry.begin().expect("the registry begins a transaction");
+    transaction
+        .admit(stop.id(), body)
+        .expect("the stop is admitted");
+    transaction.finalize().expect("the stop is finalized");
+    let before = resume_registry_snapshot(project.path());
+
+    let branch = giwri_engine::reconstruct_branch(
+        &content,
+        &registry,
+        root,
+        &giwri_store::Promised::nothing(),
+    )
+    .expect("recovery places the stop in its writer's lineage");
+    let Err(error) =
+        super::resume::prepare_resume(&content, branch, &config, project.path(), &mut Vec::new())
+    else {
+        panic!("resume must not schedule past a group stop it cannot honour");
+    };
+    assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
+    assert!(
+        error.to_string().contains(&stop.id().to_string()),
+        "{error}"
+    );
+    assert_eq!(
+        resume_registry_snapshot(project.path()),
+        before,
+        "refusal must not admit a continuation or other record"
+    );
+}
+
+#[test]
 fn resumed_execution_maps_workspace_failure_before_child_admission() {
     let (project, root, _, _, _) = interrupted_linear_before_report_waking();
     let before = resume_pinned_record_counts(project.path());

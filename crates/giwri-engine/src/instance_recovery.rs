@@ -533,6 +533,7 @@ pub struct BranchRecovery {
     edge_obligations: Vec<crate::EdgeObligationRecord>,
     join_decisions: Vec<JoinDecisionRecord>,
     terminal_occurrences: Vec<TerminalOccurrenceRecord>,
+    group_stops: Vec<crate::GroupStopRecord>,
     frontier: ExecutionFrontier,
 }
 
@@ -550,6 +551,7 @@ struct SelectedControlRecords {
     edge_obligations: Vec<crate::EdgeObligationRecord>,
     join_decisions: Vec<JoinDecisionRecord>,
     terminal_occurrences: Vec<TerminalOccurrenceRecord>,
+    group_stops: Vec<crate::GroupStopRecord>,
     resolution_facts: Vec<ActivationResolutionFacts>,
     waking_results: Vec<WakingResultRoutingFacts>,
     reuse_decisions: Vec<ReuseDecision>,
@@ -622,6 +624,16 @@ impl BranchRecovery {
     #[must_use]
     pub fn activation_records(&self) -> &[ActivationRecord] {
         &self.activation_records
+    }
+
+    /// Fail-fast group stops written within the selected lineage, in canonical
+    /// record order. A sibling's stop shares the causal key but is never here.
+    ///
+    /// Scheduling does not honour these yet, so a caller that would launch work
+    /// must refuse a branch that carries any.
+    #[must_use]
+    pub fn group_stops(&self) -> &[crate::GroupStopRecord] {
+        &self.group_stops
     }
 
     /// Bounded-cycle visits in the selected lineage, in canonical record order.
@@ -1192,6 +1204,7 @@ where
     let control = decode_selected_control_records(content, &selected_records)?;
     validate_selected_substitution_outcomes(&control, &ownership.resolution_facts)?;
     validate_selected_attempt_outcomes(&control)?;
+    validate_selected_group_stops(&control.group_stops, &member_ids, &continuations)?;
     validate_recovered_control_lineage(
         &activation_records,
         &control,
@@ -1223,6 +1236,7 @@ where
         edge_obligations: control.edge_obligations,
         join_decisions: control.join_decisions,
         terminal_occurrences: control.terminal_occurrences,
+        group_stops: control.group_stops,
         frontier: branch_frontier,
     })
 }
@@ -2740,12 +2754,22 @@ impl BranchOwnership {
                     });
                 }
                 RecordKind::GroupStop => {
-                    return Err(RecoveryFailure::InvalidBranch {
-                        detail: format!(
-                            "admitted group stop {} cannot be recovered before its typed owner-lineage rules are implemented",
-                            registered.id()
-                        ),
-                    });
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        crate::GroupStopRecord::decode,
+                        crate::GroupStopRecord::id,
+                    )?;
+                    // The writer places the stop in one lineage. The scope
+                    // continuation is the causal key siblings share, so it
+                    // never decides membership.
+                    OwnerFact {
+                        owner: Some(value.continuation()),
+                        activation: None,
+                        legacy_root_owner: false,
+                        joined_record: None,
+                        other_joined_record: None,
+                    }
                 }
                 // The first ownership passes inserted these three families.
                 // Other families have no execution-segment owner fact.
@@ -2909,6 +2933,13 @@ where
             TerminalOccurrenceRecord::decode,
             TerminalOccurrenceRecord::id,
         )?,
+        group_stops: decode_selected_family(
+            content,
+            selected,
+            RecordKind::GroupStop,
+            crate::GroupStopRecord::decode,
+            crate::GroupStopRecord::id,
+        )?,
         resolution_facts: decode_selected_family(
             content,
             selected,
@@ -2945,6 +2976,40 @@ where
             CaptureRecord::id,
         )?,
     })
+}
+
+/// Validates that every selected group stop names an occurrence of its own
+/// lineage: its scope continuation is the writer or an ancestor of it, and each
+/// loop visit and anchor fact it names is a member of the selected branch.
+fn validate_selected_group_stops(
+    stops: &[crate::GroupStopRecord],
+    members: &HashSet<RecordId>,
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+) -> Result<(), RecoveryFailure> {
+    for stop in stops {
+        let key = stop.key();
+        if !continuation_descends_from(stop.continuation(), key.scope_continuation(), continuations)
+        {
+            return Err(invalid_branch(format!(
+                "GroupStop {} names scope continuation {}, which is not in the lineage of its writer {}",
+                stop.id(),
+                key.scope_continuation(),
+                stop.continuation()
+            )));
+        }
+        if let Some(missing) = key
+            .scope_path()
+            .iter()
+            .chain(key.anchors())
+            .find(|fact| !members.contains(fact))
+        {
+            return Err(invalid_branch(format!(
+                "GroupStop {} names {missing}, which is outside the selected lineage",
+                stop.id()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Validates outcome provenance only for substitution groups in this branch.

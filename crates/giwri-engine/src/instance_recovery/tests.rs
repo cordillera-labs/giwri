@@ -2475,7 +2475,7 @@ fn branch_ownership_refuses_exhaustions_until_typed_recovery_exists() {
 }
 
 #[test]
-fn branch_ownership_refuses_group_stops_until_y1_lineage_recovery_exists() {
+fn branch_ownership_refuses_a_group_stop_whose_body_does_not_decode() {
     let fixture = BranchFixture::new();
     let (_graph, _root) = fixture.graph_and_root();
     let stop = RecordId::generate(RecordKind::GroupStop);
@@ -2487,7 +2487,81 @@ fn branch_ownership_refuses_group_stops_until_y1_lineage_recovery_exists() {
 
     assert!(matches!(
         BranchOwnership::read(&fixture.content, &admissions),
-        Err(RecoveryFailure::InvalidBranch { detail }) if detail.contains("cannot be recovered")
+        Err(RecoveryFailure::Undecodable { record, .. }) if record == stop
+    ));
+}
+
+fn admit_group_stop(
+    fixture: &BranchFixture,
+    writer: RecordId,
+    scope: RecordId,
+    scope_path: Vec<RecordId>,
+    anchors: Vec<RecordId>,
+) -> RecordId {
+    let key = crate::GroupStopKey::new(
+        scope,
+        Name::new("test_shards").unwrap(),
+        scope_path,
+        anchors,
+    )
+    .expect("the group occurrence key is locally valid");
+    let stop = crate::GroupStopRecord::new(RecordId::generate(RecordKind::GroupStop), writer, key)
+        .expect("the stop is locally valid");
+    fixture.admit(
+        stop.id(),
+        crate::GroupStopRecord::DOMAIN,
+        &stop.to_canonical_bytes(),
+    );
+    stop.id()
+}
+
+#[test]
+fn recovery_refuses_a_group_stop_scoped_outside_its_writers_lineage() {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let anchor = fixture.activation(root);
+    let left = fixture.child(graph, root, vec![anchor]);
+    let right = fixture.child(graph, root, vec![anchor]);
+    admit_group_stop(&fixture, left, right, Vec::new(), vec![anchor]);
+
+    assert!(matches!(
+        fixture.recover(left),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("not in the lineage of its writer")
+    ));
+    fixture
+        .recover(right)
+        .expect("a sibling's malformed stop is not part of this lineage");
+}
+
+#[test]
+fn recovery_refuses_a_group_stop_naming_facts_outside_the_lineage() {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let left = fixture.child(graph, root, Vec::new());
+    let right = fixture.child(graph, root, Vec::new());
+    let sibling_anchor = fixture.activation(right);
+    admit_group_stop(&fixture, left, root, Vec::new(), vec![sibling_anchor]);
+
+    assert!(matches!(
+        fixture.recover(left),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("outside the selected lineage")
+    ));
+
+    let missing_visit = BranchFixture::new();
+    let (_graph, root) = missing_visit.graph_and_root();
+    admit_group_stop(
+        &missing_visit,
+        root,
+        root,
+        vec![RecordId::generate(RecordKind::LoopVisit)],
+        Vec::new(),
+    );
+    assert!(matches!(
+        missing_visit.recover(root),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("outside the selected lineage")
     ));
 }
 
@@ -3060,7 +3134,7 @@ fn loop_visit_chain_refuses_parent_qualified_schema_until_lineage_is_checked() {
     assert!(matches!(
         validate_loop_visit_chain(&[visit], &[], &HashMap::new()),
         Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("parent-qualified schema-2 identity")
+            if detail.contains("schema-2 identity (root or parent-qualified)")
     ));
 }
 
@@ -7263,9 +7337,8 @@ fn a_sibling_owned_activation_is_not_part_of_the_selected_branch() {
     assert!(!right_branch.contains(left_activation));
 }
 
-/// Y1 regression, intentionally red until GroupStop ownership is wired into
-/// BranchOwnership. A shared scope-continuation key must not make a stop
-/// written by one resumed child appear in its sibling's lineage.
+/// Y1 regression: a shared scope-continuation key must not make a stop written
+/// by one resumed child appear in its sibling's lineage.
 #[test]
 fn sibling_resumes_do_not_share_a_group_stop_owned_by_one_child() {
     let fixture = BranchFixture::new();
@@ -7273,27 +7346,21 @@ fn sibling_resumes_do_not_share_a_group_stop_owned_by_one_child() {
     let common_anchor = fixture.activation(root);
     let left = fixture.child(graph, root, vec![common_anchor]);
     let right = fixture.child(graph, root, vec![common_anchor]);
-
-    let key = crate::GroupStopKey::new(
-        root,
-        Name::new("test_shards").unwrap(),
-        Vec::new(),
-        vec![common_anchor],
-    )
-    .expect("the static group occurrence key is locally valid");
-    let stop = crate::GroupStopRecord::new(RecordId::generate(RecordKind::GroupStop), left, key)
-        .expect("the stop is written by the left resumed continuation");
-    let stop_id = stop.id();
-    fixture.admit(
-        stop_id,
-        crate::GroupStopRecord::DOMAIN,
-        &stop.to_canonical_bytes(),
-    );
+    let stop_id = admit_group_stop(&fixture, left, root, Vec::new(), vec![common_anchor]);
 
     let left_branch = fixture.recover(left).expect("the owning sibling recovers");
     let right_branch = fixture.recover(right).expect("the other sibling recovers");
     assert!(left_branch.contains(stop_id));
     assert!(!right_branch.contains(stop_id));
+    assert_eq!(
+        left_branch
+            .group_stops()
+            .iter()
+            .map(crate::GroupStopRecord::id)
+            .collect::<Vec<_>>(),
+        [stop_id]
+    );
+    assert_eq!(right_branch.group_stops(), []);
     assert!(left_branch.contains(common_anchor));
     assert!(right_branch.contains(common_anchor));
 }
@@ -7414,6 +7481,7 @@ fn an_outcome_substitution_without_a_matching_hit_decision_fails_closed() {
         edge_obligations: Vec::new(),
         join_decisions: Vec::new(),
         terminal_occurrences: Vec::new(),
+        group_stops: Vec::new(),
         resolution_facts: vec![facts],
         waking_results: Vec::new(),
         reuse_decisions: Vec::new(),

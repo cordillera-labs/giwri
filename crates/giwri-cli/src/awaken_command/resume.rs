@@ -142,6 +142,17 @@ pub(super) fn prepare_resume(
     project_root: &Path,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<PreparedResume, GiwriError> {
+    // Recovery places a group stop in its lineage, but scheduling does not
+    // honour one yet. Resuming would relaunch members the stop cancelled.
+    if let Some(stop) = branch.group_stops().first() {
+        return Err(graph_instance_admission_error(
+            project_root,
+            format!(
+                "the branch carries group stop {}, which this build cannot resume past",
+                stop.id()
+            ),
+        ));
+    }
     let instance = branch.graph_instance_record();
     let config = resume_capture_config(content, &branch, current_config, project_root, warnings)?;
     let loaded = load_pinned_ritual(content, instance, project_root)?;

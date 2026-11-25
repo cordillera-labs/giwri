@@ -179,8 +179,8 @@ fn required_reader_anchor(usage: &ConsumerDependencyUse) -> bool {
         ConsumerDependencyUse::GuardedInput { .. }
         | ConsumerDependencyUse::Again
         | ConsumerDependencyUse::Previous(_) => false,
-        ConsumerDependencyUse::InputGuard { .. } => true,
-        ConsumerDependencyUse::Stdin
+        ConsumerDependencyUse::InputGuard { .. }
+        | ConsumerDependencyUse::Stdin
         | ConsumerDependencyUse::When
         | ConsumerDependencyUse::Initial(_)
         | ConsumerDependencyUse::Collection

@@ -2,8 +2,9 @@
 //!
 //! The staged local occurrence key follows the reference model's pair of
 //! visit scope path and common anchor-fact identities. Expansion-instance
-//! anchors and cross-record membership/lineage validation are not implemented
-//! here; recovery and reclamation continue to fail closed for this family.
+//! anchors are not implemented. Recovery places a stop in its writer's lineage
+//! and checks the facts it names; resume refuses a branch that carries one, and
+//! reclamation continues to fail closed for this family.
 
 use crate::record_encoding::typed_references::{typed_reference, validate_record_kind};
 use crate::record_encoding::{
