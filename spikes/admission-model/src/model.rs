@@ -358,6 +358,7 @@ impl Model {
     /// repeated on that model: a different answer is `PreviousVisitUnstable`.
     #[must_use]
     pub fn compile(r: &Ritual, cfg: &Config) -> Model {
+        crate::record::record(r);
         if cfg.prev_visit != PrevVisitRule::RequiredSkeletonBypass {
             return Self::compile_with(r, cfg, &BTreeSet::new());
         }

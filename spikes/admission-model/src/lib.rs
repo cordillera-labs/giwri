@@ -15,5 +15,6 @@ pub mod config;
 pub mod engine;
 pub mod explore;
 pub mod model;
+pub mod record;
 pub mod ritual;
 pub mod specimens;
