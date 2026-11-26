@@ -690,3 +690,48 @@ outcomes.stopped = "stopped"
     let error = resumed.expect_err("the group result and its consumers are still unfinished");
     assert!(message(&error).contains("unfinished work"), "{error:?}");
 }
+
+#[test]
+fn a_member_whose_stop_won_is_cancelled_however_its_attempt_ended() {
+    use super::{MemberEnd, member_end};
+    use giwri_engine::{ExecutionFailure, StagedOutcome};
+    let fate = giwri_domain::RecordId::generate(RecordKind::TerminalDisposition);
+    let waking = giwri_domain::WakingId::generate();
+    let unobserved = || ExecutionFailure::Unobserved {
+        waking,
+        cause: Box::new(std::io::Error::other("the observation failed")),
+    };
+    let ends = [
+        member_end(
+            Ok(StagedOutcome::Cancelled {
+                waking: None,
+                cancelled: fate,
+            }),
+            None,
+        ),
+        member_end(
+            Ok(StagedOutcome::Cancelled {
+                waking: Some(waking),
+                cancelled: fate,
+            }),
+            Some(fate),
+        ),
+        member_end(Err(unobserved()), Some(fate)),
+    ];
+    let [before, running, unobserved_end] = ends;
+    assert!(matches!(
+        before,
+        Ok(MemberEnd::Stopped { fate: closed, attempted: false }) if closed == fate
+    ));
+    for end in [running, unobserved_end] {
+        assert!(matches!(
+            end,
+            Ok(MemberEnd::Stopped { fate: closed, attempted: true }) if closed == fate
+        ));
+    }
+    assert!(
+        member_end(Err(unobserved()), None)
+            .unwrap_err()
+            .may_have_executed()
+    );
+}

@@ -535,6 +535,10 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     /// A payload secret that cannot be resolved after the Waking is
     /// authoritative is **not** an error here: it is a known terminal fact, and
     /// this returns the [`Attempt`] that records it.
+    ///
+    /// # Panics
+    ///
+    /// Never: only a gated attempt can be cancelled by a group stop.
     pub fn execute(
         &self,
         plan: &ActivationPlan,
@@ -553,15 +557,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // holding a perfectly good prior result cannot substitute while the
         // provider is unreachable. The frozen ordering law is untouched: the
         // decision still precedes any staged view.
-        let request = ResolutionRequest::new(runtime, plan.continuation(), self.instance);
-        let provider = select_provider(
-            runtime.definition(),
-            &crate::runtime_cache_reclamation::provider_cache_beneath(self.cache.engine_root()),
-        );
-        let obtained =
-            resolve_runtime(self.content, self.registry, &provider, &request, self.clock)
-                .map_err(|error| ExecutionFailure::RuntimeUnavailable(Box::new(error)))?;
-        self.realized(plan, runtime, &obtained)
+        self.execute_gated(plan, runtime, None).map(|outcome| {
+            outcome
+                .settled()
+                .expect("an attempt no group gates is never cancelled by a group stop")
+        })
     }
 
     /// Runs one attempt at a fail-fast group member's `plan`, as
@@ -589,6 +589,18 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         runtime: EffectiveRuntime<'_>,
         gate: &dyn SettlementGate,
     ) -> Result<StagedOutcome, ExecutionFailure> {
+        self.execute_gated(plan, runtime, Some(gate))
+    }
+
+    /// The provider operation, then the attempt, answering to `gate` when
+    /// one is given: the one body of [`Self::execute`] and
+    /// [`Self::execute_staged`].
+    fn execute_gated(
+        &self,
+        plan: &ActivationPlan,
+        runtime: EffectiveRuntime<'_>,
+        gate: Option<&dyn SettlementGate>,
+    ) -> Result<StagedOutcome, ExecutionFailure> {
         let request = ResolutionRequest::new(runtime, plan.continuation(), self.instance);
         let provider = select_provider(
             runtime.definition(),
@@ -597,18 +609,12 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let obtained =
             resolve_runtime(self.content, self.registry, &provider, &request, self.clock)
                 .map_err(|error| ExecutionFailure::RuntimeUnavailable(Box::new(error)))?;
-        self.realized_gated(plan, runtime, &obtained, Some(gate))
+        self.realized_gated(plan, runtime, &obtained, gate)
     }
 
-    /// Everything a Waking does once a provider has answered.
-    ///
-    /// Split from [`Self::execute`] at exactly the provider boundary, because
-    /// that is where this crate's own genericity already is: nothing below
-    /// this line knows which ecosystem realized the userspace, only what the
-    /// realization says about itself. It is also the seam that lets the reuse
-    /// decision — which reads the realization's *strong identity* — be
-    /// measured against a stated realization rather than against whichever
-    /// provider tooling a host happens to have.
+    /// [`Self::realized_gated`] for an attempt no group gates, which tests
+    /// drive with a realization of their own.
+    #[cfg(test)]
     fn realized<Z: RuntimeRealization>(
         &self,
         plan: &ActivationPlan,
@@ -623,7 +629,18 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             })
     }
 
-    /// [`Self::realized`], answering to `gate` when one is given.
+    /// Everything a Waking does once a provider has answered.
+    ///
+    /// Split from [`Self::execute`] at exactly the provider boundary, because
+    /// that is where this crate's own genericity already is: nothing below
+    /// this line knows which ecosystem realized the userspace, only what the
+    /// realization says about itself. It is also the seam that lets the reuse
+    /// decision — which reads the realization's *strong identity* — be
+    /// measured against a stated realization rather than against whichever
+    /// provider tooling a host happens to have.
+    ///
+    /// A fail-fast member's attempt answers to `gate` (see
+    /// [`Self::execute_staged`]).
     #[expect(
         clippy::too_many_lines,
         reason = "the frozen order of one attempt, gated or not, reads top to bottom"

@@ -1114,15 +1114,11 @@ impl Driver<'_, '_> {
             .map(|(group, scope, anchors)| self.occurrence_key(group, &scope, &anchors))
             .transpose()?
             .and_then(|key| self.arbiter.stopped_fate(&key, fact));
-        let outcome = match (outcome, stopped) {
-            (Ok(giwri_engine::StagedOutcome::Cancelled { waking, cancelled }), _) => {
-                return self.close_stopped(fact, cancelled, waking.is_some());
+        let outcome = match member_end(outcome, stopped).at(&location)? {
+            MemberEnd::Stopped { fate, attempted } => {
+                return self.close_stopped(fact, fate, attempted);
             }
-            (Err(failure), Some(cancelled)) => {
-                return self.close_stopped(fact, cancelled, failure.ambiguous_waking().is_some());
-            }
-            (Ok(giwri_engine::StagedOutcome::Settled(outcome)), _) => outcome,
-            (Err(failure), None) => return Err(failure).at(&location),
+            MemberEnd::Settled(outcome) => *outcome,
         };
         let ActivationOutcome::Attempted(attempt) = &outcome else {
             return Err(unsupported(
@@ -1457,6 +1453,41 @@ fn join_in_causal_order(
 /// `giwri resume` of a consumer-declared run. A settled branch — nothing
 /// pending and nothing the pinned plan would still admit — resumes as no
 /// work; anything else is refused rather than guessed at.
+/// How one finished attempt closes its Activation.
+#[derive(Debug)]
+enum MemberEnd {
+    /// Its outcome is recorded.
+    Settled(Box<ActivationOutcome>),
+    /// Its stop claim won: it closes `cancelled` with `fate`, `attempted`
+    /// when its Waking had started.
+    Stopped { fate: RecordId, attempted: bool },
+}
+
+/// A member whose stop claim won (`stopped` names its fate) is `cancelled`
+/// however its attempt ended — even one the engine could not finish
+/// observing, since the stop claim is authoritative.
+fn member_end(
+    outcome: Result<giwri_engine::StagedOutcome, giwri_engine::ExecutionFailure>,
+    stopped: Option<RecordId>,
+) -> Result<MemberEnd, giwri_engine::ExecutionFailure> {
+    match (outcome, stopped) {
+        (Ok(giwri_engine::StagedOutcome::Cancelled { waking, cancelled }), _) => {
+            Ok(MemberEnd::Stopped {
+                fate: cancelled,
+                attempted: waking.is_some(),
+            })
+        }
+        (Err(failure), Some(fate)) => Ok(MemberEnd::Stopped {
+            fate,
+            attempted: failure.ambiguous_waking().is_some(),
+        }),
+        (Ok(giwri_engine::StagedOutcome::Settled(outcome)), _) => {
+            Ok(MemberEnd::Settled(Box::new(outcome)))
+        }
+        (Err(failure), None) => Err(failure),
+    }
+}
+
 pub(super) fn resume_settled(
     content: &ContentStore<LocalObjectStore>,
     registry: &DurableRecordRegistry,
