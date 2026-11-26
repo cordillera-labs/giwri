@@ -656,8 +656,8 @@ pub fn encode_stop_control_request(
     stage: SetupStage,
 ) -> Result<Zeroizing<String>, SandboxError> {
     let request = encode_request(spec, stage)?;
-    let request_bytes = u64::try_from(request.len())
-        .map_err(|_| SandboxError::Refused("the stop request is too large".to_owned()))?;
+    // A length beyond u64 saturates, and is refused as oversized below.
+    let request_bytes = u64::try_from(request.len()).unwrap_or(u64::MAX);
     if request_bytes > STOP_REQUEST_MAX_BYTES {
         return Err(SandboxError::Refused(format!(
             "the stop request is {request_bytes} bytes, exceeding the {STOP_REQUEST_MAX_BYTES}-byte maximum"
@@ -719,7 +719,7 @@ fn framed_request<R: BufRead>(reader: &mut R) -> Result<(SetupStage, SandboxSpec
     )?;
     let content = line
         .strip_suffix('\n')
-        .ok_or_else(|| field(&line, "the request length must end with a newline"))?;
+        .expect("bounded_line returns only newline-terminated lines");
     let length_text = content
         .strip_prefix("request-bytes ")
         .ok_or_else(|| field(content, "expected request-bytes length"))?;
@@ -740,14 +740,11 @@ fn framed_request<R: BufRead>(reader: &mut R) -> Result<(SetupStage, SandboxSpec
             ),
         ));
     }
-    let capacity = usize::try_from(request_bytes)
-        .map_err(|_| field(content, "request length does not fit this host"))?;
-    let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(capacity)
-        .map_err(|_| field(content, "request frame allocation failed"))?;
-    bytes.resize(capacity, 0);
-    let mut bytes = Zeroizing::new(bytes);
+    // Bounded above by STOP_REQUEST_MAX_BYTES, so the length fits every
+    // host's address space and the buffer is never larger than that bound.
+    let capacity =
+        usize::try_from(request_bytes).expect("a request bounded by 16 MiB fits in usize");
+    let mut bytes = Zeroizing::new(vec![0; capacity]);
     reader
         .read_exact(bytes.as_mut_slice())
         .map_err(|error| field("request frame", format!("truncated request frame: {error}")))?;
@@ -2030,5 +2027,130 @@ mod tests {
         assert!(format!("{error:?}").contains("Field"));
         let as_error: &dyn std::error::Error = &error;
         assert!(as_error.source().is_none());
+    }
+
+    /// A reader whose every read fails, as a broken pipe does.
+    struct Unreadable;
+
+    impl std::io::Read for Unreadable {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("the pipe broke"))
+        }
+    }
+
+    impl BufRead for Unreadable {
+        fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+            Err(std::io::Error::other("the pipe broke"))
+        }
+
+        fn consume(&mut self, _: usize) {}
+    }
+
+    fn framed_error(text: &[u8]) -> String {
+        decode_stop_control_request(&mut std::io::Cursor::new(text))
+            .unwrap_err()
+            .to_string()
+    }
+
+    #[test]
+    fn unreadable_overlong_and_non_utf8_control_lines_are_refused() {
+        let broken = read_control_frame(&mut Unreadable).unwrap_err();
+        assert_eq!(
+            broken,
+            field(
+                "control frame",
+                "could not read control frame: the pipe broke"
+            )
+        );
+        let long = format!("control {}\n", "x".repeat(MAX_CONTROL_LINE_BYTES));
+        assert!(
+            read_control_frame(&mut std::io::Cursor::new(long.as_bytes()))
+                .unwrap_err()
+                .to_string()
+                .contains(&format!(
+                    "control frame line exceeds {MAX_CONTROL_LINE_BYTES} bytes"
+                ))
+        );
+        assert_eq!(
+            read_control_frame(&mut std::io::Cursor::new(b"control \xff\n")).unwrap_err(),
+            field("control frame", "control frame line is not UTF-8")
+        );
+    }
+
+    #[test]
+    fn a_v7_header_is_refused_unless_it_is_exactly_this_build_s() {
+        let version = STOP_CONTROL_PROTOCOL_VERSION;
+        assert_eq!(
+            decode_stop_control_request(&mut std::io::Cursor::new(b"")).unwrap_err(),
+            ProtocolError::Header {
+                expected: REQUEST_HEADER,
+                found: String::new(),
+            }
+        );
+        assert_eq!(
+            decode_stop_control_request(&mut std::io::Cursor::new(b"OTHER 7 x\n")).unwrap_err(),
+            ProtocolError::Header {
+                expected: REQUEST_HEADER,
+                found: "OTHER 7 x".to_owned(),
+            }
+        );
+        let older = format!("{REQUEST_HEADER} 6 {BUILD_FINGERPRINT}\n");
+        assert_eq!(
+            decode_stop_control_request(&mut std::io::Cursor::new(older.as_bytes())).unwrap_err(),
+            ProtocolError::Version {
+                expected: version,
+                found: "6".to_owned(),
+            }
+        );
+        let extra = format!("{REQUEST_HEADER} {version} {BUILD_FINGERPRINT} more\n");
+        assert!(
+            framed_error(extra.as_bytes()).contains("the v7 header has extra fields"),
+            "{}",
+            framed_error(extra.as_bytes())
+        );
+    }
+
+    #[test]
+    fn a_malformed_v7_request_length_is_refused_before_the_body() {
+        let header =
+            format!("{REQUEST_HEADER} {STOP_CONTROL_PROTOCOL_VERSION} {BUILD_FINGERPRINT}\n");
+        for (length, refusal) in [
+            ("", "the request-bytes field is required"),
+            ("request-bytes 12", "truncated request length line"),
+            ("bytes 12\n", "expected request-bytes length"),
+            (
+                "request-bytes 1x\n",
+                "request length must be an unsigned decimal integer",
+            ),
+            (
+                "request-bytes \n",
+                "request length must be an unsigned decimal integer",
+            ),
+            (
+                "request-bytes 99999999999999999999999\n",
+                "request length is out of range",
+            ),
+        ] {
+            let text = format!("{header}{length}");
+            let error = framed_error(text.as_bytes());
+            assert!(error.contains(refusal), "{length:?}: {error}");
+        }
+        let text = format!("{header}request-bytes 2\n..");
+        let mut bytes = text.into_bytes();
+        let len = bytes.len();
+        bytes[len - 2] = 0xff;
+        bytes[len - 1] = 0xfe;
+        assert!(framed_error(&bytes).contains("nested request is not UTF-8"));
+    }
+
+    #[test]
+    fn an_oversized_stop_request_is_refused_before_it_is_framed() {
+        let huge = "x".repeat(usize::try_from(STOP_REQUEST_MAX_BYTES).unwrap());
+        let spec = full_spec().told(BTreeMap::from([("HUGE".to_owned(), huge)]));
+        let error = encode_stop_control_request(&spec, SetupStage::RootConstruction).unwrap_err();
+        assert!(
+            matches!(&error, SandboxError::Refused(message) if message.contains("-byte maximum")),
+            "{error:?}"
+        );
     }
 }

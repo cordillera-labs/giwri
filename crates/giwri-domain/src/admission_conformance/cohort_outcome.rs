@@ -82,3 +82,31 @@ fn unmatched_and_overlapping_outcomes_remain_distinct() {
         CohortSelection::Overlapping(vec![0, 1])
     );
 }
+
+#[test]
+fn special_forms_hold_only_on_their_own_condition() {
+    let forms = [
+        CohortForm::Empty,
+        CohortForm::Stopped,
+        CohortForm::AtLeast {
+            threshold: CountThreshold::count(1),
+            of: &["approve"],
+        },
+    ];
+    assert_eq!(
+        select_cohort_outcome(&forms, &["approve"], false),
+        CohortSelection::Matched(2)
+    );
+    assert_eq!(
+        select_cohort_outcome(&forms, &["reject"], false),
+        CohortSelection::Unmatched
+    );
+    assert_eq!(
+        select_cohort_outcome(&forms, &[], false),
+        CohortSelection::Matched(0)
+    );
+    assert_eq!(
+        select_cohort_outcome(&forms, &["approve"], true),
+        CohortSelection::Matched(1)
+    );
+}

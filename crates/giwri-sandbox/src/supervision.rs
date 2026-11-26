@@ -807,6 +807,23 @@ mod tests {
         assert!(error.to_string().contains("no standard input"));
     }
 
+    /// The controlled launch refuses the same way: a stop frame could never
+    /// reach a helper whose standard input was not piped.
+    #[test]
+    fn a_controlled_launch_of_a_child_with_no_piped_input_is_reported() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("exit 0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        assert!(matches!(
+            Supervised::start_controlled(command, Duration::from_millis(200), b"x"),
+            Err(error) if error.to_string().contains("no standard input")
+        ));
+    }
+
     /// A helper that starts and then never drains its standard input must not
     /// hold the engine thread forever once the pipe buffer fills. The write is
     /// bounded by the same ceiling the run is, and reaching it ends the whole
