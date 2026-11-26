@@ -230,6 +230,7 @@ mod join_decision_record;
 mod local_cas_reclamation;
 mod loop_visit_record;
 mod materialization_cache;
+mod member_arbitration;
 mod name_acquisition;
 mod process_environment;
 mod projection;
@@ -416,6 +417,7 @@ pub use execution_view::{
 pub use exhaustion_record::ExhaustionRecord;
 pub use git_provenance::{DirtySummary, GitProvenance, HeadState, observe_git};
 pub use group_stop_record::{GroupStopKey, GroupStopRecord};
+pub use member_arbitration::{GroupArbiter, SettlementArbitration, WakingAdmission};
 pub use settlement_staging::{STAGING_DIRECTORY, SettlementStaging};
 pub use harvest::{
     CandidateChange, HarvestCandidate, HarvestError, harvest_candidates, harvestable_roots,

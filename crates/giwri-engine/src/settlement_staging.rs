@@ -42,24 +42,30 @@ pub struct SettlementStaging {
 }
 
 impl SettlementStaging {
-    /// Where `waking`'s staging lives beneath `project_root`.
+    /// The engine-private root of `project_root`, which staging lives
+    /// beneath.
     #[must_use]
-    pub fn directory_for(project_root: &Path, waking: WakingId) -> PathBuf {
-        project_root
-            .join(EnginePrivateRoot::giwri_state().location().as_str())
+    pub fn engine_root_of(project_root: &Path) -> PathBuf {
+        project_root.join(EnginePrivateRoot::giwri_state().location().as_str())
+    }
+
+    /// Where `waking`'s staging lives beneath `engine_root`.
+    #[must_use]
+    pub fn directory_for(engine_root: &Path, waking: WakingId) -> PathBuf {
+        engine_root
             .join(STAGING_DIRECTORY)
             .join(waking.as_uuid().to_string())
     }
 
-    /// Creates `waking`'s staging beneath `project_root`, durably, or opens
+    /// Creates `waking`'s staging beneath `engine_root`, durably, or opens
     /// what an earlier attempt at the same creation left.
     ///
     /// # Errors
     ///
     /// Returns the storage failure that kept the layout from being created
     /// or its directories from being synchronized.
-    pub fn create(project_root: &Path, waking: WakingId) -> StoreResult<Self> {
-        let directory = Self::directory_for(project_root, waking);
+    pub fn create(engine_root: &Path, waking: WakingId) -> StoreResult<Self> {
+        let directory = Self::directory_for(engine_root, waking);
         let parent = directory
             .parent()
             .expect("a staging directory has the staging root as its parent");
@@ -87,8 +93,8 @@ impl SettlementStaging {
     ///
     /// Returns the storage failure that kept an existing layout from being
     /// read.
-    pub fn open(project_root: &Path, waking: WakingId) -> StoreResult<Option<Self>> {
-        let directory = Self::directory_for(project_root, waking);
+    pub fn open(engine_root: &Path, waking: WakingId) -> StoreResult<Option<Self>> {
+        let directory = Self::directory_for(engine_root, waking);
         Ok(LocalObjectStore::open_existing(&directory)?.map(|objects| Self {
             directory,
             content: ContentStore::new(objects),
@@ -129,13 +135,13 @@ impl SettlementStaging {
         Self::discard_at(&self.directory)
     }
 
-    /// Removes `waking`'s staging beneath `project_root`, if any.
+    /// Removes `waking`'s staging beneath `engine_root`, if any.
     ///
     /// # Errors
     ///
     /// As [`Self::discard`].
-    pub fn discard_for(project_root: &Path, waking: WakingId) -> StoreResult<()> {
-        Self::discard_at(&Self::directory_for(project_root, waking))
+    pub fn discard_for(engine_root: &Path, waking: WakingId) -> StoreResult<()> {
+        Self::discard_at(&Self::directory_for(engine_root, waking))
     }
 
     fn discard_at(directory: &Path) -> StoreResult<()> {
@@ -165,16 +171,17 @@ mod tests {
 
     #[test]
     fn staging_is_private_durable_enumerable_and_discarded_whole() {
-        let project = tempfile::tempdir().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let project = SettlementStaging::engine_root_of(directory.path());
         let waking = WakingId::generate();
         assert!(
-            SettlementStaging::open(project.path(), waking)
+            SettlementStaging::open(&project, waking)
                 .unwrap()
                 .is_none()
         );
-        let staging = SettlementStaging::create(project.path(), waking).unwrap();
-        let directory = SettlementStaging::directory_for(project.path(), waking);
-        assert!(directory.starts_with(project.path().join(".giwri").join(STAGING_DIRECTORY)));
+        let staging = SettlementStaging::create(&project, waking).unwrap();
+        let directory = SettlementStaging::directory_for(&project, waking);
+        assert!(directory.starts_with(directory_root(&project)));
         let first = staging
             .content()
             .preserve(DigestDomain::FileContent, b"b")
@@ -189,35 +196,40 @@ mod tests {
         expected.sort_by_key(ToString::to_string);
         assert_eq!(staging.objects().unwrap(), expected);
         assert!(
-            LocalObjectStore::open_existing(project.path())
+            LocalObjectStore::open_existing(project.parent().unwrap())
                 .unwrap()
                 .is_none(),
             "nothing reached the project's CAS"
         );
 
-        let reopened = SettlementStaging::open(project.path(), waking)
+        let reopened = SettlementStaging::open(&project, waking)
             .unwrap()
             .expect("staging survives its writer");
         assert_eq!(reopened.content().load(&first).unwrap(), b"b");
-        let again = SettlementStaging::create(project.path(), waking).unwrap();
+        let again = SettlementStaging::create(&project, waking).unwrap();
         assert_eq!(again.objects().unwrap(), expected);
 
         reopened.discard().unwrap();
         assert!(!directory.exists());
-        SettlementStaging::discard_for(project.path(), waking).unwrap();
-        SettlementStaging::discard_for(&project.path().join("never"), waking).unwrap();
+        SettlementStaging::discard_for(&project, waking).unwrap();
+        SettlementStaging::discard_for(&project.join("never"), waking).unwrap();
+    }
+
+    fn directory_root(engine_root: &Path) -> PathBuf {
+        engine_root.join(STAGING_DIRECTORY)
     }
 
     #[test]
     fn staging_that_cannot_be_made_or_read_is_a_storage_failure() {
-        let project = tempfile::tempdir().unwrap();
-        let blocked = project.path().join("file");
+        let scratch = tempfile::tempdir().unwrap();
+        let project = scratch.path().join(".giwri");
+        let blocked = scratch.path().join("file");
         std::fs::write(&blocked, b"not a directory").unwrap();
         let waking = WakingId::generate();
         assert!(SettlementStaging::create(&blocked, waking).is_err());
 
-        let staging = SettlementStaging::create(project.path(), waking).unwrap();
-        let objects = SettlementStaging::directory_for(project.path(), waking)
+        let staging = SettlementStaging::create(&project, waking).unwrap();
+        let objects = SettlementStaging::directory_for(&project, waking)
             .join(".giwri")
             .join("store")
             .join("objects");
@@ -225,9 +237,9 @@ mod tests {
         std::fs::write(objects.join("not-a-domain").join("00").join("x"), b"x").unwrap();
         assert!(staging.objects().is_err());
 
-        let directory = SettlementStaging::directory_for(project.path(), waking);
+        let directory = SettlementStaging::directory_for(&project, waking);
         let parent = directory.parent().unwrap().to_path_buf();
-        let locked = SettlementStaging::create(project.path(), WakingId::generate()).unwrap();
+        let locked = SettlementStaging::create(&project, WakingId::generate()).unwrap();
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o500)).unwrap();
         let refused = locked.discard();
