@@ -3571,3 +3571,101 @@ fn two_removals_join_to_the_worse_of_them() {
         "and the first failure is the one that is kept, so the answer is stable"
     );
 }
+
+/// A staged terminal group is checked exactly as a recorded one is, lands
+/// only in the staging store, and publishes into the CAS only through the
+/// claim's binding: every staged object first, then both records together.
+/// Publishing again after a crash anywhere in it converges.
+#[test]
+fn a_staged_terminal_publishes_only_through_its_binding_and_converges() {
+    let cas = store();
+    let staging = store();
+    let registry = MemoryRecordRegistry::new();
+    let plan = planned();
+    let waking_id = WakingId::generate();
+    let waking = waking_of(&plan, waking_id);
+    record_waking(&cas, &registry, &WakingAdmissions::new(), &waking, None).unwrap();
+    let slot = staging
+        .preserve(DigestDomain::FileContent, b"partial")
+        .unwrap()
+        .digest();
+    let result = result_of(
+        &plan,
+        waking_id,
+        TerminalClassification::resolved(),
+        vec![SlotObservation::satisfied(SlotCandidate::new(
+            name("report"),
+            giwri_grammar::SlotKind::File,
+            slot,
+        ))],
+    );
+    let fate = ActivationFate::Resolved(ActivationResolution::of_candidates(
+        plan.mint_record(RecordKind::ActivationResolution),
+        plan.activation(),
+        waking_id,
+        result.candidates(),
+    ));
+
+    let unsettled = stage_terminal(
+        &cas,
+        &staging,
+        &registry,
+        &WakingAdmissions::new(),
+        &result,
+        None,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        unsettled,
+        ExecutionRecordError::Group(TerminalGroupError::UnsettledStage { attempt }) if attempt == waking_id
+    ));
+    assert!(unsettled.to_string().contains("no final record to stage"));
+
+    let (result_body, fate_body) = stage_terminal(
+        &cas,
+        &staging,
+        &registry,
+        &WakingAdmissions::new(),
+        &result,
+        Some(&fate),
+    )
+    .unwrap();
+    assert!(staging.contains(&result_body).unwrap());
+    assert!(!cas.contains(&slot).unwrap(), "staging never touches the CAS");
+    assert!(!cas.contains(&result_body).unwrap());
+    assert!(registry.lookup(result.id()).unwrap().is_none());
+
+    let binding = crate::SettlementBinding::new(
+        waking_id,
+        (result.id(), result_body),
+        (fate.id(), fate_body),
+        [slot, result_body, fate_body],
+    )
+    .unwrap();
+    let interrupted = ContentStore::observed_by(
+        AssumedDurable::new(MemoryObjectStore::new()),
+        DurabilityObservation::unobserved(),
+    );
+    let crashing = MemoryRecordRegistry::observed_by(DurabilityObservation::by(StopOnce::at(
+        RegistryFailPoint::MidTransaction,
+    )));
+    assert!(publish_staged_terminal(&interrupted, &staging, &crashing, &binding).is_err());
+    assert!(crashing.lookup(result.id()).unwrap().is_none());
+    assert!(interrupted.contains(&slot).unwrap(), "the values went first");
+
+    for _ in 0..2 {
+        assert_eq!(
+            publish_staged_terminal(&cas, &staging, &registry, &binding)
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+    assert!(cas.contains(&slot).unwrap());
+    assert!(registry.lookup(fate.id()).unwrap().is_some());
+
+    let empty = store();
+    let missing = publish_staged_terminal(&store(), &empty, &MemoryRecordRegistry::new(), &binding)
+        .unwrap_err();
+    assert!(missing.to_string().contains("no preserved value"), "{missing}");
+}

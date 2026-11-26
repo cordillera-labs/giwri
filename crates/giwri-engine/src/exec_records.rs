@@ -70,7 +70,8 @@ pub use activation_resolution::{
     verify_exit_selection_against_admitted_waking_result,
 };
 pub use admission::{
-    ExecutionRecordError, TerminalGroupError, WakingAdmissions, record_terminal, record_waking,
+    ExecutionRecordError, TerminalGroupError, WakingAdmissions, publish_staged_terminal,
+    record_terminal, record_waking, stage_terminal,
 };
 pub(crate) use admission::{first_absent, misadmitted};
 pub use cleanup::CleanupOutcome;

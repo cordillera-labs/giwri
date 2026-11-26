@@ -250,6 +250,7 @@ mod scheduler;
 mod secret_placement;
 mod secret_resolution;
 mod semantic_delivery;
+mod settlement_staging;
 mod slot_observation;
 mod stdio_fragment;
 mod terminal;
@@ -406,7 +407,7 @@ pub use exec_records::{
     ObtainedRuntimeReference, OutcomeSelectionEvidence, RecordedSlot, StdioFacts, StreamEnvelope,
     StreamFact, TerminalGroupError, WAKING_RECORD_SCHEMA, Waking, WakingAdmissions, WakingResult,
     WakingResultEvidence, WakingResultFacts, WakingResultRoutingFacts, harvest_evidence,
-    record_terminal, record_waking, recorded_slot_values,
+    publish_staged_terminal, record_terminal, record_waking, recorded_slot_values, stage_terminal,
     verify_exit_selection_against_admitted_waking_result,
 };
 pub use execution_view::{
@@ -415,6 +416,7 @@ pub use execution_view::{
 pub use exhaustion_record::ExhaustionRecord;
 pub use git_provenance::{DirtySummary, GitProvenance, HeadState, observe_git};
 pub use group_stop_record::{GroupStopKey, GroupStopRecord};
+pub use settlement_staging::{STAGING_DIRECTORY, SettlementStaging};
 pub use harvest::{
     CandidateChange, HarvestCandidate, HarvestError, harvest_candidates, harvestable_roots,
 };
