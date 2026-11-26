@@ -930,5 +930,15 @@ mod tests {
         );
         assert_ne!(not_a_waking, text);
         assert!(MemberClaimRecord::decode(not_a_waking.as_bytes()).is_err());
+
+        // A stop claim whose final record is not a `TerminalDisposition`.
+        let fate = id(RecordKind::TerminalDisposition);
+        let stop = MemberClaimRecord::stop(id(RecordKind::MemberClaim), owner, key(), member, fate)
+            .unwrap();
+        let stop_text = String::from_utf8(stop.to_canonical_bytes()).unwrap();
+        let foreign_final =
+            stop_text.replace(&fate.to_string(), &id(RecordKind::Activation).to_string());
+        assert_ne!(foreign_final, stop_text);
+        assert!(MemberClaimRecord::decode(foreign_final.as_bytes()).is_err());
     }
 }
