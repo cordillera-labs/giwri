@@ -563,6 +563,23 @@ impl giwri_store::DurabilityObserver for CrashOnceMarked {
     }
 }
 
+/// The `cancelled` fate the recorded stop claim named.
+fn stopped_fate(
+    content: &ContentStore<LocalObjectStore>,
+    registry: &DurableRecordRegistry,
+) -> giwri_domain::RecordId {
+    registry
+        .enumerate(Some(RecordKind::MemberClaim))
+        .unwrap()
+        .iter()
+        .find_map(|entry| {
+            giwri_engine::MemberClaimRecord::decode(&content.load(&entry.digest()).unwrap())
+                .unwrap()
+                .cancelled_fate()
+        })
+        .expect("the stop claimed the running member")
+}
+
 /// Two members in flight: `fail` fails once `slow` has written its partial
 /// slot, the group stops, and `slow` is terminated for real. The payload's
 /// TERM handler marks that it was stopped; from then on the registry
@@ -635,19 +652,7 @@ outcomes.stopped = "stopped"
         .unwrap();
     let content = Arc::new(ContentStore::new(objects));
     let registry = DurableRecordRegistry::create(project.path(), content.clone()).unwrap();
-    let claims: Vec<_> = registry
-        .enumerate(Some(RecordKind::MemberClaim))
-        .unwrap()
-        .iter()
-        .map(|entry| {
-            giwri_engine::MemberClaimRecord::decode(&content.load(&entry.digest()).unwrap())
-                .unwrap()
-        })
-        .collect();
-    let fate = claims
-        .iter()
-        .find_map(giwri_engine::MemberClaimRecord::cancelled_fate)
-        .expect("the stop claimed the running member");
+    let fate = stopped_fate(&content, &registry);
     assert!(
         registry.lookup(fate).unwrap().is_none(),
         "the cut came first"
