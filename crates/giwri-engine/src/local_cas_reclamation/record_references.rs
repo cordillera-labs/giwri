@@ -87,9 +87,9 @@ fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationErro
         RecordKind::BoundaryFailure => BoundaryFailure::DOMAIN,
         RecordKind::StdioFragment => StdioFragment::DOMAIN,
         RecordKind::ReuseDecision => crate::ReuseDecision::DOMAIN,
-        RecordKind::AdmissionDecision => DigestDomain::AdmissionDecision,
-        RecordKind::Exhaustion => DigestDomain::Exhaustion,
-        RecordKind::GroupStop => DigestDomain::GroupStop,
+        RecordKind::AdmissionDecision => crate::AdmissionRecord::DOMAIN,
+        RecordKind::Exhaustion => crate::ExhaustionRecord::DOMAIN,
+        RecordKind::GroupStop => crate::GroupStopRecord::DOMAIN,
         RecordKind::GroupResult => crate::GroupResultRecord::DOMAIN,
         RecordKind::MemberClaim => crate::MemberClaimRecord::DOMAIN,
     })
@@ -129,18 +129,35 @@ fn decode_typed_body(
         | RecordKind::StdioFragment
         | RecordKind::ReuseDecision => decode_boundary(kind, bytes),
         RecordKind::GroupResult | RecordKind::MemberClaim => decode_group(kind, bytes),
-        // Their bodies name records, not payloads, but this build's
-        // reclamation still refuses them (tests pin it): a project holding
-        // any is not reclaimed at all, which is the fail-closed answer.
-        RecordKind::AdmissionDecision
-        | RecordKind::Exhaustion
-        | RecordKind::GroupStop
-        | RecordKind::ExpansionInstance
+        RecordKind::AdmissionDecision | RecordKind::Exhaustion | RecordKind::GroupStop => {
+            decode_consumer_control(kind, bytes)
+        }
+        RecordKind::ExpansionInstance
         | RecordKind::MappedOccurrence
         | RecordKind::Promotion
         | RecordKind::Interment
         | RecordKind::Resurrection => Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),
     }
+}
+
+/// A 0.6 admission decision, loop exhaustion, or fail-fast group stop.
+/// Each body names only other records, never a payload, so it keeps no
+/// object reachable by itself; decoding it still proves the body is the
+/// family's canonical form and names the admitted identity.
+fn decode_consumer_control(
+    kind: RecordKind,
+    bytes: &[u8],
+) -> Result<(RecordId, Vec<ContentDigest>), LocalCasReclamationError> {
+    let id = match kind {
+        RecordKind::AdmissionDecision => {
+            crate::AdmissionRecord::decode(bytes).map(|body| body.id())
+        }
+        RecordKind::Exhaustion => crate::ExhaustionRecord::decode(bytes).map(|body| body.id()),
+        RecordKind::GroupStop => crate::GroupStopRecord::decode(bytes).map(|body| body.id()),
+        _ => return Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),
+    }
+    .map_err(|error| decode_error(kind, &error))?;
+    Ok((id, Vec::new()))
 }
 
 /// A fail-fast group's result and member claims (plan §4.8). A result

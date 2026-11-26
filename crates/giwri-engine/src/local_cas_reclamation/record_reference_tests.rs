@@ -100,6 +100,9 @@ fn every_record_family_refuses_malformed_bodies_at_its_typed_decoder() {
         RecordKind::BoundaryFailure,
         RecordKind::StdioFragment,
         RecordKind::ReuseDecision,
+        RecordKind::AdmissionDecision,
+        RecordKind::Exhaustion,
+        RecordKind::GroupStop,
     ];
 
     for kind in supported {
@@ -116,9 +119,6 @@ fn every_record_family_refuses_malformed_bodies_at_its_typed_decoder() {
         RecordKind::Promotion,
         RecordKind::Interment,
         RecordKind::Resurrection,
-        RecordKind::AdmissionDecision,
-        RecordKind::Exhaustion,
-        RecordKind::GroupStop,
     ] {
         let id = RecordId::generate(kind);
         assert!(matches!(
@@ -1048,47 +1048,38 @@ fn unsupported_families_and_decoder_fallback_guards_fail_closed() {
         );
     }
 
-    let admission_id = RecordId::generate(RecordKind::AdmissionDecision);
-    let admission_body = content
-        .preserve(DigestDomain::AdmissionDecision, b"not yet a typed decision")
-        .expect("stores a malformed staged-family body");
-    let error = decode_record_references(
-        &content,
-        RegisteredRecord::new(admission_id, admission_body.digest()),
-    )
-    .expect_err("an undecoded admission decision blocks reclamation");
-    assert!(matches!(
-        error,
-        LocalCasReclamationError::UnsupportedRecordFamily(RecordKind::AdmissionDecision)
-    ));
-
-    let exhaustion_id = RecordId::generate(RecordKind::Exhaustion);
-    let exhaustion_body = content
-        .preserve(DigestDomain::Exhaustion, b"not yet a typed exhaustion")
-        .expect("stores a malformed staged-family body");
-    let error = decode_record_references(
-        &content,
-        RegisteredRecord::new(exhaustion_id, exhaustion_body.digest()),
-    )
-    .expect_err("an undecoded exhaustion blocks reclamation");
-    assert!(matches!(
-        error,
-        LocalCasReclamationError::UnsupportedRecordFamily(RecordKind::Exhaustion)
-    ));
-
-    let group_stop_id = RecordId::generate(RecordKind::GroupStop);
-    let group_stop_body = content
-        .preserve(DigestDomain::GroupStop, b"not yet an owned group stop")
-        .expect("stores a malformed staged-family body");
-    let error = decode_record_references(
-        &content,
-        RegisteredRecord::new(group_stop_id, group_stop_body.digest()),
-    )
-    .expect_err("an undecoded group stop blocks reclamation");
-    assert!(matches!(
-        error,
-        LocalCasReclamationError::UnsupportedRecordFamily(RecordKind::GroupStop)
-    ));
+    // The 0.6 families are decoded by their owning decoders, so a body
+    // that is not one is refused as malformed, never skipped.
+    for (kind, domain, body) in [
+        (
+            RecordKind::AdmissionDecision,
+            DigestDomain::AdmissionDecision,
+            &b"not a decision"[..],
+        ),
+        (
+            RecordKind::Exhaustion,
+            DigestDomain::Exhaustion,
+            b"not an exhaustion",
+        ),
+        (
+            RecordKind::GroupStop,
+            DigestDomain::GroupStop,
+            b"not a group stop",
+        ),
+    ] {
+        let stored = content
+            .preserve(domain, body)
+            .expect("stores a malformed body");
+        let error = decode_record_references(
+            &content,
+            RegisteredRecord::new(RecordId::generate(kind), stored.digest()),
+        )
+        .expect_err("a malformed 0.6 body blocks reclamation");
+        assert!(
+            matches!(error, LocalCasReclamationError::MalformedRecordBody { kind: found, .. } if found == kind),
+            "{kind}: {error}"
+        );
+    }
 
     let id = RecordId::generate(RecordKind::GraphInstance);
     for error in [
@@ -1100,6 +1091,8 @@ fn unsupported_families_and_decoder_fallback_guards_fail_closed() {
             .expect_err("execution fallback guard"),
         super::decode_boundary(RecordKind::GraphInstance, &[])
             .expect_err("boundary fallback guard"),
+        super::decode_consumer_control(RecordKind::GraphInstance, &[])
+            .expect_err("consumer-control fallback guard"),
     ] {
         assert!(matches!(
             error,

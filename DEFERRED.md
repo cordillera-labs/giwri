@@ -17,7 +17,7 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
   - *A contradicting unit test.* `a_fail_fast_stop_cancels_queued_members_and_resumes_settled` (`giwri-cli/src/awaken_command/consumer/tests.rs:435`) still asserts that `--max-in-flight 2` is refused, and should drop that final assertion.
   - Everything else in 6.4 has landed: stop and settlement claims under serialized arbitration, durable private staging published only after a won claim, real cancellation of running members (sandboxed and unsandboxed), recovery with claim/fate cross-checks, and `GroupResult`/`MemberClaim` reclamation. The target `fail_fast_partial_artifact` passes.
 - **Why deferred:** The owed reclamation change contradicts existing tests that may not be edited without the owner.
-- **Status:** Pending
+- **Status:** Completed (2026-11-25): the owner approved typed reclamation for the three families, and the contradicting assertion now expects the concurrent run to succeed.
 
 ## IDE graph view of Ritual topology and runs (2026-11-07)
 - **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` §7.4, which defines the static topology document and the runtime overlay document as versioned `giwri-protocol` contracts.

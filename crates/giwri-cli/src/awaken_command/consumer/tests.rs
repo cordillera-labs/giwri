@@ -793,3 +793,39 @@ fn a_member_whose_stop_won_is_cancelled_however_its_attempt_ended() {
             .may_have_executed()
     );
 }
+
+#[test]
+fn a_project_holding_0_6_decisions_exhaustions_and_group_stops_is_reclaimable() {
+    use crate::local_cas_reclamation_command::{Form, run_anchored};
+    let project = project();
+    awaken(project.path(), RETRY).expect("the loop runs and exhausts");
+    let unlinked = crate::history_association::AssociationRequest::Unlinked;
+    awaken_in_flight(project.path(), FAIL_FAST, &[], &[], unlinked, 1)
+        .expect("the fail-fast group stops");
+    let registry = {
+        let objects = LocalObjectStore::open_existing(project.path())
+            .unwrap()
+            .unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        DurableRecordRegistry::create(project.path(), content).unwrap()
+    };
+    for kind in [
+        RecordKind::AdmissionDecision,
+        RecordKind::Exhaustion,
+        RecordKind::GroupStop,
+    ] {
+        assert!(
+            !registry.enumerate(Some(kind)).unwrap().is_empty(),
+            "the runs admit a {kind}"
+        );
+    }
+    drop(registry);
+
+    // The plan after the apply proves the apply kept every object the
+    // admitted records still reach.
+    for form in [Form::Plan, Form::Apply, Form::Plan] {
+        let report = run_anchored(true, &held(project.path()), form)
+            .unwrap_or_else(|error| panic!("{form:?} reclaims a 0.6 project: {error:?}"));
+        assert!(report.contains("\"record_count\""), "{report}");
+    }
+}
