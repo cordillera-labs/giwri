@@ -437,3 +437,67 @@ So 1.5 (needs overlays), 5.7 (needs the digest identity and the side table), and
 **Not done.** 6.4's stop and settlement claims, durable private staging, and cancelling a running member (`fail_fast_partial_artifact` fails at the concurrency refusal); 6.3's state selection; 6.5's reuse witnesses (reuse is refused); resuming unfinished 0.6 work; 0.6 `inspect`, `why` beyond the graph-instance view, and `ritual record` (still refuse 0.6.0).
 
 **Resolved in review (2026-11-25).** Both contradicting tests now follow the amended contract, because a newer authoritative rule beats a test written before it. `consumer_unclaimed_exit` (written 2026-11-09, before the 2026-11-13 amendment) now asserts a resolved result with no failure, and is renamed `unclaimed_zero_exit_resolves_with_an_empty_outcome_set`. `a_consumer_declared_ritual_is_validated_and_nothing_else` becomes `..._validated_and_run_but_not_explained`: `inspect` and `why` still refuse, and `awaken` now runs it. `giwri validate` no longer reports a 0.6 Ritual as not executable; its payload drops `executable`, because whether `awaken` runs a given Ritual now depends on the runtime refusals listed above. Plan review rows that stated the superseded rule now say so.
+
+## 2026-11-25 — Fail-fast groups with more than one member in flight (item 6.4)
+
+The 0.6 runtime no longer refuses a fail-fast group with `--max-in-flight` above 1. It follows plan §4.8 revision 8.7; the canonical admission-model spike models neither staging nor claims, so the plan is the reference here. `CANONICAL_RECORD_SCHEMA` is not bumped and no 0.5.1 path, output or identity changes: every new path is reached only from a fail-fast member of a 0.6 run.
+
+**Arbitration.** `GroupArbiter` (`giwri-engine/src/member_arbitration.rs`) holds one mutex per group occurrence (`GroupStopKey`), shared by the coordinator and the workers. Each member is `Dispatched`, then `Running`, then either `Settled` or `Stopped(fate)`, and its first admitted claim wins:
+
+- *Dispatch.* The launch claim is admitted before the worker starts.
+- *Waking admission.* The worker admits its Waking holding the mutex, unless the member is already stopped. So no Waking follows a `GroupStop` (Y3), and a member stopped first never starts.
+- *Settlement.* After its output is durably staged, the worker admits the settlement claim holding the mutex, unless the member is already stopped.
+- *Stop.* The coordinator admits one transaction holding the mutex, and only then delivers the stop request to each running member. The transaction (`ConsumerFactWrite::Stopping`) holds:
+  - the `GroupStop`;
+  - a bound stop claim for each member that is `Dispatched` or `Running`;
+  - a cancel claim plus its `cancelled` `TerminalDisposition` for each member still queued.
+
+  A crash therefore cannot leave a stop with an open member unclaimed.
+
+**Staging and publication.** `Executor::execute_staged` is the gated attempt.
+- Everything the terminal path would have preserved (slot values, stdio fragments, harvested evidence, and the `WakingResult` and fate bodies) goes into the member's private `LocalObjectStore` at `.giwri/staging/<waking uuid>/`, which is synchronized when created. It never reaches the logical CAS. No stdio diagnostic fragment is written on a gated failure either, because it could be partial output.
+- `stage_terminal` checks the terminal group and stages it; it refuses an attempt with no fate.
+- The settlement claim is then admitted. Only after it wins does `publish_staged_terminal` copy exactly the bound objects into the CAS and admit the result and fate in one transaction. Publication is idempotent.
+- A lost claim discards the staging and answers `StagedOutcome::Cancelled`. A won claim whose publication failed keeps its staging for recovery.
+- The ungated `execute` path is unchanged.
+
+**Encodings (additive).** `MemberClaim` schema 2 is written only for a bound claim; launch and cancel claims stay schema 1, and the decoder reads both.
+- A stop claim adds `"final": <TerminalDisposition id>`, the stable identity of the member's `cancelled` fate.
+- A settlement claim adds `"settlement": {"fate", "fate_body", "result", "result_body", "staged": [...], "waking"}`. `staged` is every staged object's digest, sorted by canonical string, and holds both final bodies. That makes the claim body the staging manifest.
+- Schema 2 refuses a launch or cancel claim.
+
+**The stop-won member.** It records no `WakingResult`. It closes with its stop claim plus the `cancelled` fate that claim names (`attempted = true` in the report). This is plan §4.8's `cancelled {started: true, outcome: unknown}`: the physical outcome is observed but deliberately not recorded, since no `WakingResult` encoding can carry group-stop evidence today. The fate body comes from `stopped_member_fate`, a pure function of (fate id, member, continuation). Its `observed_at` is the fate id's UUIDv7 instant, the moment the stop was decided, with `ClockQuality::Unknown`. So the runner, recovery and any replica write identical bytes rather than conflicting same-identity bodies.
+
+**Cancellation is real.** `Sandbox::launch_stoppable` is a trait default that refuses. Both implementations override it, and the CLI's `AnySandbox` forwards it.
+- Unsandboxed: SIGTERM to the process group the engine leads, then SIGKILL after `STOP_REQUEST_GRACE` (5 s).
+- Sandboxed, helper protocol v7: the engine writes one `control stop\n` frame without blocking, and stage 1 relays it to stage 2 from a single-threaded poll loop, because no thread can be created after `unshare(CLONE_NEWPID)`. Stage 2 sends `kill(-1, SIGTERM)` and then, after the grace, `kill(-1, SIGKILL)` inside the PID namespace. The engine's own group kill is the backstop at grace plus the backstop margin.
+
+**Effects.** Validation already refuses `ambiguous_retry = "unsafe"` and effect-capable members in a fail-fast group (`consumer_cohort.rs`). Every member is therefore `safe` and fenceable, and cancelling one can never leave an external effect ambiguous.
+
+**Recovery.** `recover_group_members` runs first in `resume_settled`, and the branch is reselected if it wrote. For each member:
+- *Won settlement not yet published.* It is published from staging, then the staging is discarded. Missing or corrupt staging yields `HeldForRepair`, which refuses the resume; it is never converted into a cancellation.
+- *Stop claim whose fate is absent.* The fate is admitted.
+- *Contradictions.* These are integrity failures, never resolved by picking a winner:
+  - two final claims with different semantic bodies;
+  - a recorded fate other than the one the claim names;
+  - an admitted result or fate whose body differs from the bound digest;
+  - a launched member of a stopped occurrence with no final claim.
+
+Staging that no claim names is left alone: it is not authority, and a concurrent run in the same project may own it. After recovery the existing rule applies, so a settled branch resumes as no work and unfinished 0.6 work is refused.
+
+**Reclamation.**
+- `GroupResult` is decoded and carries no payload references.
+- `MemberClaim` is decoded; its references are a settlement's staged objects. Reclamation refuses with `PendingSettlement` while those objects are still only in staging.
+- `AdmissionDecision`, `Exhaustion` and `GroupStop` stay refused with `UnsupportedRecordFamily`. Their bodies name only records, but two existing tests pin the refusal: the typed-body loop in `record_reference_tests.rs` and `unsupported_families_and_decoder_fallback_guards_fail_closed`. The refusal is fail-closed: a project holding any of them is not reclaimed at all, so nothing dangles and no staged payload can be cremated early. Staging is outside the CAS and is never swept.
+
+**Choices where the documents were open.**
+- Stop claims are written only for members that are open at stop time. A member whose settlement already won keeps its settlement.
+- The stop's fates are minted when the stop is decided and named by the stop claim, so recovery needs no new continuation or writer.
+- A failure that the engine could not fully observe, for a member whose stop won, is reported `cancelled`, not as an error. The stop claim is authoritative.
+- A gated staging failure before the claim leaves the member unclaimed and its Waking ambiguous. Resume then refuses the unfinished work, as before.
+
+**Conflicts.**
+- The unit test `a_fail_fast_stop_cancels_queued_members_and_resumes_settled` (`giwri-cli/src/awaken_command/consumer/tests.rs:435`) asserts that `--max-in-flight 2` is refused with "--max-in-flight 1". That cannot hold once `fail_fast_partial_artifact` passes. It is left unedited and fails at that one assertion; everything before it passes.
+- The brief asks reclamation to understand `GroupStop`, but existing tests pin its refusal (above). Both need an owner decision.
+
+**Packaging hazard.** The helper search prefers `/usr/lib/giwri/giwri-sandbox-helper` over the build layout. A packaged helper older than protocol v7 cannot read the control stream, so a sandboxed fail-fast run with more than one member in flight would fail at launch there. The new sandboxed integration test therefore locates the workspace's own helper.

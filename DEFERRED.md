@@ -11,9 +11,12 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 -->
 
 ## Fail-fast group execution in the 0.6 runtime (2026-11-25)
-- **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` item 6.4; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-25 entry).
-- **What remains:** Serial fail-fast (`--max-in-flight 1`) runs: queued members are cancelled with a cancel claim and fate in one transaction, and launch claims are written. Still owed: stop and settlement claims with serialized arbitration; private durable staging of member output, published to the CAS only after a settlement claim wins; cancelling a running member when a `GroupStop` wins; recovery cross-checks of claims against fates; reclamation of the new families. Target still failing: `fail_fast_partial_artifact`.
-- **Why deferred:** It needs a staged-attempt mode in the executor and mid-flight cancellation of a running Waking, neither of which exists. Until then the 0.6 runtime refuses a fail-fast group with more than one Activation in flight before writing anything.
+- **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` item 6.4; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (the two 2026-11-25 entries).
+- **What remains:**
+  - *`GroupStop`-aware reclamation.* `AdmissionDecision`, `Exhaustion` and `GroupStop` are still refused with `UnsupportedRecordFamily`. Their bodies carry no payload references, so typed decoders are straightforward. But `record_reference_tests.rs` (the typed-body loop and `unsupported_families_and_decoder_fallback_guards_fail_closed`) pins the refusal, so it waits for an owner decision to change those tests. Until then a 0.6 project is not reclaimable at all, which is fail-closed.
+  - *A contradicting unit test.* `a_fail_fast_stop_cancels_queued_members_and_resumes_settled` (`giwri-cli/src/awaken_command/consumer/tests.rs:435`) still asserts that `--max-in-flight 2` is refused, and should drop that final assertion.
+  - Everything else in 6.4 has landed: stop and settlement claims under serialized arbitration, durable private staging published only after a won claim, real cancellation of running members (sandboxed and unsandboxed), recovery with claim/fate cross-checks, and `GroupResult`/`MemberClaim` reclamation. The target `fail_fast_partial_artifact` passes.
+- **Why deferred:** The owed reclamation change contradicts existing tests that may not be edited without the owner.
 - **Status:** Pending
 
 ## IDE graph view of Ritual topology and runs (2026-11-07)
