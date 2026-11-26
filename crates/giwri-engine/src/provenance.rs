@@ -186,6 +186,48 @@ impl GraphInstanceRecord {
         self.definition_text
     }
 
+    /// A run root on the consumer-declared surface; see
+    /// [`Self::on_consumer_surface`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`], for the members both surfaces share.
+    #[allow(clippy::too_many_arguments)]
+    pub fn consumer_declared(
+        id: RecordId,
+        definition_text: ContentDigest,
+        normalized_fault_overlay: Option<ContentDigest>,
+        normalized_run_metadata: Option<ContentDigest>,
+        effective_configuration: ContentDigest,
+        admission_capture: RecordId,
+        admission_tree: ContentDigest,
+        source: GraphInstanceSource,
+        started_at: ObservationTimestamp,
+        executor_profile: impl Into<String>,
+        giwri_version: impl Into<String>,
+        ritual_revision: Option<RecordId>,
+    ) -> Result<Self, RecordDecodeError> {
+        // The shared constructor validates every member both surfaces have;
+        // the routed pair it also requires is removed before the value exists.
+        Self::new(
+            id,
+            definition_text,
+            ContentDigest::compute(DigestDomain::NormalizedDefinition, b""),
+            normalized_fault_overlay,
+            normalized_run_metadata,
+            ContentDigest::compute(DigestDomain::ElaboratedGraph, b""),
+            effective_configuration,
+            admission_capture,
+            admission_tree,
+            source,
+            started_at,
+            executor_profile,
+            giwri_version,
+            ritual_revision,
+        )
+        .map(Self::on_consumer_surface)
+    }
+
     /// The same run root pinned on the consumer-declared surface: it has the
     /// exact definition text and its unchanged overlay and metadata
     /// identities, and no producer-routed normalization or elaborated graph.
@@ -4248,6 +4290,22 @@ mod tests {
         assert!(!routed.is_consumer_declared());
         let consumer = routed.clone().on_consumer_surface();
         assert!(consumer.is_consumer_declared());
+        let built = GraphInstanceRecord::consumer_declared(
+            routed.id(),
+            routed.definition_text(),
+            routed.normalized_fault_overlay(),
+            routed.normalized_run_metadata(),
+            routed.effective_configuration(),
+            routed.admission_capture(),
+            routed.admission_tree(),
+            routed.source().clone(),
+            routed.started_at(),
+            routed.executor_profile(),
+            routed.giwri_version(),
+            routed.ritual_revision(),
+        )
+        .unwrap();
+        assert_eq!(built, consumer);
         assert_eq!(consumer.normalized_ritual(), None);
         assert_eq!(consumer.elaborated_graph(), None);
         let bytes = consumer.to_canonical_bytes();

@@ -148,7 +148,9 @@ pub use recurrence::{InferredCycle, RecurrenceError, infer_bounded_cycle};
 pub use route_normalization::{
     RouteRuleIdentity, normalized_route_rule_identity, normalized_route_rules_record,
 };
-pub use runtime_identity::{EffectiveRuntime, effective_runtime, runtime_definition_identity};
+pub use runtime_identity::{
+    EffectiveRuntime, consumer_effective_runtime, effective_runtime, runtime_definition_identity,
+};
 pub use static_plan::StaticPlan;
 pub use undeliverable_fixpoint::{
     UndeliverableAnalysisInputs, UndeliverableCandidate, UndeliverableEdge,

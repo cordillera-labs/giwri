@@ -154,10 +154,62 @@ pub fn effective_runtime<'graph>(
     })
 }
 
+/// The Runtime a consumer-declared Summon runs on: its own selection, or the
+/// Ritual's default. `None` for an undeclared Summon or Runtime, which
+/// consumer validation already refuses.
+#[must_use]
+pub fn consumer_effective_runtime<'ritual>(
+    ritual: &'ritual giwri_grammar::ConsumerRitual,
+    summon: &Name,
+) -> Option<EffectiveRuntime<'ritual>> {
+    let name = ritual
+        .summons
+        .get(summon)?
+        .runtime
+        .as_ref()
+        .or(ritual.default_runtime.as_ref())?;
+    let (name, definition) = ritual.runtimes.get_key_value(name)?;
+    Some(EffectiveRuntime {
+        name,
+        definition,
+        identity: runtime_definition_identity(definition),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use giwri_domain::DigestDomain;
+
+    #[test]
+    fn a_consumer_summon_runs_on_its_selection_or_the_default() {
+        let ritual = giwri_grammar::ConsumerRitualDocument::parse(
+            r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "r"
+entries = ["a"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.other]
+[ritual.summon.a]
+command = ["true"]
+[ritual.summon.b]
+command = ["true"]
+runtime = "other"
+when = { producer = "a", disposition = "resolved" }
+"#,
+        )
+        .unwrap()
+        .ritual;
+        let runtime = |name: &str| {
+            consumer_effective_runtime(&ritual, &Name::new(name).unwrap())
+                .map(|runtime| runtime.name().to_string())
+        };
+        assert_eq!(runtime("a").as_deref(), Some("local"));
+        assert_eq!(runtime("b").as_deref(), Some("other"));
+        assert_eq!(runtime("c"), None);
+    }
     use giwri_grammar::RitualDocument;
 
     fn graph(text: &str) -> ValidatedRitual {
