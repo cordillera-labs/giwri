@@ -1,0 +1,366 @@
+//! The 0.6 driver run in-process over real Rituals, then reopened cold.
+
+use super::super::test_support::held;
+use super::super::tests::{project, write_ritual};
+use super::super::{AwakenPayload, default_workspace_root, unlinked_association_answer};
+use crate::cli_error::GiwriError;
+use giwri_domain::{ExecutionContinuationId, RecordKind};
+use giwri_engine::ExecutionContinuationRecord;
+use giwri_store::{
+    ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore, RecordRegistry,
+};
+use std::path::Path;
+use std::sync::Arc;
+
+fn awaken_with(
+    root: &Path,
+    text: &str,
+    entry: &[String],
+    arguments: &[String],
+    association: crate::history_association::AssociationRequest,
+) -> Result<(AwakenPayload, bool), GiwriError> {
+    let ritual = write_ritual(root, text);
+    let search = crate::local_config::LocalConfigSearch::of_this_process();
+    let mut choose = unlinked_association_answer;
+    super::super::run_observed_with_local_config(
+        &held(root),
+        &ritual,
+        entry,
+        arguments,
+        true,
+        &[],
+        None,
+        DurabilityObservation::unobserved(),
+        &default_workspace_root(),
+        &mut Vec::new(),
+        &search,
+        association,
+        &mut choose,
+        2,
+    )
+}
+
+fn awaken(root: &Path, text: &str) -> Result<(AwakenPayload, bool), GiwriError> {
+    awaken_with(
+        root,
+        text,
+        &[],
+        &[],
+        crate::history_association::AssociationRequest::Unlinked,
+    )
+}
+
+fn attempted(payload: &AwakenPayload, summon: &str) -> Vec<String> {
+    payload
+        .visits
+        .iter()
+        .filter(|visit| visit.summon == summon)
+        .map(|visit| visit.disposition.clone())
+        .collect()
+}
+
+fn leaves(payload: &AwakenPayload) -> (usize, usize, usize) {
+    let outcome = payload
+        .outcome
+        .as_ref()
+        .expect("a 0.6 run reports its leaves");
+    (outcome.successes, outcome.failures, outcome.pending)
+}
+
+fn root_continuation(root: &Path) -> ExecutionContinuationId {
+    let objects = LocalObjectStore::open_existing(root).unwrap().unwrap();
+    let content = Arc::new(ContentStore::new(objects));
+    let registry = DurableRecordRegistry::create(root, content.clone()).unwrap();
+    let entries = registry
+        .enumerate(Some(RecordKind::ExecutionContinuation))
+        .unwrap();
+    let [entry] = entries.as_slice() else {
+        panic!("one root continuation: {entries:?}");
+    };
+    let record =
+        ExecutionContinuationRecord::decode(&content.load(&entry.digest()).unwrap()).unwrap();
+    ExecutionContinuationId::from_uuid(record.id().as_uuid()).unwrap()
+}
+
+fn resume(root: &Path) -> Result<(AwakenPayload, bool), GiwriError> {
+    super::super::resume::run_resume_anchored_impl_with_observation(
+        &held(root),
+        root_continuation(root),
+        &[],
+        None,
+        &mut Vec::new(),
+        DurabilityObservation::unobserved(),
+    )
+}
+
+fn message(error: &GiwriError) -> String {
+    format!("{error:?}")
+}
+
+/// Every value class: a file and a tree slot, a JSON slot read as a file,
+/// a claimed nonzero exit, and an unclaimed failure.
+const VALUES: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "values"
+entries = ["seed"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.seed]
+command = ["sh", "-c", "mkdir -p out/tree && printf seed > out/value && printf leaf > out/tree/leaf && printf '{\"n\":1}' > out/data.json"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.value = { path = "/out/value", kind = "file" }
+slots.tree = { path = "/out/tree", kind = "tree" }
+slots.data = { path = "/out/data.json", kind = "json" }
+[ritual.summon.read]
+command = ["sh", "-c", "test \"$(cat in/value)\" = seed && test -f in/tree/leaf && test -f in/data.json && exit 3"]
+input = [
+  { from = "seed.value", target = "/in/value", access = "read" },
+  { from = "seed.tree", target = "/in/tree", access = "read" },
+  { from = "seed.data", target = "/in/data.json", access = "read" },
+]
+outcomes.noted = { exit = 3 }
+[ritual.summon.after]
+command = ["true"]
+when = { producer = "read", outcome = "noted" }
+[ritual.summon.broken]
+command = ["false"]
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+"#;
+
+#[test]
+fn values_reach_consumers_and_a_settled_run_resumes_as_no_work() {
+    let project = project();
+    let (payload, sound) = awaken(project.path(), VALUES).expect("the 0.6 run executes");
+    assert_eq!(attempted(&payload, "seed"), ["resolved"]);
+    assert_eq!(attempted(&payload, "read"), ["resolved"]);
+    assert_eq!(attempted(&payload, "after"), ["resolved"]);
+    assert_eq!(attempted(&payload, "broken"), ["execution_failed"]);
+    assert_eq!(leaves(&payload), (1, 1, 0));
+    assert!(!sound);
+
+    let (resumed, _) = resume(project.path()).expect("a settled 0.6 branch resumes as no work");
+    assert!(resumed.resume.as_ref().unwrap().no_work);
+    assert_eq!(resumed.visits.len(), 0);
+    assert_eq!(leaves(&resumed), (1, 1, 0));
+}
+
+const RETRY: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "retry"
+entries = ["attempt"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.limit]
+kind = "json"
+shape = { type = "integer", min = 1, max = 4 }
+default = 3
+[ritual.summon.attempt]
+command = ["sh", "-c", "test \"$LIMIT\" = 3 && test \"$(cat in/round)\" = \"$ROUND\" && exit 75"]
+max_visits = { from = "invocation.limit" }
+again = { producer = "attempt", outcome = "retry" }
+input = [
+  { from = "attempt.iteration.number", env = "ROUND" },
+  { from = "attempt.iteration.number", target = "/in/round", access = "read" },
+  { from = "attempt.iteration.max_visits", env = "LIMIT" },
+]
+outcomes.ok = { exit = 0 }
+outcomes.retry = { exit = 75 }
+[ritual.summon.done]
+command = ["true"]
+when = { any = [{ producer = "attempt", outcome = "ok" }, { exhausted = "attempt" }] }
+"#;
+
+#[test]
+fn a_loop_runs_its_budget_records_exhaustion_and_resumes_settled() {
+    let project = project();
+    let (payload, sound) = awaken(project.path(), RETRY).expect("the loop runs");
+    assert_eq!(attempted(&payload, "attempt"), ["resolved"; 3]);
+    assert_eq!(attempted(&payload, "done"), ["resolved"]);
+    assert_eq!(leaves(&payload), (1, 0, 0));
+    assert!(sound);
+    let (resumed, _) = resume(project.path()).expect("the exhausted loop is settled");
+    assert_eq!(leaves(&resumed), (1, 0, 0));
+}
+
+#[test]
+fn entry_selection_and_history_association_are_refused() {
+    let project = project();
+    let error = awaken_with(
+        project.path(),
+        RETRY,
+        &["attempt".to_owned()],
+        &[],
+        crate::history_association::AssociationRequest::Unlinked,
+    )
+    .unwrap_err();
+    assert!(message(&error).contains("entry selection"), "{error:?}");
+    let error = awaken_with(
+        project.path(),
+        RETRY,
+        &[],
+        &[],
+        crate::history_association::AssociationRequest::Automatic,
+    )
+    .unwrap_err();
+    assert!(message(&error).contains("history association"), "{error:?}");
+}
+
+const GUARDED: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "guarded"
+entries = ["classify"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.classify]
+command = ["sh", "-c", "exit __EXIT__"]
+outcomes.pick = { exit = 0 }
+outcomes.elsewhere = { exit = 1 }
+[ritual.summon.selected]
+command = ["sh", "-c", "printf picked > out/report"]
+when = { producer = "classify", outcome = "pick" }
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+[ritual.summon.join]
+command = ["sh", "-c", "__CHECK__"]
+when = { any = [{ producer = "classify", outcome = "pick" }, { producer = "classify", outcome = "elsewhere" }] }
+input = [
+  { from = "selected.report", target = "/in/report", access = "read", when = { producer = "classify", outcome = "pick" } },
+]
+"#;
+
+#[test]
+fn a_guarded_input_is_the_current_value_or_a_proven_absence() {
+    for (exit, check, joined) in [
+        ("0", "test -f in/report", 1),
+        ("1", "test ! -e in/report", 1),
+    ] {
+        let project = project();
+        let text = GUARDED
+            .replace("__EXIT__", exit)
+            .replace("__CHECK__", check);
+        let (payload, _) = awaken(project.path(), &text).expect("the guarded run executes");
+        assert_eq!(
+            attempted(&payload, "join"),
+            vec!["resolved"; joined],
+            "exit {exit}"
+        );
+        resume(project.path()).expect("the guarded run is settled");
+    }
+}
+
+const QUORUM: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "quorum"
+entries = ["seed"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.seed]
+command = ["sh", "-c", "printf seed > out/value"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.value = { path = "/out/value", kind = "file" }
+[ritual.summon.one]
+command = ["true"]
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+outcomes.approve = { exit = 0 }
+outcomes.changes = { exit = 1 }
+[ritual.summon.two]
+command = ["false"]
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+outcomes.approve = { exit = 0 }
+outcomes.changes = { exit = 1 }
+[ritual.summon.three]
+command = ["true"]
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+outcomes.approve = { exit = 0 }
+outcomes.changes = { exit = 1 }
+[ritual.group.reviewers]
+members = ["one", "two", "three"]
+outcomes.approve = { at-least = 2, of = "approve" }
+outcomes.changes = { fewer-than = 2, of = "approve" }
+[ritual.summon.accept]
+command = ["true"]
+when = { producer = "reviewers", outcome = "approve" }
+[ritual.summon.revise]
+command = ["true"]
+when = { producer = "reviewers", outcome = "changes" }
+"#;
+
+#[test]
+fn a_cohort_result_admits_its_consumer_and_survives_a_cold_resume() {
+    let project = project();
+    let (payload, _) = awaken(project.path(), QUORUM).expect("the quorum runs");
+    assert_eq!(attempted(&payload, "accept"), ["resolved"]);
+    assert_eq!(attempted(&payload, "revise"), Vec::<String>::new());
+    let (resumed, _) = resume(project.path()).expect("the quorum is settled");
+    assert_eq!(leaves(&resumed), leaves(&payload));
+}
+
+#[test]
+fn unsupported_surfaces_are_refused_before_anything_runs() {
+    let base = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"refused\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n";
+    for (extra, expected) in [
+        (
+            "[ritual.summon.a]\ncapture = { source = \"src\" }\nslots.snapshot = { kind = \"tree\" }\n",
+            "Capture and Publish",
+        ),
+        (
+            "[ritual.summon.a]\ncommand = [\"true\"]\nreuse = \"exact\"\n",
+            "exact reuse",
+        ),
+        (
+            "[ritual.argument.text]\nkind = \"json\"\ndefault = \"x\"\n[ritual.summon.a]\ncommand = [\"true\"]\nstdin = { from = \"invocation.text\" }\n",
+            "stdin",
+        ),
+        (
+            "[ritual.summon.a]\ncommand = [\"true\"]\noutcomes.fail = { exit = 1 }\n[ritual.summon.b]\ncommand = [\"true\"]\nwhen = { producer = \"a\", outcome = \"fail\" }\n[ritual.summon.c]\ncommand = [\"true\"]\nwhen = { producer = \"a\", outcome = \"fail\" }\n[ritual.group.g]\nmembers = [\"b\", \"c\"]\nfail-fast = { stop-on = [\"execution_failed\"] }\noutcomes.done = { all = \"resolved\" }\n",
+            "fail-fast",
+        ),
+        (
+            "[ritual.summon.a]\ncommand = [\"true\"]\nnot-a-key = 1\n",
+            "GraphInstanceAdmission",
+        ),
+        (
+            "[ritual.summon.a]\ncommand = [\"true\"]\nwhen = { producer = \"missing\", outcome = \"x\" }\n",
+            "GraphInstanceAdmission",
+        ),
+    ] {
+        let project = project();
+        let error = awaken(project.path(), &format!("{base}{extra}")).unwrap_err();
+        assert!(message(&error).contains(expected), "{expected}: {error:?}");
+    }
+}
+
+#[test]
+fn an_unpinnable_input_stops_the_run_and_leaves_unfinished_work_unresumable() {
+    let project = project();
+    let text = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "env-slot"
+entries = ["seed"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.word]
+kind = "json"
+shape = { type = "enum", values = ["w"] }
+default = "w"
+[ritual.summon.seed]
+command = ["sh", "-c", "printf seed > out/value"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.value = { path = "/out/value", kind = "file" }
+[ritual.summon.reader]
+command = ["true"]
+input = [
+  { from = "seed.value", target = "/in/value", access = "read" },
+  { from = "invocation.word", env = "WORD" },
+]
+"#;
+    let error = awaken(project.path(), text).unwrap_err();
+    assert!(message(&error).contains("invocation"), "{error:?}");
+    let error = resume(project.path()).unwrap_err();
+    assert!(message(&error).contains("unfinished"), "{error:?}");
+}

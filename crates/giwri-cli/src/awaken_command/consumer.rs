@@ -108,7 +108,7 @@ fn refuse_unsupported(
                 "Capture and Publish Summons on the 0.6 surface",
             ));
         }
-        if summon.reuse.is_some() {
+        if summon.reuse == Some(giwri_grammar::ReusePolicy::Exact) {
             return Err(unsupported(
                 &location,
                 "exact reuse on the 0.6 surface, whose key does not yet bind the outcome contract",
@@ -116,24 +116,6 @@ fn refuse_unsupported(
         }
         if summon.control.stdin.is_some() {
             return Err(unsupported(&location, "stdin delivery on the 0.6 surface"));
-        }
-        let visit_inputs = summon
-            .control
-            .inputs
-            .iter()
-            .filter(|input| {
-                matches!(
-                    &input.source,
-                    ConsumerInputSource::Semantic(path)
-                        if matches!(path.source, AdmissionValueSource::Iteration { .. })
-                )
-            })
-            .count();
-        if visit_inputs > 2 {
-            return Err(unsupported(
-                &location,
-                "more than one visit number and limit read",
-            ));
         }
     }
     for (name, group) in &ritual.groups {
@@ -344,17 +326,15 @@ fn budgets(
             else {
                 return Ok(1);
             };
-            values
+            let value = values
                 .get(&declaration.argument)
                 .and_then(|value| CanonicalJson::parse(value.canonical_bytes()).ok())
                 .and_then(|value| value.integral())
                 .and_then(|value| u32::try_from(value).ok())
-                .ok_or_else(|| {
-                    unsupported(
-                        &format!("ritual.summon.{entry}.max_visits"),
-                        "a visit budget that is not a positive integer argument",
-                    )
-                })
+                .expect(
+                    "validation constrains every visit budget to an integer argument in 1..=100",
+                );
+            Ok(value)
         })
         .collect()
 }
@@ -727,6 +707,8 @@ impl Driver<'_, '_> {
         let mut pins = Vec::new();
         let mut typed_declarations = Vec::new();
         let mut supplied = Vec::new();
+        let mut read: Vec<(SemanticValueSource, u32, RecordId)> = Vec::new();
+        let mut targets = Vec::new();
         for (input, pinned) in summon.control.inputs.iter().zip(&admission.inputs) {
             let guard = |proof: &giwri_engine::consumer_admission::GuardProof| InputGuardProof {
                 classifier: proof.classifier,
@@ -753,6 +735,7 @@ impl Driver<'_, '_> {
                             "a disposition read or an environment-delivered slot",
                         ));
                     };
+                    targets.push(target.clone());
                     routed.push(self.routed(&location, *fact, reference, target, *access)?);
                     pins.push(AdmittedInput::Value {
                         fact: *fact,
@@ -805,6 +788,22 @@ impl Driver<'_, '_> {
                             ));
                         }
                     };
+                    typed_declarations.push(TypedInput {
+                        source: InputValueSource::Semantic(source.clone()),
+                        delivery: input.delivery.clone(),
+                    });
+                    // The typed-delivery layer names a visit value without
+                    // its loop, so one Summon reads each value once.
+                    if let Some(seen) = read.iter().find(|seen| seen.0 == source) {
+                        if *seen != (source, value, record) {
+                            return Err(unsupported(
+                                &location,
+                                "visit values of two different loops in one Summon",
+                            ));
+                        }
+                        continue;
+                    }
+                    read.push((source.clone(), value, record));
                     let value = CanonicalJson::saturating_integer(i128::from(value));
                     self.content
                         .preserve(DigestDomain::JsonValue, &value.to_canonical_bytes())
@@ -821,10 +820,6 @@ impl Driver<'_, '_> {
                         )
                         .map_err(|error| engine_error(&location, error))?,
                     );
-                    typed_declarations.push(TypedInput {
-                        source: InputValueSource::Semantic(source),
-                        delivery: input.delivery.clone(),
-                    });
                 }
             }
         }
@@ -833,15 +828,6 @@ impl Driver<'_, '_> {
             &self.plan.nodes()[admission.node].name,
         )
         .expect("consumer validation resolves every Summon's Runtime");
-        let targets: Vec<_> = summon
-            .control
-            .inputs
-            .iter()
-            .filter_map(|input| match &input.delivery {
-                InputDelivery::Materialized { target, .. } => Some(target.clone()),
-                InputDelivery::Environment(_) => None,
-            })
-            .collect();
         let typed = giwri_engine::prepare_typed_inputs(
             self.content,
             &typed_declarations,
@@ -1247,7 +1233,16 @@ fn recovered_projection(
             }
         }
         if waiting.len() == before {
-            return Err("the recorded facts name facts outside the selected lineage".to_owned());
+            let (id, fact) = &waiting[0];
+            let missing = fact
+                .anchors
+                .iter()
+                .chain(&fact.reads)
+                .find(|other| projection.fact(**other).is_none())
+                .expect("a waiting fact names a fact not yet joined");
+            return Err(format!(
+                "recorded fact {id} names {missing}, which is outside the selected lineage"
+            ));
         }
         pending = waiting;
     }
@@ -1316,3 +1311,6 @@ pub(super) fn resume_settled(
     let sound = super::report::is_sound(&payload);
     Ok((payload, sound))
 }
+
+#[cfg(test)]
+mod tests;

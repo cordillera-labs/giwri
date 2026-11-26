@@ -2319,6 +2319,8 @@ pub(crate) const fn is_execution_segment_family(kind: RecordKind) -> bool {
             | RecordKind::AdmissionDecision
             | RecordKind::Exhaustion
             | RecordKind::GroupStop
+            | RecordKind::GroupResult
+            | RecordKind::MemberClaim
             | RecordKind::InputConflict
             | RecordKind::RuntimeResolution
             | RecordKind::RuntimeResolutionResult
