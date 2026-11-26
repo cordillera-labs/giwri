@@ -7198,10 +7198,10 @@ mod tests {
     // Gated (fail-fast) attempts: staging, settlement and stop arbitration
     // -----------------------------------------------------------------------
 
-    /// Aborts the `nth` registry transaction to begin, counting from one.
+    /// Aborts each listed registry transaction to begin, counting from one.
     #[derive(Debug)]
     struct AbortNth {
-        nth: u32,
+        nth: Vec<u32>,
         seen: Mutex<u32>,
     }
 
@@ -7212,7 +7212,7 @@ mod tests {
             }
             let mut seen = self.seen.lock().expect("the count is not poisoned");
             *seen += 1;
-            if *seen == self.nth {
+            if self.nth.contains(&*seen) {
                 Continue::Abort
             } else {
                 Continue::Proceed
@@ -7413,7 +7413,7 @@ mod tests {
             let engine = engine();
             let registry =
                 MemoryRecordRegistry::observed_by(DurabilityObservation::by(Arc::new(AbortNth {
-                    nth,
+                    nth: vec![nth],
                     seen: Mutex::new(0),
                 })));
             let sandbox = Unsandboxed::new();
@@ -7497,5 +7497,149 @@ mod tests {
             .execute_staged(&plan, any_effective_runtime(), &gate)
             .unwrap_err();
         assert!(failure.may_have_executed(), "{failure}");
+    }
+
+    /// A gated attempt whose settlement claim was admitted and whose
+    /// publication was cut by the listed registry transactions (the fifth is
+    /// its publication): the member, its Waking, and its engine.
+    fn won_but_unpublished(abort: Vec<u32>) -> (Engine, MemoryRecordRegistry, RecordId, WakingId) {
+        let engine = engine();
+        let registry =
+            MemoryRecordRegistry::observed_by(DurabilityObservation::by(Arc::new(AbortNth {
+                nth: abort,
+                seen: Mutex::new(0),
+            })));
+        let sandbox = Unsandboxed::new();
+        let plan = shell("printf done > dist/report.txt", REPORT);
+        let arbiter = crate::GroupArbiter::new();
+        let key = occurrence();
+        arbiter.dispatched(&key, member_of(&plan));
+        let waking = {
+            let executor = Executor::new(
+                &engine.store,
+                &registry,
+                &sandbox,
+                &engine.cache,
+                engine.workspace(),
+                ExecutorInstanceId::generate(),
+            );
+            let gate = crate::MemberGate::new(
+                &arbiter,
+                key,
+                member_of(&plan),
+                RecordId::generate(RecordKind::ExecutionContinuation),
+                &engine.store,
+                &registry,
+            );
+            executor
+                .execute_staged(&plan, any_effective_runtime(), &gate)
+                .unwrap_err()
+                .ambiguous_waking()
+                .unwrap()
+        };
+        (engine, registry, member_of(&plan), waking)
+    }
+
+    fn recover(
+        engine: &Engine,
+        registry: &MemoryRecordRegistry,
+    ) -> Result<crate::MemberRecovery, crate::MemberRecoveryError> {
+        crate::recover_group_members(
+            &engine.store,
+            registry,
+            engine.cache.engine_root(),
+            &registry.enumerate(None).unwrap(),
+        )
+    }
+
+    /// Crash after the settlement claim, before its publication was
+    /// admitted: recovery publishes exactly the staged objects, discards the
+    /// staging, and a second recovery has nothing left to do.
+    #[test]
+    fn recovery_finishes_a_won_settlement_from_its_staging_once() {
+        let (engine, registry, member, waking) = won_but_unpublished(vec![5]);
+        assert_eq!(staged_kinds(&registry, RecordKind::WakingResult), 0);
+        let recovered = recover(&engine, &registry).unwrap();
+        assert_eq!(recovered.published, [member]);
+        assert!(recovered.wrote());
+        assert_eq!(staged_kinds(&registry, RecordKind::WakingResult), 1);
+        assert_eq!(staged_kinds(&registry, RecordKind::ActivationResolution), 1);
+        assert!(
+            !crate::SettlementStaging::directory_for(engine.cache.engine_root(), waking).exists()
+        );
+        let again = recover(&engine, &registry).unwrap();
+        assert!(
+            !again.wrote(),
+            "a finished settlement is not published twice"
+        );
+    }
+
+    /// Two crashes: the attempt's publication and recovery's first
+    /// publication are both cut; the next recovery still converges.
+    #[test]
+    fn recovery_converges_across_a_second_crash() {
+        let (engine, registry, member, _) = won_but_unpublished(vec![5, 6]);
+        assert!(matches!(
+            recover(&engine, &registry),
+            Err(crate::MemberRecoveryError::HeldForRepair { member: held, .. }) if held == member
+        ));
+        assert_eq!(recover(&engine, &registry).unwrap().published, [member]);
+    }
+
+    /// Crash after publication, before the staging was removed: recovery
+    /// publishes nothing and only removes the finished staging.
+    #[test]
+    fn recovery_discards_the_staging_of_a_finished_settlement() {
+        let (engine, registry, member, waking) = won_but_unpublished(vec![5]);
+        recover(&engine, &registry).unwrap();
+        crate::SettlementStaging::create(engine.cache.engine_root(), waking).unwrap();
+        let recovered = recover(&engine, &registry).unwrap();
+        assert!(!recovered.published.contains(&member));
+        assert!(
+            !crate::SettlementStaging::directory_for(engine.cache.engine_root(), waking).exists()
+        );
+    }
+
+    /// Missing or corrupt staging holds a won settlement for repair: it is
+    /// never converted into a cancellation, and nothing is admitted.
+    #[test]
+    fn missing_or_corrupt_staging_is_held_for_repair() {
+        let (engine, registry, member, waking) = won_but_unpublished(vec![5]);
+        let directory = crate::SettlementStaging::directory_for(engine.cache.engine_root(), waking);
+        let objects = walk_files(&directory);
+        assert_ne!(objects.len(), 0);
+        for object in &objects {
+            std::fs::set_permissions(object, std::fs::Permissions::from_mode(0o600)).unwrap();
+            std::fs::write(object, b"not what was staged").unwrap();
+        }
+        let corrupt = recover(&engine, &registry).unwrap_err();
+        assert!(
+            matches!(corrupt, crate::MemberRecoveryError::HeldForRepair { member: held, .. } if held == member)
+        );
+        assert!(corrupt.to_string().contains("held for repair"), "{corrupt}");
+        crate::SettlementStaging::discard_for(engine.cache.engine_root(), waking).unwrap();
+        let missing = recover(&engine, &registry).unwrap_err();
+        assert!(
+            missing.to_string().contains("staging is missing"),
+            "{missing}"
+        );
+        assert_eq!(staged_kinds(&registry, RecordKind::WakingResult), 0);
+        assert_eq!(staged_kinds(&registry, RecordKind::TerminalDisposition), 0);
+    }
+
+    fn walk_files(directory: &Path) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let mut pending = vec![directory.to_path_buf()];
+        while let Some(next) = pending.pop() {
+            for entry in std::fs::read_dir(&next).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    files.push(path);
+                }
+            }
+        }
+        files
     }
 }

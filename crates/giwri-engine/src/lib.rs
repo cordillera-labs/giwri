@@ -231,6 +231,7 @@ mod local_cas_reclamation;
 mod loop_visit_record;
 mod materialization_cache;
 mod member_arbitration;
+mod member_recovery;
 mod name_acquisition;
 mod process_environment;
 mod projection;
@@ -454,6 +455,9 @@ pub use loop_visit_record::{
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
 pub use member_arbitration::{GroupArbiter, MemberGate, SettlementArbitration, WakingAdmission};
+pub use member_recovery::{
+    MemberRecovery, MemberRecoveryError, recover_group_members, stopped_member_fate,
+};
 pub use process_environment::{
     EffectiveEnvironment, EffectiveVariable, EnvironmentVariableSource,
     InvocationEnvironmentSelection, secret_path_variable,
