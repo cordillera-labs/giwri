@@ -445,3 +445,104 @@ fn a_lower_layer_error_keeps_its_location() {
     assert_eq!(failed.text(), Err("broken".to_owned()));
     assert!(message(&failed.admitted_at(Path::new("/r.toml")).unwrap_err()).contains("r.toml"));
 }
+
+#[test]
+fn recorded_facts_outside_the_pinned_plan_or_lineage_are_refused() {
+    use giwri_engine::consumer_admission::{ConsumerFact, FactFamily};
+    let document = giwri_grammar::ConsumerRitualDocument::parse(VALUES).unwrap();
+    let validated = giwri_ritual::ValidatedConsumerRitual::validate(document.ritual).unwrap();
+    let record = giwri_domain::RecordId::generate(RecordKind::Activation);
+    let missing = giwri_grammar::Name::new("missing").unwrap();
+    assert!(
+        super::pinned_node(validated.execution_plan(), &missing, record)
+            .unwrap_err()
+            .contains("missing")
+    );
+    let fact = ConsumerFact {
+        family: FactFamily::Activation,
+        node: 0,
+        scope: Vec::new(),
+        anchors: vec![giwri_domain::RecordId::generate(RecordKind::Activation)],
+        reads: Vec::new(),
+        result: None,
+    };
+    let mut projection = giwri_engine::consumer_admission::AdmissionProjection::default();
+    assert!(
+        super::join_in_causal_order(&mut projection, vec![(record, fact)])
+            .unwrap_err()
+            .contains("outside the selected lineage")
+    );
+}
+
+#[test]
+fn reads_this_runtime_cannot_deliver_stop_the_run() {
+    let base = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"reads\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"printf 1 > out/n.json\"]\nbinding = [{ kind = \"create\", path = \"/out/\" }]\nslots.n = { path = \"/out/n.json\", kind = \"json\", shape = { type = \"integer\", min = 0, max = 9 } }\n[ritual.summon.b]\ncommand = [\"true\"]\n";
+    for (input, expected) in [
+        (
+            "input = [{ from = \"a.disposition\", target = \"/in/a.json\", access = \"read\" }]\n",
+            "disposition read",
+        ),
+        (
+            "input = [{ from = \"a.n\", env = \"N\" }]\n",
+            "environment-delivered",
+        ),
+    ] {
+        let project = project();
+        let error = awaken(project.path(), &format!("{base}{input}")).unwrap_err();
+        assert!(message(&error).contains(expected), "{expected}: {error:?}");
+    }
+}
+
+const NESTED: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "nested"
+entries = ["outer"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 2
+[ritual.summon.outer]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+again = { producer = "close", outcome = "again" }
+[ritual.summon.inner]
+command = ["sh", "-c", "test \"$LIMIT\" = 2 && exit 75"]
+when = { producer = "outer", disposition = "resolved" }
+max_visits = { from = "invocation.rounds" }
+again = { producer = "inner", outcome = "retry" }
+input = [{ from = "inner.iteration.max_visits", env = "LIMIT" }]
+outcomes.retry = { exit = 75 }
+outcomes.ok = { exit = 0 }
+[ritual.summon.close]
+command = ["sh", "-c", "test \"$LIMIT\" = 2 && exit 0"]
+when = { exhausted = "inner" }
+input = [{ from = "outer.iteration.max_visits", env = "LIMIT" }]
+outcomes.again = { exit = 0 }
+outcomes.done = { exit = 1 }
+"#;
+
+#[test]
+fn nested_loops_restart_per_parent_visit_and_resume_settled() {
+    let project = project();
+    let (payload, _) = awaken(project.path(), NESTED).expect("the nested loops run");
+    assert_eq!(attempted(&payload, "outer").len(), 2);
+    assert_eq!(
+        attempted(&payload, "inner").len(),
+        4,
+        "two inner visits per outer visit"
+    );
+    assert_eq!(attempted(&payload, "close").len(), 2);
+    let (resumed, _) = resume(project.path()).expect("the nested loops are settled");
+    assert_eq!(leaves(&resumed), leaves(&payload));
+
+    let two_loops = NESTED.replace(
+        "input = [{ from = \"inner.iteration.max_visits\", env = \"LIMIT\" }]",
+        "input = [{ from = \"inner.iteration.number\", env = \"INNER\" }, { from = \"outer.iteration.number\", env = \"OUTER\" }]",
+    );
+    let project = self::project();
+    let error = awaken(project.path(), &two_loops).unwrap_err();
+    assert!(message(&error).contains("two different loops"), "{error:?}");
+}

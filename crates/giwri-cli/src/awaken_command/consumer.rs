@@ -316,11 +316,9 @@ pub(super) fn run(
 fn leaf_report(successes: u64, failures: u64, pending: u64) -> OutcomeReport {
     let count = |value: u64| usize::try_from(value).expect("a leaf count fits in usize");
     OutcomeReport {
-        frontier: if pending == 0 {
-            OutcomeFrontier::Closed
-        } else {
-            OutcomeFrontier::Open
-        },
+        // A run returns only at quiescence and resume only resumes a
+        // settled branch, so nothing is pending here.
+        frontier: OutcomeFrontier::Closed,
         cycles: Vec::new(),
         successes: count(successes),
         failures: count(failures),
@@ -344,13 +342,11 @@ fn budgets(
         .iter()
         .map(|item| {
             let entry = &plan.nodes()[item.entry].name;
-            let Some(declaration) = ritual
+            let declaration = ritual
                 .summons
                 .get(entry)
                 .and_then(|summon| summon.control.max_visits.as_ref())
-            else {
-                return Ok(1);
-            };
+                .expect("validation requires max_visits of every loop entry");
             let value = values
                 .get(&declaration.argument)
                 .and_then(|value| CanonicalJson::parse(value.canonical_bytes()).ok())
@@ -726,12 +722,7 @@ impl Driver<'_, '_> {
             .collect();
         let conditions = conditions
             .filter(|conditions| conditions.len() == admission.evidence.len())
-            .ok_or_else(|| {
-                unsupported(
-                    &location,
-                    "an alternative whose conditions do not align with its atoms",
-                )
-            })?;
+            .expect("the scheduler admits only on the outcome, disposition and exhaustion atoms it holds evidence for");
         let evidence = admission
             .evidence
             .iter()
@@ -1001,15 +992,11 @@ impl Driver<'_, '_> {
         access: giwri_grammar::AccessMode,
     ) -> Result<RoutedInput, GiwriError> {
         let (_, resolution) = &self.fates[&fact];
-        let resolution = resolution.as_ref().ok_or_else(|| {
-            engine_error(location, format!("{} did not resolve", reference.producer))
-        })?;
-        let digest = resolution.value(&reference.slot).ok_or_else(|| {
-            engine_error(
-                location,
-                format!("{} has no slot {}", reference.producer, reference.slot),
-            )
-        })?;
+        let digest = resolution
+            .as_ref()
+            .and_then(|resolution| resolution.value(&reference.slot))
+            .expect("the scheduler pins a slot only of a resolution that has it");
+        let resolution = resolution.as_ref().expect("checked above");
         let producer = &self.ritual.summons[&reference.producer];
         let value = match producer.slots[&reference.slot].kind {
             SlotKind::Tree => ImmutableValue::tree(digest).at(location)?,
@@ -1242,12 +1229,7 @@ fn recovered_projection(
     let mut pending: Vec<(RecordId, giwri_engine::consumer_admission::ConsumerFact)> = Vec::new();
     for bytes in load(RecordKind::AdmissionDecision)? {
         let decision = AdmissionRecord::decode(&bytes).text()?;
-        let node = plan.node_named(decision.key().consumer()).ok_or_else(|| {
-            format!(
-                "AdmissionDecision {} names no node of the pinned plan",
-                decision.id()
-            )
-        })?;
+        let node = pinned_node(plan, decision.key().consumer(), decision.id())?;
         let mut scope = scope_of(decision.key().scope_path())?;
         if let Some(visit) = decision.visit() {
             scope = path_of(visit)?;
@@ -1306,12 +1288,7 @@ fn recovered_projection(
     }
     for bytes in load(RecordKind::GroupResult)? {
         let record = GroupResultRecord::decode(&bytes).text()?;
-        let node = plan.node_named(record.key().group()).ok_or_else(|| {
-            format!(
-                "GroupResult {} names no group of the pinned plan",
-                record.id()
-            )
-        })?;
+        let node = pinned_node(plan, record.key().group(), record.id())?;
         pending.push((
             record.id(),
             giwri_engine::consumer_admission::ConsumerFact {
@@ -1324,18 +1301,34 @@ fn recovered_projection(
             },
         ));
     }
-    // Facts arrive in causal order: each joins once everything it names has.
     let mut projection = AdmissionProjection::default();
     for stop in branch.group_stops() {
-        let node = plan
-            .node_named(stop.key().group())
-            .ok_or_else(|| format!("GroupStop {} names no group of the pinned plan", stop.id()))?;
+        let node = pinned_node(plan, stop.key().group(), stop.id())?;
         projection.record_stop(
             node,
             scope_of(stop.key().scope_path())?,
             stop.key().anchors().to_vec(),
         );
     }
+    join_in_causal_order(&mut projection, pending)?;
+    Ok((projection, budgets))
+}
+
+/// The plan node a recorded fact names.
+fn pinned_node(
+    plan: &ConsumerExecutionPlan,
+    name: &Name,
+    record: RecordId,
+) -> Result<usize, String> {
+    plan.node_named(name)
+        .ok_or_else(|| format!("{record} names '{name}', which the pinned plan does not declare"))
+}
+
+/// Join recorded facts in causal order: each once everything it names has.
+fn join_in_causal_order(
+    projection: &mut AdmissionProjection,
+    mut pending: Vec<(RecordId, giwri_engine::consumer_admission::ConsumerFact)>,
+) -> Result<(), String> {
     while !pending.is_empty() {
         let before = pending.len();
         let mut waiting = Vec::new();
@@ -1365,7 +1358,7 @@ fn recovered_projection(
         }
         pending = waiting;
     }
-    Ok((projection, budgets))
+    Ok(())
 }
 
 /// `giwri resume` of a consumer-declared run. A settled branch — nothing
