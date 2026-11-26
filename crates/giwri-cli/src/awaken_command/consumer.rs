@@ -26,9 +26,9 @@ use giwri_engine::consumer_admission::{
     SettledResult, VisitPath, cohort_result,
 };
 use giwri_engine::{
-    ActivationFate, ActivationOutcome, ActivationPlan, ActivationRecord, AdmissionKind,
-    AdmissionParts, AdmissionRecord, AdmissionRecordKey, AdmittedCondition, AdmittedEvidence,
-    AdmittedInput, ConsumerAdmissionWrite, ConsumerFactWrite, EffectiveConfigurationSnapshot,
+    ActivationOutcome, ActivationPlan, ActivationRecord, AdmissionKind, AdmissionParts,
+    AdmissionRecord, AdmissionRecordKey, AdmittedCondition, AdmittedEvidence, AdmittedInput,
+    ConsumerAdmissionWrite, ConsumerFactWrite, EffectiveConfigurationSnapshot,
     ExecutionContinuationRecord, Executor, ExhaustionRecord, GraphInstanceRecord,
     GroupResultRecord, GroupStopKey, GroupStopRecord, ImmutableValue, InputGuardProof,
     InvocationValues, InvocationValuesRecord, LoopVisitRecord, MaterializationCache,
@@ -1116,52 +1116,43 @@ impl Driver<'_, '_> {
         // The routed Summon declares neither reuse nor a boundary, and its
         // plan keeps final authority, so every attempt is physical and
         // settles its Activation with a resolution or a terminal fate.
-        let ActivationOutcome::Attempted(attempt) = &outcome else {
-            unreachable!("the routed Summon declares no reuse, so nothing is substituted");
-        };
+        let diagnostic = outcome.undelivered_launch();
+        let attempt = outcome.expect_attempted();
         let fate = attempt
             .fate()
             .expect("a final attempt settles its Activation");
         let disposition = attempt.disposition();
-        let result = match fate {
-            ActivationFate::Resolved(resolution) => {
-                self.fates
-                    .insert(fact, (resolution.id(), Some(resolution.clone())));
-                SettledResult {
-                    disposition: Disposition::Resolved,
-                    labels: if self.ritual.summons[&self.plan.nodes()[node].name]
-                        .control
-                        .outcomes
-                        .is_some()
-                    {
-                        Some(resolution.outcomes().cloned().unwrap_or_default())
-                    } else {
-                        None
-                    },
-                    slots: resolution
-                        .slots()
-                        .iter()
-                        .map(|slot| slot.slot().clone())
-                        .collect(),
-                }
-            }
-            ActivationFate::Terminal(terminal) => {
-                self.fates.insert(fact, (terminal.id(), None));
-                SettledResult {
-                    disposition,
-                    labels: None,
-                    slots: std::collections::BTreeSet::new(),
-                }
-            }
-            ActivationFate::Capture { .. } => {
-                unreachable!("the routed Summon declares no boundary, so nothing is captured")
-            }
+        self.fates
+            .insert(fact, (fate.id(), fate.resolution().cloned()));
+        let result = match fate.resolution() {
+            Some(resolution) => SettledResult {
+                disposition: Disposition::Resolved,
+                labels: if self.ritual.summons[&self.plan.nodes()[node].name]
+                    .control
+                    .outcomes
+                    .is_some()
+                {
+                    Some(resolution.outcomes().cloned().unwrap_or_default())
+                } else {
+                    None
+                },
+                slots: resolution
+                    .slots()
+                    .iter()
+                    .map(|slot| slot.slot().clone())
+                    .collect(),
+            },
+            None => SettledResult {
+                disposition,
+                labels: None,
+                slots: std::collections::BTreeSet::new(),
+            },
         };
         self.visits_report.push(AwakenVisit {
             summon: self.plan.nodes()[node].name.to_string(),
             disposition: disposition_keyword(disposition).to_owned(),
             attempted: true,
-            diagnostic: outcome.undelivered_launch(),
+            diagnostic,
             created: None,
         });
         self.facts.settle(fact, result).at(&location)

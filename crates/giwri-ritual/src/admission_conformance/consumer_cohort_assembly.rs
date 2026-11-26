@@ -1,7 +1,7 @@
 use giwri_grammar::{ConsumerRitual, Name};
 use giwri_ritual::{
-    CohortAnalysis, ConsumerCohortError, ConsumerGraphError, analyze_dynamic_cohort,
-    analyze_static_cohort, derive_result_alphabets,
+    CohortAnalysis, ConsumerCohortError, ConsumerGraphError, ConsumerGraphNode,
+    analyze_dynamic_cohort, analyze_static_cohort, derive_result_alphabets,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -53,10 +53,10 @@ fn rejects_invalid_members_and_fail_fast_declarations() {
         let error = analyze(&ritual(body), "g").unwrap_err();
         assert!(error.to_string().contains(expected), "{error}");
     }
-    assert!(matches!(
-        analyze(&ritual("[summon.a]\ncommand=['true']"), "none"),
-        Err(ConsumerCohortError::UnknownGroup(_))
-    ));
+    assert_eq!(
+        analyze(&ritual("[summon.a]\ncommand=['true']"), "none").unwrap_err(),
+        ConsumerCohortError::UnknownGroup(n("none"))
+    );
 }
 
 #[test]
@@ -79,10 +79,10 @@ fn a_member_outcome_spelled_like_a_disposition_is_refused() {
 #[test]
 fn a_dynamic_cohort_needs_a_known_template() {
     let alphabets = derive_result_alphabets(&ritual("[summon.a]\ncommand=['true']")).unwrap();
-    assert!(matches!(
-        analyze_dynamic_cohort(&alphabets, &n("none"), &BTreeMap::new(), None),
-        Err(ConsumerCohortError::UnknownMember(_))
-    ));
+    assert_eq!(
+        analyze_dynamic_cohort(&alphabets, &n("none"), &BTreeMap::new(), None).unwrap_err(),
+        ConsumerCohortError::UnknownMember(n("none"))
+    );
 }
 
 #[test]
@@ -119,32 +119,42 @@ fn group_and_gather_outcomes_are_checked_over_every_population() {
 
 #[test]
 fn a_cohort_names_a_declared_expansion_and_template() {
-    let refused = |body: &str| giwri_ritual::ConsumerGraph::from_ritual(&ritual(body)).unwrap_err();
+    // Compared by variant: each refusal's payload is the node it names.
+    let refused = |body: &str| {
+        std::mem::discriminant(
+            &giwri_ritual::ConsumerGraph::from_ritual(&ritual(body)).unwrap_err(),
+        )
+    };
+    let variant = std::mem::discriminant::<ConsumerGraphError>;
     let site = "[expansion.site]\ntemplate='worker'\ncollection='a.items'\nkey='id'\n";
     let gather = "[gather.all]\nexpansion='site'\nmember-slot='result'\nslots.population={kind='collection'}\n";
     let start = "[summon.a]\ncommand=['true']\nslots.items={kind='collection',path='/out'}\n";
     let worker = "[summon.worker]\ncommand=['true']\ninput=[{from='expansion.item',target='/item',access='read'}]\nslots.result={kind='file',path='/out'}\n";
     let group = "[group.g]\nmembers=['site']\nfail-fast={stop-on=['execution_failed']}\noutcomes.ok={all='resolved'}\n";
-    assert!(matches!(
+    assert_eq!(
         refused(&format!("{start}{site}{group}")),
-        ConsumerGraphError::UnknownNode(_)
-    ));
-    assert!(matches!(
+        variant(&ConsumerGraphError::UnknownNode(ConsumerGraphNode::Named(
+            n("x")
+        )))
+    );
+    assert_eq!(
         refused(&format!("{start}{gather}outcomes.ok={{all='resolved'}}")),
-        ConsumerGraphError::UnknownNode(_)
-    ));
+        variant(&ConsumerGraphError::UnknownNode(ConsumerGraphNode::Named(
+            n("x")
+        )))
+    );
     let populated = format!("{start}{worker}{site}");
-    assert!(matches!(
+    assert_eq!(
         refused(&format!("{populated}{gather}outcomes.ok='stopped'")),
-        ConsumerGraphError::StoppedGatherOutcome(_)
-    ));
-    assert!(matches!(
+        variant(&ConsumerGraphError::StoppedGatherOutcome(n("x")))
+    );
+    assert_eq!(
         refused(
             &format!("{populated}{group}{gather}outcomes.ok={{all='resolved'}}\n[runtime.r]")
                 .replace("[summon.worker]", "[summon.worker]\nruntime='r'")
         ),
-        ConsumerGraphError::GatherOutcomesUnderFailFast(_)
-    ));
+        variant(&ConsumerGraphError::GatherOutcomesUnderFailFast(n("x")))
+    );
 }
 
 #[test]
