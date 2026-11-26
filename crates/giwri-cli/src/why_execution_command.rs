@@ -4819,6 +4819,24 @@ mod tests {
         sound
     }
 
+    #[test]
+    fn an_admitted_activation_reports_its_admission_origin() {
+        let (_root, recorded) = recorded_with_invocation_argument();
+        let continuation = recorded.activations[0].continuation();
+        let admitted = ActivationRecord::admitted(
+            RecordId::generate(RecordKind::Activation),
+            continuation,
+            giwri_grammar::Name::new("build").unwrap(),
+            RecordId::generate(RecordKind::AdmissionDecision),
+            None,
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Unknown),
+        )
+        .unwrap();
+        let provenance = activation_provenance(&recorded, &admitted).unwrap();
+        assert_eq!(provenance.origin, "admission");
+        assert_eq!(provenance.incoming_edges.len(), 0);
+    }
+
     fn recorded_with_invocation_argument() -> (TempDir, Recorded) {
         const WITH_ARGUMENT: &str = concat!(
             "giwri_schema = \"0.5.1\"\n\n",

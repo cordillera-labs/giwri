@@ -123,7 +123,7 @@ fn delivered_sources_that_carry_a_contract_are_accepted() {
 }
 
 #[test]
-fn an_integer_or_enum_argument_is_deliverable_through_the_environment() {
+fn only_a_scalar_argument_is_deliverable_through_the_environment() {
     for shape in [
         "{type='integer',min=1,max=3}",
         "{type='enum',values=['a','b']}",
@@ -132,10 +132,13 @@ fn an_integer_or_enum_argument_is_deliverable_through_the_environment() {
             "name='test'\nentries=['consumer']\n[argument.n]\nkind='json'\nshape={shape}\n[summon.consumer]\ncommand=['true']\ninput=[{{from='invocation.n',env='N'}}]"
         );
         let value: toml::Value = toml::from_str(&text).unwrap();
+        let checked =
+            validate_consumer_inputs(&ConsumerRitual::from_authored(&value, "ritual").unwrap());
+        // An object has no single environment spelling.
         assert_eq!(
-            validate_consumer_inputs(&ConsumerRitual::from_authored(&value, "ritual").unwrap()),
-            Ok(()),
-            "{shape}"
+            checked.is_ok(),
+            !shape.contains("object"),
+            "{shape}: {checked:?}"
         );
     }
 }

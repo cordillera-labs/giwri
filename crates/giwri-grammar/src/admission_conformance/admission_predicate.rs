@@ -44,12 +44,10 @@ fn rejects_ambiguous_or_malformed_forms() {
 #[test]
 fn value_predicates_share_the_loop_reference_grammar() {
     let predicate = parse("value = 'review.state.plan.ready'\neq = true").unwrap();
-    assert!(
-        matches!(&predicate, AdmissionPredicate::Atom(AdmissionAtom::Value { path, .. })
-            if matches!(path.source, giwri_grammar::AdmissionValueSource::State { .. })
-                && path.to_string() == "review.state.plan.ready"),
-        "expected value predicate: {predicate:?}"
-    );
+    let shared = matches!(&predicate, AdmissionPredicate::Atom(AdmissionAtom::Value { path, .. })
+        if matches!(path.source, giwri_grammar::AdmissionValueSource::State { .. })
+            && path.to_string() == "review.state.plan.ready");
+    assert!(shared, "expected value predicate: {predicate:?}");
 }
 
 #[test]

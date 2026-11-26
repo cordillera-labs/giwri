@@ -552,4 +552,8 @@ fn a_template_reads_its_expansion_item_only_as_an_input() {
         ritual(&format!("{input}\nwhen={{value='expansion.item',eq=1}}")),
         Err(ConsumerGraphError::InvalidTemplateItem { count: 2, .. })
     ));
+    assert!(matches!(
+        ritual("when={value='expansion.item',eq=1}"),
+        Err(ConsumerGraphError::InvalidTemplateItem { count: 1, .. })
+    ));
 }

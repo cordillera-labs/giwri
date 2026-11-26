@@ -8,6 +8,7 @@ use giwri_domain::{ExecutionContinuationId, RecordKind};
 use giwri_engine::ExecutionContinuationRecord;
 use giwri_store::{
     ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore, RecordRegistry,
+    RecordTransaction,
 };
 use std::path::Path;
 use std::sync::Arc;
@@ -828,4 +829,190 @@ fn a_project_holding_0_6_decisions_exhaustions_and_group_stops_is_reclaimable() 
             .unwrap_or_else(|error| panic!("{form:?} reclaims a 0.6 project: {error:?}"));
         assert!(report.contains("\"record_count\""), "{report}");
     }
+}
+
+#[test]
+fn stdin_and_collection_reads_are_refused_where_they_are_reached() {
+    let base = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"reached\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"printf 1 > out/f\"]\nbinding = [{ kind = \"create\", path = \"/out/\" }]\nslots.f = { path = \"/out/f\", kind = \"file\" }\nslots.c = { stream = \"stdout\", limit = \"1MiB\", kind = \"collection\" }\n[ritual.summon.b]\ncommand = [\"true\"]\n";
+    for (extra, expected) in [
+        (
+            "stdin = { from = \"a.f\" }\n",
+            "stdin delivery on the 0.6 surface",
+        ),
+        (
+            "input = [{ from = \"a.c\", target = \"/in/c\", access = \"read\" }]\n",
+            "collection inputs",
+        ),
+    ] {
+        let project = project();
+        let error = awaken(project.path(), &format!("{base}{extra}")).unwrap_err();
+        assert_eq!(error.location(), "ritual.summon.b", "{error:?}");
+        assert!(message(&error).contains(expected), "{expected}: {error:?}");
+    }
+}
+
+#[test]
+fn an_unmapped_node_under_refuse_stops_a_0_6_instance_before_any_activation() {
+    let project = project();
+    std::fs::write(
+        project.path().join("giwri.toml"),
+        concat!(
+            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "[capture]\ninclude = [\"r.toml\"]\nunmapped = \"refuse\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(project.path().join("unspoken.txt"), "nobody said\n").unwrap();
+    let text = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"refused\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"true\"]\n";
+    let refused = awaken(project.path(), text).unwrap_err();
+    assert_eq!(
+        crate::error_code::code(&refused),
+        "capture_unmapped_refused",
+        "{refused}"
+    );
+    assert!(refused.to_string().contains("unspoken.txt"), "{refused}");
+}
+
+/// A consumer-declared root whose recorded identity its own pinned text
+/// cannot reproduce: here, a run-metadata digest the text never yields.
+fn admit_forged_consumer_root(root: &Path) -> ExecutionContinuationId {
+    let objects = LocalObjectStore::open_existing(root).unwrap().unwrap();
+    let content = Arc::new(ContentStore::new(objects));
+    let registry = DurableRecordRegistry::create(root, content.clone()).unwrap();
+    let decode = |kind| {
+        let entries = registry.enumerate(Some(kind)).unwrap();
+        content.load(&entries[0].digest()).unwrap()
+    };
+    let original =
+        giwri_engine::GraphInstanceRecord::decode(&decode(RecordKind::GraphInstance)).unwrap();
+    let configuration = giwri_engine::EffectiveConfigurationSnapshot::decode(
+        &content.load(&original.effective_configuration()).unwrap(),
+    )
+    .unwrap();
+    let forged = giwri_engine::GraphInstanceRecord::consumer_declared(
+        giwri_domain::RecordId::generate(RecordKind::GraphInstance),
+        original.definition_text(),
+        original.normalized_fault_overlay(),
+        Some(giwri_domain::ContentDigest::compute(
+            giwri_domain::DigestDomain::NormalizedRunMetadata,
+            b"metadata this text never yields",
+        )),
+        original.effective_configuration(),
+        original.admission_capture(),
+        original.admission_tree(),
+        original.source().clone(),
+        original.started_at(),
+        original.executor_profile(),
+        original.giwri_version(),
+        original.ritual_revision(),
+    )
+    .unwrap();
+    let continuation = ExecutionContinuationRecord::root(
+        giwri_domain::RecordId::generate(RecordKind::ExecutionContinuation),
+        forged.id(),
+    )
+    .unwrap();
+    let invocation = giwri_engine::InvocationValuesRecord::new(
+        giwri_domain::RecordId::generate(RecordKind::InvocationValues),
+        &forged,
+        &continuation,
+        &configuration,
+    )
+    .unwrap();
+    let mut transaction = registry.begin().unwrap();
+    for (id, domain, bytes) in [
+        (
+            forged.id(),
+            giwri_engine::GraphInstanceRecord::DOMAIN,
+            forged.to_canonical_bytes(),
+        ),
+        (
+            continuation.id(),
+            ExecutionContinuationRecord::DOMAIN,
+            continuation.to_canonical_bytes(),
+        ),
+        (
+            invocation.id(),
+            giwri_engine::InvocationValuesRecord::DOMAIN,
+            invocation.to_canonical_bytes(),
+        ),
+    ] {
+        transaction
+            .admit(id, content.preserve(domain, &bytes).unwrap())
+            .unwrap();
+    }
+    transaction.finalize().unwrap();
+    ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap()
+}
+
+#[test]
+fn resume_refuses_a_consumer_instance_its_pinned_text_does_not_reproduce() {
+    let project = project();
+    let text = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"forged\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"true\"]\n";
+    assert!(awaken(project.path(), text).unwrap().1);
+    let forged = admit_forged_consumer_root(project.path());
+    let error = super::super::resume::run_resume_anchored_impl_with_observation(
+        &held(project.path()),
+        forged,
+        &[],
+        None,
+        &mut Vec::new(),
+        DurabilityObservation::unobserved(),
+    )
+    .expect_err("the pinned text cannot stand for a different recorded identity");
+    assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
+    assert!(
+        error
+            .to_string()
+            .contains("does not reproduce the GraphInstance's recorded identity"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_recorded_visit_path_must_stay_inside_the_pinned_plan() {
+    let project = project();
+    awaken(project.path(), VALUES).unwrap();
+    let objects = LocalObjectStore::open_existing(project.path())
+        .unwrap()
+        .unwrap();
+    let content = Arc::new(ContentStore::new(objects));
+    let registry = DurableRecordRegistry::create(project.path(), content.clone()).unwrap();
+    let load = |kind| {
+        let entries = registry.enumerate(Some(kind)).unwrap();
+        content.load(&entries[0].digest()).unwrap()
+    };
+    let instance =
+        giwri_engine::GraphInstanceRecord::decode(&load(RecordKind::GraphInstance)).unwrap();
+    let continuation =
+        ExecutionContinuationRecord::decode(&load(RecordKind::ExecutionContinuation)).unwrap();
+    let visit = giwri_engine::LoopVisitRecord::first_at_with_parent(
+        giwri_domain::RecordId::generate(RecordKind::LoopVisit),
+        &instance,
+        &continuation,
+        giwri_grammar::Name::new("seed").unwrap(),
+        None,
+        2,
+        Vec::new(),
+        giwri_domain::ObservationTimestamp::new(
+            1_724_700_000_000,
+            giwri_domain::ClockQuality::Unknown,
+        ),
+    )
+    .unwrap();
+    let document = giwri_grammar::ConsumerRitualDocument::parse(VALUES).unwrap();
+    let validated = giwri_ritual::ValidatedConsumerRitual::validate(document.ritual).unwrap();
+    let plan = validated.execution_plan();
+    let visits = std::collections::HashMap::from([(visit.id(), &visit)]);
+    assert!(
+        super::visit_path(&visits, plan, visit.id())
+            .unwrap_err()
+            .contains("names no loop of the pinned plan")
+    );
+    let missing = giwri_domain::RecordId::generate(RecordKind::LoopVisit);
+    assert!(
+        super::visit_path(&visits, plan, missing)
+            .unwrap_err()
+            .contains("missing LoopVisit")
+    );
 }

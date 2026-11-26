@@ -188,10 +188,9 @@ pub(crate) fn reading_at<P: PhysicalObjectStore>(
     routed: &[RoutedInput],
     stdin: Option<crate::input_resolution::ResolvedStdin>,
 ) -> Option<ResolvedInputSet> {
-    match resolve_inputs(store, activation, routed, stdin).expect("the store answers") {
-        Resolution::Coherent(set) => Some(set),
-        Resolution::Conflicted(_) => None,
-    }
+    resolve_inputs(store, activation, routed, stdin)
+        .expect("the store answers")
+        .coherent()
 }
 
 /// The fact a resolution produces, or `None` when it cohered instead.

@@ -1304,4 +1304,21 @@ mod tests {
             "one injected registry stop follows route admission but precedes target activation"
         );
     }
+
+    #[test]
+    fn an_admitted_activation_is_never_a_skipped_one() {
+        let admitted = giwri_engine::ActivationRecord::admitted(
+            RecordId::generate(RecordKind::Activation),
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            Name::new("join").unwrap(),
+            RecordId::generate(RecordKind::AdmissionDecision),
+            None,
+            giwri_domain::ObservationTimestamp::new(
+                1_724_700_000_000,
+                giwri_domain::ClockQuality::Unknown,
+            ),
+        )
+        .unwrap();
+        assert!(!super::activation_was_skipped(&admitted));
+    }
 }

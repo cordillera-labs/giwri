@@ -853,6 +853,17 @@ pub enum Resolution {
     Conflicted(InputConflictFact),
 }
 
+impl Resolution {
+    /// The coherent input set, or `None` when the projections contradicted.
+    #[must_use]
+    pub fn coherent(self) -> Option<ResolvedInputSet> {
+        match self {
+            Self::Coherent(set) => Some(set),
+            Self::Conflicted(_) => None,
+        }
+    }
+}
+
 /// Assembles one Activation's declared immutable inputs into a coherent
 /// execution view, or into the fact that they contradict.
 ///

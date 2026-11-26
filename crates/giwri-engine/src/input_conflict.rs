@@ -764,6 +764,27 @@ mod tests {
     /// beside its own encoder — participating sources, source classes, target
     /// paths, access, immutable values, and the overlap itself.
     #[test]
+    fn a_contradiction_has_no_coherent_input_set() {
+        let (store, _) = fixture::store();
+        let held = fixture::file(&store, b"{}");
+        let other = fixture::file(&store, b"{\"changed\":true}");
+        let workspace = fixture::tree(&store, &[("config.json", held)]);
+        let routed = [
+            fixture::routed("workspace", "/app", fixture::tree_value(workspace)),
+            fixture::routed("config", "/app/config.json", fixture::file_value(other)),
+        ];
+        assert_eq!(
+            fixture::reading_at(
+                &store,
+                giwri_domain::ActivationId::generate(),
+                &routed,
+                None
+            ),
+            None
+        );
+    }
+
+    #[test]
     fn a_recorded_conflict_fact_reads_back_whole_witness_and_all() {
         let (store, _) = fixture::store();
         let fact = fixture::simple_conflict(&store);

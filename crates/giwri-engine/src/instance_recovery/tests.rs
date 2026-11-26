@@ -8005,11 +8005,12 @@ fn branch_recovery_ties_selection_evidence_to_exactly_one_matching_resolved_resu
 
 /// A substitution with a selected outcome under each way its provenance can
 /// fail to carry that outcome.
-fn substituted_outcome_refusal(
+fn substituted_outcome_recovery(
     source_outcome: Option<&str>,
     admit_source: bool,
     admit_hit: bool,
-) -> String {
+    outcome: Option<&str>,
+) -> Result<(), String> {
     let fixture = BranchFixture::new();
     let (graph, root) = fixture.graph_and_root();
     let activation = fixture.activation(root);
@@ -8050,14 +8051,16 @@ fn substituted_outcome_refusal(
         cut.push(reuse_id);
     }
     let resolution_id = RecordId::generate(RecordKind::ActivationResolution);
-    let substituted = ActivationResolution::of_substitution(
+    let mut substituted = ActivationResolution::of_substitution(
         resolution_id,
         ActivationId::from_uuid(activation.as_uuid()).unwrap(),
         source_id,
         Vec::new(),
-    )
-    .with_outcome(Name::new("accepted").unwrap())
-    .in_continuation(child_typed);
+    );
+    if let Some(outcome) = outcome {
+        substituted = substituted.with_outcome(Name::new(outcome).unwrap());
+    }
+    let substituted = substituted.in_continuation(child_typed);
     fixture.admit(
         resolution_id,
         ActivationResolution::DOMAIN,
@@ -8067,8 +8070,8 @@ fn substituted_outcome_refusal(
     let grandchild = fixture.child(graph, child, cut);
     fixture
         .recover(grandchild)
-        .expect_err("a substituted outcome without provenance is refused")
-        .to_string()
+        .map(drop)
+        .map_err(|failure| failure.to_string())
 }
 
 #[test]
@@ -8088,12 +8091,28 @@ fn branch_recovery_refuses_a_substituted_outcome_it_cannot_trace() {
             "no matching admitted hit decision",
         ),
     ] {
-        let failure = substituted_outcome_refusal(source_outcome, admit_source, admit_hit);
+        let failure =
+            substituted_outcome_recovery(source_outcome, admit_source, admit_hit, Some("accepted"))
+                .expect_err("a substituted outcome without provenance is refused");
         assert!(
             failure.contains(refusal),
             "expected {refusal:?}, got: {failure}"
         );
     }
+}
+
+/// A substitution that selects no outcome has nothing to trace, so neither
+/// a missing hit nor a missing historical source refuses it.
+#[test]
+fn branch_recovery_keeps_an_outcome_free_substitution_without_its_hit_or_source() {
+    assert_eq!(
+        substituted_outcome_recovery(None, true, false, None),
+        Ok(())
+    );
+    assert_eq!(
+        substituted_outcome_recovery(None, false, true, None),
+        Ok(())
+    );
 }
 
 #[test]

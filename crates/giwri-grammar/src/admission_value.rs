@@ -126,13 +126,14 @@ impl fmt::Display for AdmissionValuePath {
             AdmissionValueSource::Slot(slot) => write!(f, "{slot}")?,
             AdmissionValueSource::Disposition(name) => write!(f, "{name}.disposition")?,
             AdmissionValueSource::State { entry, slot } => write!(f, "{entry}.state.{slot}")?,
-            AdmissionValueSource::Iteration { entry, field } => {
-                let field = match field {
+            AdmissionValueSource::Iteration { entry, field } => write!(
+                f,
+                "{entry}.iteration.{}",
+                match field {
                     IterationField::Number => "number",
                     IterationField::MaxVisits => "max_visits",
-                };
-                write!(f, "{entry}.iteration.{field}")?;
-            }
+                }
+            )?,
         }
         for field in &self.fields {
             write!(f, ".{field}")?;

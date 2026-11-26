@@ -3299,14 +3299,12 @@ fn validate_selected_attempt_outcomes(
             .push(result);
     }
     for resolution in &selected.resolution_facts {
-        let Some(selection) = resolution.outcome_selection() else {
-            // Schemas 1 and 2 have no typed selector evidence and retain their
-            // historical recovery behavior.
-            continue;
-        };
-        let Some(waking) = resolution.basis().waking() else {
-            // Substitutions are validated against their source resolution in
-            // `validate_selected_substitution_outcomes`.
+        // Schemas 1 and 2 have no typed selector evidence and retain their
+        // historical recovery behavior. A substitution's outcome is validated
+        // against its source in `validate_selected_substitution_outcomes`.
+        let (Some(selection), Some(waking)) =
+            (resolution.outcome_selection(), resolution.basis().waking())
+        else {
             continue;
         };
         let results = waking_results.get(&waking).ok_or_else(|| {

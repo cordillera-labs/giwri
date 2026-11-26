@@ -606,12 +606,11 @@ fn resolution_outcome(
         (ActivationResolution::SCHEMA_WITH_OUTCOME_SET, None, Some(selection)) => {
             Ok((None, Some(selection)))
         }
-        (ActivationResolution::SCHEMA_WITH_OUTCOME_SET, Some(_), _) => {
-            Err(RecordDecodeError::Malformed(
-                "schema 4 ActivationResolution states an outcome set, never one outcome".to_owned(),
-            ))
-        }
-        _ => Err(RecordDecodeError::UnsupportedSchema(i64::from(schema))),
+        // `resolution_schema` admits only the four schemas, so what remains
+        // is schema 4 stating one outcome.
+        _ => Err(RecordDecodeError::Malformed(
+            "schema 4 ActivationResolution states an outcome set, never one outcome".to_owned(),
+        )),
     }
 }
 

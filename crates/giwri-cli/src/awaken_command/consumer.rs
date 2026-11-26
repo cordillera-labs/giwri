@@ -32,8 +32,8 @@ use giwri_engine::{
     ExecutionContinuationRecord, Executor, ExhaustionRecord, GraphInstanceRecord,
     GroupResultRecord, GroupStopKey, GroupStopRecord, ImmutableValue, InputGuardProof,
     InvocationValues, InvocationValuesRecord, LoopVisitRecord, MaterializationCache,
-    OutcomeContract, PredecessorValue, ProjectAnchor, Resolution, RoutedInput,
-    record_consumer_admission, record_consumer_fact, resolve_inputs,
+    OutcomeContract, PredecessorValue, ProjectAnchor, RoutedInput, record_consumer_admission,
+    record_consumer_fact, resolve_inputs,
 };
 use giwri_grammar::{
     AdmissionValueSource, ConsumerInputSource, ConsumerRitual, ConsumerRitualDocument,
@@ -216,45 +216,41 @@ pub(super) fn run(
         giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
         &invocation_values,
     );
-    let source = graph_instance_admission_result(
+    let source = graph_instance_source(
         invocation.ritual_path,
-        graph_instance_source(
-            invocation.ritual_path,
-            invocation.anchored,
-            admission.tree,
-            invocation.text.as_bytes(),
-            content.as_ref(),
-        ),
-    )?;
-    let instance = graph_instance_admission_result(
-        invocation.ritual_path,
-        GraphInstanceRecord::consumer_declared(
-            RecordId::generate(RecordKind::GraphInstance),
-            identity.definition_text(),
-            identity.normalized_fault_overlay(),
-            identity.normalized_run_metadata(),
-            configuration.digest(),
-            admission.observation,
-            admission.tree,
-            source,
-            started_at,
-            sandbox_kind.keyword(),
-            env!("CARGO_PKG_VERSION"),
-            None,
-        ),
-    )?;
+        invocation.anchored,
+        admission.tree,
+        invocation.text.as_bytes(),
+        content.as_ref(),
+    );
+    let source = graph_instance_admission_result(invocation.ritual_path, source)?;
+    let instance = GraphInstanceRecord::consumer_declared(
+        RecordId::generate(RecordKind::GraphInstance),
+        identity.definition_text(),
+        identity.normalized_fault_overlay(),
+        identity.normalized_run_metadata(),
+        configuration.digest(),
+        admission.observation,
+        admission.tree,
+        source,
+        started_at,
+        sandbox_kind.keyword(),
+        env!("CARGO_PKG_VERSION"),
+        None,
+    );
+    let instance = graph_instance_admission_result(invocation.ritual_path, instance)?;
     let continuation = ExecutionContinuationId::generate();
     let continuation_id = RecordId::new(RecordKind::ExecutionContinuation, continuation.as_uuid())
         .expect("an ExecutionContinuationId is already a UUIDv7");
-    let continuation_record = graph_instance_admission_result(
-        invocation.ritual_path,
-        ExecutionContinuationRecord::root(continuation_id, instance.id()).and_then(|root| {
+    let continuation_record = ExecutionContinuationRecord::root(continuation_id, instance.id())
+        .and_then(|root| {
             root.with_max_in_flight(
                 u8::try_from(invocation.max_in_flight)
                     .expect("the public execution policy validates its worker cap"),
             )
-        }),
-    )?;
+        });
+    let continuation_record =
+        graph_instance_admission_result(invocation.ritual_path, continuation_record)?;
     let invocation_record = InvocationValuesRecord::new(
         RecordId::generate(RecordKind::InvocationValues),
         &instance,
@@ -921,13 +917,15 @@ impl Driver<'_, '_> {
                     resolution,
                     guard: proof,
                 } => {
-                    let ConsumerInputSource::Semantic(path) = &input.source else {
-                        return Err(unsupported(&location, "evidence inputs"));
-                    };
+                    // Evidence inputs never get here: the scheduler refuses
+                    // them when it is built.
                     let (
-                        AdmissionValueSource::Slot(reference),
+                        ConsumerInputSource::Semantic(giwri_grammar::AdmissionValuePath {
+                            source: AdmissionValueSource::Slot(reference),
+                            ..
+                        }),
                         InputDelivery::Materialized { target, access },
-                    ) = (&path.source, &input.delivery)
+                    ) = (&input.source, &input.delivery)
                     else {
                         return Err(unsupported(
                             &location,
@@ -1037,15 +1035,10 @@ impl Driver<'_, '_> {
             &targets,
         )
         .at(&location)?;
-        let set = match resolve_inputs(self.content, activation, &routed, None).at(&location)? {
-            Resolution::Coherent(set) => set,
-            Resolution::Conflicted(_) => {
-                return Err(unsupported(
-                    &location,
-                    "overlapping input values on the 0.6 surface",
-                ));
-            }
-        };
+        let set = resolve_inputs(self.content, activation, &routed, None)
+            .at(&location)?
+            .coherent()
+            .expect("validation refuses inputs whose targets overlap, so none can contradict");
         let set = set
             .with_typed_deliveries(typed.provenance().to_vec())
             .in_continuation(self.continuation)
@@ -1120,15 +1113,15 @@ impl Driver<'_, '_> {
             }
             MemberEnd::Settled(outcome) => *outcome,
         };
+        // The routed Summon declares neither reuse nor a boundary, and its
+        // plan keeps final authority, so every attempt is physical and
+        // settles its Activation with a resolution or a terminal fate.
         let ActivationOutcome::Attempted(attempt) = &outcome else {
-            return Err(unsupported(
-                &location,
-                "reuse substitution on the 0.6 surface",
-            ));
+            unreachable!("the routed Summon declares no reuse, so nothing is substituted");
         };
-        let fate = attempt.fate().ok_or_else(|| {
-            engine_error(&location, "a final attempt left its Activation unsettled")
-        })?;
+        let fate = attempt
+            .fate()
+            .expect("a final attempt settles its Activation");
         let disposition = attempt.disposition();
         let result = match fate {
             ActivationFate::Resolved(resolution) => {
@@ -1152,9 +1145,6 @@ impl Driver<'_, '_> {
                         .collect(),
                 }
             }
-            ActivationFate::Capture { .. } => {
-                return Err(unsupported(&location, "a Capture fate on the 0.6 surface"));
-            }
             ActivationFate::Terminal(terminal) => {
                 self.fates.insert(fact, (terminal.id(), None));
                 SettledResult {
@@ -1162,6 +1152,9 @@ impl Driver<'_, '_> {
                     labels: None,
                     slots: std::collections::BTreeSet::new(),
                 }
+            }
+            ActivationFate::Capture { .. } => {
+                unreachable!("the routed Summon declares no boundary, so nothing is captured")
             }
         };
         self.visits_report.push(AwakenVisit {
@@ -1212,6 +1205,31 @@ pub(super) fn declares_consumer_surface(text: &str) -> bool {
     ConsumerRitualDocument::is_declared_by(text)
 }
 
+/// The pinned plan's visit path of one recorded `LoopVisit`, outermost first.
+fn visit_path(
+    visits: &HashMap<RecordId, &LoopVisitRecord>,
+    plan: &ConsumerExecutionPlan,
+    mut visit: RecordId,
+) -> Result<VisitPath, String> {
+    let mut path = Vec::new();
+    loop {
+        let record = visits
+            .get(&visit)
+            .ok_or_else(|| format!("missing LoopVisit {visit}"))?;
+        let loop_index = plan
+            .node_named(record.cycle_entry())
+            .and_then(|node| plan.nodes()[node].entry_of)
+            .ok_or_else(|| format!("LoopVisit {visit} names no loop of the pinned plan"))?;
+        path.push((loop_index, record.ordinal()));
+        match record.parent() {
+            giwri_engine::LoopVisitParent::Visit(parent) => visit = parent,
+            _ => break,
+        }
+    }
+    path.reverse();
+    Ok(path)
+}
+
 // clone-accepted: the recovered reads are derived from the durable `AdmittedInput` vocabulary while the live projection derives them from the scheduler's `PinnedInput`; the two vocabularies differ, and the revenance conformance run proves they agree.
 /// The projection a recovered consumer-declared branch states, rebuilt from
 /// its records alone: what every Activation, exhaustion and cohort result
@@ -1239,25 +1257,7 @@ fn recovered_projection(
         .iter()
         .map(|visit| (visit.id(), visit))
         .collect();
-    let path_of = |mut visit: RecordId| -> Result<VisitPath, String> {
-        let mut path = Vec::new();
-        loop {
-            let record = visits
-                .get(&visit)
-                .ok_or_else(|| format!("missing LoopVisit {visit}"))?;
-            let loop_index = plan
-                .node_named(record.cycle_entry())
-                .and_then(|node| plan.nodes()[node].entry_of)
-                .ok_or_else(|| format!("LoopVisit {visit} names no loop of the pinned plan"))?;
-            path.push((loop_index, record.ordinal()));
-            match record.parent() {
-                giwri_engine::LoopVisitParent::Visit(parent) => visit = parent,
-                _ => break,
-            }
-        }
-        path.reverse();
-        Ok(path)
-    };
+    let path_of = |visit: RecordId| visit_path(&visits, plan, visit);
     let scope_of = |ids: &[RecordId]| {
         ids.last()
             .map_or_else(|| Ok(Vec::new()), |last| path_of(*last))
