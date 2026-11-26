@@ -127,6 +127,7 @@ fn only_a_scalar_argument_is_deliverable_through_the_environment() {
     for shape in [
         "{type='integer',min=1,max=3}",
         "{type='enum',values=['a','b']}",
+        "{type='object',fields={a={type='boolean'}}}",
     ] {
         let text = format!(
             "name='test'\nentries=['consumer']\n[argument.n]\nkind='json'\nshape={shape}\n[summon.consumer]\ncommand=['true']\ninput=[{{from='invocation.n',env='N'}}]"
@@ -135,10 +136,10 @@ fn only_a_scalar_argument_is_deliverable_through_the_environment() {
         let checked =
             validate_consumer_inputs(&ConsumerRitual::from_authored(&value, "ritual").unwrap());
         // An object has no single environment spelling.
-        assert_eq!(
-            checked.is_ok(),
-            !shape.contains("object"),
-            "{shape}: {checked:?}"
-        );
+        let refusal = checked.err().map(|error| error.reason);
+        let expected = shape
+            .contains("object")
+            .then_some("environment delivery requires a constrained JSON scalar");
+        assert_eq!(refusal, expected, "{shape}");
     }
 }
