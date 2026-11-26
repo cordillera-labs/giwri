@@ -385,9 +385,8 @@ when = { any = [{ producer = "attempt", outcome = "ok" }, { exhausted = "attempt
         let attempt = plan.node_named(&Name::new("attempt").unwrap()).unwrap();
         let done = plan.node_named(&Name::new("done").unwrap()).unwrap();
         assert_eq!(plan.node_named(&Name::new("missing").unwrap()), None);
-        let [looped] = plan.loops() else {
-            panic!("one loop: {:?}", plan.loops());
-        };
+        assert_eq!(plan.loops().len(), 1, "one loop: {:?}", plan.loops());
+        let looped = &plan.loops()[0];
         assert_eq!(looped.entry, attempt);
         assert_eq!(looped.parent, None);
         assert!(looped.members.contains(&attempt));
@@ -543,5 +542,18 @@ input = [
         ] {
             assert_eq!(plan_kind(model), expected);
         }
+    }
+
+    #[test]
+    fn a_nested_loop_does_not_enclose_its_parent() {
+        let plan = plan(include_str!(
+            "../../giwri-cli/tests/fixtures/admission-feature-loop.toml"
+        ));
+        let (inner, outer) = (0..plan.loops().len())
+            .find_map(|index| plan.loops()[index].parent.map(|parent| (index, parent)))
+            .expect("the feature loop nests a loop");
+        assert!(plan.encloses(outer, inner));
+        assert!(plan.encloses(inner, inner));
+        assert!(!plan.encloses(inner, outer));
     }
 }

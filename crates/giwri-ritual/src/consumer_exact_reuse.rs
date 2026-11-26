@@ -1,8 +1,8 @@
 //! Exact-reuse restrictions for feedback loops.
 
 use crate::{
-    ConsumerDependencySource, ConsumerDependencyUse, ConsumerGraph, ConsumerGraphError,
-    ConsumerGraphNode, ConsumerLoopAnalysis, consumer_dependencies,
+    ConsumerDependencyUse, ConsumerGraph, ConsumerGraphError, ConsumerGraphNode,
+    ConsumerLoopAnalysis, consumer_dependencies,
 };
 use giwri_grammar::{
     AdmissionPredicate, AdmissionValueSource, ConsumerInputSource, ConsumerRitual, IterationField,
@@ -82,14 +82,9 @@ pub fn validate_exact_reuse(
                     if dependency.usage != ConsumerDependencyUse::When {
                         continue;
                     }
-                    let source = match dependency.source {
-                        ConsumerDependencySource::Node(name) => ConsumerGraphNode::Named(name),
-                        ConsumerDependencySource::Exhaustion(name) => {
-                            ConsumerGraphNode::Exhaustion(name)
-                        }
-                        ConsumerDependencySource::ExpansionItem => continue,
-                    };
-                    if loop_.members.contains(&source) {
+                    if let Some(source) = dependency.source.graph_node()
+                        && loop_.members.contains(&source)
+                    {
                         feeders.insert(source);
                     }
                 }

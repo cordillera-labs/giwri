@@ -359,3 +359,38 @@ fn every_keyword_is_distinct() {
     let spelled: BTreeSet<_> = nodes.iter().map(|kind| kind.keyword()).collect();
     assert_eq!(spelled.len(), nodes.len());
 }
+
+#[test]
+fn an_exit_admitted_on_two_loop_members_lists_both_anchors_in_order() {
+    let topology = topology(&[
+        "[ritual.argument.n]\nkind = \"json\"\nshape = { type = \"integer\", min = 1, max = 3 }\n",
+        &summon(
+            "a",
+            "max_visits = { from = \"invocation.n\" }\nagain = { all = [{ producer = \"b\", outcome = \"retry\" }, { producer = \"d\", outcome = \"retry\" }] }\n",
+        ),
+        &summon(
+            "d",
+            "after = [\"a\"]\noutcomes.done = { exit = 0 }\noutcomes.retry = { exit = 75 }\n",
+        ),
+        &summon(
+            "b",
+            "after = [\"a\"]\noutcomes.done = { exit = 0 }\noutcomes.retry = { exit = 75 }\n",
+        ),
+        &summon(
+            "c",
+            "when = { all = [{ producer = \"b\", outcome = \"done\" }, { producer = \"d\", outcome = \"done\" }] }\n",
+        ),
+    ]);
+    let looped = &topology.loops[0];
+    let exit = looped
+        .exits
+        .iter()
+        .find(|exit| exit.claimant == "c")
+        .unwrap_or_else(|| panic!("{:?}", looped.exits));
+    let anchors: Vec<_> = exit
+        .anchors
+        .iter()
+        .map(|anchor| anchor.node.as_str())
+        .collect();
+    assert_eq!(anchors, ["b", "d"]);
+}

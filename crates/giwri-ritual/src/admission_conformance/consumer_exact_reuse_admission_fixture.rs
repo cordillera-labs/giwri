@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 fn validate(source: &str) -> Result<(), String> {
     let value: toml::Value = toml::from_str(source).unwrap();
     let ritual = ConsumerRitual::from_authored(&value["ritual"], "ritual").unwrap();
-    let graph = ConsumerGraph::from_ritual(&ritual).map_err(|error| format!("{error:?}"))?;
+    let graph = ConsumerGraph::from_ritual(&ritual).unwrap();
     let analysis = graph
         .analyze_loops(&BTreeMap::new(), &BTreeSet::new())
-        .map_err(|error| format!("{error:?}"))?;
+        .unwrap();
     validate_exact_reuse(&ritual, &graph, &analysis, &BTreeSet::new())
         .map_err(|error| format!("{error:?}"))
 }

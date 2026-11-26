@@ -139,3 +139,17 @@ fn rejects_inconsistent_required_and_final_skeletons() {
         Err(LoopForestError::InconsistentSkeletons)
     ));
 }
+
+#[test]
+fn a_declaration_naming_an_unknown_node_is_refused() {
+    let graph = AdmissionSkeleton::new(set(&["entry", "body"]), &[("entry", "body")]).unwrap();
+    for (declarations, unknown) in [
+        (vec![declaration("missing", &["body"])], "missing"),
+        (vec![declaration("entry", &["missing"])], "missing"),
+    ] {
+        assert_eq!(
+            compute_loop_forest(&graph, &declarations, &BTreeSet::new()),
+            Err(LoopForestError::UnknownNode(unknown))
+        );
+    }
+}

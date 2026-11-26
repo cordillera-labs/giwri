@@ -44,3 +44,22 @@ fn rejects_cycles_and_unknown_nodes() {
     assert!(graph.frontier(&set(&["missing"])).is_err());
     assert!(graph.frontier(&BTreeSet::new()).unwrap().is_empty());
 }
+
+#[test]
+fn an_edge_naming_an_undeclared_node_is_refused() {
+    use giwri_ritual::SkeletonError;
+    assert_eq!(
+        AdmissionSkeleton::new(set(&["a"]), &[("a", "b")]),
+        Err(SkeletonError::UnknownNode("b"))
+    );
+    assert_eq!(
+        AdmissionSkeleton::new(set(&["b"]), &[("a", "b")]),
+        Err(SkeletonError::UnknownNode("a"))
+    );
+}
+
+#[test]
+fn an_acyclic_skeleton_keeps_every_reachable_descendant() {
+    let graph = AdmissionSkeleton::new(set(&["a", "b", "c"]), &[("a", "b"), ("b", "c")]).unwrap();
+    assert_eq!(graph.frontier(&set(&["a", "c"])).unwrap(), set(&["c"]));
+}

@@ -101,3 +101,59 @@ fn rejects_more_than_the_permitted_nesting_depth() {
         Err(giwri_ritual::ConsumerWorkError::NestingLimit { .. })
     ));
 }
+
+#[test]
+fn refuses_a_forest_that_does_not_match_the_declared_budgets() {
+    use giwri_ritual::ConsumerWorkError;
+    let scopes = BTreeMap::from([
+        (n("outer"), Some(n("outer"))),
+        (n("inner"), Some(n("inner"))),
+        (n("side"), None),
+        (n("report"), None),
+    ]);
+    let looped = |entry: ConsumerGraphNode, parent: Option<ConsumerGraphNode>| AdmissionLoop {
+        members: BTreeSet::from([entry.clone()]),
+        entry,
+        parent,
+    };
+    let exhaustion = ConsumerGraphNode::Exhaustion(n("outer"));
+    for loops in [
+        vec![looped(exhaustion.clone(), None)],
+        vec![
+            looped(node("outer"), None),
+            looped(node("inner"), Some(exhaustion)),
+        ],
+        vec![looped(node("side"), None)],
+        vec![looped(node("outer"), None), looped(node("outer"), None)],
+        vec![looped(node("outer"), None)],
+        vec![
+            looped(node("outer"), Some(node("inner"))),
+            looped(node("inner"), Some(node("outer"))),
+        ],
+        vec![
+            looped(node("outer"), None),
+            looped(node("inner"), Some(node("side"))),
+        ],
+    ] {
+        assert_eq!(
+            analyze_work_ceiling(&ritual(), &loops, &scopes, &BTreeMap::new()),
+            Err(ConsumerWorkError::InvalidForest),
+            "{loops:?}"
+        );
+    }
+}
+
+#[test]
+fn refuses_a_site_whose_template_is_not_a_summon() {
+    let text = "name='test'\nentries=['source']\n[summon.source]\ncommand=['true']\nslots.items={kind='collection',path='/out'}\n[expansion.site]\ntemplate='missing'\ncollection='source.items'\nkey='id'";
+    let value: toml::Value = toml::from_str(text).unwrap();
+    let ritual = ConsumerRitual::from_authored(&value, "ritual").unwrap();
+    let scopes = BTreeMap::from([(n("source"), None), (n("site"), None)]);
+    let limits = BTreeMap::from([(n("site"), 2)]);
+    assert_eq!(
+        analyze_work_ceiling(&ritual, &[], &scopes, &limits),
+        Err(giwri_ritual::ConsumerWorkError::UnknownTemplate(n(
+            "missing"
+        )))
+    );
+}

@@ -1,5 +1,5 @@
 use giwri_grammar::ConsumerRitual;
-use giwri_ritual::ConsumerGraph;
+use giwri_ritual::{ConsumerGraph, ConsumerInputError, validate_consumer_inputs};
 
 fn graph(body: &str) -> Result<ConsumerGraph, giwri_ritual::ConsumerGraphError> {
     let text = format!(
@@ -64,5 +64,60 @@ fn guarded_current_occurrence_inputs_validate_exact_classifier_membership() {
         "input=[{from='source.file',target='/in',access='read',when={producer='source',disposition='resolved'}}]",
     ] {
         assert!(graph(bad).is_err(), "{bad}");
+    }
+}
+
+fn inputs(body: &str) -> Result<(), ConsumerInputError> {
+    let text = format!(
+        "name='test'\nentries=['source']\n[argument.label]\nkind='json'\nshape={{type='string',max_bytes=20}}\n[summon.source]\ncommand=['true']\nslots.file={{kind='file',path='/out'}}\nslots.flag={{kind='json',path='/flag',shape={{type='boolean'}}}}\n[summon.snapshot]\ncapture={{source='external/'}}\nslots.tree={{kind='tree'}}\n[summon.items]\ncommand=['true']\nslots.list={{kind='collection',path='/out'}}\n[summon.worker]\ncommand=['true']\n[expansion.site]\ntemplate='worker'\ncollection='items.list'\nkey='id'\n[summon.consumer]\ncommand=['true']\n{body}"
+    );
+    let value: toml::Value = toml::from_str(&text).unwrap();
+    validate_consumer_inputs(&ConsumerRitual::from_authored(&value, "ritual").unwrap())
+}
+
+#[test]
+fn each_undeliverable_input_names_its_reason() {
+    for (body, reason) in [
+        (
+            "input=[{evidence-from='snapshot.tree',target='/in',access='read'}]",
+            "evidence requires a command Summon",
+        ),
+        (
+            "input=[{evidence-from='source.missing',target='/in',access='read'}]",
+            "unknown evidence slot",
+        ),
+        (
+            "input=[{from='nobody.disposition',target='/in',access='read'}]",
+            "unknown disposition producer",
+        ),
+        (
+            "input=[{from='source.disposition.other',target='/in',access='read'}]",
+            "unknown disposition field",
+        ),
+        (
+            "input=[{from='source.iteration.number',env='N'}]",
+            "iteration source requires a bounded loop entry",
+        ),
+        (
+            "input=[{from='consumer.iteration.number',env='N'}]\nmax_visits={from='invocation.label'}",
+            "iteration source requires a bounded integer budget",
+        ),
+    ] {
+        assert_eq!(
+            inputs(body).map_err(|error| error.reason),
+            Err(reason),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn delivered_sources_that_carry_a_contract_are_accepted() {
+    for body in [
+        "input=[{evidence-from='source.flag',env='FLAG'}]",
+        "input=[{from='site.disposition.anything',target='/in',access='read'}]",
+        "input=[{from='source.disposition.outcome',target='/in',access='read'}]",
+    ] {
+        assert_eq!(inputs(body), Ok(()), "{body}");
     }
 }

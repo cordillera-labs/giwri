@@ -14,6 +14,18 @@ pub enum ConsumerDependencySource {
     ExpansionItem,
 }
 
+impl ConsumerDependencySource {
+    /// The graph node this source names. An expansion item names none until
+    /// its template's site is known.
+    pub(crate) fn graph_node(self) -> Option<crate::ConsumerGraphNode> {
+        match self {
+            Self::Node(name) => Some(crate::ConsumerGraphNode::Named(name)),
+            Self::Exhaustion(name) => Some(crate::ConsumerGraphNode::Exhaustion(name)),
+            Self::ExpansionItem => None,
+        }
+    }
+}
+
 /// Why a consumer names a source. Input indices remain attached for later
 /// previous-visit classification and located diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -145,3 +145,25 @@ pub(crate) fn source_contract(
         | AdmissionValueSource::Iteration { .. } => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::source_contract;
+    use giwri_grammar::{AdmissionValuePath, ConsumerRitual};
+
+    #[test]
+    fn sources_without_a_declared_slot_have_no_contract_here() {
+        let value: toml::Value =
+            toml::from_str("name='t'\nentries=['a']\n[summon.a]\ncommand=['true']").unwrap();
+        let ritual = ConsumerRitual::from_authored(&value, "ritual").unwrap();
+        for text in [
+            "expansion.item",
+            "a.disposition",
+            "a.state.s",
+            "a.iteration.number",
+        ] {
+            let path = AdmissionValuePath::parse(text).unwrap();
+            assert_eq!(source_contract(&ritual, &path), None, "{text}");
+        }
+    }
+}

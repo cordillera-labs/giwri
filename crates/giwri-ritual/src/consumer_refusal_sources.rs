@@ -337,37 +337,10 @@ impl From<ConsumerCohortModelError> for ConsumerRefusal {
 
 impl From<ConsumerLoopValidationError> for ConsumerRefusal {
     fn from(error: ConsumerLoopValidationError) -> Self {
-        use ConsumerLoopValidationError as Loop;
-        let (entry, state, message) = match error {
-            Loop::Graph(error) => return Self::from(error),
-            Loop::Group(error) => return Self::from(error),
-            Loop::StateOutsideLoop { entry, state } => {
-                (entry, state, "state belongs to a loop entry".to_owned())
-            }
-            Loop::InitialInsideLoop {
-                entry,
-                state,
-                producer,
-            } => (
-                entry,
-                state,
-                format!("initial must come from outside the loop, and '{producer}' is inside it"),
-            ),
-            Loop::PreviousOutsideLoop {
-                entry,
-                state,
-                producer,
-            } => (
-                entry,
-                state,
-                format!("previous must come from inside the loop, and '{producer}' is outside it"),
-            ),
-        };
-        Self::new(
-            Code::InvalidState,
-            format!("ritual.summon.{entry}.state.{state}"),
-            message,
-        )
+        match error {
+            ConsumerLoopValidationError::Graph(error) => Self::from(error),
+            ConsumerLoopValidationError::Group(error) => Self::from(error),
+        }
     }
 }
 
@@ -750,35 +723,6 @@ mod tests {
                 Loop::Group(GroupAdmissionError::AlternativeLimit { member: name("a") }).into(),
                 Code::TooManyAlternatives,
                 "ritual.summon.a",
-            ),
-            (
-                Loop::StateOutsideLoop {
-                    entry: name("a"),
-                    state: name("s"),
-                }
-                .into(),
-                Code::InvalidState,
-                "ritual.summon.a.state.s",
-            ),
-            (
-                Loop::InitialInsideLoop {
-                    entry: name("a"),
-                    state: name("s"),
-                    producer: name("b"),
-                }
-                .into(),
-                Code::InvalidState,
-                "ritual.summon.a.state.s",
-            ),
-            (
-                Loop::PreviousOutsideLoop {
-                    entry: name("a"),
-                    state: name("s"),
-                    producer: name("b"),
-                }
-                .into(),
-                Code::InvalidState,
-                "ritual.summon.a.state.s",
             ),
         ]);
     }

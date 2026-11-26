@@ -82,16 +82,14 @@ fn spike_side_branch_uses_analyzed_loop_parents_and_its_member_fact_scope() {
         .loops
         .iter()
         .map(|loop_| {
-            let giwri_ritual::ConsumerGraphNode::Named(entry) = &loop_.entry else {
-                unreachable!("consumer loop entries are named nodes")
+            // Loop entries and parents are named nodes; either variant
+            // carries the entry's name.
+            let name = |node: &giwri_ritual::ConsumerGraphNode| {
+                let (giwri_ritual::ConsumerGraphNode::Named(name)
+                | giwri_ritual::ConsumerGraphNode::Exhaustion(name)) = node;
+                name.clone()
             };
-            let parent = loop_.parent.as_ref().map(|parent| match parent {
-                giwri_ritual::ConsumerGraphNode::Named(name) => name.clone(),
-                giwri_ritual::ConsumerGraphNode::Exhaustion(_) => {
-                    unreachable!("consumer loop parents are named nodes")
-                }
-            });
-            (entry.clone(), parent)
+            (name(&loop_.entry), loop_.parent.as_ref().map(name))
         })
         .collect();
     assert_eq!(

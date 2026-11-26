@@ -557,19 +557,13 @@ impl ConsumerGraph {
         for (consumer, control) in controls {
             let target = ConsumerGraphNode::Named(consumer.clone());
             for dep in consumer_dependencies(control) {
-                let source = match dep.source {
-                    ConsumerDependencySource::Node(name) => ConsumerGraphNode::Named(name),
-                    ConsumerDependencySource::Exhaustion(name) => {
-                        ConsumerGraphNode::Exhaustion(name)
+                let Some(source) = dep.source.graph_node() else {
+                    if !sites.values().any(|site| &site.template == consumer) {
+                        return Err(ConsumerGraphError::UnresolvedExpansionItem(
+                            consumer.clone(),
+                        ));
                     }
-                    ConsumerDependencySource::ExpansionItem => {
-                        if !sites.values().any(|site| &site.template == consumer) {
-                            return Err(ConsumerGraphError::UnresolvedExpansionItem(
-                                consumer.clone(),
-                            ));
-                        }
-                        continue;
-                    }
+                    continue;
                 };
                 if let ConsumerDependencyUse::Input {
                     index,
@@ -662,11 +656,11 @@ impl ConsumerGraph {
         target: ConsumerGraphNode,
         usage: ConsumerDependencyUse,
     ) -> Result<(), ConsumerGraphError> {
-        if !self.nodes.contains(&source) {
-            return Err(ConsumerGraphError::UnknownNode(source));
-        }
-        if !self.nodes.contains(&target) {
-            return Err(ConsumerGraphError::UnknownNode(target));
+        if let Some(unknown) = [&source, &target]
+            .into_iter()
+            .find(|node| !self.nodes.contains(node))
+        {
+            return Err(ConsumerGraphError::UnknownNode(unknown.clone()));
         }
         self.edges.push(Edge {
             source,

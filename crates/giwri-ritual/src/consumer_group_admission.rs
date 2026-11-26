@@ -75,17 +75,16 @@ pub fn compile_consumer_admissions(
         };
         result.insert(name.clone(), ConsumerAdmissions { first, again });
     }
+    // A site admits on one unconditional alternative, so it needs no limit
+    // check of its own: a ritual with a site has an ordinary Summon, which
+    // the loop above already measured against `limit`.
     for (name, site) in &ritual.expansions {
-        if limit == 0 {
-            return Err(GroupAdmissionError::AlternativeLimit {
-                member: name.clone(),
-            });
-        }
         let requirements =
             BTreeSet::from([ConsumerGraphNode::Named(site.collection.producer.clone())]);
         let frontier = skeleton
             .frontier(&requirements)
-            .map_err(|error| GroupAdmissionError::Graph(ConsumerGraphError::Skeleton(error)))?;
+            .map_err(ConsumerGraphError::Skeleton)
+            .map_err(GroupAdmissionError::Graph)?;
         result.insert(
             name.clone(),
             ConsumerAdmissions {
@@ -219,11 +218,11 @@ fn alternatives(
                 return None;
             }
             match dependency.source {
+                // No requirement here names an exhaustion: only `when` and
+                // `again` can, and an input guard must name a classifier
+                // outcome, which predicate validation enforces.
                 ConsumerDependencySource::Node(name) if &name != member || state_source => {
                     Some(ConsumerGraphNode::Named(name))
-                }
-                ConsumerDependencySource::Exhaustion(name) => {
-                    Some(ConsumerGraphNode::Exhaustion(name))
                 }
                 _ => None,
             }
@@ -236,13 +235,13 @@ fn alternatives(
             all.extend(atoms.iter().filter_map(AdmissionCondition::node));
             let frontier = skeleton
                 .frontier(&all)
-                .map_err(|error| GroupAdmissionError::Graph(ConsumerGraphError::Skeleton(error)))?;
+                .map_err(ConsumerGraphError::Skeleton)
+                .map_err(GroupAdmissionError::Graph)?;
             let decision_point = if continuing {
                 skeleton
                     .frontier(&atoms.iter().filter_map(AdmissionCondition::node).collect())
-                    .map_err(|error| {
-                        GroupAdmissionError::Graph(ConsumerGraphError::Skeleton(error))
-                    })?
+                    .map_err(ConsumerGraphError::Skeleton)
+                    .map_err(GroupAdmissionError::Graph)?
             } else {
                 BTreeSet::new()
             };

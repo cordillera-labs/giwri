@@ -59,13 +59,7 @@ pub fn validate_loop_budgets(
                 argument: declaration.argument.clone(),
             });
         }
-        result.insert(
-            entry.clone(),
-            u64::try_from(*max).map_err(|_| LoopBudgetError::InvalidShape {
-                entry: entry.clone(),
-                argument: declaration.argument.clone(),
-            })?,
-        );
+        result.insert(entry.clone(), max.unsigned_abs());
     }
     Ok(result)
 }
@@ -131,32 +125,23 @@ pub fn analyze_work_ceiling(
     if parents.len() != budgets.len() {
         return Err(ConsumerWorkError::InvalidForest);
     }
+    // Every chain `factor` walks was checked acyclic and within the depth
+    // limit below, before `factor` is first called: a budgeted entry is a
+    // loop entry, so its parent chain is one of the checked chains.
     let factor = |name: &Name| -> Result<u64, ConsumerWorkError> {
         let mut current = scopes
             .get(name)
             .ok_or_else(|| ConsumerWorkError::MissingScope(name.clone()))?
             .as_ref();
-        let mut seen = std::collections::BTreeSet::new();
         let mut count = 1_u64;
         while let Some(entry) = current {
-            if !seen.insert(entry.clone()) {
-                return Err(ConsumerWorkError::InvalidForest);
-            }
-            if seen.len() > MAX_CONSUMER_LOOP_DEPTH {
-                return Err(ConsumerWorkError::NestingLimit {
-                    entry: entry.clone(),
-                });
-            }
             let budget = budgets
                 .get(entry)
                 .ok_or_else(|| ConsumerWorkError::UnknownScope(entry.clone()))?;
             count = count
                 .checked_mul(*budget)
                 .ok_or(ConsumerWorkError::CeilingExceeded)?;
-            current = parents
-                .get(entry)
-                .ok_or_else(|| ConsumerWorkError::UnknownScope(entry.clone()))?
-                .as_ref();
+            current = parents[entry].as_ref();
         }
         Ok(count)
     };

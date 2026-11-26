@@ -129,3 +129,20 @@ fn every_condition_names_the_node_it_tests() {
         assert_eq!(node(text), None, "{text}");
     }
 }
+
+#[test]
+fn the_limit_counts_every_atom_and_every_alternative() {
+    use giwri_ritual::AlternativeLimitExceeded;
+    assert_eq!(
+        normalize_admission(&P::Atom("a"), 0),
+        Err(AlternativeLimitExceeded)
+    );
+    assert_eq!(
+        normalize_admission(&P::Any(vec![P::Atom("a"), P::Atom("b")]), 1),
+        Err(AlternativeLimitExceeded)
+    );
+    assert_eq!(
+        normalize_admission(&P::All(vec![P::Any(vec![]), P::Atom("a"), P::Atom("b")]), 1),
+        Ok(Vec::<Vec<&str>>::new())
+    );
+}

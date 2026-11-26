@@ -423,3 +423,114 @@ fn complete_ritual_graph_accepts_overlap_and_refuses_mixed_selector_families() {
         Err(ConsumerGraphError::InvalidGate { .. })
     ));
 }
+
+fn site(template: &str, producer: &str) -> giwri_ritual::ConsumerGraphSite {
+    giwri_ritual::ConsumerGraphSite {
+        template: n(template),
+        collection_producer: n(producer),
+    }
+}
+
+#[test]
+fn assembling_parts_refuses_each_unresolved_name() {
+    let named = |name: &str| ConsumerGraphError::UnknownNode(ConsumerGraphNode::Named(n(name)));
+    let controls = BTreeMap::from([(n("source"), control("")), (n("worker"), control(""))]);
+    let sites = BTreeMap::from([(n("site"), site("worker", "source"))]);
+    let none = BTreeMap::new();
+    let groups = BTreeMap::new();
+    for (controls, sites, gathers, expected) in [
+        (
+            controls.clone(),
+            BTreeMap::from([(n("source"), site("worker", "source"))]),
+            none.clone(),
+            ConsumerGraphError::DuplicateNode(n("source")),
+        ),
+        (
+            BTreeMap::from([(
+                n("reader"),
+                control("input=[{from='expansion.item',env='ITEM'}]"),
+            )]),
+            BTreeMap::new(),
+            none.clone(),
+            ConsumerGraphError::UnresolvedExpansionItem(n("reader")),
+        ),
+        (
+            BTreeMap::from([(n("lap"), control("again={producer='ghost',outcome='more'}"))]),
+            BTreeMap::new(),
+            none.clone(),
+            named("ghost"),
+        ),
+        (
+            controls.clone(),
+            BTreeMap::from([(n("site"), site("absent", "source"))]),
+            none.clone(),
+            named("absent"),
+        ),
+        (
+            controls.clone(),
+            BTreeMap::from([(n("site"), site("worker", "absent"))]),
+            none.clone(),
+            named("absent"),
+        ),
+        (
+            controls.clone(),
+            sites.clone(),
+            BTreeMap::from([(n("all"), n("absent"))]),
+            named("absent"),
+        ),
+    ] {
+        assert_eq!(
+            ConsumerGraph::from_parts(&controls, &sites, &gathers, &groups),
+            Err(expected)
+        );
+    }
+}
+
+#[test]
+fn a_scope_must_name_a_loop() {
+    let controls = BTreeMap::from([
+        (n("source"), control("")),
+        (
+            n("reader"),
+            control("input=[{from='source.out',target='/in',access='read',optional=true}]"),
+        ),
+    ]);
+    let graph = ConsumerGraph::from_summons(&controls).unwrap();
+    assert_eq!(
+        graph.analyze_loops(
+            &BTreeMap::from([(n("reader"), n("nowhere"))]),
+            &BTreeSet::new()
+        ),
+        Err(ConsumerGraphError::UnknownScope(n("nowhere")))
+    );
+}
+
+#[test]
+fn an_optional_input_with_no_graph_producer_is_never_undeliverable() {
+    let controls = BTreeMap::from([
+        (n("source"), control("")),
+        (
+            n("reader"),
+            control(
+                "input=[{from='invocation.label',env='LABEL',optional=true},{from='source.out',target='/in',access='read',optional=true}]",
+            ),
+        ),
+    ]);
+    let graph = ConsumerGraph::from_summons(&controls).unwrap();
+    let analysis = graph
+        .analyze_loops(&BTreeMap::new(), &BTreeSet::new())
+        .unwrap();
+    let inputs = graph
+        .derive_undeliverable_analysis_inputs(
+            &controls,
+            &BTreeMap::new(),
+            &analysis,
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        inputs.candidate_locations.values().collect::<Vec<_>>(),
+        [&(n("reader"), 1)]
+    );
+}

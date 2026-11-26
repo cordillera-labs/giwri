@@ -146,3 +146,93 @@ fn a_cohort_names_a_declared_expansion_and_template() {
         ConsumerGraphError::GatherOutcomesUnderFailFast(_)
     ));
 }
+
+#[test]
+fn each_unanalyzable_member_is_refused_by_name() {
+    let site = "[summon.source]\ncommand=['true']\nslots.items={kind='collection',path='/out'}\n[summon.worker]\ncommand=['true']\ninput=[{from='expansion.item',target='/item',access='read'}]\n[expansion.site]\ntemplate='worker'\ncollection='source.items'\nkey='id'\n";
+    let fenced = "fail-fast={stop-on=['execution_failed']}\noutcomes.stop='stopped'";
+    for (body, expected, message) in [
+        (
+            format!("{site}[group.g]\nmembers=['worker']\noutcomes.ok={{all='resolved'}}"),
+            ConsumerCohortError::TemplateMember(n("worker")),
+            "template 'worker' must be grouped through its expansion site",
+        ),
+        (
+            format!("{site}[group.g]\nmembers=['site']\noutcomes.ok={{all='resolved'}}"),
+            ConsumerCohortError::ExpansionMember(n("site")),
+            "expansion 'site' requires a population range",
+        ),
+        (
+            format!(
+                "[summon.a]\npublish={{from='b.out', destination='dist/'}}\n[group.g]\nmembers=['a']\n{fenced}"
+            ),
+            ConsumerCohortError::EffectfulMember(n("a")),
+            "fail-fast member 'a' has external-effect authority",
+        ),
+        (
+            format!(
+                "[runtime.r]\ncapabilities=['network']\n[summon.a]\ncommand=['true']\nruntime='r'\n[group.g]\nmembers=['a']\n{fenced}"
+            ),
+            ConsumerCohortError::EffectfulMember(n("a")),
+            "fail-fast member 'a' has external-effect authority",
+        ),
+        (
+            format!("[summon.a]\ncommand=['true']\n[group.g]\nmembers=['a']\n{fenced}"),
+            ConsumerCohortError::MissingRuntime(n("a")),
+            "fail-fast member 'a' has no resolved Runtime",
+        ),
+    ] {
+        let error = analyze(&ritual(&body), "g").unwrap_err();
+        assert_eq!(error, expected, "{body}");
+        assert_eq!(error.to_string(), message);
+    }
+    assert_eq!(
+        analyze(&ritual("[summon.a]\ncommand=['true']"), "none")
+            .unwrap_err()
+            .to_string(),
+        "unknown group 'none'"
+    );
+}
+
+#[test]
+fn a_capture_member_needs_no_runtime_to_be_fenced() {
+    let ritual = ritual(
+        "[summon.a]\ncapture={source='external/'}\nslots.snapshot={kind='tree'}\n[group.g]\nmembers=['a']\nfail-fast={stop-on=['execution_failed']}\noutcomes.stop='stopped'\noutcomes.ok={all='resolved'}",
+    );
+    assert!(analyze(&ritual, "g").is_ok());
+}
+
+#[test]
+fn cohort_compilation_refuses_each_unmodelled_membership() {
+    use giwri_ritual::{ConsumerCohortModelError, compile_consumer_cohorts};
+    let site = "[summon.source]\ncommand=['true']\nslots.items={kind='collection',path='/out'}\n[summon.worker]\ncommand=['true']\ninput=[{from='expansion.item',target='/item',access='read'}]\n[expansion.site]\ntemplate='worker'\ncollection='source.items'\nkey='id'\n";
+    let fenced = "fail-fast={stop-on=['execution_failed']}\noutcomes.stop='stopped'";
+    for (body, expected) in [
+        (
+            format!("{site}[group.g]\nmembers=['site','source']\n{fenced}"),
+            ConsumerCohortModelError::InvalidExpansionGroup(n("g")),
+        ),
+        (
+            format!("{site}[group.g]\nmembers=['site']\noutcomes.ok={{all='resolved'}}"),
+            ConsumerCohortModelError::InvalidExpansionGroup(n("g")),
+        ),
+        (
+            format!("{site}[group.g]\nmembers=['worker']\noutcomes.ok={{all='resolved'}}"),
+            ConsumerCohortModelError::TemplateMember(n("worker")),
+        ),
+        (
+            format!(
+                "{site}[gather.all]\nexpansion='elsewhere'\nmember-slot='out'\nslots.population={{kind='collection'}}"
+            ),
+            ConsumerCohortModelError::UnknownSite(n("elsewhere")),
+        ),
+    ] {
+        let ritual = ritual(&body);
+        let alphabets = derive_result_alphabets(&ritual).unwrap();
+        assert_eq!(
+            compile_consumer_cohorts(&ritual, &alphabets).map(|_| ()),
+            Err(expected),
+            "{body}"
+        );
+    }
+}

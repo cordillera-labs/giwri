@@ -168,16 +168,14 @@ pub(crate) fn input_contract(
                 return Err("unknown disposition producer");
             }
             if let Some(field) = path.fields.first() {
-                let exists = if expansion {
-                    // Expansion disposition contents are not pinned yet.
-                    true
-                } else if cohort {
-                    matches!(field.as_str(), "outcome" | "n")
-                } else if summon {
-                    matches!(field.as_str(), "disposition" | "outcome" | "detail")
-                } else {
-                    false
-                };
+                // Expansion disposition contents are not pinned yet; the
+                // producer is a Summon when it is neither cohort nor site.
+                let exists = expansion
+                    || if cohort {
+                        matches!(field.as_str(), "outcome" | "n")
+                    } else {
+                        matches!(field.as_str(), "disposition" | "outcome" | "detail")
+                    };
                 if !exists {
                     return Err("unknown disposition field");
                 }

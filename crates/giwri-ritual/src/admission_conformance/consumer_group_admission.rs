@@ -1,5 +1,8 @@
 use giwri_grammar::{ConsumerRitual, Name};
-use giwri_ritual::{ConsumerGraph, validate_group_admissions};
+use giwri_ritual::{
+    ConsumerGraph, ConsumerGraphError, ConsumerGraphNode, GroupAdmissionError,
+    validate_group_admissions,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn setup(body: &str) -> (ConsumerRitual, ConsumerGraph) {
@@ -48,4 +51,40 @@ fn feature_loop_static_group_has_common_admission() {
         .classify_previous_inputs(&BTreeMap::new(), &BTreeSet::new())
         .unwrap();
     validate_group_admissions(&ritual, &graph, &previous, 100).unwrap();
+}
+
+fn n(name: &str) -> Name {
+    Name::new(name).unwrap()
+}
+
+const SAME_INPUTS: &str = "[summon.a]\ncommand=['true']\ninput=[{from='start.x',target='/in/x',access='read'}]\n[summon.b]\ncommand=['true']\ninput=[{from='start.x',target='/in/y',access='read'}]";
+
+#[test]
+fn a_member_over_the_alternative_limit_is_refused() {
+    let (ritual, graph) = setup(SAME_INPUTS);
+    assert_eq!(
+        validate_group_admissions(&ritual, &graph, &BTreeSet::new(), 0),
+        Err(GroupAdmissionError::AlternativeLimit { member: n("a") })
+    );
+}
+
+#[test]
+fn a_member_the_graph_does_not_know_is_refused() {
+    let (_, graph) = setup(SAME_INPUTS);
+    let (ritual, _) = setup(
+        "[summon.a]\ncommand=['true']\n[summon.b]\ncommand=['true']\n[summon.c]\ncommand=['true']",
+    );
+    let mut ritual = ritual;
+    ritual
+        .groups
+        .get_mut(&n("g"))
+        .unwrap()
+        .members
+        .insert(n("absent"));
+    assert_eq!(
+        validate_group_admissions(&ritual, &graph, &BTreeSet::new(), 100),
+        Err(GroupAdmissionError::Graph(ConsumerGraphError::UnknownNode(
+            ConsumerGraphNode::Named(n("absent"))
+        )))
+    );
 }
