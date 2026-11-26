@@ -94,8 +94,10 @@ the canonical sorted/deduplicated string array `outcomes` (including
 
 A non-resolved record never carries `outcomes: []`; that would falsely
 assert successful empty classification. The current staged schema-3
-singleton selection and ReuseKey layout-4 proof work should be adapted,
-not overwritten. Original versioned record bodies remain readable with
+singleton selection should be adapted, not overwritten. The unwired
+ReuseKey layout-4 gate-selector draft was removed (decision log,
+2026-11-26); exact reuse on the 0.6 surface stays refused until its key is
+designed against the outcome-set contract. Original versioned record bodies remain readable with
 their original meaning.
 
 **`ResolvedInputSet` successor schema.** Each input is either an
@@ -218,7 +220,7 @@ The experimental [PR #157](https://github.com/cordillera-labs/giwri/pull/157) co
 ## 7. Freeze posture
 
 The proposed control semantics are now specific enough to implement
-tests-first without another free-form architecture pass. The staged `input.when` parser, `OutcomeSetExitClassification` and `AdmissionDecisionRecord` codec do **not** by themselves fix the public grammar or make those records authoritative. **Do not
+tests-first without another free-form architecture pass. The staged `input.when` parser, `OutcomeSetExitClassification` and the since-removed schema-1 `AdmissionDecisionRecord` codec do **not** by themselves fix the public grammar or make those records authoritative. **Do not
 freeze the persistence schema** until the above record serialization,
 atomicity, lineage and real-binary conformance gates are green. Preserve
 the already-frozen history/CAS/execution-effect contracts; this proposal

@@ -8,9 +8,9 @@
 //! (`docs/conditional-admission-record-freeze.md` §§3–4).
 //!
 //! This is schema 2 of the family. Schema 1 was a staged codec that no
-//! runtime ever wrote (`admission_decision_semantics`); it cannot state a
-//! same-producer outcome-set alternative, the Activation, or the input set,
-//! so the runtime writes and reads only this layout.
+//! runtime ever wrote, since removed; it could not state a same-producer
+//! outcome-set alternative, the Activation, or the input set, so the runtime
+//! writes and reads only this layout.
 
 use crate::record_encoding::typed_references::{typed_reference, validate_record_kind};
 use crate::record_encoding::{

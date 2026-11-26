@@ -199,11 +199,9 @@ extern crate self as giwri_engine;
 mod activation;
 #[cfg(test)]
 mod admission_conformance;
-pub mod admission_decision_semantics;
 mod ambiguous;
 mod bootstrap_runtime;
 mod boundary_failure;
-mod bounded_causal_walk;
 mod capture;
 mod capture_walk;
 pub mod consumer_admission;
@@ -531,12 +529,8 @@ pub use runtime_cache_reclamation::{
     provider_cache_root_anchored, stage_reclamation,
 };
 
-pub use bounded_causal_walk::{
-    CausalFact, CausalSlotResolution, CausalWalkError, VisitStep, resolve_bounded_causal_slot,
-};
 pub use exit_gate_classification::{
-    ExitGateClassification, ExitGateClassificationError, OutcomeSetExitClassification,
-    OutcomeSetExitError, classify_exit_gate, classify_exit_outcome_set,
+    OutcomeSetExitClassification, OutcomeSetExitError, classify_exit_outcome_set,
 };
 pub use projection::{
     Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,

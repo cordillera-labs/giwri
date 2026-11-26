@@ -1,91 +1,20 @@
 //! Static checks on declared gate outcome selectors.
 
-use giwri_grammar::{GateOutcome, GateSelector, Name};
-use std::collections::BTreeMap;
+use giwri_grammar::{GateSelector, Name};
 use std::fmt;
 
-/// A violation of the exit-selected gate contract.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ExitGateError {
-    TooFewOutcomes,
-    NotExitSelector {
-        outcome: Name,
-    },
-    Overlap {
-        first: Name,
-        second: Name,
-        code: i32,
-    },
-}
-
-impl fmt::Display for ExitGateError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooFewOutcomes => f.write_str("a gate requires at least two outcomes"),
-            Self::NotExitSelector { outcome } => {
-                write!(f, "outcome '{outcome}' does not use an exit selector")
-            }
-            Self::Overlap {
-                first,
-                second,
-                code,
-            } => write!(
-                f,
-                "outcomes '{first}' and '{second}' both claim exit code {code}"
-            ),
-        }
-    }
-}
-impl std::error::Error for ExitGateError {}
-
-/// Verify an exit-selected gate's cardinality and disjoint exit sets.
-///
-/// The caller selects this check only for an exit-selected gate. JSON value
-/// selector validation is a separate check and must not be treated as an
-/// error merely because it is not an exit selector.
-///
-/// # Errors
-///
-/// Returns the first deterministic cardinality, kind, or overlapping-code error.
-pub fn validate_exit_gate(outcomes: &BTreeMap<Name, GateOutcome>) -> Result<(), ExitGateError> {
-    if outcomes.len() < 2 {
-        return Err(ExitGateError::TooFewOutcomes);
-    }
-    let mut claimed = BTreeMap::new();
-    for (name, outcome) in outcomes {
-        let GateSelector::Exit(codes) = &outcome.selector else {
-            return Err(ExitGateError::NotExitSelector {
-                outcome: name.clone(),
-            });
-        };
-        for &code in codes {
-            if let Some(first) = claimed.insert(code, name) {
-                return Err(ExitGateError::Overlap {
-                    first: first.clone(),
-                    second: name.clone(),
-                    code,
-                });
-            }
-        }
-    }
-    Ok(())
-}
-
-/// A consumer gate that cannot be proved well formed and exclusive.
+/// A consumer gate whose selectors are not well formed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConsumerGateError {
-    TooFewOutcomes,
     MixedSelectorKinds,
     UnknownSlot { outcome: Name, slot: Name },
     InvalidValuePath { outcome: Name },
     IncompatibleComparison { outcome: Name },
-    OverlappingOutcomes { first: Name, second: Name },
 }
 
 impl fmt::Display for ConsumerGateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TooFewOutcomes => f.write_str("a gate requires at least two outcomes"),
             Self::MixedSelectorKinds => f.write_str("a gate cannot mix exit and value selectors"),
             Self::UnknownSlot { outcome, slot } => {
                 write!(f, "outcome '{outcome}' names unknown slot '{slot}'")
@@ -96,10 +25,6 @@ impl fmt::Display for ConsumerGateError {
             Self::IncompatibleComparison { outcome } => write!(
                 f,
                 "outcome '{outcome}' comparison is incompatible with its JSON field"
-            ),
-            Self::OverlappingOutcomes { first, second } => write!(
-                f,
-                "outcomes '{first}' and '{second}' are not provably disjoint"
             ),
         }
     }

@@ -44,9 +44,7 @@ pub use authority_envelope::{
     read_authority_envelope, read_principal_reference, selection_source_keyword,
 };
 pub use canonical_json::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError};
-pub use cohort_outcome::{
-    CohortForm, CohortSelection, select_cohort_outcome, select_cohort_outcome_members,
-};
+pub use cohort_outcome::{CohortForm, CohortSelection, select_cohort_outcome};
 pub use content_ref::ContentRef;
 pub use count_threshold::CountThreshold;
 pub use digest::{ContentDigest, DigestAlgorithm, DigestDomain, DigestError, render_bare_hex};

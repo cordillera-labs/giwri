@@ -503,3 +503,15 @@ Staging that no claim names is left alone: it is not authority, and a concurrent
 **Packaging hazard.** The helper search prefers `/usr/lib/giwri/giwri-sandbox-helper` over the build layout. A packaged helper older than protocol v7 cannot read the control stream, so a sandboxed fail-fast run with more than one member in flight would fail at launch there. The new sandboxed integration test therefore locates the workspace's own helper.
 
 **Resolved in review (2026-11-25).** The owner approved typed reclamation for the three refused families. `AdmissionDecision`, `Exhaustion` and `GroupStop` are now decoded by their owning decoders (`AdmissionRecord`, `ExhaustionRecord`, `GroupStopRecord`). Each names only records, so it contributes no payload references, and a body that does not decode is refused as `MalformedRecordBody`. The two tests that pinned the refusal were changed to pin this instead, and a CLI test reclaims a project that ran a loop to exhaustion and a fail-fast group to its stop. The contradicting `--max-in-flight 2` assertion now expects the concurrent run to succeed, since the slice that refused it was the one that lifted the limit.
+
+## 2026-11-26 — Unwired staged code removed for the coverage gate
+
+The coverage gate found staged helpers that no product path calls; only their own tests reached them. They were removed rather than tested. Each one either predates a runtime that took a different shape or was a convenience that the runtime never adopted:
+- `admission_decision_semantics` (the schema-1 `AdmissionDecisionRecord` codec). No runtime wrote it. The runtime writes and reads only schema 2 (`consumer_admission_record`).
+- `bounded_causal_walk` (`resolve_bounded_causal_slot` and its fact types). Runtime input resolution walks the admission projection in `consumer_admission`; the staged walk was never connected.
+- `classify_exit_gate`, `ExitGateClassification` and `ExitGateClassificationError` (the singleton exit classifier), together with `giwri_ritual::validate_exit_gate` and `ExitGateError`, which only it called. The runtime classifies through `classify_exit_outcome_set`.
+- `giwri_domain::select_cohort_outcome_members`. Group results are selected by the runtime's own cohort code.
+- ReuseKey layout 4 (`GateSelectorFingerprint`, `with_gate_selector_fingerprint`, `REUSE_KEY_LAYOUT_WITH_GATE_SELECTORS`). Exact reuse on the 0.6 surface is refused before planning, so nothing could key on it. The freeze document now says it was removed. A future 0.6 reuse key has to be designed against the outcome-set contract anyway, not against the singleton selector this draft fingerprinted.
+- `ConsumerGateError::TooFewOutcomes` and `OverlappingOutcomes`. The validator never constructs either: one outcome is allowed, and overlapping selectors are allowed by the set-valued contract.
+
+The conformance files that tested only these items were removed with them: engine `bounded_causal_walk.rs` and `exit_gate_classification.rs`, ritual `exit_gate_validation.rs`, and domain `cohort_outcome_members.rs`. So were the module's own unit tests and the layout-4 test in `reuse_key.rs`. Layout 3 keys are byte-identical to before.

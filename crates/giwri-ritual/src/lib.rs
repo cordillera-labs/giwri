@@ -136,9 +136,7 @@ pub use document_normalization::{
     normalized_ritual_record, normalized_run_metadata_record,
 };
 pub use elaborated_graph::{elaborated_graph_digest, elaborated_graph_record};
-pub use gate_validation::{
-    ConsumerGateError, ExitGateError, validate_consumer_gate, validate_exit_gate,
-};
+pub use gate_validation::{ConsumerGateError, validate_consumer_gate};
 pub use graph::{
     DerivedEdge, EdgeBinding, EffectivePolicy, ProducerKind, RelationKind, StructuralRelation,
     ValidatedRitual, ValueSource,

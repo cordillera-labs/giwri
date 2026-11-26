@@ -1,5 +1,6 @@
 use giwri_grammar::ConsumerSummon;
-use giwri_ritual::validate_consumer_gate;
+use giwri_grammar::Name;
+use giwri_ritual::{ConsumerGateError, validate_consumer_gate};
 
 fn summon(outcomes: &str) -> ConsumerSummon {
     let text = format!(
@@ -44,4 +45,38 @@ fn refuses_ambiguous_invalid_and_mixed_selectors() {
 fn selector_inputs_must_be_common_not_outcome_specific() {
     let source = "outcomes.yes={value='verdict.ready',eq=true,slots=['verdict']}\noutcomes.no={value='verdict.ready',eq=false}";
     assert!(validate_consumer_gate(&summon(source)).is_err());
+}
+
+#[test]
+fn each_refusal_names_its_outcome_and_reason() {
+    let name = |text: &str| Name::new(text).unwrap();
+    for (outcomes, expected, message) in [
+        (
+            "outcomes.a={exit=0}\noutcomes.b={value='verdict.ready',eq=false}",
+            ConsumerGateError::MixedSelectorKinds,
+            "a gate cannot mix exit and value selectors",
+        ),
+        (
+            "outcomes.a={exit=0,slots=['missing']}\noutcomes.b={exit=1}",
+            ConsumerGateError::UnknownSlot {
+                outcome: name("a"),
+                slot: name("missing"),
+            },
+            "outcome 'a' names unknown slot 'missing'",
+        ),
+        (
+            "outcomes.a={value='verdict.missing',eq=true}\noutcomes.b={value='verdict.ready',eq=false}",
+            ConsumerGateError::InvalidValuePath { outcome: name("a") },
+            "outcome 'a' does not name a declared JSON field",
+        ),
+        (
+            "outcomes.a={value='verdict.ready',eq='yes'}\noutcomes.b={value='verdict.ready',eq=false}",
+            ConsumerGateError::IncompatibleComparison { outcome: name("a") },
+            "outcome 'a' comparison is incompatible with its JSON field",
+        ),
+    ] {
+        let error = validate_consumer_gate(&summon(outcomes)).unwrap_err();
+        assert_eq!(error, expected, "{outcomes}");
+        assert_eq!(error.to_string(), message);
+    }
 }
