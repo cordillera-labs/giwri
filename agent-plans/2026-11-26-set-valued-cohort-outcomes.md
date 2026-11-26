@@ -25,6 +25,8 @@ A Summon already escaped the same constraints in the 2026-11-12/13 amendment: ov
 4. **Percentage forms at n = 0.** `at-least "P%"` is **false** at n = 0 (it implies at least one member), and `fewer-than "P%"` is **true** (the rejection path fires). They remain exact complements at every n.
 5. **The n = 0 form is renamed `"vacuous"`** (it was `"empty"`) and kept as the typed way to detect a cohort with no members. It holds **alongside** other outcomes instead of taking precedence. The rename keeps "empty" for one meaning only: an empty outcome set (decision 3).
 6. **Trivial thresholds are refused.** `at-least 0`, `at-least "0%"`, `fewer-than 0` and `fewer-than "0%"` say nothing a plain dependency does not: a consumer that should run whenever the cohort finishes simply depends on it with no outcome condition.
+7. **Disposition names are reserved.** No outcome, on a Summon or a cohort, may be named with a disposition spelling (`resolved`, `execution_failed`, `contract_failed`, `input_conflicted`, `publish_ambiguous`, `abandoned`, `skipped`, `cancelled`). The list is derived from the domain `Disposition` enum, not written a second time. A bare name in a criterion is therefore always an authored label, and a disposition spelling there is refused with a hint to write `{ disposition = … }`.
+8. **Cancellation recovery goes through the group's outcome.** A consumer recovers from a fail-fast stop with `when = { producer = <group>, outcome = <label of "stopped"> }`. Consumers still may not key on an individual member's `cancelled` (§4.8), because which members are cancelled depends on timing and admission must not. `{ disposition = "cancelled" }` is refused inside count criteria and `stop-on`, where it can never hold: members are cancelled only after a stop, after which count forms are not evaluated and the stop has already fired.
 
 ## 3. Semantics
 
@@ -51,7 +53,7 @@ outcomes.broken = { any = { disposition = ["execution_failed", "contract_failed"
 fail-fast = { stop-on = ["fail", { disposition = ["execution_failed", "contract_failed"] }] }
 ```
 
-The disposition spelling matches the existing `when` predicate form (`{ producer = "b", disposition = "contract_failed" }`). A member is counted at most once per criterion, however many of its labels match. `{ disposition = "resolved" }` counts resolved members regardless of their labels. A bare name that equals a disposition spelling is an authored label. Validation gains a refusal for any bare label in a criterion that no member can produce (none exists today), which also catches a disposition written without `{ disposition = … }`.
+The disposition spelling matches the existing `when` predicate form (`{ producer = "b", disposition = "contract_failed" }`). A member is counted at most once per criterion, however many of its labels match. `{ disposition = "resolved" }` counts resolved members regardless of their labels. Because disposition spellings are reserved (decision 7), a bare name is always an authored label; a bare disposition spelling is refused with a hint. Validation also gains a refusal for a bare label in a criterion that no member can produce (none exists today).
 
 ### 3.2 Outcome forms
 
@@ -121,7 +123,7 @@ The timing-dependent-read rule of §4.8 is unchanged: member artifacts may be re
 
 - [ ] 1.1 Reference model: specimens for the votes Gather (every row of §3.3), a fail-fast group whose stop yields `{stopped}` and one with `"stopped"` undeclared yielding the empty set, n = 0 with and without `"vacuous"`, a loop whose `again` keys on `broken` to retry the fan-out, and a consumer of a label absent from the set being proven excluded.
 - [ ] 1.2 Reference model: arithmetic tests that `at-least "P%"` is false and `fewer-than "P%"` true at n = 0, and that they stay exact complements for n in 0..=200 and assorted P.
-- [ ] 1.3 Grammar: typed atoms in `of`, `all`, `any`, `stop-on` (single, list, mixed); refusal of unknown disposition names inside `{ disposition = … }`; refusal of trivial thresholds with their location; `"vacuous"` parsed, and the old `"empty"` spelling refused with a hint naming `"vacuous"` (0.6 is unfrozen, so no alias is kept).
+- [ ] 1.3 Grammar: typed atoms in `of`, `all`, `any`, `stop-on` (single, list, mixed); refusal of unknown disposition names inside `{ disposition = … }`; refusal of trivial thresholds with their location; refusal of every disposition spelling as a declared outcome name (Summon and cohort) and as a bare criterion name; refusal of `{ disposition = "cancelled" }` in count criteria and `stop-on`; `"vacuous"` parsed, and the old `"empty"` spelling refused with a hint naming `"vacuous"` (0.6 is unfrozen, so no alias is kept).
 - [ ] 1.4 Ritual validation: overlapping cohort outcomes accepted; a consumer of an overlapping pair admitted once; the reworded coverage diagnostics (gap present / absent); `cohort_uncounted_result` suppressed when no gap.
 - [ ] 1.5 Engine/CLI: a real run of a static group producing a two-label set, a run producing the empty set and excluding its consumer, `GroupResult` schema-2 round trip and refusal of an unsorted or duplicated set, and resume of a settled cohort with a multi-label result.
 
@@ -152,5 +154,4 @@ The timing-dependent-read rule of §4.8 is unchanged: member artifacts may be re
 
 ## 6. Open questions
 
-1. Should a bare label whose spelling equals a disposition (`of = "execution_failed"`) be refused outright, even when some member does declare that label, so the two spellings can never be confused?
-2. Should `{ disposition = "cancelled" }` be accepted in count criteria? Cancelled members exist only after a stop, when count forms are not evaluated, so it can only appear in `stop-on`, where it is meaningless; refusing it in both is the likely answer.
+None outstanding. The two raised in the first draft were answered on 2026-11-26 (decisions 7 and 8).
