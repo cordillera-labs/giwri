@@ -57,3 +57,19 @@ fn ordinary_slots_and_settled_dispositions_stay_distinct() {
     assert!(AdmissionValuePath::parse("review.state.").is_err());
     assert!(AdmissionValuePath::parse("expansion.other").is_err());
 }
+
+#[test]
+fn every_source_renders_as_the_path_it_was_authored_as() {
+    for text in [
+        "invocation.answer.field",
+        "project.capture",
+        "expansion.item",
+        "build.report.score",
+        "review.disposition",
+        "review.state.plan.ready",
+        "review.iteration.number",
+        "review.iteration.max_visits",
+    ] {
+        assert_eq!(AdmissionValuePath::parse(text).unwrap().to_string(), text);
+    }
+}

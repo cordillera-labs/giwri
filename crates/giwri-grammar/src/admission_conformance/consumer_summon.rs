@@ -41,8 +41,8 @@ fn parses_all_summons_in_plan_specimens() {
         let document: toml::Value = toml::from_str(text).unwrap();
         let summons = document["ritual"]["summon"].as_table().unwrap();
         for (name, value) in summons {
-            ConsumerSummon::from_authored(value, &format!("ritual.summon.{name}"))
-                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            let summon = ConsumerSummon::from_authored(value, &format!("ritual.summon.{name}"));
+            assert!(summon.is_ok(), "{name}: {summon:?}");
         }
     }
 }

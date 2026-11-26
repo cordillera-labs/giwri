@@ -8,10 +8,10 @@ fn parse(source: &str) -> Result<GateOutcome, giwri_grammar::DefinitionError> {
 #[test]
 fn parses_exit_sets_and_outcome_specific_slots() {
     let gate = parse("exit = [1, 0, 1]\nslots = ['report']").unwrap();
-    let GateSelector::Exit(codes) = gate.selector else {
-        panic!("expected exit selector")
-    };
-    assert_eq!(codes.into_iter().collect::<Vec<_>>(), vec![0, 1]);
+    assert_eq!(
+        gate.selector,
+        GateSelector::Exit(std::collections::BTreeSet::from([0, 1]))
+    );
     assert_eq!(gate.slots.unwrap().len(), 1);
     assert!(matches!(
         parse("exit = 0").unwrap().selector,

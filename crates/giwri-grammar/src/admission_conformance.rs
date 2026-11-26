@@ -8,6 +8,7 @@ mod cohort_outcome;
 mod consumer_control;
 mod consumer_group;
 mod consumer_input;
+mod consumer_refusals;
 mod consumer_ritual;
 mod consumer_summon;
 mod gate_outcome;

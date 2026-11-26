@@ -8,14 +8,12 @@ fn parse(source: &str) -> Result<AdmissionPredicate, giwri_grammar::DefinitionEr
 #[test]
 fn parses_nested_alternatives_and_settled_facts() {
     let predicate = parse("any = [{ producer = 'test', outcome = 'pass' }, { all = [{ exhausted = 'loop' }, { producer = 'a', disposition = 'resolved' }] }]").unwrap();
-    let AdmissionPredicate::Any(alternatives) = predicate else {
-        panic!("expected any")
-    };
-    assert!(matches!(
-        &alternatives[0],
-        AdmissionPredicate::Atom(AdmissionAtom::Outcome { .. })
-    ));
-    assert!(matches!(&alternatives[1], AdmissionPredicate::All(_)));
+    assert!(
+        matches!(&predicate, AdmissionPredicate::Any(alternatives)
+            if matches!(&alternatives[0], AdmissionPredicate::Atom(AdmissionAtom::Outcome { .. }))
+                && matches!(&alternatives[1], AdmissionPredicate::All(_))),
+        "expected any: {predicate:?}"
+    );
 }
 
 #[test]
@@ -45,14 +43,12 @@ fn rejects_ambiguous_or_malformed_forms() {
 #[test]
 fn value_predicates_share_the_loop_reference_grammar() {
     let predicate = parse("value = 'review.state.plan.ready'\neq = true").unwrap();
-    let AdmissionPredicate::Atom(AdmissionAtom::Value { path, .. }) = predicate else {
-        panic!("expected value predicate")
-    };
-    assert!(matches!(
-        path.source,
-        giwri_grammar::AdmissionValueSource::State { .. }
-    ));
-    assert_eq!(path.to_string(), "review.state.plan.ready");
+    assert!(
+        matches!(&predicate, AdmissionPredicate::Atom(AdmissionAtom::Value { path, .. })
+            if matches!(path.source, giwri_grammar::AdmissionValueSource::State { .. })
+                && path.to_string() == "review.state.plan.ready"),
+        "expected value predicate: {predicate:?}"
+    );
 }
 
 #[test]

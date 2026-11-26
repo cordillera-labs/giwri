@@ -66,3 +66,13 @@ fn arbitrary_decimal_precision_is_compared_exactly() {
             .unwrap();
     assert!(!huge.matches(&["pass"], false));
 }
+
+#[test]
+fn the_special_outcomes_hold_only_on_their_own_condition() {
+    let empty = parse("outcome = 'empty'").unwrap();
+    assert!(empty.matches(&[], false));
+    assert!(!empty.matches(&["pass"], false));
+    let stopped = parse("outcome = 'stopped'").unwrap();
+    assert!(stopped.matches(&["pass"], true));
+    assert!(!stopped.matches(&[], false));
+}

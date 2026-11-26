@@ -19,22 +19,20 @@ fn parses_loop_state_inputs_and_outcomes_together() {
 fn after_conjoins_resolved_atoms_with_authored_when() {
     let control =
         parse("after = ['a', 'b']\nwhen = { producer = 'gate', outcome = 'done' }").unwrap();
-    let Some(AdmissionPredicate::All(atoms)) = control.effective_when() else {
-        panic!("expected conjunction")
+    let when = control.effective_when();
+    let resolved = |p: &&AdmissionPredicate| {
+        matches!(
+            p,
+            AdmissionPredicate::Atom(AdmissionAtom::Disposition {
+                disposition: Disposition::Resolved,
+                ..
+            })
+        )
     };
-    assert_eq!(atoms.len(), 3);
-    assert_eq!(
-        atoms
-            .iter()
-            .filter(|p| matches!(
-                p,
-                AdmissionPredicate::Atom(AdmissionAtom::Disposition {
-                    disposition: Disposition::Resolved,
-                    ..
-                })
-            ))
-            .count(),
-        2
+    assert!(
+        matches!(&when, Some(AdmissionPredicate::All(atoms))
+            if atoms.len() == 3 && atoms.iter().filter(resolved).count() == 2),
+        "expected the authored atom conjoined with two resolved atoms: {when:?}"
     );
 }
 
@@ -82,11 +80,11 @@ fn complete_plan_specimens_have_parseable_consumer_declarations() {
                 ]
                 .contains(&key)
             });
-            ConsumerControl::from_authored(
+            let control = ConsumerControl::from_authored(
                 &toml::Value::Table(fields),
                 &format!("ritual.summon.{name}"),
-            )
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
+            );
+            assert!(control.is_ok(), "{name}: {control:?}");
         }
     }
 }
