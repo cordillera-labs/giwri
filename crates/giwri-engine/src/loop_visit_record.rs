@@ -480,6 +480,35 @@ impl LoopVisitRecord {
         )
     }
 
+    /// The next visit of a consumer-declared loop, minted by the `again`
+    /// `AdmissionDecision` of `continuation` that admitted its entry.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a schema-1 previous visit, a decision of another family, or a
+    /// previous visit already at its budget.
+    pub fn next_admitted(
+        id: RecordId,
+        continuation: RecordId,
+        previous: &Self,
+        decision: RecordId,
+        observed_at: ObservationTimestamp,
+    ) -> Result<Self, RecordDecodeError> {
+        validate_record_kind(
+            decision,
+            RecordKind::AdmissionDecision,
+            "previous.back_edge_decision",
+        )?;
+        Self::next_on_continuation_at(
+            id,
+            previous,
+            continuation,
+            decision,
+            Vec::new(),
+            observed_at,
+        )
+    }
+
     fn next_on_continuation_at(
         id: RecordId,
         previous: &Self,
@@ -494,11 +523,7 @@ impl LoopVisitRecord {
             RecordKind::ExecutionContinuation,
             "continuation",
         )?;
-        validate_record_kind(
-            back_edge_decision,
-            RecordKind::RouteDecision,
-            "previous.back_edge_decision",
-        )?;
+        validate_back_edge(back_edge_decision, previous.schema)?;
         if previous.ordinal >= previous.budget {
             return Err(BodyReader::wrong_shape(
                 "ordinal",
@@ -750,6 +775,9 @@ fn decode_loop_visit_body(
         .map(|item| BodyReader::item("carries", item, decode_carry))
         .collect::<Result<Vec<_>, _>>()?;
     let observed_at = reader.object("observed_at", decode_timestamp)?;
+    if let Some(previous) = previous {
+        validate_back_edge(previous.back_edge_decision, schema)?;
+    }
     Ok(LoopVisitRecord {
         id,
         continuation,
@@ -794,11 +822,15 @@ fn validate_ordinal(
         && let Some(previous) = previous
     {
         validate_record_kind(previous.visit, RecordKind::LoopVisit, "previous.visit")?;
-        validate_record_kind(
-            previous.back_edge_decision,
-            RecordKind::RouteDecision,
-            "previous.back_edge_decision",
-        )?;
+        if !matches!(
+            previous.back_edge_decision.kind(),
+            RecordKind::RouteDecision | RecordKind::AdmissionDecision
+        ) {
+            return Err(BodyReader::wrong_shape(
+                "previous.back_edge_decision",
+                "a typed reference to the required record family",
+            ));
+        }
         return Ok(());
     }
     Err(BodyReader::wrong_shape(
@@ -1012,14 +1044,31 @@ fn decode_value_origin(reader: &BodyReader<'_>) -> Result<LoopCarryValueOrigin, 
 }
 
 fn decode_previous(reader: &BodyReader<'_>) -> Result<PreviousLoopVisit, RecordDecodeError> {
+    let decision = reader.named("back_edge_decision", |text| {
+        text.parse::<RecordId>().ok().filter(|id| {
+            matches!(
+                id.kind(),
+                RecordKind::RouteDecision | RecordKind::AdmissionDecision
+            )
+        })
+    })?;
     Ok(PreviousLoopVisit {
         visit: typed_reference(reader, "visit", RecordKind::LoopVisit)?,
-        back_edge_decision: typed_reference(
-            reader,
-            "back_edge_decision",
-            RecordKind::RouteDecision,
-        )?,
+        back_edge_decision: decision,
     })
+}
+
+/// A consumer-declared visit advances by the `again` `AdmissionDecision`
+/// that minted it; only a parent-qualified (schema-2) visit can name one.
+fn validate_back_edge(decision: RecordId, schema: i32) -> Result<(), RecordDecodeError> {
+    match decision.kind() {
+        RecordKind::RouteDecision => Ok(()),
+        RecordKind::AdmissionDecision if schema == LoopVisitRecord::SCHEMA => Ok(()),
+        _ => Err(BodyReader::wrong_shape(
+            "previous.back_edge_decision",
+            "a RouteDecision, or an AdmissionDecision on a schema-2 visit",
+        )),
+    }
 }
 
 fn read_u32(reader: &BodyReader<'_>, member: &str) -> Result<u32, RecordDecodeError> {
@@ -1030,3 +1079,8 @@ fn read_u32(reader: &BodyReader<'_>, member: &str) -> Result<u32, RecordDecodeEr
 #[cfg(test)]
 #[path = "loop_visit_record/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(crate) fn tests_support_visit() -> LoopVisitRecord {
+    tests::schema_two_root_visit()
+}

@@ -4003,8 +4003,14 @@ fn render_graph_instance_overview(answer: &WhyGraphInstance) -> Vec<String> {
     }
     lines.push(format!(
         "  Ritual {}, graph {}, effective configuration {}",
-        answer.normalized_ritual.as_deref().unwrap_or(CONSUMER_SURFACE),
-        answer.elaborated_graph.as_deref().unwrap_or(CONSUMER_SURFACE),
+        answer
+            .normalized_ritual
+            .as_deref()
+            .unwrap_or(CONSUMER_SURFACE),
+        answer
+            .elaborated_graph
+            .as_deref()
+            .unwrap_or(CONSUMER_SURFACE),
         answer.effective_configuration.identity
     ));
     for argument in &answer.invocation_arguments {
@@ -9151,10 +9157,14 @@ mod tests {
         recorded.graph_instances[0] = GraphInstanceRecord::new(
             existing.id(),
             existing.definition_text(),
-            existing.normalized_ritual().expect("a producer-routed instance"),
+            existing
+                .normalized_ritual()
+                .expect("a producer-routed instance"),
             existing.normalized_fault_overlay(),
             existing.normalized_run_metadata(),
-            existing.elaborated_graph().expect("a producer-routed instance"),
+            existing
+                .elaborated_graph()
+                .expect("a producer-routed instance"),
             existing.effective_configuration(),
             existing.admission_capture(),
             existing.admission_tree(),

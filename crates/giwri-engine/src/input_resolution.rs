@@ -556,11 +556,35 @@ pub struct ResolvedInputSet {
     inputs: Vec<ResolvedInput>,
     stdin: Option<ResolvedStdin>,
     typed_deliveries: Vec<TypedDeliveryProvenance>,
+    /// A consumer-declared Activation's pins, by authored input position.
+    admission: Option<Vec<crate::consumer_inputs::AdmittedInput>>,
 }
 
 impl ResolvedInputSet {
     /// The identity domain this family's canonical bodies are digested in.
     pub const DOMAIN: giwri_domain::DigestDomain = giwri_domain::DigestDomain::ResolvedInputSet;
+
+    /// The same set with a consumer-declared Activation's positional pins.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a pin that names a wrong family or contradicts its guard.
+    pub fn with_admission(
+        mut self,
+        admission: Vec<crate::consumer_inputs::AdmittedInput>,
+    ) -> Result<Self, RecordDecodeError> {
+        for input in &admission {
+            input.validate()?;
+        }
+        self.admission = Some(admission);
+        Ok(self)
+    }
+
+    /// A consumer-declared Activation's positional pins.
+    #[must_use]
+    pub fn admission(&self) -> Option<&[crate::consumer_inputs::AdmittedInput]> {
+        self.admission.as_deref()
+    }
 
     /// The durable identity of this record.
     #[must_use]
@@ -643,6 +667,16 @@ impl ResolvedInputSet {
             self.continuation,
             self.observed_at,
         );
+        if let Some(admission) = &self.admission {
+            members.push(member(
+                "admission",
+                CanonicalJson::array(
+                    admission
+                        .iter()
+                        .map(crate::consumer_inputs::AdmittedInput::to_canonical_value),
+                ),
+            ));
+        }
         members.push(member(
             "inputs",
             CanonicalJson::array(self.inputs.iter().map(ResolvedInput::to_canonical_value)),
@@ -701,6 +735,22 @@ impl ResolvedInputSet {
                         .map(TypedDeliveryProvenance::decode)
                         .collect::<Result<Vec<_>, _>>()?,
                     None => Vec::new(),
+                },
+                admission: match reader.optional_member("admission") {
+                    Some(_) => Some(
+                        reader
+                            .array("admission")?
+                            .iter()
+                            .map(|item| {
+                                BodyReader::item(
+                                    "admission",
+                                    item,
+                                    crate::consumer_inputs::AdmittedInput::decode,
+                                )
+                            })
+                            .collect::<Result<Vec<_>, _>>()?,
+                    ),
+                    None => None,
                 },
             })
         })?;
@@ -850,6 +900,7 @@ pub fn resolve_inputs<P: PhysicalObjectStore>(
             inputs,
             stdin,
             typed_deliveries: Vec::new(),
+            admission: None,
         }))
     } else {
         Ok(Resolution::Conflicted(InputConflictFact::new(

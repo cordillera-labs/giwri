@@ -1,0 +1,346 @@
+//! The registry transactions of the consumer-declared runtime.
+//!
+//! Every body is preserved in the CAS first; then the facts of one decision
+//! become authoritative in one registry transaction
+//! (`docs/conditional-admission-record-freeze.md` §4). A crash before the
+//! transaction leaves only unreferenced content; a crash after it leaves the
+//! whole decision. No partial admission (an Activation without its input set
+//! or decision, a visit without its entry) is representable.
+
+use crate::{
+    ActivationRecord, AdmissionRecord, ExhaustionRecord, GroupResultRecord, GroupStopRecord,
+    LoopVisitRecord, MemberClaimRecord, ResolvedInputSet,
+};
+use giwri_domain::{DigestDomain, RecordId};
+use giwri_store::{
+    ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
+};
+
+/// One admitted consumer: its decision, Activation, input set, and minted
+/// visit.
+#[derive(Debug, Clone)]
+pub struct ConsumerAdmissionWrite<'a> {
+    /// The decision.
+    pub decision: &'a AdmissionRecord,
+    /// The Activation it admits.
+    pub activation: &'a ActivationRecord,
+    /// The inputs that Activation runs against.
+    pub inputs: &'a ResolvedInputSet,
+    /// A loop entry's new visit.
+    pub visit: Option<&'a LoopVisitRecord>,
+}
+
+/// One consumer-declared fact other than an admission.
+#[derive(Debug, Clone, Copy)]
+pub enum ConsumerFactWrite<'a> {
+    /// A loop's exhaustion.
+    Exhaustion(&'a ExhaustionRecord),
+    /// A group occurrence's fail-fast stop.
+    Stop(&'a GroupStopRecord),
+    /// A group occurrence's result.
+    Result(&'a GroupResultRecord),
+    /// A claim on one fail-fast member.
+    Claim(&'a MemberClaimRecord),
+}
+
+fn admit_all<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    bodies: &[(RecordId, DigestDomain, Vec<u8>)],
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let preserved = bodies
+        .iter()
+        .map(|(id, domain, bytes)| Ok((*id, content.preserve(*domain, bytes)?)))
+        .collect::<Result<Vec<_>, StoreError>>()?;
+    let mut transaction = registry.begin()?;
+    for (id, body) in preserved {
+        transaction.admit(id, body)?;
+    }
+    transaction.finalize()
+}
+
+/// Make one admission authoritative, atomically.
+///
+/// # Errors
+///
+/// Returns the storage failure; nothing is admitted unless all is.
+pub fn record_consumer_admission<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    write: &ConsumerAdmissionWrite<'_>,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let mut bodies = Vec::with_capacity(4);
+    if let Some(visit) = write.visit {
+        bodies.push((
+            visit.id(),
+            LoopVisitRecord::DOMAIN,
+            visit.to_canonical_bytes(),
+        ));
+    }
+    bodies.push((
+        write.inputs.id(),
+        ResolvedInputSet::DOMAIN,
+        write.inputs.to_canonical_bytes(),
+    ));
+    bodies.push((
+        write.activation.id(),
+        ActivationRecord::DOMAIN,
+        write.activation.to_canonical_bytes(),
+    ));
+    bodies.push((
+        write.decision.id(),
+        AdmissionRecord::DOMAIN,
+        write.decision.to_canonical_bytes(),
+    ));
+    admit_all(content, registry, &bodies)
+}
+
+/// Make one non-admission fact authoritative.
+///
+/// # Errors
+///
+/// Returns the storage failure.
+pub fn record_consumer_fact<P, R>(
+    content: &ContentStore<P>,
+    registry: &R,
+    fact: ConsumerFactWrite<'_>,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let body = match fact {
+        ConsumerFactWrite::Exhaustion(record) => (
+            record.id(),
+            DigestDomain::Exhaustion,
+            record.to_canonical_bytes(),
+        ),
+        ConsumerFactWrite::Stop(record) => (
+            record.id(),
+            DigestDomain::GroupStop,
+            record.to_canonical_bytes(),
+        ),
+        ConsumerFactWrite::Result(record) => (
+            record.id(),
+            GroupResultRecord::DOMAIN,
+            record.to_canonical_bytes(),
+        ),
+        ConsumerFactWrite::Claim(record) => (
+            record.id(),
+            MemberClaimRecord::DOMAIN,
+            record.to_canonical_bytes(),
+        ),
+    };
+    admit_all(content, registry, &[body])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AdmissionKind, AdmissionParts, AdmissionRecordKey, GroupStopKey, MemberClaim};
+    use giwri_domain::{ActivationId, RecordKind};
+    use giwri_grammar::Name;
+    use giwri_store::{
+        AssumedDurable, Continue, DurabilityObservation, DurabilityObserver, MemoryObjectStore,
+        MemoryRecordRegistry, RegistryFailPoint,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[derive(Debug)]
+    struct CrashMidTransaction(AtomicBool);
+
+    impl DurabilityObserver for CrashMidTransaction {
+        fn reach_registry(&self, point: RegistryFailPoint) -> Continue {
+            if point == RegistryFailPoint::MidTransaction && self.0.swap(false, Ordering::SeqCst) {
+                Continue::Abort
+            } else {
+                Continue::Proceed
+            }
+        }
+    }
+
+    fn id(kind: RecordKind) -> RecordId {
+        RecordId::generate(kind)
+    }
+
+    fn admission() -> (AdmissionRecord, ActivationRecord, ResolvedInputSet) {
+        let (store, _) = crate::dataflow_fixture::store();
+        let activation_id = ActivationId::generate();
+        let activation_record =
+            RecordId::new(RecordKind::Activation, activation_id.as_uuid()).unwrap();
+        let continuation = id(RecordKind::ExecutionContinuation);
+        let inputs = match crate::resolve_inputs(&store, activation_id, &[], None).unwrap() {
+            crate::Resolution::Coherent(set) => set,
+            crate::Resolution::Conflicted(_) => unreachable!("an empty set cannot conflict"),
+        };
+        let decision = AdmissionRecord::new(
+            id(RecordKind::AdmissionDecision),
+            AdmissionParts {
+                owner: continuation,
+                key: AdmissionRecordKey::new(
+                    continuation,
+                    Name::new("join").unwrap(),
+                    Vec::new(),
+                    Vec::new(),
+                )
+                .unwrap(),
+                kind: AdmissionKind::When,
+                alternative: Vec::new(),
+                evidence: Vec::new(),
+                activation: activation_record,
+                resolved_inputs: inputs.id(),
+                visit: None,
+            },
+        )
+        .unwrap();
+        let activation = ActivationRecord::admitted(
+            activation_record,
+            continuation,
+            Name::new("join").unwrap(),
+            decision.id(),
+            None,
+            crate::record_encoding::current_timestamp(),
+        )
+        .unwrap();
+        (decision, activation, inputs)
+    }
+
+    #[test]
+    fn an_admission_is_all_or_nothing_across_a_crash() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let (decision, activation, inputs) = admission();
+        let write = ConsumerAdmissionWrite {
+            decision: &decision,
+            activation: &activation,
+            inputs: &inputs,
+            visit: None,
+        };
+        let crashing = MemoryRecordRegistry::observed_by(DurabilityObservation::by(
+            std::sync::Arc::new(CrashMidTransaction(AtomicBool::new(true))),
+        ));
+        assert!(record_consumer_admission(&content, &crashing, &write).is_err());
+        assert!(
+            crashing.enumerate(None).unwrap().is_empty(),
+            "a crash cut admits nothing"
+        );
+        // The bodies preserved before the cut are inert; the retry admits all.
+        record_consumer_admission(&content, &crashing, &write).unwrap();
+        let admitted = crashing.enumerate(None).unwrap();
+        assert_eq!(admitted.len(), 3);
+        for record in [decision.id(), activation.id(), inputs.id()] {
+            assert!(admitted.iter().any(|entry| entry.id() == record));
+        }
+        let decoded = ActivationRecord::decode(
+            &content
+                .load(
+                    &admitted
+                        .iter()
+                        .find(|entry| entry.id() == activation.id())
+                        .unwrap()
+                        .digest(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(decoded, activation);
+        assert!(
+            ActivationRecord::admitted(
+                activation.id(),
+                activation.continuation(),
+                Name::new("join").unwrap(),
+                id(RecordKind::RouteDecision),
+                None,
+                crate::record_encoding::current_timestamp(),
+            )
+            .is_err()
+        );
+        assert!(
+            ActivationRecord::admitted(
+                activation.id(),
+                activation.continuation(),
+                Name::new("join").unwrap(),
+                decision.id(),
+                Some(id(RecordKind::Activation)),
+                crate::record_encoding::current_timestamp(),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn every_other_consumer_fact_is_admitted_on_its_own() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let continuation = id(RecordKind::ExecutionContinuation);
+        let key = GroupStopKey::new(
+            continuation,
+            Name::new("suites").unwrap(),
+            Vec::new(),
+            vec![id(RecordKind::Activation)],
+        )
+        .unwrap();
+        let exhaustion = ExhaustionRecord::new(
+            id(RecordKind::Exhaustion),
+            continuation,
+            continuation,
+            Name::new("attempt").unwrap(),
+            id(RecordKind::LoopVisit),
+        )
+        .unwrap()
+        .with_decision_point(vec![id(RecordKind::Activation)])
+        .unwrap();
+        let stop =
+            GroupStopRecord::new(id(RecordKind::GroupStop), continuation, key.clone()).unwrap();
+        let member = id(RecordKind::Activation);
+        let result = GroupResultRecord::new(
+            id(RecordKind::GroupResult),
+            continuation,
+            key.clone(),
+            vec![member],
+            None,
+            Some(stop.id()),
+        )
+        .unwrap();
+        let claim = MemberClaimRecord::new(
+            id(RecordKind::MemberClaim),
+            continuation,
+            key,
+            member,
+            MemberClaim::Cancel,
+        )
+        .unwrap();
+        for fact in [
+            ConsumerFactWrite::Exhaustion(&exhaustion),
+            ConsumerFactWrite::Stop(&stop),
+            ConsumerFactWrite::Result(&result),
+            ConsumerFactWrite::Claim(&claim),
+        ] {
+            record_consumer_fact(&content, &registry, fact).unwrap();
+        }
+        assert_eq!(registry.enumerate(None).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_minted_visit_joins_its_entry_admission() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let registry = MemoryRecordRegistry::new();
+        let (decision, activation, inputs) = admission();
+        let visit_bytes = crate::loop_visit_record::tests_support_visit();
+        let write = ConsumerAdmissionWrite {
+            decision: &decision,
+            activation: &activation,
+            inputs: &inputs,
+            visit: Some(&visit_bytes),
+        };
+        record_consumer_admission(&content, &registry, &write).unwrap();
+        assert_eq!(registry.enumerate(None).unwrap().len(), 4);
+    }
+}

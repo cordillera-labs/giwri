@@ -1014,3 +1014,105 @@ fn loop_visit_and_carry_accessors_describe_first_and_next_origins() {
     }
     assert_eq!(LoopCarryStage::from_keyword("other"), None);
 }
+
+#[test]
+fn an_admission_minted_visit_round_trips_only_on_schema_two() {
+    let instance = graph_instance();
+    let continuation = continuation(instance.id());
+    let first = LoopVisitRecord::first_at_with_parent(
+        record_id(RecordKind::LoopVisit, "71"),
+        &instance,
+        &continuation,
+        Name::new("attempt").unwrap(),
+        None,
+        3,
+        Vec::new(),
+        ObservationTimestamp::new(1_759_500_000_123, ClockQuality::Unknown),
+    )
+    .unwrap();
+    let decision = record_id(RecordKind::AdmissionDecision, "72");
+    let next = LoopVisitRecord::next_admitted(
+        record_id(RecordKind::LoopVisit, "73"),
+        continuation.id(),
+        &first,
+        decision,
+        ObservationTimestamp::new(1_759_500_000_124, ClockQuality::Unknown),
+    )
+    .unwrap();
+    assert_eq!(next.ordinal(), 2);
+    assert_eq!(next.previous().unwrap().back_edge_decision(), decision);
+    assert_eq!(
+        LoopVisitRecord::decode(&next.to_canonical_bytes()).unwrap(),
+        next
+    );
+    assert!(
+        LoopVisitRecord::next_admitted(
+            record_id(RecordKind::LoopVisit, "74"),
+            continuation.id(),
+            &first,
+            record_id(RecordKind::RouteDecision, "75"),
+            ObservationTimestamp::new(1_759_500_000_125, ClockQuality::Unknown),
+        )
+        .is_err()
+    );
+    // A schema-1 visit cannot be advanced by an admission, either when it is
+    // built or when such a body is read.
+    let legacy = first_visit();
+    assert!(
+        LoopVisitRecord::next_admitted(
+            record_id(RecordKind::LoopVisit, "76"),
+            continuation.id(),
+            &legacy,
+            decision,
+            ObservationTimestamp::new(1_759_500_000_126, ClockQuality::Unknown),
+        )
+        .is_err()
+    );
+    let routed = LoopVisitRecord::next(
+        record_id(RecordKind::LoopVisit, "77"),
+        &legacy,
+        record_id(RecordKind::RouteDecision, "78"),
+        Vec::new(),
+    )
+    .unwrap();
+    let text = String::from_utf8(routed.to_canonical_bytes()).unwrap();
+    let tampered = text.replace(
+        &record_id(RecordKind::RouteDecision, "78").to_string(),
+        &decision.to_string(),
+    );
+    assert!(LoopVisitRecord::decode(tampered.as_bytes()).is_err());
+    let text = String::from_utf8(next.to_canonical_bytes()).unwrap();
+    let wrong = text.replace(
+        &decision.to_string(),
+        &record_id(RecordKind::Capture, "79").to_string(),
+    );
+    assert!(LoopVisitRecord::decode(wrong.as_bytes()).is_err());
+    assert!(matches!(
+        validate_ordinal(
+            2,
+            4,
+            Some(PreviousLoopVisit {
+                visit: record_id(RecordKind::LoopVisit, "80"),
+                back_edge_decision: decision,
+            }),
+        ),
+        Ok(())
+    ));
+}
+
+/// A schema-2 root visit, for other modules' transaction tests.
+pub(super) fn schema_two_root_visit() -> LoopVisitRecord {
+    let instance = graph_instance();
+    let continuation = continuation(instance.id());
+    LoopVisitRecord::first_at_with_parent(
+        RecordId::generate(RecordKind::LoopVisit),
+        &instance,
+        &continuation,
+        Name::new("attempt").unwrap(),
+        None,
+        3,
+        Vec::new(),
+        ObservationTimestamp::new(1_759_500_000_123, ClockQuality::Unknown),
+    )
+    .unwrap()
+}

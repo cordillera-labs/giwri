@@ -2053,6 +2053,40 @@ impl ActivationRecord {
         }
     }
 
+    /// The Activation a consumer-declared `AdmissionDecision` admits.
+    ///
+    /// # Errors
+    ///
+    /// Refuses references of the wrong families.
+    pub fn admitted(
+        id: RecordId,
+        continuation: RecordId,
+        summon: Name,
+        decision: RecordId,
+        loop_visit: Option<RecordId>,
+        observed_at: ObservationTimestamp,
+    ) -> Result<Self, RecordDecodeError> {
+        validate_record_kind(id, RecordKind::Activation, "id")?;
+        validate_record_kind(
+            continuation,
+            RecordKind::ExecutionContinuation,
+            "continuation",
+        )?;
+        validate_record_kind(decision, RecordKind::AdmissionDecision, "origin.decision")?;
+        if let Some(visit) = loop_visit {
+            validate_record_kind(visit, RecordKind::LoopVisit, "loop_visit")?;
+        }
+        Ok(Self {
+            id,
+            continuation,
+            summon,
+            origin: ActivationOrigin::Admission(decision),
+            loop_visit,
+            obligations: Vec::new(),
+            observed_at: Some(observed_at),
+        })
+    }
+
     /// This Activation's typed record identity.
     #[must_use]
     pub const fn id(&self) -> RecordId {

@@ -1263,9 +1263,10 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 contract.outcomes(),
             )
             .expect("an OutcomeContract is refused at construction unless it classifies");
-            outcome_set = classified.outcomes.zip(classified.selection).map(|(set, selection)| {
-                (set, selection, classified.resolved_slots)
-            });
+            outcome_set = classified
+                .outcomes
+                .zip(classified.selection)
+                .map(|(set, selection)| (set, selection, classified.resolved_slots));
             classified.classification
         } else {
             classify(&outcome, &candidates)
@@ -6239,7 +6240,11 @@ mod tests {
         );
     }
 
-    fn contracted(script: &str, extra: &str, outcomes: &[(&str, &[i32], &[&str])]) -> ActivationPlan {
+    fn contracted(
+        script: &str,
+        extra: &str,
+        outcomes: &[(&str, &[i32], &[&str])],
+    ) -> ActivationPlan {
         let plan = shell(script, extra);
         let outcomes = outcomes
             .iter()
@@ -6247,14 +6252,17 @@ mod tests {
                 (
                     name(label),
                     giwri_grammar::GateOutcome {
-                        selector: giwri_grammar::GateSelector::Exit(codes.iter().copied().collect()),
+                        selector: giwri_grammar::GateSelector::Exit(
+                            codes.iter().copied().collect(),
+                        ),
                         slots: (!slots.is_empty())
                             .then(|| slots.iter().map(|slot| name(slot)).collect()),
                     },
                 )
             })
             .collect();
-        let contract = crate::OutcomeContract::new(plan.slots(), outcomes).expect("an exit contract");
+        let contract =
+            crate::OutcomeContract::new(plan.slots(), outcomes).expect("an exit contract");
         plan.classified_by(contract)
     }
 
@@ -6309,9 +6317,20 @@ mod tests {
     #[test]
     fn a_selected_label_requires_its_slot_and_an_unselected_one_does_not() {
         let slots = "slots.report = { path = \"/dist/report\", kind = \"file\" }";
-        let missing = contracted("exit 1", slots, &[("fail", &[1], &["report"]), ("pass", &[0], &[])]);
-        assert_eq!(outcome_of(&missing).disposition(), Disposition::ContractFailed);
-        let unselected = contracted("exit 0", slots, &[("fail", &[1], &["report"]), ("pass", &[0], &[])]);
+        let missing = contracted(
+            "exit 1",
+            slots,
+            &[("fail", &[1], &["report"]), ("pass", &[0], &[])],
+        );
+        assert_eq!(
+            outcome_of(&missing).disposition(),
+            Disposition::ContractFailed
+        );
+        let unselected = contracted(
+            "exit 0",
+            slots,
+            &[("fail", &[1], &["report"]), ("pass", &[0], &[])],
+        );
         let attempt = outcome_of(&unselected);
         assert_eq!(attempt.disposition(), Disposition::Resolved);
         assert_eq!(outcome_set(&attempt), Some(BTreeSet::from([name("pass")])));

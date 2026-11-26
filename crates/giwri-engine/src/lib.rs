@@ -209,6 +209,8 @@ mod capture_walk;
 pub mod consumer_admission;
 mod consumer_admission_record;
 mod consumer_group_records;
+mod consumer_inputs;
+mod consumer_record_writes;
 mod edge_obligation_record;
 mod engine_private_location;
 mod exec_records;
@@ -352,7 +354,9 @@ mod hermetic_least_authority_conformance;
 #[cfg(all(test, target_os = "linux"))]
 mod hermetic_store_least_authority_conformance;
 
-pub use activation::{ActivationPlan, AttemptCoordinates, OutcomeContract, ReuseOutcome, plan_reuse};
+pub use activation::{
+    ActivationPlan, AttemptCoordinates, OutcomeContract, ReuseOutcome, plan_reuse,
+};
 pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
 // One name, and it is this crate's own vocabulary rather than the walk's:
 // `EnginePrivateLocation` says which half of a path is somebody's claim about
@@ -384,6 +388,10 @@ pub use consumer_admission_record::{
     AdmittedEvidence,
 };
 pub use consumer_group_records::{GroupResultRecord, MemberClaim, MemberClaimRecord};
+pub use consumer_inputs::{AdmittedInput, InputGuardProof};
+pub use consumer_record_writes::{
+    ConsumerAdmissionWrite, ConsumerFactWrite, record_consumer_admission, record_consumer_fact,
+};
 pub use edge_obligation_record::{
     EdgeBindingDestination, EdgeBindingReference, EdgeBindingSourceReference, EdgeObligationOrigin,
     EdgeObligationRecord, VisitValueReference,
