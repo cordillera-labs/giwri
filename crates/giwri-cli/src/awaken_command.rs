@@ -219,6 +219,19 @@ impl Sandbox for AnySandbox {
             Self::PanicsOnLaunch => panic!("simulated sandbox worker panic"),
         }
     }
+
+    fn launch_stoppable(
+        &self,
+        spec: &SandboxSpec,
+        stop: &giwri_sandbox::StopRequest,
+    ) -> Result<SandboxHandle, SandboxError> {
+        match self {
+            Self::Real(sandbox) => sandbox.launch_stoppable(spec, stop),
+            Self::None(sandbox) => sandbox.launch_stoppable(spec, stop),
+            #[cfg(test)]
+            Self::PanicsOnLaunch => self.launch(spec),
+        }
+    }
 }
 
 /// Selects the sandbox this invocation runs under, refusing with a located

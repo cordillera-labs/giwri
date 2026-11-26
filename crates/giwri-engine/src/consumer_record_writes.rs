@@ -49,6 +49,22 @@ pub enum ConsumerFactWrite<'a> {
         /// The member's fate.
         terminal: &'a TerminalDisposition,
     },
+    /// A group occurrence's stop and every claim it makes, in one
+    /// transaction (plan §4.8): a stop claim for each launched member that
+    /// has not won its settlement, and a cancel claim with its `cancelled`
+    /// fate for each member still queued. No crash can leave a stop whose
+    /// open members are unclaimed.
+    Stopping {
+        /// The occurrence's `GroupStop`.
+        stop: &'a GroupStopRecord,
+        /// The stop and cancel claims.
+        claims: &'a [MemberClaimRecord],
+        /// The queued members' fates.
+        cancelled: &'a [TerminalDisposition],
+    },
+    /// A stopped launched member's `cancelled` fate: the stable identity its
+    /// stop claim named, written by its runner or by fenced recovery.
+    Closure(&'a TerminalDisposition),
 }
 
 fn admit_all<P, R>(
@@ -158,6 +174,35 @@ where
                 terminal.to_canonical_bytes(),
             ),
         ],
+        ConsumerFactWrite::Stopping {
+            stop,
+            claims,
+            cancelled,
+        } => std::iter::once((
+            stop.id(),
+            DigestDomain::GroupStop,
+            stop.to_canonical_bytes(),
+        ))
+        .chain(claims.iter().map(|claim| {
+            (
+                claim.id(),
+                MemberClaimRecord::DOMAIN,
+                claim.to_canonical_bytes(),
+            )
+        }))
+        .chain(cancelled.iter().map(|terminal| {
+            (
+                terminal.id(),
+                TerminalDisposition::DOMAIN,
+                terminal.to_canonical_bytes(),
+            )
+        }))
+        .collect(),
+        ConsumerFactWrite::Closure(terminal) => vec![(
+            terminal.id(),
+            TerminalDisposition::DOMAIN,
+            terminal.to_canonical_bytes(),
+        )],
     };
     admit_all(content, registry, &bodies)
 }
@@ -380,5 +425,71 @@ mod tests {
         };
         record_consumer_admission(&content, &registry, &write).unwrap();
         assert_eq!(registry.enumerate(None).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_stop_and_every_claim_it_makes_cross_one_crash_cut_together() {
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
+        let continuation = id(RecordKind::ExecutionContinuation);
+        let key = GroupStopKey::new(
+            continuation,
+            Name::new("suites").unwrap(),
+            Vec::new(),
+            vec![id(RecordKind::Activation)],
+        )
+        .unwrap();
+        let stop =
+            GroupStopRecord::new(id(RecordKind::GroupStop), continuation, key.clone()).unwrap();
+        let (running, queued) = (id(RecordKind::Activation), id(RecordKind::Activation));
+        let closing = TerminalDisposition::new(
+            id(RecordKind::TerminalDisposition),
+            ActivationId::from_uuid(running.as_uuid()).unwrap(),
+            giwri_domain::Disposition::Cancelled,
+        );
+        let queued_fate = TerminalDisposition::new(
+            id(RecordKind::TerminalDisposition),
+            ActivationId::from_uuid(queued.as_uuid()).unwrap(),
+            giwri_domain::Disposition::Cancelled,
+        );
+        let claims = [
+            MemberClaimRecord::stop(
+                id(RecordKind::MemberClaim),
+                continuation,
+                key.clone(),
+                running,
+                closing.id(),
+            )
+            .unwrap(),
+            MemberClaimRecord::new(
+                id(RecordKind::MemberClaim),
+                continuation,
+                key,
+                queued,
+                MemberClaim::Cancel,
+            )
+            .unwrap(),
+        ];
+        let stopping = ConsumerFactWrite::Stopping {
+            stop: &stop,
+            claims: &claims,
+            cancelled: std::slice::from_ref(&queued_fate),
+        };
+        let crashing = MemoryRecordRegistry::observed_by(DurabilityObservation::by(
+            std::sync::Arc::new(CrashMidTransaction(AtomicBool::new(true))),
+        ));
+        assert!(record_consumer_fact(&content, &crashing, stopping).is_err());
+        assert!(crashing.enumerate(None).unwrap().is_empty());
+        assert_eq!(
+            record_consumer_fact(&content, &crashing, stopping)
+                .unwrap()
+                .len(),
+            4
+        );
+        assert_eq!(
+            record_consumer_fact(&content, &crashing, ConsumerFactWrite::Closure(&closing))
+                .unwrap()
+                .len(),
+            1
+        );
     }
 }

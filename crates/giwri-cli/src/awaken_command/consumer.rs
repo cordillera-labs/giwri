@@ -146,14 +146,6 @@ fn refuse_unsupported(
             return Err(unsupported(&location, "stdin delivery on the 0.6 surface"));
         }
     }
-    for (name, group) in &ritual.groups {
-        if group.fail_fast.is_some() && invocation.max_in_flight > 1 {
-            return Err(unsupported(
-                &format!("ritual.group.{name}"),
-                "a fail-fast group with more than one Activation in flight, whose running member's output needs private staging first; pass --max-in-flight 1",
-            ));
-        }
-    }
     Ok(())
 }
 
@@ -282,7 +274,9 @@ pub(super) fn run(
     )
     .admitted_at(invocation.ritual_path)?;
 
+    let arbiter = giwri_engine::GroupArbiter::new();
     let mut driver = Driver {
+        arbiter: &arbiter,
         ritual,
         plan,
         scheduler: &scheduler,
@@ -367,6 +361,9 @@ struct Job<'r> {
 }
 
 struct Driver<'r, 'e> {
+    /// Arbitration between each fail-fast occurrence's stop and its running
+    /// members' settlements, shared with the workers running them.
+    arbiter: &'e giwri_engine::GroupArbiter,
     ritual: &'r ConsumerRitual,
     plan: &'r ConsumerExecutionPlan,
     scheduler: &'e ConsumerScheduler<'r>,
@@ -404,10 +401,25 @@ impl Driver<'_, '_> {
                 while in_flight < max_in_flight.max(1)
                     && let Some(job) = self.queue.pop_front()
                 {
-                    self.claim_launch(job.fact)?;
+                    let gated = self.claim_launch(job.fact)?;
                     let sender = sender.clone();
+                    let (arbiter, content, registry) = (self.arbiter, self.content, self.registry);
+                    let owner = self.continuation_record.id();
                     scope.spawn(move || {
-                        let outcome = executor.execute(&job.plan, job.runtime);
+                        // A fail-fast member answers to its occurrence's
+                        // arbitration; every other Activation runs as ever.
+                        let outcome = match gated {
+                            None => executor
+                                .execute(&job.plan, job.runtime)
+                                .map(giwri_engine::StagedOutcome::Settled),
+                            Some(key) => executor.execute_staged(
+                                &job.plan,
+                                job.runtime,
+                                &giwri_engine::MemberGate::new(
+                                    arbiter, key, job.fact, owner, content, registry,
+                                ),
+                            ),
+                        };
                         let _ = sender.send((job.fact, outcome));
                     });
                     in_flight += 1;
@@ -546,15 +558,17 @@ impl Driver<'_, '_> {
             .map(|group| (group, fact.scope.clone(), fact.anchors.clone()))
     }
 
-    /// A fail-fast member's launch claim, recorded before it can start.
-    fn claim_launch(&self, member: RecordId) -> Result<(), GiwriError> {
+    /// A fail-fast member's launch claim, recorded at dispatch, before it
+    /// can start; answers the occurrence the member's worker answers to.
+    fn claim_launch(&self, member: RecordId) -> Result<Option<GroupStopKey>, GiwriError> {
         let Some((group, scope, anchors)) = self.fail_fast_occurrence(member) else {
-            return Ok(());
+            return Ok(None);
         };
+        let key = self.occurrence_key(group, &scope, &anchors)?;
         let claim = giwri_engine::MemberClaimRecord::new(
             RecordId::generate(RecordKind::MemberClaim),
             self.continuation_record.id(),
-            self.occurrence_key(group, &scope, &anchors)?,
+            key.clone(),
             member,
             giwri_engine::MemberClaim::Launch,
         )
@@ -565,12 +579,55 @@ impl Driver<'_, '_> {
             ConsumerFactWrite::Claim(&claim),
         )
         .at("Ritual")?;
-        Ok(())
+        self.arbiter.dispatched(&key, member);
+        Ok(Some(key))
     }
 
-    /// Record a group occurrence's stop, then cancel each of its members
-    /// still queued, without starting it. Only one Activation is ever in
-    /// flight with a fail-fast group, so no member is running here.
+    /// The `cancelled` fate a member closes with, written as `TerminalDisposition`.
+    fn cancelled(&self, member: RecordId, fate: RecordId) -> giwri_engine::TerminalDisposition {
+        giwri_engine::TerminalDisposition::new(
+            fate,
+            ActivationId::from_uuid(member.as_uuid()).expect("an Activation id is an ActivationId"),
+            Disposition::Cancelled,
+        )
+        .in_continuation(self.continuation)
+    }
+
+    /// Settle `member` `cancelled` in the projection and the report.
+    fn settle_cancelled(
+        &mut self,
+        member: RecordId,
+        fate: RecordId,
+        attempted: bool,
+    ) -> Result<(), GiwriError> {
+        self.fates.insert(member, (fate, None));
+        let node = self.node_of[&member];
+        self.visits_report.push(AwakenVisit {
+            summon: self.plan.nodes()[node].name.to_string(),
+            disposition: disposition_keyword(Disposition::Cancelled).to_owned(),
+            attempted,
+            diagnostic: None,
+            created: None,
+        });
+        self.facts
+            .settle(
+                member,
+                SettledResult {
+                    disposition: Disposition::Cancelled,
+                    labels: None,
+                    slots: std::collections::BTreeSet::new(),
+                },
+            )
+            .at("Ritual")
+    }
+
+    /// Stop a group occurrence (plan §4.8): under its arbitration, one
+    /// transaction admits the `GroupStop`, a stop claim for every launched
+    /// member that has not won its settlement, and a cancel claim with its
+    /// `cancelled` fate for every member still queued. Only then is each
+    /// running member's stop request delivered; its runner reports back and
+    /// is closed `cancelled` in [`Self::complete`]. Queued members never
+    /// start.
     fn stop(
         &mut self,
         group: usize,
@@ -578,73 +635,92 @@ impl Driver<'_, '_> {
         anchors: &[RecordId],
     ) -> Result<(), GiwriError> {
         let key = self.occurrence_key(group, scope, anchors)?;
+        let owner = self.continuation_record.id();
         let record = GroupStopRecord::new(
             RecordId::generate(RecordKind::GroupStop),
-            self.continuation_record.id(),
+            owner,
             key.clone(),
         )
         .at("Ritual")?;
-        record_consumer_fact(
-            self.content,
-            self.registry,
-            ConsumerFactWrite::Stop(&record),
-        )
-        .at("Ritual")?;
+        let occurrence = Some((group, scope.to_vec(), anchors.to_vec()));
+        let (queued, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue)
+            .into_iter()
+            .partition(|job| self.fail_fast_occurrence(job.fact) == occurrence);
+        self.queue = kept.into();
+        let queued: Vec<RecordId> = queued.into_iter().map(|job| job.fact).collect();
+        let queued_fates: Vec<_> = queued
+            .iter()
+            .map(|member| {
+                self.cancelled(*member, RecordId::generate(RecordKind::TerminalDisposition))
+            })
+            .collect();
+        let claim = |member: RecordId, kind: Option<RecordId>| {
+            let id = RecordId::generate(RecordKind::MemberClaim);
+            match kind {
+                Some(fate) => {
+                    giwri_engine::MemberClaimRecord::stop(id, owner, key.clone(), member, fate)
+                }
+                None => giwri_engine::MemberClaimRecord::new(
+                    id,
+                    owner,
+                    key.clone(),
+                    member,
+                    giwri_engine::MemberClaim::Cancel,
+                ),
+            }
+            .expect("a stop's claims are of their families")
+        };
+        let (content, registry) = (self.content, self.registry);
+        self.arbiter
+            .stop(&key, |open| {
+                let fates: Vec<RecordId> = open
+                    .iter()
+                    .map(|_| RecordId::generate(RecordKind::TerminalDisposition))
+                    .collect();
+                let claims: Vec<_> = open
+                    .iter()
+                    .zip(&fates)
+                    .map(|(member, fate)| claim(*member, Some(*fate)))
+                    .chain(queued.iter().map(|member| claim(*member, None)))
+                    .collect();
+                record_consumer_fact(
+                    content,
+                    registry,
+                    ConsumerFactWrite::Stopping {
+                        stop: &record,
+                        claims: &claims,
+                        cancelled: &queued_fates,
+                    },
+                )
+                .map(|_| fates)
+            })
+            .at("Ritual")?;
         self.facts
             .record_stop(group, scope.to_vec(), anchors.to_vec());
         self.stops
             .insert((group, scope.to_vec(), anchors.to_vec()), record.id());
-        let occurrence = Some((group, scope.to_vec(), anchors.to_vec()));
-        let (cancelled, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue)
-            .into_iter()
-            .partition(|job| self.fail_fast_occurrence(job.fact) == occurrence);
-        self.queue = kept.into();
-        for job in cancelled {
-            let claim = giwri_engine::MemberClaimRecord::new(
-                RecordId::generate(RecordKind::MemberClaim),
-                self.continuation_record.id(),
-                key.clone(),
-                job.fact,
-                giwri_engine::MemberClaim::Cancel,
-            )
-            .at("Ritual")?;
-            let terminal = giwri_engine::TerminalDisposition::new(
-                RecordId::generate(RecordKind::TerminalDisposition),
-                ActivationId::from_uuid(job.fact.as_uuid())
-                    .expect("an Activation id is an ActivationId"),
-                Disposition::Cancelled,
-            )
-            .in_continuation(self.continuation);
-            record_consumer_fact(
-                self.content,
-                self.registry,
-                ConsumerFactWrite::Cancellation {
-                    claim: &claim,
-                    terminal: &terminal,
-                },
-            )
-            .at("Ritual")?;
-            self.fates.insert(job.fact, (terminal.id(), None));
-            let node = self.node_of[&job.fact];
-            self.visits_report.push(AwakenVisit {
-                summon: self.plan.nodes()[node].name.to_string(),
-                disposition: disposition_keyword(Disposition::Cancelled).to_owned(),
-                attempted: false,
-                diagnostic: None,
-                created: None,
-            });
-            self.facts
-                .settle(
-                    job.fact,
-                    SettledResult {
-                        disposition: Disposition::Cancelled,
-                        labels: None,
-                        slots: std::collections::BTreeSet::new(),
-                    },
-                )
-                .at("Ritual")?;
+        for (member, fate) in queued.into_iter().zip(queued_fates) {
+            self.settle_cancelled(member, fate.id(), false)?;
         }
         Ok(())
+    }
+
+    /// Close a launched member whose stop claim won: its `cancelled` fate,
+    /// the stable identity the claim named, written by its runner.
+    fn close_stopped(
+        &mut self,
+        member: RecordId,
+        fate: RecordId,
+        attempted: bool,
+    ) -> Result<(), GiwriError> {
+        let terminal = self.cancelled(member, fate);
+        record_consumer_fact(
+            self.content,
+            self.registry,
+            ConsumerFactWrite::Closure(&terminal),
+        )
+        .at("Ritual")?;
+        self.settle_cancelled(member, fate, attempted)
     }
 
     fn evidence(&self, fact: RecordId) -> Result<AdmittedEvidence, GiwriError> {
@@ -1026,11 +1102,27 @@ impl Driver<'_, '_> {
     fn complete(
         &mut self,
         fact: RecordId,
-        outcome: Result<ActivationOutcome, giwri_engine::ExecutionFailure>,
+        outcome: Result<giwri_engine::StagedOutcome, giwri_engine::ExecutionFailure>,
     ) -> Result<(), GiwriError> {
         let node = self.node_of[&fact];
         let location = self.location(node);
-        let outcome = outcome.at(&location)?;
+        // A member whose stop claim won is `cancelled` however its attempt
+        // ended — even one the engine could not finish observing.
+        let stopped = self
+            .fail_fast_occurrence(fact)
+            .map(|(group, scope, anchors)| self.occurrence_key(group, &scope, &anchors))
+            .transpose()?
+            .and_then(|key| self.arbiter.stopped_fate(&key, fact));
+        let outcome = match (outcome, stopped) {
+            (Ok(giwri_engine::StagedOutcome::Cancelled { waking, cancelled }), _) => {
+                return self.close_stopped(fact, cancelled, waking.is_some());
+            }
+            (Err(failure), Some(cancelled)) => {
+                return self.close_stopped(fact, cancelled, failure.ambiguous_waking().is_some());
+            }
+            (Ok(giwri_engine::StagedOutcome::Settled(outcome)), _) => outcome,
+            (Err(failure), None) => return Err(failure).at(&location),
+        };
         let ActivationOutcome::Attempted(attempt) = &outcome else {
             return Err(unsupported(
                 &location,

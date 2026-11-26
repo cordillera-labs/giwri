@@ -5091,6 +5091,29 @@ fn any_sandbox_delegates_kind_and_launch_to_the_selected_implementation() {
 }
 
 #[test]
+fn any_sandbox_delegates_a_stoppable_launch_to_the_selected_implementation() {
+    let scratch = TempDir::new().unwrap();
+    let spec = SandboxSpec::new(
+        scratch.path().join("root"),
+        vec!["/bin/sh".to_owned(), "-c".to_owned(), "exit 4".to_owned()],
+        std::time::Duration::from_secs(5),
+    )
+    .scratch_bounded_by(giwri_sandbox::ScratchBound::new(1024 * 1024, 64));
+    let stop = giwri_sandbox::StopRequest::new();
+    let real = AnySandbox::Real(LinuxNamespaceSandbox::unconfined_at("/nonexistent/helper"));
+    assert!(real.launch_stoppable(&spec, &stop).is_err());
+    let none = AnySandbox::None(Unsandboxed::new());
+    assert_eq!(
+        none.launch_stoppable(&spec, &stop).unwrap().wait().unwrap(),
+        giwri_sandbox::TerminalOutcome::Exited { code: 4 }
+    );
+    let panicking = std::panic::catch_unwind(|| {
+        drop(AnySandbox::PanicsOnLaunch.launch_stoppable(&spec, &stop));
+    });
+    assert!(panicking.is_err(), "the test double panics either way");
+}
+
+#[test]
 fn every_disposition_keyword_is_stable() {
     assert_eq!(disposition_keyword(Disposition::Resolved), "resolved");
     assert_eq!(

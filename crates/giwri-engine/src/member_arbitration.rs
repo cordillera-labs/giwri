@@ -94,6 +94,16 @@ impl GroupArbiter {
             .insert(member, MemberState::Dispatched);
     }
 
+    /// The `cancelled` fate `member`'s stop claim names, when its stop claim
+    /// won.
+    #[must_use]
+    pub fn stopped_fate(&self, key: &GroupStopKey, member: RecordId) -> Option<RecordId> {
+        match held(&self.occurrence(key)).members.get(&member) {
+            Some(MemberState::Stopped(cancelled)) => Some(*cancelled),
+            _ => None,
+        }
+    }
+
     /// Whether the occurrence has stopped.
     #[must_use]
     pub fn is_stopped(&self, key: &GroupStopKey) -> bool {
@@ -344,6 +354,8 @@ mod tests {
         assert_eq!(stopped.len(), 1, "only the running member is stopped");
         assert_eq!(stopped[0].0, runs);
         assert!(running.is_requested(), "delivered after its claim");
+        assert_eq!(arbiter.stopped_fate(&key, runs), Some(stopped[0].1));
+        assert_eq!(arbiter.stopped_fate(&key, settles), None);
         assert!(!quiet.is_requested(), "a settled member is never stopped");
         assert!(arbiter.is_stopped(&key));
         assert_eq!(
