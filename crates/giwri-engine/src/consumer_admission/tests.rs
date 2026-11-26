@@ -799,3 +799,296 @@ fn input_resolutions_and_member_results_are_named_by_their_relation() {
         assert_ne!(fault.to_string(), String::new());
     }
 }
+
+// ── Hand-built projections: the cases no oracle run reaches ─────────────
+
+fn node_of(plan: &ConsumerExecutionPlan, text: &str) -> usize {
+    plan.node_named(&name(text)).unwrap()
+}
+
+fn put(
+    facts: &mut AdmissionProjection,
+    node: usize,
+    anchors: &[RecordId],
+    reads: &[RecordId],
+    result: Option<SettledResult>,
+) -> RecordId {
+    put_at(facts, node, Vec::new(), anchors, reads, result)
+}
+
+fn put_at(
+    facts: &mut AdmissionProjection,
+    node: usize,
+    scope: VisitPath,
+    anchors: &[RecordId],
+    reads: &[RecordId],
+    result: Option<SettledResult>,
+) -> RecordId {
+    let id = RecordId::generate(RecordKind::Activation);
+    facts
+        .insert(
+            id,
+            ConsumerFact {
+                family: FactFamily::Activation,
+                node,
+                scope,
+                anchors: anchors.to_vec(),
+                reads: reads.to_vec(),
+                result,
+            },
+        )
+        .unwrap();
+    id
+}
+
+fn refused(text: &str) -> String {
+    let plan = plan(text);
+    let budgets = vec![1; plan.loops().len()];
+    match ConsumerScheduler::new(&plan, budgets) {
+        Err(fault) => fault.to_string(),
+        Ok(_) => panic!("the scheduler accepted an unsupported plan"),
+    }
+}
+
+#[test]
+fn a_pending_fact_is_a_pending_leaf() {
+    let plan = plan(FAN_OUT);
+    let mut facts = AdmissionProjection::default();
+    put(&mut facts, node_of(&plan, "producer"), &[], &[], None);
+    assert_eq!(facts.leaves(), (0, 0, 1));
+}
+
+const HEADER: &str = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n";
+
+#[test]
+fn state_and_evidence_reads_are_refused_when_the_scheduler_is_built() {
+    let state = format!(
+        "{HEADER}[ritual.argument.seed]\nkind = \"json\"\nshape = {{ type = \"string\", max_bytes = 16 }}\ndefault = \"s\"\n\
+         [ritual.argument.limit]\nkind = \"json\"\nshape = {{ type = \"integer\", min = 1, max = 3 }}\ndefault = 2\n\
+         [ritual.summon.a]\ncommand = [\"true\"]\nmax_visits = {{ from = \"invocation.limit\" }}\nagain = {{ producer = \"a\", outcome = \"retry\" }}\n\
+         state.note = {{ kind = \"json\", shape = {{ type = \"string\", max_bytes = 16 }}, initial = \"invocation.seed\", previous = \"a.note\" }}\n\
+         input = [{{ from = \"a.state.note\", target = \"/in/note.json\", access = \"read\" }}]\n\
+         binding = [{{ kind = \"create\", path = \"/out/\" }}]\n\
+         slots.note = {{ path = \"/out/note.json\", kind = \"json\", shape = {{ type = \"string\", max_bytes = 16 }} }}\n\
+         outcomes.retry = {{ exit = 75 }}\noutcomes.ok = {{ exit = 0 }}\n"
+    );
+    assert!(refused(&state).contains("state"), "{state}");
+    let evidence = format!(
+        "{HEADER}[ritual.summon.a]\ncommand = [\"true\"]\nbinding = [{{ kind = \"create\", path = \"/out/\" }}]\n\
+         slots.report = {{ path = \"/out/report\", kind = \"file\" }}\n\
+         [ritual.summon.b]\ncommand = [\"true\"]\nwhen = {{ producer = \"a\", disposition = \"execution_failed\" }}\n\
+         input = [{{ evidence-from = \"a.report\", target = \"/in/report\", access = \"read\", optional = true }}]\n"
+    );
+    assert!(refused(&evidence).contains("evidence"), "{evidence}");
+}
+
+const DISPOSITIONS: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "dispositions"
+entries = ["a", "k"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.a]
+command = ["true"]
+[ritual.summon.k]
+command = ["true"]
+outcomes.x = { exit = 0 }
+outcomes.y = { exit = 1 }
+[ritual.summon.crashed]
+command = ["true"]
+when = { producer = "a", disposition = "execution_failed" }
+[ritual.summon.reads]
+command = ["true"]
+input = [{ from = "a.disposition", target = "/in/a.json", access = "read" }]
+[ritual.summon.guarded]
+command = ["true"]
+when = { producer = "k", disposition = "resolved" }
+input = [{ from = "a.disposition", target = "/in/a.json", access = "read", when = { producer = "k", outcome = "x" } }]
+"#;
+
+#[test]
+fn disposition_conditions_and_reads_take_any_settled_result() {
+    let run = run(DISPOSITIONS, &[], |node, _| match node {
+        "a" => failed(Disposition::ExecutionFailed),
+        "k" => resolved(&["x"], &[]),
+        _ => resolved(&[], &[]),
+    });
+    for node in ["crashed", "reads", "guarded"] {
+        assert_eq!(run.count(node), 1, "{node}");
+    }
+    let resolved_run = self::run(DISPOSITIONS, &[], |_, _| resolved(&["x"], &[]));
+    assert_eq!(resolved_run.count("crashed"), 0);
+    assert_eq!(resolved_run.count("reads"), 1);
+
+    // A disposition read of a pending producer waits.
+    let plan = plan(DISPOSITIONS);
+    let mut facts = AdmissionProjection::default();
+    put(&mut facts, node_of(&plan, "a"), &[], &[], None);
+    let scheduler = ConsumerScheduler::new(&plan, Vec::new()).unwrap();
+    assert!(scheduler
+        .decide(&facts)
+        .unwrap()
+        .iter()
+        .all(|decision| !matches!(decision, ConsumerDecision::Admit(admission) if admission.node == node_of(&plan, "reads"))));
+}
+
+const AMBIGUOUS: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "ambiguous"
+entries = ["p"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.p]
+command = ["true"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.value = { path = "/out/value", kind = "file" }
+[ritual.summon.x]
+command = ["true"]
+input = [{ from = "p.value", target = "/in/value", access = "read" }]
+[ritual.summon.y]
+command = ["true"]
+when = { producer = "x", disposition = "resolved" }
+input = [{ from = "p.value", target = "/in/value", access = "read" }]
+[ritual.argument.limit]
+kind = "json"
+shape = { type = "integer", min = 1, max = 4 }
+default = 2
+[ritual.summon.attempt]
+command = ["true"]
+max_visits = { from = "invocation.limit" }
+when = { producer = "x", disposition = "resolved" }
+again = { producer = "attempt", outcome = "retry" }
+input = [{ from = "p.value", target = "/in/value", access = "read" }]
+outcomes.retry = { exit = 75 }
+"#;
+
+#[test]
+fn two_unordered_producer_facts_on_a_walk_are_an_ambiguity_fault() {
+    let plan = plan(AMBIGUOUS);
+    let p = node_of(&plan, "p");
+    let mut facts = AdmissionProjection::default();
+    let one = put(&mut facts, p, &[], &[], Some(resolved(&[], &["value"])));
+    let two = put(&mut facts, p, &[], &[], Some(resolved(&[], &["value"])));
+    let x = put(
+        &mut facts,
+        node_of(&plan, "x"),
+        &[one],
+        &[one, two],
+        Some(resolved(&[], &[])),
+    );
+    let budgets = vec![2; plan.loops().len()];
+    let scheduler = ConsumerScheduler::new(&plan, budgets.clone()).unwrap();
+    assert!(matches!(
+        scheduler.decide(&facts),
+        Err(AdmissionFault::Ambiguous(_))
+    ));
+    // The same walk from a later visit's `again`.
+    let attempt = node_of(&plan, "attempt");
+    let loop_index = plan.nodes()[attempt].entry_of.unwrap();
+    let mut facts = AdmissionProjection::default();
+    let one = put(&mut facts, p, &[], &[], Some(resolved(&[], &["value"])));
+    let two = put(&mut facts, p, &[], &[], Some(resolved(&[], &["value"])));
+    let x = {
+        let _ = x;
+        put(
+            &mut facts,
+            node_of(&plan, "x"),
+            &[one],
+            &[one, two],
+            Some(resolved(&[], &[])),
+        )
+    };
+    put(
+        &mut facts,
+        node_of(&plan, "y"),
+        &[x],
+        &[one],
+        Some(resolved(&[], &[])),
+    );
+    put_at(
+        &mut facts,
+        attempt,
+        vec![(loop_index, 1)],
+        &[x],
+        &[one],
+        Some(resolved(&["retry"], &[])),
+    );
+    let scheduler = ConsumerScheduler::new(&plan, budgets).unwrap();
+    assert!(matches!(
+        scheduler.decide(&facts),
+        Err(AdmissionFault::Ambiguous(_))
+    ));
+}
+
+#[test]
+fn cohort_members_on_different_anchors_are_different_occurrences() {
+    let plan = plan(QUORUM);
+    let seed = node_of(&plan, "seed");
+    let mut facts = AdmissionProjection::default();
+    let first = put(&mut facts, seed, &[], &[], Some(resolved(&[], &["value"])));
+    let second = put(&mut facts, seed, &[], &[], Some(resolved(&[], &["value"])));
+    put(
+        &mut facts,
+        node_of(&plan, "one"),
+        &[first],
+        &[first],
+        Some(resolved(&["approve"], &[])),
+    );
+    put(
+        &mut facts,
+        node_of(&plan, "two"),
+        &[second],
+        &[second],
+        Some(resolved(&["approve"], &[])),
+    );
+    put(
+        &mut facts,
+        node_of(&plan, "three"),
+        &[second],
+        &[second],
+        Some(resolved(&["approve"], &[])),
+    );
+    let scheduler = ConsumerScheduler::new(&plan, Vec::new()).unwrap();
+    let decisions = scheduler.decide(&facts).unwrap();
+    assert!(
+        decisions
+            .iter()
+            .all(|decision| !matches!(decision, ConsumerDecision::Cohort { .. }))
+    );
+}
+
+#[test]
+fn a_guard_waits_for_its_classifier_in_the_current_occurrence() {
+    let plan = plan(GUARDED);
+    let join = node_of(&plan, "join");
+    let admitted = |facts: &AdmissionProjection| {
+        ConsumerScheduler::new(&plan, Vec::new())
+            .unwrap()
+            .decide(facts)
+            .unwrap()
+            .iter()
+            .any(|decision| matches!(decision, ConsumerDecision::Admit(admission) if admission.node == join))
+    };
+    let classify = node_of(&plan, "classify");
+    let mut facts = AdmissionProjection::default();
+    let gate = put(&mut facts, classify, &[], &[], None);
+    assert!(!admitted(&facts), "a pending classifier");
+    facts
+        .settle(gate, failed(Disposition::ExecutionFailed))
+        .unwrap();
+    assert!(
+        !admitted(&facts),
+        "a failed classifier is not a negative outcome"
+    );
+    let mut facts = AdmissionProjection::default();
+    put(
+        &mut facts,
+        classify,
+        &[],
+        &[],
+        Some(resolved(&["pick"], &[])),
+    );
+    assert!(!admitted(&facts), "a selected producer that has not run");
+}

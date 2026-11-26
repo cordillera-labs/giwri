@@ -7686,3 +7686,217 @@ fn branch_recovery_rejects_nonleaf_and_cross_graph_parentage() {
         Err(RecoveryFailure::InvalidBranch { .. })
     ));
 }
+
+fn consumer_control(
+    decisions: Vec<crate::AdmissionRecord>,
+    visits: Vec<crate::LoopVisitRecord>,
+) -> SelectedControlRecords {
+    SelectedControlRecords {
+        admission_decisions: decisions,
+        loop_visits: visits,
+        route_decisions: Vec::new(),
+        edge_obligations: Vec::new(),
+        join_decisions: Vec::new(),
+        terminal_occurrences: Vec::new(),
+        group_stops: Vec::new(),
+        resolution_facts: Vec::new(),
+        waking_results: Vec::new(),
+        reuse_decisions: Vec::new(),
+        terminal_dispositions: Vec::new(),
+        capture_records: Vec::new(),
+    }
+}
+
+/// One consumer admission naming `activation`, minting `visit` when given.
+fn consumer_decision(
+    id: RecordId,
+    owner: RecordId,
+    consumer: &str,
+    kind: crate::AdmissionKind,
+    anchors: Vec<RecordId>,
+    activation: RecordId,
+    visit: Option<RecordId>,
+) -> crate::AdmissionRecord {
+    crate::AdmissionRecord::new(
+        id,
+        crate::AdmissionParts {
+            owner,
+            key: crate::AdmissionRecordKey::new(
+                owner,
+                Name::new(consumer).unwrap(),
+                Vec::new(),
+                anchors,
+            )
+            .unwrap(),
+            kind,
+            alternative: Vec::new(),
+            evidence: Vec::new(),
+            activation,
+            resolved_inputs: RecordId::generate(RecordKind::ResolvedInputSet),
+            visit,
+        },
+    )
+    .unwrap()
+}
+
+fn consumer_activation(
+    owner: RecordId,
+    consumer: &str,
+    decision: &crate::AdmissionRecord,
+    visit: Option<RecordId>,
+) -> ActivationRecord {
+    ActivationRecord::admitted(
+        decision.activation(),
+        owner,
+        Name::new(consumer).unwrap(),
+        decision.id(),
+        visit,
+        crate::record_encoding::current_timestamp(),
+    )
+    .unwrap()
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "each refusal of the consumer lineage law beside the lineage it breaks"
+)]
+fn a_consumer_branch_holds_only_lineage_its_admissions_state() {
+    use crate::AdmissionKind::{Again, FirstVisit, When};
+    let first = crate::loop_visit_record::tests_support_visit();
+    let owner = first.continuation();
+    let continuations = HashMap::new();
+    let entry_id = RecordId::generate(RecordKind::Activation);
+    let decision = || RecordId::generate(RecordKind::AdmissionDecision);
+    let entry = consumer_decision(
+        decision(),
+        owner,
+        "attempt",
+        FirstVisit,
+        Vec::new(),
+        entry_id,
+        Some(first.id()),
+    );
+    let again_id = RecordId::generate(RecordKind::Activation);
+    let again_decision = decision();
+    let second = crate::LoopVisitRecord::next_admitted(
+        RecordId::generate(RecordKind::LoopVisit),
+        owner,
+        &first,
+        again_decision,
+        crate::record_encoding::current_timestamp(),
+    )
+    .unwrap();
+    let again = consumer_decision(
+        again_decision,
+        owner,
+        "attempt",
+        Again,
+        vec![entry_id],
+        again_id,
+        Some(second.id()),
+    );
+    let activations = vec![
+        consumer_activation(owner, "attempt", &entry, Some(first.id())),
+        consumer_activation(owner, "attempt", &again, Some(second.id())),
+    ];
+    let sound = consumer_control(
+        vec![entry.clone(), again.clone()],
+        vec![first.clone(), second.clone()],
+    );
+    validate_consumer_lineage(&activations, &sound, &continuations)
+        .expect("an entry and its next visit are a sound consumer lineage");
+
+    let refusal = |activations: &[ActivationRecord], control: &SelectedControlRecords| {
+        validate_consumer_lineage(activations, control, &continuations)
+            .expect_err("the lineage is refused")
+            .to_string()
+    };
+    // The same admission recorded twice, and a different body for its key.
+    let duplicate = crate::AdmissionRecord::decode(&entry.to_canonical_bytes()).unwrap();
+    assert!(
+        refusal(
+            &activations,
+            &consumer_control(vec![entry.clone(), duplicate], Vec::new())
+        )
+        .contains("second occurrence")
+    );
+    let rival = consumer_decision(
+        decision(),
+        owner,
+        "attempt",
+        When,
+        Vec::new(),
+        entry_id,
+        None,
+    );
+    assert!(
+        refusal(
+            &activations,
+            &consumer_control(vec![entry.clone(), rival], Vec::new())
+        )
+        .contains("divergent")
+    );
+    // A decision whose Activation is missing; an Activation with no decision.
+    assert!(refusal(&activations[..1], &sound).contains("does not name"));
+    assert!(
+        refusal(
+            &activations,
+            &consumer_control(vec![entry.clone()], Vec::new())
+        )
+        .contains("no AdmissionDecision")
+    );
+    // A visit no decision mints, and one minted out of order.
+    let stray = consumer_control(
+        vec![entry.clone(), again.clone()],
+        vec![
+            first.clone(),
+            second.clone(),
+            crate::loop_visit_record::tests_support_visit(),
+        ],
+    );
+    assert!(refusal(&activations, &stray).contains("not minted"));
+    let unordered = consumer_control(vec![again.clone()], vec![second.clone()]);
+    assert!(refusal(&activations[1..], &unordered).contains("not minted"));
+
+    // No producer-routed control family belongs to a consumer branch.
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    fixture.activation(root);
+    let admission = fixture
+        .registry
+        .enumerate(Some(RecordKind::Activation))
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    let source =
+        ActivationRecord::decode(&fixture.content.load(&admission.digest()).unwrap()).unwrap();
+    let disposition = TerminalDisposition::new(
+        RecordId::generate(RecordKind::TerminalDisposition),
+        source.activation_id(),
+        giwri_grammar::Disposition::ExecutionFailed,
+    );
+    let waking_result = RecordId::generate(RecordKind::WakingResult);
+    let route = RouteDecisionRecord::new(
+        RecordId::generate(RecordKind::RouteDecision),
+        &source,
+        &crate::ActivationFate::Terminal(disposition.clone()),
+        None,
+        None,
+        Some(waking_result),
+        vec![
+            EvaluatedRouteFact::Disposition {
+                fate: disposition.id(),
+            },
+            EvaluatedRouteFact::Attempt { waking_result },
+        ],
+        RouteDecisionMatch::NoMatch,
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let mut routed = consumer_control(Vec::new(), Vec::new());
+    routed.route_decisions.push(route);
+    assert!(refusal(&[], &routed).contains("producer-routed"));
+}
