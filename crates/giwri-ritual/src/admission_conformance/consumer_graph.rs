@@ -534,3 +534,22 @@ fn an_optional_input_with_no_graph_producer_is_never_undeliverable() {
         [&(n("reader"), 1)]
     );
 }
+
+#[test]
+fn a_template_reads_its_expansion_item_only_as_an_input() {
+    let ritual = |worker: &str| {
+        let text = format!(
+            "name='r'\nentries=['source']\n[summon.source]\ncommand=['true']\nslots.items={{kind='collection',path='/out'}}\n[summon.worker]\ncommand=['true']\n{worker}\n[expansion.site]\ntemplate='worker'\ncollection='source.items'\nkey='id'\n"
+        );
+        let value: toml::Value = toml::from_str(&text).unwrap();
+        ConsumerGraph::from_ritual(
+            &giwri_grammar::ConsumerRitual::from_authored(&value, "ritual").unwrap(),
+        )
+    };
+    let input = "input=[{from='expansion.item',target='/item',access='read'}]";
+    assert!(ritual(input).is_ok());
+    assert!(matches!(
+        ritual(&format!("{input}\nwhen={{value='expansion.item',eq=1}}")),
+        Err(ConsumerGraphError::InvalidTemplateItem { count: 2, .. })
+    ));
+}

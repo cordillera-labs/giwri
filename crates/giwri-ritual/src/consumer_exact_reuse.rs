@@ -75,10 +75,13 @@ pub fn validate_exact_reuse(
                 let ConsumerGraphNode::Named(name) = node else {
                     continue;
                 };
-                let Some(summon) = ritual.summons.get(&name) else {
-                    continue;
-                };
-                for dependency in consumer_dependencies(&summon.control) {
+                // Only a Summon feeds through its own dependencies.
+                for dependency in ritual
+                    .summons
+                    .get(&name)
+                    .into_iter()
+                    .flat_map(|summon| consumer_dependencies(&summon.control))
+                {
                     if dependency.usage != ConsumerDependencyUse::When {
                         continue;
                     }

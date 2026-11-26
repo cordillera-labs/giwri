@@ -936,10 +936,6 @@ impl<'plan> ConsumerScheduler<'plan> {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "each source class's pinning rule is stated once, beside the others"
-    )]
     fn pin_inputs(
         &self,
         facts: &AdmissionProjection,
@@ -956,12 +952,10 @@ impl<'plan> ConsumerScheduler<'plan> {
                 let Some((gate, result)) = self
                     .current_occurrence(facts, *classifier, scope)?
                     .and_then(|gate| Some((gate, facts.settled_result(gate)?)))
+                    .filter(|(_, result)| result.disposition == Disposition::Resolved)
                 else {
                     return Ok(None);
                 };
-                if result.disposition != Disposition::Resolved {
-                    return Ok(None);
-                }
                 let proof = GuardProof {
                     classifier: gate,
                     label: label.clone(),

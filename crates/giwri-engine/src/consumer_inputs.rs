@@ -309,6 +309,20 @@ mod tests {
     }
 
     #[test]
+    fn a_visit_count_beyond_u32_is_refused() {
+        let set = empty_set()
+            .with_admission(vec![AdmittedInput::VisitLimit(3)])
+            .unwrap();
+        let text = String::from_utf8(set.to_canonical_bytes()).unwrap();
+        let changed = text.replace("\"limit\":3", "\"limit\":99999999999");
+        assert_ne!(changed, text);
+        assert!(matches!(
+            ResolvedInputSet::decode(changed.as_bytes()),
+            Err(RecordDecodeError::UnexpectedShape { member, .. }) if member == "limit"
+        ));
+    }
+
+    #[test]
     fn a_guard_naming_a_classifier_of_another_family_is_refused() {
         let pin = AdmittedInput::Absent {
             guard: Some(InputGuardProof {

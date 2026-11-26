@@ -18,8 +18,9 @@ fn parses_nested_alternatives_and_settled_facts() {
 
 #[test]
 fn parses_comparisons_and_details() {
+    let comparison = parse("value = 'gate.verdict.answer'\neq = 'yes'").unwrap();
     assert!(matches!(
-        parse("value = 'gate.verdict.answer'\neq = 'yes'").unwrap(),
+        comparison,
         AdmissionPredicate::Atom(AdmissionAtom::Value { .. })
     ));
     assert!(matches!(parse("producer = 'build'\ndisposition = 'contract_failed'\ndetail = { code = 'slot_missing', slot = 'file' }").unwrap(), AdmissionPredicate::Atom(AdmissionAtom::Disposition { .. })));

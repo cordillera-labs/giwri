@@ -64,3 +64,8 @@ fn every_kind_of_producer_has_a_disposition() {
         assert_eq!(predicates(&predicate), Ok(()), "{predicate}");
     }
 }
+
+#[test]
+fn a_value_test_on_an_invocation_argument_names_no_producer() {
+    assert_eq!(predicates("{value='invocation.n',eq=1}"), Ok(()));
+}

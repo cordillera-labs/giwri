@@ -919,6 +919,15 @@ mod outcome_set_tests {
             decode("\"outcomes\":[\"a\"]", "\"outcome\":\"a\""),
             RecordDecodeError::Malformed(_)
         ));
+        assert_eq!(
+            decode(
+                "\"outcome_selection\":",
+                "\"outcome\":\"a\",\"outcome_selection\":"
+            ),
+            RecordDecodeError::Malformed(
+                "schema 4 ActivationResolution states an outcome set, never one outcome".to_owned()
+            )
+        );
         assert!(matches!(
             decode("\"exit_code\":7", "\"exit_code\":99999999999"),
             RecordDecodeError::UnexpectedShape { .. }

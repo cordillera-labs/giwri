@@ -1202,7 +1202,7 @@ where
                 .clone()
         })
         .collect::<Vec<_>>();
-    let control = decode_selected_control_records(content, &selected_records)?;
+    let control = decode_selected_control_records(content, &selected_records, &ownership)?;
     validate_selected_substitution_outcomes(&control, &ownership.resolution_facts)?;
     validate_selected_attempt_outcomes(&control)?;
     validate_selected_group_stops(&control.group_stops, &member_ids, &continuations)?;
@@ -2478,6 +2478,12 @@ struct BranchOwnership {
     waking_record: HashMap<WakingId, (RecordId, RecordId, ActivationId)>,
     runtime_owner: HashMap<RecordId, RecordId>,
     resolution_facts: HashMap<RecordId, ActivationResolutionFacts>,
+    /// The typed bodies of the families recovery validates on the selected
+    /// branch, decoded once here and reused rather than read a second time.
+    waking_results: HashMap<RecordId, WakingResultRoutingFacts>,
+    reuse_decisions: HashMap<RecordId, ReuseDecision>,
+    admission_decisions: HashMap<RecordId, crate::AdmissionRecord>,
+    group_stops: HashMap<RecordId, crate::GroupStopRecord>,
 }
 
 impl BranchOwnership {
@@ -2706,13 +2712,15 @@ impl BranchOwnership {
                         ReuseDecision::decode,
                         super::reuse_decision::ReuseDecision::id,
                     )?;
-                    OwnerFact {
+                    let fact = OwnerFact {
                         owner: value.continuation().map(continuation_record_id),
                         activation: Some(value.activation()),
                         legacy_root_owner: true,
                         joined_record: None,
                         other_joined_record: None,
-                    }
+                    };
+                    ownership.reuse_decisions.insert(registered.id(), value);
+                    fact
                 }
                 RecordKind::ActivationResolution => {
                     let value = decode_admitted_identity(
@@ -2767,8 +2775,8 @@ impl BranchOwnership {
                     let value = decode_admitted_identity(
                         content,
                         registered,
-                        WakingResultFacts::validated,
-                        super::exec_records::WakingResultFacts::id,
+                        WakingResultRoutingFacts::decode,
+                        WakingResultRoutingFacts::id,
                     )?;
                     let joined = ownership.waking_record.get(&value.waking()).copied();
                     if let Some((_, _, activation)) = joined
@@ -2782,13 +2790,15 @@ impl BranchOwnership {
                             activation
                         )));
                     }
-                    OwnerFact {
+                    let fact = OwnerFact {
                         owner: joined.map(|(_, owner, _)| owner),
                         activation: Some(value.activation()),
                         legacy_root_owner: false,
                         joined_record: joined.map(|(id, _, _)| id),
                         other_joined_record: None,
-                    }
+                    };
+                    ownership.waking_results.insert(registered.id(), value);
+                    fact
                 }
                 RecordKind::RuntimeResolutionResult => {
                     let value = decode_admitted_identity(
@@ -2864,13 +2874,15 @@ impl BranchOwnership {
                     )?;
                     // The writer places the decision in one lineage; the
                     // scope continuation in its key is what siblings share.
-                    OwnerFact {
+                    let fact = OwnerFact {
                         owner: Some(value.owner()),
                         activation: Some(execution_activation_id(value.activation())),
                         legacy_root_owner: false,
                         joined_record: Some(value.resolved_inputs()),
                         other_joined_record: value.visit(),
-                    }
+                    };
+                    ownership.admission_decisions.insert(registered.id(), value);
+                    fact
                 }
                 RecordKind::Exhaustion => {
                     let value = decode_consumer_fact(
@@ -2927,13 +2939,15 @@ impl BranchOwnership {
                     // The writer places the stop in one lineage. The scope
                     // continuation is the causal key siblings share, so it
                     // never decides membership.
-                    OwnerFact {
+                    let fact = OwnerFact {
                         owner: Some(value.continuation()),
                         activation: None,
                         legacy_root_owner: false,
                         joined_record: None,
                         other_joined_record: None,
-                    }
+                    };
+                    ownership.group_stops.insert(registered.id(), value);
+                    fact
                 }
                 // The first ownership passes inserted these three families.
                 // Other families have no execution-segment owner fact.
@@ -3078,9 +3092,29 @@ where
         .collect()
 }
 
+/// The selected records of one family, as `BranchOwnership` already decoded
+/// them from this same registry snapshot.
+fn decoded_by_ownership<T: Clone>(
+    selected: &[RegisteredRecord],
+    kind: RecordKind,
+    decoded: &HashMap<RecordId, T>,
+) -> Vec<T> {
+    selected
+        .iter()
+        .filter(|registered| registered.kind() == kind)
+        .map(|registered| {
+            decoded
+                .get(&registered.id())
+                .expect("BranchOwnership decoded every admitted record of this family")
+                .clone()
+        })
+        .collect()
+}
+
 fn decode_selected_control_records<P>(
     content: &ContentStore<P>,
     selected: &[RegisteredRecord],
+    ownership: &BranchOwnership,
 ) -> Result<SelectedControlRecords, RecoveryFailure>
 where
     P: PhysicalObjectStore,
@@ -3121,20 +3155,12 @@ where
             TerminalOccurrenceRecord::decode,
             TerminalOccurrenceRecord::id,
         )?,
-        group_stops: decode_selected_family(
-            content,
-            selected,
-            RecordKind::GroupStop,
-            crate::GroupStopRecord::decode,
-            crate::GroupStopRecord::id,
-        )?,
-        admission_decisions: decode_selected_family(
-            content,
+        group_stops: decoded_by_ownership(selected, RecordKind::GroupStop, &ownership.group_stops),
+        admission_decisions: decoded_by_ownership(
             selected,
             RecordKind::AdmissionDecision,
-            crate::AdmissionRecord::decode,
-            crate::AdmissionRecord::id,
-        )?,
+            &ownership.admission_decisions,
+        ),
         resolution_facts: decode_selected_family(
             content,
             selected,
@@ -3142,20 +3168,16 @@ where
             ActivationResolutionFacts::decode,
             ActivationResolutionFacts::id,
         )?,
-        waking_results: decode_selected_family(
-            content,
+        waking_results: decoded_by_ownership(
             selected,
             RecordKind::WakingResult,
-            WakingResultRoutingFacts::decode,
-            WakingResultRoutingFacts::id,
-        )?,
-        reuse_decisions: decode_selected_family(
-            content,
+            &ownership.waking_results,
+        ),
+        reuse_decisions: decoded_by_ownership(
             selected,
             RecordKind::ReuseDecision,
-            ReuseDecision::decode,
-            ReuseDecision::id,
-        )?,
+            &ownership.reuse_decisions,
+        ),
         terminal_dispositions: decode_selected_family(
             content,
             selected,

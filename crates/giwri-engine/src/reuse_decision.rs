@@ -1319,13 +1319,11 @@ mod tests {
             ),
         ];
         for refused in unreadable {
-            assert!(
-                matches!(
-                    &refused,
-                    SubstitutionError::Group(SubstitutionGroupError::SourceUnreadable { .. })
-                ),
-                "{refused:?}"
+            let unreadable = matches!(
+                &refused,
+                SubstitutionError::Group(SubstitutionGroupError::SourceUnreadable { .. })
             );
+            assert!(unreadable, "{refused:?}");
             assert!(
                 refused
                     .to_string()
@@ -1345,13 +1343,11 @@ mod tests {
             },
             Some("accepted"),
         );
-        assert!(
-            matches!(
-                &refused,
-                SubstitutionError::Group(SubstitutionGroupError::OutcomeEvidenceUnavailable { .. })
-            ),
-            "{refused:?}"
+        let unavailable = matches!(
+            &refused,
+            SubstitutionError::Group(SubstitutionGroupError::OutcomeEvidenceUnavailable { .. })
         );
+        assert!(unavailable, "{refused:?}");
         assert!(
             refused
                 .to_string()

@@ -49,12 +49,11 @@ impl<N: Ord + Clone> AdmissionSkeleton<N> {
         for node in nodes {
             let mut reached = BTreeSet::new();
             let mut pending = vec![node.clone()];
+            // Every node, and so every successor, has an adjacency entry.
             while let Some(current) = pending.pop() {
-                if let Some(next) = adjacency.get(&current) {
-                    for successor in next {
-                        if reached.insert(successor.clone()) {
-                            pending.push(successor.clone());
-                        }
+                for successor in &adjacency[&current] {
+                    if reached.insert(successor.clone()) {
+                        pending.push(successor.clone());
                     }
                 }
             }

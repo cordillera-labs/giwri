@@ -827,6 +827,10 @@ mod tests {
                 format!("\"scope_path\":[\"{path}\"]"),
                 format!("\"scope_path\":[\"{path}\",\"{path}\"]"),
             ),
+            (
+                format!("\"scope_path\":[\"{path}\"]"),
+                "\"scope_path\":[7]".to_owned(),
+            ),
         ] {
             let changed = text.replacen(&from, &to, 1);
             assert_ne!(changed, text, "{from}");

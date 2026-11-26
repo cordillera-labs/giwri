@@ -2001,16 +2001,54 @@ impl BranchFixture {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the fixture admits one complete attempt-to-resolution group in its durable order"
-)]
 fn admit_attempt_resolution(
     fixture: &BranchFixture,
     activation_record: RecordId,
     continuation: RecordId,
     physical_outcome: TerminalOutcome,
     selection: crate::OutcomeSelectionEvidence,
+) -> (WakingId, Vec<RecordId>, RecordId, RecordId) {
+    admit_shaped_attempt_resolution(
+        fixture,
+        activation_record,
+        continuation,
+        physical_outcome,
+        selection,
+        &AttemptShape::default(),
+    )
+}
+
+/// How an admitted attempt departs from the one its resolution describes.
+struct AttemptShape {
+    classification: TerminalClassification,
+    /// Whether the resolution names another admitted Activation than the
+    /// attempt's.
+    resolution_elsewhere: bool,
+    /// How many `WakingResult`s the Waking has.
+    results: usize,
+}
+
+impl Default for AttemptShape {
+    fn default() -> Self {
+        Self {
+            classification: TerminalClassification::resolved(),
+            resolution_elsewhere: false,
+            results: 1,
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fixture admits one complete attempt-to-resolution group in its durable order"
+)]
+fn admit_shaped_attempt_resolution(
+    fixture: &BranchFixture,
+    activation_record: RecordId,
+    continuation: RecordId,
+    physical_outcome: TerminalOutcome,
+    selection: crate::OutcomeSelectionEvidence,
+    shape: &AttemptShape,
 ) -> (WakingId, Vec<RecordId>, RecordId, RecordId) {
     let activation = ActivationId::from_uuid(activation_record.as_uuid()).unwrap();
     let ritual = crate::runtime_fixture::shared_graph();
@@ -2089,31 +2127,38 @@ fn admit_attempt_resolution(
     let waking_record = Waking::id(&waking);
     fixture.admit(waking_record, Waking::DOMAIN, &waking.to_canonical_bytes());
 
-    let waking_result = WakingResult::new(
-        RecordId::generate(RecordKind::WakingResult),
-        waking_id,
-        activation,
-        TerminalClassification::resolved(),
-        AttemptOutcome::Ended(physical_outcome),
-        Vec::new(),
-        crate::StdioFacts::undrained(),
-        EvidenceRetention::Always,
-        Vec::new(),
-        CleanupOutcome::Removed,
-        crate::secret_resolution::SecretDeliveryProvenance::default(),
-        ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Unknown),
-        ObservationDuration::from_millis(9_000),
-    );
-    let result_id = waking_result.id();
-    fixture.admit(
-        result_id,
-        WakingResult::DOMAIN,
-        &waking_result.to_canonical_bytes(),
-    );
+    let mut result_id = RecordId::generate(RecordKind::WakingResult);
+    for _ in 0..shape.results {
+        let waking_result = WakingResult::new(
+            RecordId::generate(RecordKind::WakingResult),
+            waking_id,
+            activation,
+            shape.classification.clone(),
+            AttemptOutcome::Ended(physical_outcome),
+            Vec::new(),
+            crate::StdioFacts::undrained(),
+            EvidenceRetention::Always,
+            Vec::new(),
+            CleanupOutcome::Removed,
+            crate::secret_resolution::SecretDeliveryProvenance::default(),
+            ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Unknown),
+            ObservationDuration::from_millis(9_000),
+        );
+        result_id = waking_result.id();
+        fixture.admit(
+            result_id,
+            WakingResult::DOMAIN,
+            &waking_result.to_canonical_bytes(),
+        );
+    }
 
     let resolution = ActivationResolution::new(
         RecordId::generate(RecordKind::ActivationResolution),
-        activation,
+        if shape.resolution_elsewhere {
+            ActivationId::from_uuid(fixture.activation(continuation).as_uuid()).unwrap()
+        } else {
+            activation
+        },
         Basis::Waking(waking_id),
         Vec::new(),
     );
@@ -2233,7 +2278,7 @@ fn branch_ownership_decodes_every_control_record_family() {
     let fixture = BranchFixture::new();
     let (_, root) = fixture.graph_and_root();
     let recovered = fixture.recover(root).expect("the pinned root recovers");
-    let empty = decode_selected_control_records(&fixture.content, &[])
+    let empty = decode_selected_control_records(&fixture.content, &[], &BranchOwnership::default())
         .expect("an empty selection decodes as an empty control projection");
     assert_eq!(empty.loop_visits.len(), 0);
     assert_eq!(empty.route_decisions.len(), 0);
@@ -2412,7 +2457,9 @@ fn selected_control_record_decoder_propagates_each_family_error() {
         RecordKind::Capture,
     ] {
         let registered = RegisteredRecord::new(RecordId::generate(kind), body.digest());
-        let Err(error) = decode_selected_control_records(&content, &[registered]) else {
+        let Err(error) =
+            decode_selected_control_records(&content, &[registered], &BranchOwnership::default())
+        else {
             panic!("a selected malformed control record must fail its family decoder");
         };
         assert_ne!(error.to_string(), "");
@@ -7899,4 +7946,202 @@ fn a_consumer_branch_holds_only_lineage_its_admissions_state() {
     let mut routed = consumer_control(Vec::new(), Vec::new());
     routed.route_decisions.push(route);
     assert!(refusal(&[], &routed).contains("producer-routed"));
+}
+
+#[test]
+fn branch_recovery_ties_selection_evidence_to_exactly_one_matching_resolved_result() {
+    for (shape, refusal) in [
+        (
+            AttemptShape {
+                results: 0,
+                ..AttemptShape::default()
+            },
+            "but no admitted WakingResult for Waking",
+        ),
+        (
+            AttemptShape {
+                results: 2,
+                ..AttemptShape::default()
+            },
+            "has 2 admitted WakingResults",
+        ),
+        (
+            AttemptShape {
+                resolution_elsewhere: true,
+                ..AttemptShape::default()
+            },
+            "but its WakingResult names",
+        ),
+        (
+            AttemptShape {
+                classification: TerminalClassification::detailed(
+                    crate::DispositionDetail::nonzero_exit(7),
+                ),
+                ..AttemptShape::default()
+            },
+            "is not resolved",
+        ),
+    ] {
+        let fixture = BranchFixture::new();
+        let (_graph, root) = fixture.graph_and_root();
+        let activation = fixture.activation_named(root, "only");
+        admit_shaped_attempt_resolution(
+            &fixture,
+            activation,
+            root,
+            TerminalOutcome::Exited { code: 7 },
+            crate::OutcomeSelectionEvidence::Exit { exit_code: 7 },
+            &shape,
+        );
+        let error = fixture
+            .recover(root)
+            .expect_err("the selection evidence is not tied to its attempt");
+        assert!(
+            error.to_string().contains(refusal),
+            "expected {refusal:?}, got: {error}"
+        );
+    }
+}
+
+/// A substitution with a selected outcome under each way its provenance can
+/// fail to carry that outcome.
+fn substituted_outcome_refusal(
+    source_outcome: Option<&str>,
+    admit_source: bool,
+    admit_hit: bool,
+) -> String {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let activation = fixture.activation(root);
+    let child = fixture.child(graph, root, vec![activation]);
+    let child_typed = execution_continuation_id(child);
+    let source_id = RecordId::generate(RecordKind::ActivationResolution);
+    let mut source = ActivationResolution::new(
+        source_id,
+        ActivationId::generate(),
+        Basis::Substitution(RecordId::generate(RecordKind::ActivationResolution)),
+        Vec::new(),
+    );
+    if let Some(outcome) = source_outcome {
+        source = source.with_outcome(Name::new(outcome).unwrap());
+    }
+    if admit_source {
+        fixture.admit(
+            source_id,
+            ActivationResolution::DOMAIN,
+            &source.to_canonical_bytes(),
+        );
+    }
+    let mut cut = Vec::new();
+    if admit_hit {
+        let reuse_id = RecordId::generate(RecordKind::ReuseDecision);
+        let key_digest = ContentDigest::compute(DigestDomain::ReuseKey, b"branch reuse key");
+        let reuse = ReuseDecision::new(
+            reuse_id,
+            ActivationId::from_uuid(activation.as_uuid()).unwrap(),
+            Some(ReuseKey::of_recorded(&key_digest.to_string()).unwrap()),
+            ReuseAnswer::Hit {
+                source: source_id,
+                witnesses: 1,
+            },
+        )
+        .in_continuation(child_typed);
+        fixture.admit(reuse_id, ReuseDecision::DOMAIN, &reuse.to_canonical_bytes());
+        cut.push(reuse_id);
+    }
+    let resolution_id = RecordId::generate(RecordKind::ActivationResolution);
+    let substituted = ActivationResolution::of_substitution(
+        resolution_id,
+        ActivationId::from_uuid(activation.as_uuid()).unwrap(),
+        source_id,
+        Vec::new(),
+    )
+    .with_outcome(Name::new("accepted").unwrap())
+    .in_continuation(child_typed);
+    fixture.admit(
+        resolution_id,
+        ActivationResolution::DOMAIN,
+        &substituted.to_canonical_bytes(),
+    );
+    cut.push(resolution_id);
+    let grandchild = fixture.child(graph, child, cut);
+    fixture
+        .recover(grandchild)
+        .expect_err("a substituted outcome without provenance is refused")
+        .to_string()
+}
+
+#[test]
+fn branch_recovery_refuses_a_substituted_outcome_it_cannot_trace() {
+    for (source_outcome, admit_source, admit_hit, refusal) in [
+        (
+            Some("accepted"),
+            true,
+            true,
+            "without recorded selector and exit-code evidence",
+        ),
+        (None, false, true, "has no admitted source"),
+        (
+            Some("accepted"),
+            true,
+            false,
+            "no matching admitted hit decision",
+        ),
+    ] {
+        let failure = substituted_outcome_refusal(source_outcome, admit_source, admit_hit);
+        assert!(
+            failure.contains(refusal),
+            "expected {refusal:?}, got: {failure}"
+        );
+    }
+}
+
+#[test]
+fn branch_ownership_refuses_undecodable_group_results_and_member_claims() {
+    for kind in [RecordKind::GroupResult, RecordKind::MemberClaim] {
+        let fixture = BranchFixture::new();
+        let (_graph, _root) = fixture.graph_and_root();
+        let malformed = RecordId::generate(kind);
+        fixture.admit(malformed, DigestDomain::FileContent, b"not a record body");
+        let admissions = fixture
+            .registry
+            .enumerate(None)
+            .expect("the fixture registry enumerates all admitted records");
+        assert!(matches!(
+            BranchOwnership::read(&fixture.content, &admissions),
+            Err(RecoveryFailure::Undecodable { record, .. }) if record == malformed
+        ));
+    }
+}
+
+#[test]
+fn a_consumer_fact_stating_another_identity_is_refused_as_that_mismatch() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    let body = crate::ExhaustionRecord::new(
+        RecordId::generate(RecordKind::Exhaustion),
+        root,
+        root,
+        Name::new("review").unwrap(),
+        RecordId::generate(RecordKind::LoopVisit),
+    )
+    .unwrap();
+    let admitted = RecordId::generate(RecordKind::Exhaustion);
+    fixture.admit(
+        admitted,
+        crate::ExhaustionRecord::DOMAIN,
+        &body.to_canonical_bytes(),
+    );
+    let admissions = fixture
+        .registry
+        .enumerate(None)
+        .expect("the fixture registry enumerates all admitted records");
+    let failure = BranchOwnership::read(&fixture.content, &admissions)
+        .expect_err("the body states another identity");
+    assert!(
+        failure
+            .to_string()
+            .contains("contains a body stating identity"),
+        "{failure}"
+    );
 }

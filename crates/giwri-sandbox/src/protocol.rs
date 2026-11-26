@@ -2054,7 +2054,10 @@ mod tests {
 
     #[test]
     fn unreadable_overlong_and_non_utf8_control_lines_are_refused() {
-        let broken = read_control_frame(&mut Unreadable).unwrap_err();
+        let mut pipe = Unreadable;
+        assert!(std::io::Read::read(&mut pipe, &mut [0]).is_err());
+        pipe.consume(0);
+        let broken = read_control_frame(&mut pipe).unwrap_err();
         assert_eq!(
             broken,
             field(
@@ -2103,11 +2106,8 @@ mod tests {
             }
         );
         let extra = format!("{REQUEST_HEADER} {version} {BUILD_FINGERPRINT} more\n");
-        assert!(
-            framed_error(extra.as_bytes()).contains("the v7 header has extra fields"),
-            "{}",
-            framed_error(extra.as_bytes())
-        );
+        let error = framed_error(extra.as_bytes());
+        assert!(error.contains("the v7 header has extra fields"), "{error}");
     }
 
     #[test]

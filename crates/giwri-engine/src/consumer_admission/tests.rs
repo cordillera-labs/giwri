@@ -1298,3 +1298,20 @@ fn a_reader_waits_for_a_guard_classifier_its_own_condition_does_not_name() {
         [PinnedInput::Fact { fact, guard: Some(GuardProof { selected: true, .. }), .. }] if *fact == a
     ));
 }
+
+#[test]
+fn an_optional_read_with_no_producer_behind_the_anchors_is_absent() {
+    let plan = plan(PENDING_READ);
+    let mut facts = AdmissionProjection::default();
+    put(
+        &mut facts,
+        node_of(&plan, "b"),
+        &[],
+        &[],
+        Some(resolved(&[], &[])),
+    );
+    let c = node_of(&plan, "c");
+    let admitted = admitted_nodes(&plan, &facts);
+    let reader = admitted.iter().find(|item| item.node == c).unwrap();
+    assert_eq!(reader.inputs, vec![PinnedInput::Absent { guard: None }]);
+}
