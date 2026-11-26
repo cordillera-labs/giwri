@@ -421,7 +421,13 @@ impl<'plan> ConsumerScheduler<'plan> {
             if matches!(node.kind, PlanNodeKind::Site | PlanNodeKind::Gather) {
                 return refusal("expansions");
             }
-            if !node.states.is_empty() {
+            // A continuation-only member is consumed only by back edges, so
+            // it exists only where loop state reads it (`previous`): every
+            // other loop member reaches a back producer by a forward edge,
+            // and an `again` producer also anchors the loop's exhaustion.
+            // Refusing state therefore refuses every continuation-only
+            // member, and this scheduler never has to defer one.
+            if !node.states.is_empty() || node.runs_only_when_continuing {
                 return refusal("loop state");
             }
             if node
@@ -620,9 +626,10 @@ impl<'plan> ConsumerScheduler<'plan> {
         producer: usize,
         scope: &[(usize, u32)],
     ) -> Result<Option<RecordId>, AdmissionFault> {
-        let Some(prefix) = Self::prefix_for(self.node(producer).scope, scope) else {
-            return Ok(None);
-        };
+        // Validation puts a guard's classifier and source in the reader's
+        // scope, so the prefix exists; were it missing, the empty prefix
+        // holds none of a looped producer's facts.
+        let prefix = Self::prefix_for(self.node(producer).scope, scope).unwrap_or_default();
         match Self::facts_at(facts, producer, &prefix).as_slice() {
             [] => Ok(None),
             [only] => Ok(Some(*only)),
@@ -664,20 +671,6 @@ impl<'plan> ConsumerScheduler<'plan> {
             evidence.push(fact);
         }
         Ok(Some(evidence))
-    }
-
-    /// Some `again` alternative of the loop's entry held at the decision
-    /// point of visit `scope`, which is not its final visit.
-    fn continuation_follows(
-        &self,
-        facts: &AdmissionProjection,
-        loop_index: usize,
-        scope: &[(usize, u32)],
-    ) -> Result<bool, AdmissionFault> {
-        if scope.last().map_or(0, |visit| visit.1) >= self.budgets[loop_index] {
-            return Ok(false);
-        }
-        Ok(self.again_holds(facts, loop_index, scope)?.is_some())
     }
 
     fn again_holds(
@@ -921,12 +914,6 @@ impl<'plan> ConsumerScheduler<'plan> {
             else {
                 continue;
             };
-            if node.runs_only_when_continuing {
-                let loop_index = node.scope.expect("a continuation-only member is in a loop");
-                if !self.continuation_follows(facts, loop_index, scope)? {
-                    continue;
-                }
-            }
             let Some(inputs) = self.pin_inputs(facts, consumer, scope, &anchors)? else {
                 continue;
             };
@@ -966,10 +953,10 @@ impl<'plan> ConsumerScheduler<'plan> {
             if let Some((classifier, label)) = &input.guard {
                 // The classification itself must be resolved in this
                 // occurrence: a failed classifier is not a negative outcome.
-                let Some(gate) = self.current_occurrence(facts, *classifier, scope)? else {
-                    return Ok(None);
-                };
-                let Some(result) = facts.settled_result(gate) else {
+                let Some((gate, result)) = self
+                    .current_occurrence(facts, *classifier, scope)?
+                    .and_then(|gate| Some((gate, facts.settled_result(gate)?)))
+                else {
                     return Ok(None);
                 };
                 if result.disposition != Disposition::Resolved {
@@ -986,9 +973,10 @@ impl<'plan> ConsumerScheduler<'plan> {
                 }
                 // A selected producer is mandatory in this occurrence; it
                 // never falls back to an earlier visit.
-                let Some(producer) = input.source.producer() else {
-                    return Ok(None);
-                };
+                let producer = input
+                    .source
+                    .producer()
+                    .expect("validation guards only a producer's slot or disposition");
                 let Some(fact) = self.current_occurrence(facts, producer, scope)? else {
                     return Ok(None);
                 };
@@ -1033,11 +1021,11 @@ impl<'plan> ConsumerScheduler<'plan> {
                 }
                 // Evidence and state sources are refused when the scheduler is
                 // built, so only slot and disposition reads reach this arm.
-                PlanSource::Slot(producer, _)
-                | PlanSource::Disposition(producer)
-                | PlanSource::Evidence(producer)
-                | PlanSource::State(producer) => {
-                    match self.walk(facts, *producer, scope, anchors)? {
+                source => {
+                    let producer = source
+                        .producer()
+                        .expect("a slot or disposition has a producer");
+                    match self.walk(facts, producer, scope, anchors)? {
                         None => Resolved::Absent,
                         Some(fact) => match (&input.source, facts.settled_result(fact)) {
                             (_, None) => Resolved::Pending,

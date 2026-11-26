@@ -52,8 +52,9 @@ test whose source is not a JSON slot; `optional = true` on a source that is not
 a producer's slot, disposition, or retained evidence; a template used by more
 than one Expansion, or one that declares its own admission; a group member that
 belongs to two groups, enters a loop, or lives in another scope than the other
-members; and a guarded input whose reader, classifier, and source are not in one
-scope.
+members; a guarded input whose reader, classifier, and source are not in one
+scope; and a guarded input whose source is not a producer's slot or
+disposition.
 
 ### Planned 0.6 admission and outcome forms
 

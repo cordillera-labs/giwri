@@ -1092,3 +1092,209 @@ fn a_guard_waits_for_its_classifier_in_the_current_occurrence() {
     );
     assert!(!admitted(&facts), "a selected producer that has not run");
 }
+
+#[test]
+fn a_continuation_only_member_comes_only_with_refused_loop_state() {
+    let text = include_str!("../../../giwri-cli/tests/fixtures/admission-review-loop.toml");
+    let plan = plan(text);
+    assert!(
+        plan.nodes()
+            .iter()
+            .any(|node| node.runs_only_when_continuing && node.states.is_empty()),
+        "the fixture's continuation-only member is a stateless reader of loop state"
+    );
+    assert!(refused(text).contains("loop state"));
+}
+
+#[test]
+fn a_cohort_whose_settled_results_satisfy_two_outcomes_is_refused() {
+    let plan = plan(&format!(
+        "{HEADER}[ritual.summon.a]\ncommand = [\"true\"]\noutcomes.pass = {{ exit = 0 }}\noutcomes.fail = {{ exit = 1 }}\n\
+         [ritual.group.g]\nmembers = [\"a\"]\noutcomes.ok = {{ all = \"pass\" }}\noutcomes.bad = {{ at-least = 1, of = \"fail\" }}\n"
+    ));
+    // The validator proved the outcomes exclusive over the results `a` can
+    // settle with; a projection carrying a result outside that alphabet is
+    // refused rather than resolved by choosing one outcome.
+    let mut facts = AdmissionProjection::default();
+    put(
+        &mut facts,
+        node_of(&plan, "a"),
+        &[],
+        &[],
+        Some(resolved(&["fail", "pass"], &[])),
+    );
+    assert_eq!(
+        ConsumerScheduler::new(&plan, Vec::new())
+            .unwrap()
+            .decide(&facts),
+        Err(AdmissionFault::OverlappingCohort(name("g")))
+    );
+}
+
+const CHAIN: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "chain"
+entries = ["a"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.a]
+command = ["true"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.out = { path = "/out/out", kind = "file" }
+[ritual.summon.b]
+command = ["true"]
+input = [{ from = "a.out", target = "/in/out", access = "read" }]
+[ritual.summon.c]
+command = ["true"]
+when = { all = [{ producer = "a", disposition = "resolved" }, { producer = "b", disposition = "resolved" }] }
+input = [{ from = "a.out", target = "/in/out", access = "read", optional = true }]
+"#;
+
+fn admitted_nodes(
+    plan: &ConsumerExecutionPlan,
+    facts: &AdmissionProjection,
+) -> Vec<PlannedAdmission> {
+    ConsumerScheduler::new(plan, Vec::new())
+        .unwrap()
+        .decide(facts)
+        .unwrap()
+        .into_iter()
+        .filter_map(|decision| match decision {
+            ConsumerDecision::Admit(admission) => Some(admission),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_earlier_atom_is_read_behind_the_frontier_it_precedes() {
+    let run = run(CHAIN, &[], |_, _| resolved(&[], &["out"]));
+    let a = run.of("a", 0).id;
+    let c = run.of("c", 0);
+    assert_eq!(c.admission.anchors, vec![run.of("b", 0).id]);
+    assert!(c.admission.evidence.contains(&a));
+    let plan = plan(CHAIN);
+    let (b, c) = (node_of(&plan, "b"), node_of(&plan, "c"));
+    // A frontier fact with nothing behind it cannot prove the earlier atom.
+    let mut facts = AdmissionProjection::default();
+    put(&mut facts, b, &[], &[], Some(resolved(&[], &[])));
+    assert!(
+        admitted_nodes(&plan, &facts)
+            .iter()
+            .all(|item| item.node != c)
+    );
+    // Nor can one whose earlier fact has not settled.
+    let mut facts = AdmissionProjection::default();
+    let pending = put(&mut facts, node_of(&plan, "a"), &[], &[], None);
+    put(
+        &mut facts,
+        b,
+        &[pending],
+        &[pending],
+        Some(resolved(&[], &[])),
+    );
+    assert!(
+        admitted_nodes(&plan, &facts)
+            .iter()
+            .all(|item| item.node != c)
+    );
+}
+
+const PENDING_READ: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "pending-read"
+entries = ["a"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.a]
+command = ["true"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.out = { path = "/out/out", kind = "file" }
+[ritual.summon.b]
+command = ["true"]
+input = [{ from = "a.out", target = "/in/out", access = "read" }]
+[ritual.summon.c]
+command = ["true"]
+when = { producer = "b", disposition = "resolved" }
+input = [{ from = "a.out", target = "/in/out", access = "read", optional = true }]
+"#;
+
+#[test]
+fn an_unsettled_fact_behind_the_anchors_is_an_absent_optional_read() {
+    let plan = plan(PENDING_READ);
+    let mut facts = AdmissionProjection::default();
+    let pending = put(&mut facts, node_of(&plan, "a"), &[], &[], None);
+    put(
+        &mut facts,
+        node_of(&plan, "b"),
+        &[pending],
+        &[pending],
+        Some(resolved(&[], &[])),
+    );
+    let c = node_of(&plan, "c");
+    let admitted = admitted_nodes(&plan, &facts);
+    let reader = admitted.iter().find(|item| item.node == c).unwrap();
+    assert_eq!(reader.inputs, vec![PinnedInput::Absent { guard: None }]);
+}
+
+#[test]
+fn expansions_are_refused_when_the_scheduler_is_built() {
+    let text = format!(
+        "{HEADER}[ritual.summon.a]\ncommand = [\"true\"]\nbinding = [{{ kind = \"create\", path = \"/out/\" }}]\n\
+         slots.items = {{ path = \"/out/items\", kind = \"collection\" }}\n\
+         [ritual.summon.w]\ncommand = [\"true\"]\ninput = [{{ from = \"expansion.item\", target = \"/in/item\", access = \"read\" }}]\n\
+         [ritual.expansion.each]\ntemplate = \"w\"\ncollection = \"a.items\"\nkey = \"id\"\n"
+    );
+    assert!(refused(&text).contains("expansions"), "{text}");
+}
+
+const UNRELATED_GUARD: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "unrelated-guard"
+entries = ["a"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.a]
+command = ["true"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.out = { path = "/out/out", kind = "file" }
+[ritual.summon.k]
+command = ["true"]
+when = { producer = "a", disposition = "resolved" }
+outcomes.pick = { exit = 0 }
+outcomes.no = { exit = 1 }
+[ritual.summon.r]
+command = ["true"]
+when = { producer = "a", disposition = "resolved" }
+input = [{ from = "a.out", target = "/in/out", access = "read", when = { producer = "k", outcome = "pick" } }]
+"#;
+
+#[test]
+fn a_reader_waits_for_a_guard_classifier_its_own_condition_does_not_name() {
+    let plan = plan(UNRELATED_GUARD);
+    let r = node_of(&plan, "r");
+    let mut facts = AdmissionProjection::default();
+    let a = put(
+        &mut facts,
+        node_of(&plan, "a"),
+        &[],
+        &[],
+        Some(resolved(&[], &["out"])),
+    );
+    let k = put(&mut facts, node_of(&plan, "k"), &[a], &[], None);
+    assert!(
+        admitted_nodes(&plan, &facts)
+            .iter()
+            .all(|item| item.node != r)
+    );
+    facts.settle(k, resolved(&["pick"], &[])).unwrap();
+    let admitted = admitted_nodes(&plan, &facts);
+    let reader = admitted.iter().find(|item| item.node == r).unwrap();
+    assert!(matches!(
+        &reader.inputs[..],
+        [PinnedInput::Fact { fact, guard: Some(GuardProof { selected: true, .. }), .. }] if *fact == a
+    ));
+}

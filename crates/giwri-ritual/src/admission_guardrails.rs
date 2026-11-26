@@ -86,11 +86,22 @@ fn under_all(model: &AdmissionModel, reader: usize, group: usize) -> bool {
 }
 
 /// A guarded input is decided by its classifier inside one occurrence, so the
-/// reader, the classifier, and the source must occur together.
+/// reader, the classifier, and the source must occur together. The selected
+/// branch delivers the source producer's current-occurrence slot or
+/// disposition; a value with no producer, or a loop's own ordinal or budget,
+/// has no such occurrence to select.
 fn check_guarded_inputs(model: &AdmissionModel, node: usize, refusals: &mut Vec<ConsumerRefusal>) {
     for input in &model.nodes[node].inputs {
-        let (Some((classifier, _)), Some(producer)) = (&input.guard, input.source.producer())
+        let Some((classifier, _)) = &input.guard else {
+            continue;
+        };
+        let (ModelSource::Slot(producer, _) | ModelSource::Disposition(producer)) = input.source
         else {
+            refusals.push(ConsumerRefusal::new(
+                Code::UnsupportedGuardedInput,
+                input.location.clone(),
+                "only a producer's slot or disposition can be guarded by an outcome",
+            ));
             continue;
         };
         if model.scope[*classifier] != model.scope[node]

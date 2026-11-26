@@ -751,3 +751,28 @@ fn a_budget_of_too_many_alternatives_is_refused() {
         ],
     );
 }
+
+#[test]
+fn only_a_producer_s_slot_or_disposition_can_be_guarded() {
+    let guard = "when = { producer = \"a\", outcome = \"x\" }";
+    for (source, location) in [
+        (
+            "{ from = \"invocation.n\", env = \"N\", GUARD }",
+            "ritual.summon.r.input[0]",
+        ),
+        (
+            "{ from = \"a.disposition\", target = \"/in/a.json\", access = \"read\" }, { from = \"invocation.n\", target = \"/in/n.json\", access = \"read\", GUARD }",
+            "ritual.summon.r.input[1]",
+        ),
+    ] {
+        let input = source.replace("GUARD", guard);
+        assert_refused(
+            Code::UnsupportedGuardedInput,
+            location,
+            &[
+                &summon("a", GATE),
+                &summon("r", &format!("after = [\"a\"]\ninput = [{input}]\n")),
+            ],
+        );
+    }
+}
