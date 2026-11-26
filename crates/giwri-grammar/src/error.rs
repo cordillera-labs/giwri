@@ -30,8 +30,8 @@ pub enum DefinitionErrorKind {
     /// nothing.
     MalformedProjectIdentity(ProjectIdError),
     UnsupportedSchemaVersion(String),
-    /// The document is written against a surface this build validates but
-    /// cannot execute.
+    /// The document is written against the consumer-declared surface, which
+    /// this command does not handle.
     SchemaNotExecutable,
     EmptyList,
     InvalidName(NameError),
@@ -202,7 +202,7 @@ impl fmt::Display for DefinitionErrorKind {
             ),
             Self::SchemaNotExecutable => write!(
                 f,
-                "this build can check a '{CONSUMER_SCHEMA_VERSION}' Ritual with `giwri validate`, but cannot execute, inspect, or record one; it executes '{SCHEMA_VERSION}'"
+                "this command handles only '{SCHEMA_VERSION}' Rituals; a '{CONSUMER_SCHEMA_VERSION}' Ritual runs with `giwri awaken` and is checked by `giwri validate` and `giwri graph`, but cannot yet be inspected, explained, or recorded"
             ),
             Self::EmptyList => f.write_str("list must declare at least one entry"),
             Self::InvalidName(error) => write!(f, "{error}"),
@@ -462,7 +462,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::SchemaNotExecutable,
-                "this build can check a '0.6.0' Ritual with `giwri validate`, but cannot execute, inspect, or record one; it executes '0.5.1'",
+                "this command handles only '0.5.1' Rituals; a '0.6.0' Ritual runs with `giwri awaken` and is checked by `giwri validate` and `giwri graph`, but cannot yet be inspected, explained, or recorded",
             ),
             (
                 DefinitionErrorKind::CaptureBindingOutsideGrant {

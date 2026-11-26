@@ -11,8 +11,10 @@ the validated Ritual's static topology (plan §7.4): a text view, or under
 nodes, edges, loops, cohorts, claimants, diagnostics, and work ceilings. It
 carries no source locations and no definition digest yet. A 0.5.1 document has
 no topology, and `giwri graph` refuses it with `schema_has_no_topology`. Every
-command that would execute, inspect, record, or explain a 0.6.0 document
-refuses with `schema_not_executable` until the 0.6 engine exists. `giwri validate` reports no `normalized_definition` or
+`giwri awaken` runs a 0.6.0 Ritual, and refuses before writing anything the
+forms its runtime does not execute yet (listed in the consumer-admission
+decision log, 2026-11-25). `inspect`, `why`, and `ritual record` still refuse
+a 0.6.0 document with `schema_not_executable`. `giwri validate` reports no `normalized_definition` or
 `elaborated_graph` identity for it, because the canonical records they name are
 not defined yet. `giwri.toml` is still a 0.5.1 document.
 

@@ -250,7 +250,7 @@ mod tests {
             (layer(&refused), refused.location()),
             ("definition", "giwri_schema")
         );
-        assert!(refused.to_string().contains("cannot execute"));
+        assert!(refused.to_string().contains("cannot yet be inspected"));
 
         let executable = write_fixture(MINIMAL);
         let validated = load_for_validation(executable.path()).unwrap();

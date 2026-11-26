@@ -51,7 +51,6 @@ pub fn summary_line(payload: &ValidatePayload) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConsumerValidatePayload {
     pub schema: String,
-    pub executable: bool,
     pub definition_text: String,
     pub normalized_fault_overlay: Option<String>,
     pub normalized_run_metadata: Option<String>,
@@ -67,7 +66,6 @@ pub fn consumer_validate_payload(declared: &ConsumerDeclared) -> ConsumerValidat
     let identity = &declared.identity;
     ConsumerValidatePayload {
         schema: CONSUMER_SCHEMA_VERSION.to_owned(),
-        executable: false,
         definition_text: identity.definition_text().to_string(),
         normalized_fault_overlay: identity
             .normalized_fault_overlay()
@@ -85,7 +83,7 @@ pub fn consumer_validate_payload(declared: &ConsumerDeclared) -> ConsumerValidat
 #[must_use]
 pub fn consumer_summary_line(payload: &ConsumerValidatePayload) -> String {
     format!(
-        "valid, not executable by this build: schema {}, {} summon(s), {} edge(s), {} entry(ies)",
+        "valid: schema {}, {} summon(s), {} edge(s), {} entry(ies)",
         payload.schema,
         payload.summon_count,
         payload.edge_count,
@@ -159,9 +157,8 @@ mod tests {
         let payload = payload.unwrap();
         assert_eq!(
             consumer_summary_line(&payload),
-            "valid, not executable by this build: schema 0.6.0, 1 summon(s), 0 edge(s), 1 entry(ies)"
+            "valid: schema 0.6.0, 1 summon(s), 0 edge(s), 1 entry(ies)"
         );
-        assert!(!payload.executable);
         assert!(payload.normalized_fault_overlay.is_some());
         assert!(payload.normalized_run_metadata.is_some());
         assert_eq!(payload.entries, vec!["only".to_owned()]);

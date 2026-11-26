@@ -1349,7 +1349,7 @@ mod tests {
     }
 
     #[test]
-    fn a_consumer_declared_ritual_is_validated_and_nothing_else() {
+    fn a_consumer_declared_ritual_is_validated_and_run_but_not_explained() {
         let text = concat!(
             "giwri_schema = \"0.6.0\"\n",
             "[ritual]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
@@ -1365,20 +1365,30 @@ mod tests {
         std::fs::write(&inside, text).unwrap();
         let (stdout, stderr) = run_args(&["giwri", "validate", path]);
         assert!(
-            stdout.starts_with("valid, not executable"),
+            stdout.starts_with("valid: schema 0.6.0"),
             "{stdout}{stderr}"
         );
-        for command in [
-            vec!["inspect", path],
-            vec!["why", path, "summon", "only"],
-            vec!["--project", root, "awaken", inside.to_str().unwrap()],
-        ] {
+        for command in [vec!["inspect", path], vec!["why", path, "summon", "only"]] {
             let mut args = vec!["giwri", "--json"];
             args.extend(command);
             let (stdout, _) = run_args(&args);
             let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
             assert_eq!(value["error"]["code"], "schema_not_executable", "{args:?}");
         }
+        // The 0.6 runtime runs it, which the 0.5.1 loader alone never could.
+        let (stdout, stderr) = run_args(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "awaken",
+            inside.to_str().unwrap(),
+            "--unsandboxed",
+            "--unlinked",
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert!(value["error"].is_null(), "{stdout}{stderr}");
+        assert_eq!(value["payload"]["outcome"]["failures"], 0, "{stdout}");
         let refused = fixture(&text.replace("[\"only\"]", "[\"other\"]"));
         let (stdout, _) = run_args(&[
             "giwri",

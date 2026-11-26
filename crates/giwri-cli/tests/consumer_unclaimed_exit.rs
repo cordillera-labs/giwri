@@ -1,4 +1,8 @@
-//! Real-binary coverage for §11.11's unclaimed exit-zero result.
+//! Real-binary coverage for an exit zero that no declared outcome claims.
+//!
+//! The 2026-11-13 amendment (docs/conditional-admission-record-freeze.md §1)
+//! replaced the earlier rule that classified it as `execution_failed`: it is
+//! a resolved result with an authoritative empty outcome set.
 #![cfg(unix)]
 
 use assert_cmd::Command;
@@ -8,7 +12,7 @@ use tempfile::TempDir;
 const RITUAL: &str = include_str!("fixtures/admission-unclaimed-exit.toml");
 
 #[test]
-fn unclaimed_zero_exit_is_reported_as_execution_failed() {
+fn unclaimed_zero_exit_resolves_with_an_empty_outcome_set() {
     let project = TempDir::new().expect("temporary project");
     fs::write(
         project.path().join("giwri.toml"),
@@ -36,8 +40,6 @@ fn unclaimed_zero_exit_is_reported_as_execution_failed() {
         .iter()
         .find(|visit| visit["summon"] == "gate")
         .expect("entry gate has a final visit");
-    // AwakenVisit's published JSON contract exposes the disposition but omits
-    // the durable WakingResult detail code and evidence.
-    assert_eq!(visit["disposition"], "execution_failed");
-    assert_eq!(envelope["payload"]["outcome"]["failures"], 1);
+    assert_eq!(visit["disposition"], "resolved", "{envelope}");
+    assert_eq!(envelope["payload"]["outcome"]["failures"], 0, "{envelope}");
 }
