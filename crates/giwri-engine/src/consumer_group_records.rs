@@ -13,7 +13,7 @@ use crate::record_encoding::typed_references::{typed_reference, validate_record_
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body_with_schema, member, parsed, record_identity,
 };
-use giwri_domain::{CanonicalJson, DigestDomain, RecordId, RecordKind};
+use giwri_domain::{CanonicalJson, ContentDigest, DigestDomain, RecordId, RecordKind, WakingId};
 use giwri_grammar::Name;
 
 /// One group occurrence's cohort result: the selected outcome, or none when
@@ -232,6 +232,153 @@ impl MemberClaim {
     }
 }
 
+/// What a launched member's settlement claim fixes before anything it made
+/// reaches the CAS: the Waking it settles, the stable identities and bodies
+/// of its final record group (the `WakingResult` and the Activation's fate),
+/// and every object staged privately for it (plan §4.8, revision 8.7).
+///
+/// Staged objects are *candidates*: none is in the CAS when the claim is
+/// admitted. Publication preserves exactly these objects and then admits
+/// exactly these two records, so recovery can finish it from the staging
+/// without deciding anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettlementBinding {
+    waking: WakingId,
+    result: (RecordId, ContentDigest),
+    fate: (RecordId, ContentDigest),
+    staged: Vec<ContentDigest>,
+}
+
+impl SettlementBinding {
+    /// The binding of one staged final record group.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a result that is not a `WakingResult` body, a fate that is
+    /// neither an `ActivationResolution` nor a `TerminalDisposition` body of
+    /// its own family, or a staged set that does not hold both bodies.
+    pub fn new(
+        waking: WakingId,
+        result: (RecordId, ContentDigest),
+        fate: (RecordId, ContentDigest),
+        staged: impl IntoIterator<Item = ContentDigest>,
+    ) -> Result<Self, RecordDecodeError> {
+        validate_record_kind(result.0, RecordKind::WakingResult, "result")?;
+        let fate_domain = match fate.0.kind() {
+            RecordKind::ActivationResolution => DigestDomain::ActivationResolution,
+            RecordKind::TerminalDisposition => DigestDomain::TerminalDisposition,
+            _ => return Err(BodyReader::wrong_shape("fate", "an Activation fate record")),
+        };
+        if result.1.domain() != DigestDomain::WakingResult {
+            return Err(BodyReader::wrong_shape("result_body", "a WakingResult body"));
+        }
+        if fate.1.domain() != fate_domain {
+            return Err(BodyReader::wrong_shape("fate_body", "the fate's own body"));
+        }
+        let mut staged: Vec<ContentDigest> = staged.into_iter().collect();
+        staged.sort_by_key(ToString::to_string);
+        staged.dedup();
+        if !staged.contains(&result.1) || !staged.contains(&fate.1) {
+            return Err(BodyReader::wrong_shape(
+                "staged",
+                "every staged object, both final bodies among them",
+            ));
+        }
+        Ok(Self {
+            waking,
+            result,
+            fate,
+            staged,
+        })
+    }
+
+    /// The Waking this settlement settles.
+    #[must_use]
+    pub const fn waking(&self) -> WakingId {
+        self.waking
+    }
+
+    /// The `WakingResult` identity and body.
+    #[must_use]
+    pub const fn result(&self) -> (RecordId, ContentDigest) {
+        self.result
+    }
+
+    /// The Activation fate's identity and body.
+    #[must_use]
+    pub const fn fate(&self) -> (RecordId, ContentDigest) {
+        self.fate
+    }
+
+    /// Every staged object, in canonical order.
+    #[must_use]
+    pub fn staged(&self) -> &[ContentDigest] {
+        &self.staged
+    }
+
+    fn to_canonical_value(&self) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(vec![
+            member("fate", CanonicalJson::string(self.fate.0.to_string())),
+            member("fate_body", CanonicalJson::string(self.fate.1.to_string())),
+            member("result", CanonicalJson::string(self.result.0.to_string())),
+            member(
+                "result_body",
+                CanonicalJson::string(self.result.1.to_string()),
+            ),
+            member(
+                "staged",
+                CanonicalJson::array(
+                    self.staged
+                        .iter()
+                        .map(|digest| CanonicalJson::string(digest.to_string())),
+                ),
+            ),
+            member("waking", CanonicalJson::string(self.waking.to_string())),
+        ])
+    }
+
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        let identity = |member: &str| {
+            reader.named(member, |text| text.parse::<RecordId>().ok())
+        };
+        let digest = |member: &str| {
+            reader.named(member, |text| text.parse::<ContentDigest>().ok())
+        };
+        let staged = reader
+            .array("staged")?
+            .iter()
+            .map(|value| {
+                value
+                    .text()
+                    .and_then(|text| text.parse::<ContentDigest>().ok())
+                    .ok_or_else(|| BodyReader::wrong_shape("staged", "content identities"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let binding = Self::new(
+            reader.named("waking", |text| text.parse::<WakingId>().ok())?,
+            (identity("result")?, digest("result_body")?),
+            (identity("fate")?, digest("fate_body")?),
+            staged.iter().copied(),
+        )?;
+        if binding.staged != staged {
+            return Err(BodyReader::wrong_shape(
+                "staged",
+                "distinct content identities in canonical order",
+            ));
+        }
+        Ok(binding)
+    }
+}
+
+/// What a schema-2 claim binds beside its kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ClaimBinding {
+    /// A stop claim names the `cancelled` fate its member closes with.
+    Final(RecordId),
+    /// A settlement claim binds its staged final record group.
+    Settlement(SettlementBinding),
+}
+
 /// One claim on one member of one group occurrence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberClaimRecord {
@@ -240,11 +387,16 @@ pub struct MemberClaimRecord {
     key: GroupStopKey,
     member: RecordId,
     claim: MemberClaim,
+    binding: Option<ClaimBinding>,
 }
 
 impl MemberClaimRecord {
-    /// This family's body schema.
+    /// This family's body schema for an unbound claim (launch and cancel).
     pub const SCHEMA: i32 = 1;
+    /// The schema of a bound claim: a stop naming its `cancelled` fate, or a
+    /// settlement binding its staged final record group. Additive: schema-1
+    /// bodies keep their bytes and meaning.
+    pub const BOUND_SCHEMA: i32 = 2;
     /// Content identity domain of the family.
     pub const DOMAIN: DigestDomain = DigestDomain::MemberClaim;
 
@@ -269,7 +421,74 @@ impl MemberClaimRecord {
             key,
             member,
             claim,
+            binding: None,
         })
+    }
+
+    /// A stop claim on a launched `member`, naming `cancelled`, the stable
+    /// `TerminalDisposition` identity its runner — or fenced recovery — closes
+    /// it with.
+    ///
+    /// # Errors
+    ///
+    /// Refuses references of the wrong families.
+    pub fn stop(
+        id: RecordId,
+        owner: RecordId,
+        key: GroupStopKey,
+        member: RecordId,
+        cancelled: RecordId,
+    ) -> Result<Self, RecordDecodeError> {
+        validate_record_kind(cancelled, RecordKind::TerminalDisposition, "final")?;
+        let mut record = Self::new(id, owner, key, member, MemberClaim::Stop)?;
+        record.binding = Some(ClaimBinding::Final(cancelled));
+        Ok(record)
+    }
+
+    /// A settlement claim on a launched `member`, binding its staged final
+    /// record group.
+    ///
+    /// # Errors
+    ///
+    /// Refuses references of the wrong families.
+    pub fn settlement(
+        id: RecordId,
+        owner: RecordId,
+        key: GroupStopKey,
+        member: RecordId,
+        binding: SettlementBinding,
+    ) -> Result<Self, RecordDecodeError> {
+        let mut record = Self::new(id, owner, key, member, MemberClaim::Settlement)?;
+        record.binding = Some(ClaimBinding::Settlement(binding));
+        Ok(record)
+    }
+
+    /// The `cancelled` fate a bound stop claim names.
+    #[must_use]
+    pub const fn cancelled_fate(&self) -> Option<RecordId> {
+        match &self.binding {
+            Some(ClaimBinding::Final(fate)) => Some(*fate),
+            _ => None,
+        }
+    }
+
+    /// The staged final record group a bound settlement claim fixes.
+    #[must_use]
+    pub const fn settlement_binding(&self) -> Option<&SettlementBinding> {
+        match &self.binding {
+            Some(ClaimBinding::Settlement(binding)) => Some(binding),
+            _ => None,
+        }
+    }
+
+    /// Whether `other` makes the same claim, ignoring which record and which
+    /// writer made it.
+    #[must_use]
+    pub fn same_semantic_body_as(&self, other: &Self) -> bool {
+        self.key == other.key
+            && self.member == other.member
+            && self.claim == other.claim
+            && self.binding == other.binding
     }
 
     /// The record identity.
@@ -305,16 +524,25 @@ impl MemberClaimRecord {
     /// The canonical body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
-        body_with_schema(
-            Self::SCHEMA,
-            vec![
-                member("claim", CanonicalJson::string(self.claim.keyword())),
-                member("id", CanonicalJson::string(self.id.to_string())),
-                member("key", occurrence_key_value(&self.key)),
-                member("member", CanonicalJson::string(self.member.to_string())),
-                member("owner", CanonicalJson::string(self.owner.to_string())),
-            ],
-        )
+        let mut members = vec![
+            member("claim", CanonicalJson::string(self.claim.keyword())),
+            member("id", CanonicalJson::string(self.id.to_string())),
+            member("key", occurrence_key_value(&self.key)),
+            member("member", CanonicalJson::string(self.member.to_string())),
+            member("owner", CanonicalJson::string(self.owner.to_string())),
+        ];
+        let schema = match &self.binding {
+            None => Self::SCHEMA,
+            Some(ClaimBinding::Final(fate)) => {
+                members.push(member("final", CanonicalJson::string(fate.to_string())));
+                Self::BOUND_SCHEMA
+            }
+            Some(ClaimBinding::Settlement(binding)) => {
+                members.push(member("settlement", binding.to_canonical_value()));
+                Self::BOUND_SCHEMA
+            }
+        };
+        body_with_schema(schema, members)
     }
 
     /// Decode one canonical body.
@@ -325,7 +553,7 @@ impl MemberClaimRecord {
     /// non-canonical bytes.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        let record = BodyReader::of_record_schema(&body, Self::SCHEMA, |reader| {
+        let unbound = |reader: &mut BodyReader<'_>| {
             Self::new(
                 record_identity(reader, RecordKind::MemberClaim)?,
                 typed_reference(reader, "owner", RecordKind::ExecutionContinuation)?,
@@ -333,7 +561,32 @@ impl MemberClaimRecord {
                 typed_reference(reader, "member", RecordKind::Activation)?,
                 reader.named("claim", MemberClaim::of_keyword)?,
             )
-        })?;
+        };
+        let record = match BodyReader::of_record_schema(&body, Self::BOUND_SCHEMA, |reader| {
+            let mut record = unbound(reader)?;
+            record.binding = Some(match record.claim {
+                MemberClaim::Stop => ClaimBinding::Final(typed_reference(
+                    reader,
+                    "final",
+                    RecordKind::TerminalDisposition,
+                )?),
+                MemberClaim::Settlement => {
+                    ClaimBinding::Settlement(reader.object("settlement", SettlementBinding::decode)?)
+                }
+                MemberClaim::Launch | MemberClaim::Cancel => {
+                    return Err(BodyReader::wrong_shape(
+                        "claim",
+                        "a stop or settlement claim under the bound schema",
+                    ));
+                }
+            });
+            Ok(record)
+        }) {
+            Err(RecordDecodeError::UnsupportedSchema(schema)) if schema == i64::from(Self::SCHEMA) => {
+                BodyReader::of_record_schema(&body, Self::SCHEMA, unbound)?
+            }
+            decoded => decoded?,
+        };
         if record.to_canonical_bytes() != bytes {
             return Err(BodyReader::wrong_shape(
                 "body",
@@ -489,5 +742,139 @@ mod tests {
             MemberClaimRecord::decode(text.replace("\"stop\"", "\"later\"").as_bytes()).is_err()
         );
         assert!(MemberClaimRecord::decode(text.replacen(':', ": ", 1).as_bytes()).is_err());
+    }
+
+    fn digest(domain: DigestDomain, bytes: &[u8]) -> ContentDigest {
+        ContentDigest::compute(domain, bytes)
+    }
+
+    fn binding() -> SettlementBinding {
+        let result = (id(RecordKind::WakingResult), digest(DigestDomain::WakingResult, b"r"));
+        let fate = (
+            id(RecordKind::ActivationResolution),
+            digest(DigestDomain::ActivationResolution, b"f"),
+        );
+        let slot = digest(DigestDomain::FileContent, b"slot");
+        SettlementBinding::new(
+            WakingId::generate(),
+            result,
+            fate,
+            [slot, fate.1, result.1, slot],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn bound_stop_and_settlement_claims_round_trip_under_schema_two() {
+        let owner = id(RecordKind::ExecutionContinuation);
+        let member = id(RecordKind::Activation);
+        let cancelled = id(RecordKind::TerminalDisposition);
+        let stop =
+            MemberClaimRecord::stop(id(RecordKind::MemberClaim), owner, key(), member, cancelled)
+                .unwrap();
+        let bytes = stop.to_canonical_bytes();
+        assert!(String::from_utf8(bytes.clone()).unwrap().contains("\"schema\":2"));
+        let decoded = MemberClaimRecord::decode(&bytes).unwrap();
+        assert_eq!(decoded, stop);
+        assert_eq!(decoded.cancelled_fate(), Some(cancelled));
+        assert_eq!(decoded.settlement_binding(), None);
+
+        let bound = binding();
+        assert_eq!(bound.staged().len(), 3, "deduplicated");
+        let settlement = MemberClaimRecord::settlement(
+            id(RecordKind::MemberClaim),
+            owner,
+            key(),
+            member,
+            bound.clone(),
+        )
+        .unwrap();
+        let decoded = MemberClaimRecord::decode(&settlement.to_canonical_bytes()).unwrap();
+        assert_eq!(decoded, settlement);
+        assert_eq!(decoded.settlement_binding(), Some(&bound));
+        assert_eq!(decoded.cancelled_fate(), None);
+        assert_eq!(bound.result().0.kind(), RecordKind::WakingResult);
+        assert_eq!(bound.fate().0.kind(), RecordKind::ActivationResolution);
+        assert_eq!(bound.waking(), binding_waking(&bound));
+
+        let unbound = MemberClaimRecord::new(
+            id(RecordKind::MemberClaim),
+            owner,
+            key(),
+            member,
+            MemberClaim::Launch,
+        )
+        .unwrap();
+        assert_eq!(unbound.cancelled_fate(), None);
+        assert!(String::from_utf8(unbound.to_canonical_bytes()).unwrap().contains("\"schema\":1"));
+
+        let rewritten = MemberClaimRecord::settlement(
+            id(RecordKind::MemberClaim),
+            id(RecordKind::ExecutionContinuation),
+            settlement.key().clone(),
+            member,
+            bound,
+        )
+        .unwrap();
+        assert!(rewritten.same_semantic_body_as(&settlement));
+        assert!(!rewritten.same_semantic_body_as(&stop));
+    }
+
+    fn binding_waking(binding: &SettlementBinding) -> WakingId {
+        binding.waking()
+    }
+
+    #[test]
+    fn malformed_bindings_are_refused() {
+        let waking = WakingId::generate();
+        let result = (id(RecordKind::WakingResult), digest(DigestDomain::WakingResult, b"r"));
+        let terminal = (
+            id(RecordKind::TerminalDisposition),
+            digest(DigestDomain::TerminalDisposition, b"t"),
+        );
+        assert!(SettlementBinding::new(waking, result, terminal, [result.1, terminal.1]).is_ok());
+        assert!(SettlementBinding::new(waking, terminal, terminal, [terminal.1]).is_err());
+        assert!(SettlementBinding::new(waking, result, result, [result.1]).is_err());
+        let mismatched = (terminal.0, digest(DigestDomain::ActivationResolution, b"t"));
+        assert!(SettlementBinding::new(waking, result, mismatched, [result.1, mismatched.1]).is_err());
+        let foreign = (result.0, digest(DigestDomain::FileContent, b"r"));
+        assert!(SettlementBinding::new(waking, foreign, terminal, [foreign.1, terminal.1]).is_err());
+        assert!(SettlementBinding::new(waking, result, terminal, [result.1]).is_err());
+        assert!(
+            MemberClaimRecord::stop(
+                id(RecordKind::MemberClaim),
+                id(RecordKind::ExecutionContinuation),
+                key(),
+                id(RecordKind::Activation),
+                id(RecordKind::ActivationResolution),
+            )
+            .is_err()
+        );
+
+        let owner = id(RecordKind::ExecutionContinuation);
+        let member = id(RecordKind::Activation);
+        let settlement =
+            MemberClaimRecord::settlement(id(RecordKind::MemberClaim), owner, key(), member, binding())
+                .unwrap();
+        let text = String::from_utf8(settlement.to_canonical_bytes()).unwrap();
+        let staged = settlement.settlement_binding().unwrap().staged();
+        let reordered = text.replacen(
+            &format!("\"{}\",\"{}\"", staged[0], staged[1]),
+            &format!("\"{}\",\"{}\"", staged[1], staged[0]),
+            1,
+        );
+        assert_ne!(reordered, text);
+        assert!(MemberClaimRecord::decode(reordered.as_bytes()).is_err());
+        for (from, to) in [
+            ("\"settlement\",\"id\"", "\"launch\",\"id\""),
+            ("\"staged\":[", "\"staged\":[1,"),
+            ("\"schema\":2", "\"schema\":3"),
+        ] {
+            let changed = text.replace(from, to);
+            assert_ne!(changed, text, "{from}");
+            assert!(MemberClaimRecord::decode(changed.as_bytes()).is_err(), "{from}");
+        }
+        let unbound_settlement = text.replace("\"schema\":2", "\"schema\":1");
+        assert!(MemberClaimRecord::decode(unbound_settlement.as_bytes()).is_err());
     }
 }

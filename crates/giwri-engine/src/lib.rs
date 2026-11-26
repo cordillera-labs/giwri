@@ -387,7 +387,9 @@ pub use consumer_admission_record::{
     AdmissionKind, AdmissionParts, AdmissionRecord, AdmissionRecordKey, AdmittedCondition,
     AdmittedEvidence,
 };
-pub use consumer_group_records::{GroupResultRecord, MemberClaim, MemberClaimRecord};
+pub use consumer_group_records::{
+    GroupResultRecord, MemberClaim, MemberClaimRecord, SettlementBinding,
+};
 pub use consumer_inputs::{AdmittedInput, InputGuardProof};
 pub use consumer_record_writes::{
     ConsumerAdmissionWrite, ConsumerFactWrite, record_consumer_admission, record_consumer_fact,
