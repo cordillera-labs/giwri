@@ -246,8 +246,9 @@ mod tests {
         std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o500)).unwrap();
         let refused = locked.discard();
         std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let root = running_as_root();
         assert!(
-            refused.is_err() || running_as_root(),
+            refused.is_err() || root,
             "a staging that cannot be removed is reported"
         );
     }

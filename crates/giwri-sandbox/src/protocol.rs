@@ -1212,6 +1212,12 @@ mod tests {
             decode_any_request(&mut std::io::Cursor::new(b"")),
             Err(ProtocolError::Header { .. })
         ));
+        assert!(
+            control_header_line("GIWRI-SANDBOX-REQUEST 7 x")
+                .unwrap_err()
+                .to_string()
+                .contains("must end with a newline")
+        );
         let unreadable: &[u8] = b"GIWRI-SANDBOX-REQUEST 6 x\n\xff\n";
         let error = decode_any_request(&mut std::io::Cursor::new(unreadable)).unwrap_err();
         assert!(error.to_string().contains("could not be read"), "{error}");

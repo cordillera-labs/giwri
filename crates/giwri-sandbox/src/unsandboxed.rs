@@ -107,9 +107,11 @@ impl Sandbox for Unsandboxed {
         spec: &SandboxSpec,
         stop: &StopRequest,
     ) -> Result<SandboxHandle, SandboxError> {
-        let supervised = Self::supervised(spec)?
-            .stoppable(stop.clone(), StopDelivery::Signal, STOP_REQUEST_GRACE)
-            .map_err(|error| SandboxError::Refused(error.to_string()))?;
+        let supervised = Self::supervised(spec)?.stoppable(
+            stop.clone(),
+            StopDelivery::Signal,
+            STOP_REQUEST_GRACE,
+        );
         Ok(SandboxHandle::of_payload(supervised, spec.timeout()))
     }
 }

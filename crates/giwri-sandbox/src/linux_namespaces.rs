@@ -178,14 +178,10 @@ impl Sandbox for LinuxNamespaceSandbox {
             spec.timeout() + BACKSTOP_GRACE,
             request.as_bytes(),
         )
+        .and_then(|(supervised, control)| Ok((supervised, StopDelivery::frame(control)?)))
         .map_err(|error| unstartable(&error))?;
-        let supervised = supervised
-            .stoppable(
-                stop.clone(),
-                StopDelivery::Frame(control),
-                STOP_REQUEST_GRACE + BACKSTOP_GRACE,
-            )
-            .map_err(|error| unstartable(&error))?;
+        let supervised =
+            supervised.stoppable(stop.clone(), control, STOP_REQUEST_GRACE + BACKSTOP_GRACE);
         Ok(SandboxHandle::of_helper(supervised, spec.timeout()))
     }
 }

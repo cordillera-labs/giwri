@@ -91,6 +91,15 @@ pub(crate) enum StopDelivery {
     Signal,
 }
 
+impl StopDelivery {
+    /// A frame delivery over `pipe`, made nonblocking so a stop can never
+    /// wedge the wait loop that delivers it.
+    pub(crate) fn frame(pipe: ChildStdin) -> io::Result<Self> {
+        fcntl(&pipe, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).map_err(io::Error::from)?;
+        Ok(Self::Frame(pipe))
+    }
+}
+
 /// A stop request one wait loop answers: delivered once, then forced once
 /// the grace has run out.
 #[derive(Debug)]
@@ -279,10 +288,7 @@ impl Supervised {
         request: crate::StopRequest,
         delivery: StopDelivery,
         grace: Duration,
-    ) -> io::Result<Self> {
-        if let StopDelivery::Frame(pipe) = &delivery {
-            fcntl(pipe, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).map_err(io::Error::from)?;
-        }
+    ) -> Self {
         self.stopping = Some(Stopping {
             request,
             delivery,
@@ -290,7 +296,7 @@ impl Supervised {
             delivered: false,
             forced_at: None,
         });
-        Ok(self)
+        self
     }
 
     /// The child's process identifier, which is also its process group.
@@ -1019,8 +1025,7 @@ mod tests {
                 request.clone(),
                 StopDelivery::Signal,
                 Duration::from_secs(30),
-            )
-            .unwrap();
+            );
         stop_after(&request, Duration::from_millis(100));
         let started = Instant::now();
         assert_eq!(
@@ -1050,8 +1055,7 @@ mod tests {
                 request.clone(),
                 StopDelivery::Signal,
                 Duration::from_millis(300),
-            )
-            .unwrap();
+            );
         stop_after(&request, Duration::from_millis(200));
         assert_eq!(
             supervised.wait_draining(None).unwrap(),
@@ -1077,13 +1081,11 @@ mod tests {
             b"request\n",
         )
         .unwrap();
-        let supervised = supervised
-            .stoppable(
-                request.clone(),
-                StopDelivery::Frame(control),
-                Duration::from_secs(30),
-            )
-            .unwrap();
+        let supervised = supervised.stoppable(
+            request.clone(),
+            StopDelivery::frame(control).unwrap(),
+            Duration::from_secs(30),
+        );
         request.request();
         assert_eq!(
             supervised.wait_draining(None).unwrap(),
@@ -1106,13 +1108,11 @@ mod tests {
         let filler = [b'x'; 4096];
         while control.write(&filler).is_ok() {}
         while control.write(b"x").is_ok() {}
-        let supervised = supervised
-            .stoppable(
-                request.clone(),
-                StopDelivery::Frame(control),
-                Duration::ZERO,
-            )
-            .unwrap();
+        let supervised = supervised.stoppable(
+            request.clone(),
+            StopDelivery::frame(control).unwrap(),
+            Duration::ZERO,
+        );
         request.request();
         assert_eq!(
             supervised.wait_draining(None).unwrap(),

@@ -476,16 +476,20 @@ where
         }
     }
     let mut transaction = registry.begin()?;
-    transaction.admit(
-        binding.result().0,
-        bodies
-            .0
-            .expect("a SettlementBinding stages its WakingResult body"),
-    )?;
-    transaction.admit(
-        binding.fate().0,
-        bodies.1.expect("a SettlementBinding stages its fate body"),
-    )?;
+    for (id, body) in [
+        (
+            binding.result().0,
+            bodies
+                .0
+                .expect("a SettlementBinding stages its WakingResult body"),
+        ),
+        (
+            binding.fate().0,
+            bodies.1.expect("a SettlementBinding stages its fate body"),
+        ),
+    ] {
+        transaction.admit(id, body)?;
+    }
     transaction.finalize()
 }
 

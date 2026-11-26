@@ -580,18 +580,11 @@ fn stopped_fate(
         .expect("the stop claimed the running member")
 }
 
-/// Two members in flight: `fail` fails once `slow` has written its partial
-/// slot, the group stops, and `slow` is terminated for real. The payload's
-/// TERM handler marks that it was stopped; from then on the registry
-/// refuses everything, so the crash lands after the stop transaction and
-/// before the coordinator closed `slow`. Resume recovers exactly the fate
-/// the stop claim named, the partial slot never reaches the CAS, and the
-/// stopped member is never settled any other way.
-#[test]
-fn a_crash_after_a_stop_is_recovered_with_the_fate_its_claim_named() {
-    let project = project();
-    let ready = project.path().join("slow-ready");
-    let stopped = project.path().join("slow-stopped");
+/// Two fail-fast members in flight: `fail` fails once `slow` has written its
+/// partial slot; `slow` marks the path answered when its stop reaches it.
+fn stoppable_ritual(root: &Path) -> (String, std::path::PathBuf) {
+    let ready = root.join("slow-ready");
+    let stopped = root.join("slow-stopped");
     let ritual = format!(
         r#"
 giwri_schema = "0.6.0"
@@ -623,6 +616,70 @@ outcomes.stopped = "stopped"
         ready = ready.display(),
         stopped = stopped.display(),
     );
+    (ritual, stopped)
+}
+
+/// A running member whose stop wins is terminated for real and closed
+/// `cancelled` with `attempted = true`: its partial slot never reaches the
+/// CAS, it has no result, and its fate is the one body recovery would write.
+#[test]
+fn a_running_member_whose_stop_wins_is_cancelled_for_real() {
+    let project = project();
+    let (ritual, stopped) = stoppable_ritual(project.path());
+    let (payload, _) = awaken_in_flight(
+        project.path(),
+        &ritual,
+        &[],
+        &[],
+        crate::history_association::AssociationRequest::Unlinked,
+        2,
+    )
+    .expect("the stopped group settles");
+    assert!(stopped.exists(), "the running member was stopped for real");
+    let slow: Vec<_> = payload
+        .visits
+        .iter()
+        .filter(|visit| visit.summon == "slow")
+        .map(|visit| (visit.disposition.as_str(), visit.attempted))
+        .collect();
+    assert_eq!(slow, [("cancelled", true)]);
+    assert_eq!(attempted(&payload, "fail"), ["resolved"]);
+
+    let objects = LocalObjectStore::open_existing(project.path())
+        .unwrap()
+        .unwrap();
+    let content = Arc::new(ContentStore::new(objects));
+    let registry = DurableRecordRegistry::create(project.path(), content.clone()).unwrap();
+    let fate = stopped_fate(&content, &registry);
+    let closed = registry
+        .lookup(fate)
+        .unwrap()
+        .expect("the runner closed it");
+    let terminal =
+        giwri_engine::TerminalDisposition::decode(&content.load(&closed.digest()).unwrap())
+            .unwrap();
+    assert_eq!(terminal.disposition(), giwri_domain::Disposition::Cancelled);
+    assert!(
+        !content
+            .contains(&giwri_domain::ContentDigest::compute(
+                giwri_domain::DigestDomain::FileContent,
+                b"partial"
+            ))
+            .unwrap()
+    );
+}
+
+/// Two members in flight: `fail` fails once `slow` has written its partial
+/// slot, the group stops, and `slow` is terminated for real. The payload's
+/// TERM handler marks that it was stopped; from then on the registry
+/// refuses everything, so the crash lands after the stop transaction and
+/// before the coordinator closed `slow`. Resume recovers exactly the fate
+/// the stop claim named, the partial slot never reaches the CAS, and the
+/// stopped member is never settled any other way.
+#[test]
+fn a_crash_after_a_stop_is_recovered_with_the_fate_its_claim_named() {
+    let project = project();
+    let (ritual, stopped) = stoppable_ritual(project.path());
     let path = write_ritual(project.path(), &ritual);
     let search = crate::local_config::LocalConfigSearch::of_this_process();
     let mut choose = unlinked_association_answer;

@@ -436,6 +436,38 @@ mod tests {
         assert!(!h.recover().unwrap().wrote(), "the closure is not repeated");
     }
 
+    /// Refuses every registry transaction once armed.
+    #[derive(Debug, Default)]
+    struct Refusing(std::sync::atomic::AtomicBool);
+
+    impl giwri_store::DurabilityObserver for Refusing {
+        fn reach_registry(&self, _: giwri_store::RegistryFailPoint) -> giwri_store::Continue {
+            if self.0.load(std::sync::atomic::Ordering::SeqCst) {
+                giwri_store::Continue::Abort
+            } else {
+                giwri_store::Continue::Proceed
+            }
+        }
+    }
+
+    /// A closure recovery cannot admit is a storage failure, not a silent
+    /// skip; the member stays open for the next recovery.
+    #[test]
+    fn a_closure_recovery_cannot_admit_is_reported() {
+        let refusing = std::sync::Arc::new(Refusing::default());
+        let mut h = history();
+        h.registry = MemoryRecordRegistry::observed_by(giwri_store::DurabilityObservation::by(
+            refusing.clone(),
+        ));
+        h.launched();
+        h.stopped();
+        let fate = RecordId::generate(RecordKind::TerminalDisposition);
+        h.claim(&h.stop_claim(fate));
+        refusing.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(h.recover(), Err(MemberRecoveryError::Storage(_))));
+        assert!(h.registry.lookup(fate).unwrap().is_none());
+    }
+
     #[test]
     fn a_launched_member_is_left_open_until_its_occurrence_stops() {
         let h = history();

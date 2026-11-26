@@ -1508,7 +1508,8 @@ pub(super) fn resume_settled(
         cache.engine_root(),
         branch.selected_records(),
     )
-    .map_err(|error| refuse(error.to_string()))?;
+    .text()
+    .map_err(&refuse)?;
     let branch = if recovered.wrote() {
         giwri_engine::reconstruct_branch(
             content,
@@ -1516,7 +1517,8 @@ pub(super) fn resume_settled(
             branch.continuation(),
             &giwri_store::Promised::nothing(),
         )
-        .map_err(|error| refuse(error.to_string()))?
+        .text()
+        .map_err(&refuse)?
     } else {
         branch
     };

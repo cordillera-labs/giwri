@@ -903,5 +903,32 @@ mod tests {
         }
         let unbound_settlement = text.replace("\"schema\":2", "\"schema\":1");
         assert!(MemberClaimRecord::decode(unbound_settlement.as_bytes()).is_err());
+        // A staged set without the result body it binds, and a binding
+        // whose Waking is not one, are refused whole.
+        let bound = settlement.settlement_binding().unwrap();
+        let quoted = |digests: &[ContentDigest]| {
+            digests
+                .iter()
+                .map(|digest| format!("\"{digest}\""))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let without_result: Vec<ContentDigest> = staged
+            .iter()
+            .copied()
+            .filter(|digest| *digest != bound.result().1)
+            .collect();
+        let short = text.replace(
+            &format!("\"staged\":[{}]", quoted(staged)),
+            &format!("\"staged\":[{}]", quoted(&without_result)),
+        );
+        assert_ne!(short, text);
+        assert!(MemberClaimRecord::decode(short.as_bytes()).is_err());
+        let not_a_waking = text.replace(
+            &format!("\"waking\":\"{}\"", bound.waking()),
+            "\"waking\":\"x\"",
+        );
+        assert_ne!(not_a_waking, text);
+        assert!(MemberClaimRecord::decode(not_a_waking.as_bytes()).is_err());
     }
 }

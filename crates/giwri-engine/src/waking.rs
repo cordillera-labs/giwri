@@ -1681,6 +1681,16 @@ impl StagedOutcome {
             Self::Cancelled { .. } => None,
         }
     }
+
+    /// A cancelled member's started Waking, if any, and its `cancelled`
+    /// fate; `None` for a recorded outcome.
+    #[must_use]
+    pub const fn stopped(&self) -> Option<(Option<WakingId>, RecordId)> {
+        match self {
+            Self::Settled(_) => None,
+            Self::Cancelled { waking, cancelled } => Some((*waking, *cancelled)),
+        }
+    }
 }
 
 /// What one authorized attempt came to, minus the streams the terminal path is
@@ -7295,11 +7305,11 @@ mod tests {
             &engine.store,
             &registry,
         );
-        let outcome = executor
+        let staged = executor
             .execute_staged(&plan, any_effective_runtime(), &gate)
-            .unwrap()
-            .settled()
-            .expect("an unstopped member settles");
+            .unwrap();
+        assert_eq!(staged.stopped(), None);
+        let outcome = staged.settled().expect("an unstopped member settles");
         let resolution = outcome.resolution().expect("it resolved");
         let value = resolution.value(&name("report")).unwrap();
         assert!(engine.store.contains(&value).unwrap(), "published");
@@ -7363,13 +7373,9 @@ mod tests {
             (outcome, stopping.join().unwrap())
         });
         assert!(started.elapsed() < std::time::Duration::from_secs(20));
-        let waking = match outcome {
-            StagedOutcome::Cancelled { waking, cancelled } => {
-                assert_eq!(cancelled, stopped[0].1);
-                waking.expect("it had started")
-            }
-            StagedOutcome::Settled(settled) => panic!("a stopped member settled: {settled:?}"),
-        };
+        let (waking, cancelled) = outcome.stopped().expect("a stopped member is cancelled");
+        assert_eq!(cancelled, stopped[0].1);
+        let waking = waking.expect("it had started");
         let partial = ContentDigest::compute(DigestDomain::FileContent, b"partial");
         assert!(!engine.store.contains(&partial).unwrap());
         assert_eq!(staged_kinds(&registry, RecordKind::WakingResult), 0);
@@ -7635,6 +7641,14 @@ mod tests {
         );
         assert!(corrupt.to_string().contains("held for repair"), "{corrupt}");
         crate::SettlementStaging::discard_for(engine.cache.engine_root(), waking).unwrap();
+        // A staging that cannot even be opened is held too.
+        std::fs::write(&directory, b"not a staging directory").unwrap();
+        let unopenable = recover(&engine, &registry).unwrap_err();
+        assert!(matches!(
+            unopenable,
+            crate::MemberRecoveryError::HeldForRepair { .. }
+        ));
+        std::fs::remove_file(&directory).unwrap();
         let missing = recover(&engine, &registry).unwrap_err();
         assert!(
             missing.to_string().contains("staging is missing"),
@@ -7658,5 +7672,48 @@ mod tests {
             }
         }
         files
+    }
+
+    /// An attempt that would not settle its member (one permitted another
+    /// attempt) has nothing to stage: the gate refuses it as unobserved,
+    /// claims nothing, and leaves no staging behind. The 0.6 driver never
+    /// authorizes such an attempt; this pins that it fails closed.
+    #[test]
+    fn a_gated_attempt_that_does_not_settle_claims_nothing() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let plan = shell("exit 1", "").authorizing(AttemptAuthority::AnotherPermitted);
+        let arbiter = crate::GroupArbiter::new();
+        let key = occurrence();
+        arbiter.dispatched(&key, member_of(&plan));
+        let gate = crate::MemberGate::new(
+            &arbiter,
+            key,
+            member_of(&plan),
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            &engine.store,
+            &registry,
+        );
+        let failure = executor
+            .execute_staged(&plan, any_effective_runtime(), &gate)
+            .unwrap_err();
+        let waking = failure.ambiguous_waking().expect("its Waking was admitted");
+        assert!(
+            failure.to_string().contains("no final record to stage"),
+            "{failure}"
+        );
+        assert_eq!(staged_kinds(&registry, RecordKind::MemberClaim), 0);
+        assert!(
+            !crate::SettlementStaging::directory_for(engine.cache.engine_root(), waking).exists()
+        );
     }
 }
