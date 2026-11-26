@@ -12,8 +12,8 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 
 ## Fail-fast group execution in the 0.6 runtime (2026-11-25)
 - **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` item 6.4; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-25 entry).
-- **What remains:** Write `MemberClaim` launch, cancel, stop and settlement claims with serialized arbitration; stage member output privately and durably, publishing to the CAS only after a settlement claim wins; cancel a running member when a `GroupStop` wins, and cancel queued members without launching them; check launches against `GroupStop`; recover and reclaim with `GroupStop` and the claims. Targets: `consumer_admission_execution::fail_fast_cancels_queued_members_without_starting_them` and `fail_fast_partial_artifact`.
-- **Why deferred:** It needs a staged-attempt mode in the executor and mid-flight cancellation of a running Waking, neither of which exists. The non-group and quorum paths were completed and gated first, as the task allowed. Until then the 0.6 runtime refuses fail-fast groups before writing anything.
+- **What remains:** Serial fail-fast (`--max-in-flight 1`) runs: queued members are cancelled with a cancel claim and fate in one transaction, and launch claims are written. Still owed: stop and settlement claims with serialized arbitration; private durable staging of member output, published to the CAS only after a settlement claim wins; cancelling a running member when a `GroupStop` wins; recovery cross-checks of claims against fates; reclamation of the new families. Target still failing: `fail_fast_partial_artifact`.
+- **Why deferred:** It needs a staged-attempt mode in the executor and mid-flight cancellation of a running Waking, neither of which exists. Until then the 0.6 runtime refuses a fail-fast group with more than one Activation in flight before writing anything.
 - **Status:** Pending
 
 ## IDE graph view of Ritual topology and runs (2026-11-07)
