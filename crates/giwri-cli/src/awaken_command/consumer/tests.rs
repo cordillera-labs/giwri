@@ -546,3 +546,142 @@ fn nested_loops_restart_per_parent_visit_and_resume_settled() {
     let error = awaken(project.path(), &two_loops).unwrap_err();
     assert!(message(&error).contains("two different loops"), "{error:?}");
 }
+
+/// Refuses every registry transaction once `marker` exists: a crash cut at
+/// whatever the coordinator writes after the stopped payload saw its stop.
+struct CrashOnceMarked {
+    marker: std::path::PathBuf,
+}
+
+impl giwri_store::DurabilityObserver for CrashOnceMarked {
+    fn reach_registry(&self, _: giwri_store::RegistryFailPoint) -> giwri_store::Continue {
+        if self.marker.exists() {
+            giwri_store::Continue::Abort
+        } else {
+            giwri_store::Continue::Proceed
+        }
+    }
+}
+
+/// Two members in flight: `fail` fails once `slow` has written its partial
+/// slot, the group stops, and `slow` is terminated for real. The payload's
+/// TERM handler marks that it was stopped; from then on the registry
+/// refuses everything, so the crash lands after the stop transaction and
+/// before the coordinator closed `slow`. Resume recovers exactly the fate
+/// the stop claim named, the partial slot never reaches the CAS, and the
+/// stopped member is never settled any other way.
+#[test]
+fn a_crash_after_a_stop_is_recovered_with_the_fate_its_claim_named() {
+    let project = project();
+    let ready = project.path().join("slow-ready");
+    let stopped = project.path().join("slow-stopped");
+    let ritual = format!(
+        r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "fail-fast-crash"
+entries = ["seed"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.seed]
+command = ["/bin/sh", "-c", "printf seed > out/value"]
+binding = [{{ kind = "create", path = "/out/" }}]
+slots.value = {{ path = "/out/value", kind = "file" }}
+[ritual.summon.fail]
+command = ["/bin/sh", "-c", "while [ ! -e '{ready}' ]; do sleep 0.02; done; exit 1"]
+input = [{{ from = "seed.value", target = "/in/value", access = "read" }}]
+outcomes.pass = {{ exit = 0 }}
+outcomes.fail = {{ exit = 1 }}
+[ritual.summon.slow]
+command = ["/bin/sh", "-c", "trap ': > {stopped}; exit 3' TERM; printf partial > out/report; : > '{ready}'; i=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i + 1)); done"]
+binding = [{{ kind = "create", path = "/out/" }}]
+slots.report = {{ path = "/out/report", kind = "file" }}
+input = [{{ from = "seed.value", target = "/in/value", access = "read" }}]
+[ritual.group.suites]
+members = ["fail", "slow"]
+fail-fast = {{ stop-on = ["fail"] }}
+outcomes.ok = {{ all = "pass" }}
+outcomes.stopped = "stopped"
+"#,
+        ready = ready.display(),
+        stopped = stopped.display(),
+    );
+    let path = write_ritual(project.path(), &ritual);
+    let search = crate::local_config::LocalConfigSearch::of_this_process();
+    let mut choose = unlinked_association_answer;
+    let crashed = super::super::run_observed_with_local_config(
+        &held(project.path()),
+        &path,
+        &[],
+        &[],
+        true,
+        &[],
+        None,
+        DurabilityObservation::by(Arc::new(CrashOnceMarked {
+            marker: stopped.clone(),
+        })),
+        &default_workspace_root(),
+        &mut Vec::new(),
+        &search,
+        crate::history_association::AssociationRequest::Unlinked,
+        &mut choose,
+        2,
+    );
+    assert!(crashed.is_err(), "the cut stops the run");
+    assert!(stopped.exists(), "the running member was stopped for real");
+
+    let objects = LocalObjectStore::open_existing(project.path())
+        .unwrap()
+        .unwrap();
+    let content = Arc::new(ContentStore::new(objects));
+    let registry = DurableRecordRegistry::create(project.path(), content.clone()).unwrap();
+    let claims: Vec<_> = registry
+        .enumerate(Some(RecordKind::MemberClaim))
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            giwri_engine::MemberClaimRecord::decode(&content.load(&entry.digest()).unwrap())
+                .unwrap()
+        })
+        .collect();
+    let fate = claims
+        .iter()
+        .find_map(giwri_engine::MemberClaimRecord::cancelled_fate)
+        .expect("the stop claimed the running member");
+    assert!(
+        registry.lookup(fate).unwrap().is_none(),
+        "the cut came first"
+    );
+    drop(registry);
+
+    // Resume finishes the arbitration before anything else; this runtime
+    // then refuses the unfinished 0.6 work after the group, as it does for
+    // any branch that is not settled.
+    let resumed = resume(project.path());
+    let registry = DurableRecordRegistry::create(project.path(), content.clone()).unwrap();
+    let closed = registry.lookup(fate).unwrap().expect("recovery closed it");
+    let terminal =
+        giwri_engine::TerminalDisposition::decode(&content.load(&closed.digest()).unwrap())
+            .unwrap();
+    assert_eq!(terminal.disposition(), giwri_domain::Disposition::Cancelled);
+    assert!(
+        !content
+            .contains(&giwri_domain::ContentDigest::compute(
+                giwri_domain::DigestDomain::FileContent,
+                b"partial"
+            ))
+            .unwrap(),
+        "the stopped member's partial slot never reached the CAS"
+    );
+    assert_eq!(
+        registry
+            .enumerate(Some(RecordKind::WakingResult))
+            .unwrap()
+            .len(),
+        2,
+        "seed and fail have results; the stopped member never does"
+    );
+    drop(registry);
+    let error = resumed.expect_err("the group result and its consumers are still unfinished");
+    assert!(message(&error).contains("unfinished work"), "{error:?}");
+}

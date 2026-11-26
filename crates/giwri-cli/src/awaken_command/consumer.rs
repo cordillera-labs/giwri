@@ -706,14 +706,15 @@ impl Driver<'_, '_> {
     }
 
     /// Close a launched member whose stop claim won: its `cancelled` fate,
-    /// the stable identity the claim named, written by its runner.
+    /// the stable identity the claim named, in the one body recovery would
+    /// also write for it.
     fn close_stopped(
         &mut self,
         member: RecordId,
         fate: RecordId,
         attempted: bool,
     ) -> Result<(), GiwriError> {
-        let terminal = self.cancelled(member, fate);
+        let terminal = giwri_engine::stopped_member_fate(fate, member, self.continuation);
         record_consumer_fact(
             self.content,
             self.registry,
@@ -1458,11 +1459,37 @@ fn join_in_causal_order(
 /// work; anything else is refused rather than guessed at.
 pub(super) fn resume_settled(
     content: &ContentStore<LocalObjectStore>,
-    branch: &giwri_engine::BranchRecovery,
-    project_root: &Path,
+    registry: &DurableRecordRegistry,
+    branch: giwri_engine::BranchRecovery,
+    anchored: &ProjectAnchor,
     parent: RecordId,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
+    let project_root = anchored.path();
     let refuse = |detail: String| graph_instance_admission_error(project_root, detail);
+    // Finish whatever a crash left of the branch's fail-fast arbitration
+    // first (plan §4.8): a won settlement is published from its staging, a
+    // stop-won member gets the fate its claim named, and contradictory
+    // claims refuse the resume. What it wrote is then selected afresh.
+    let cache = MaterializationCache::under_anchored(anchored);
+    let recovered = giwri_engine::recover_group_members(
+        content,
+        registry,
+        cache.engine_root(),
+        branch.selected_records(),
+    )
+    .map_err(|error| refuse(error.to_string()))?;
+    let branch = if recovered.wrote() {
+        giwri_engine::reconstruct_branch(
+            content,
+            registry,
+            branch.continuation(),
+            &giwri_store::Promised::nothing(),
+        )
+        .map_err(|error| refuse(error.to_string()))?
+    } else {
+        branch
+    };
+    let branch = &branch;
     let instance = branch.graph_instance_record();
     let bytes = content
         .load(&instance.definition_text())
