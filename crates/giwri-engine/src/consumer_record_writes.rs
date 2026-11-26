@@ -9,7 +9,7 @@
 
 use crate::{
     ActivationRecord, AdmissionRecord, ExhaustionRecord, GroupResultRecord, GroupStopRecord,
-    LoopVisitRecord, MemberClaimRecord, ResolvedInputSet,
+    LoopVisitRecord, MemberClaimRecord, ResolvedInputSet, TerminalDisposition,
 };
 use giwri_domain::{DigestDomain, RecordId};
 use giwri_store::{
@@ -41,6 +41,14 @@ pub enum ConsumerFactWrite<'a> {
     Result(&'a GroupResultRecord),
     /// A claim on one fail-fast member.
     Claim(&'a MemberClaimRecord),
+    /// A member cancelled before launch: its cancel claim and its
+    /// `cancelled` fate, which are authoritative together or not at all.
+    Cancellation {
+        /// The cancel claim.
+        claim: &'a MemberClaimRecord,
+        /// The member's fate.
+        terminal: &'a TerminalDisposition,
+    },
 }
 
 fn admit_all<P, R>(
@@ -117,29 +125,41 @@ where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
-    let body = match fact {
-        ConsumerFactWrite::Exhaustion(record) => (
+    let bodies = match fact {
+        ConsumerFactWrite::Exhaustion(record) => vec![(
             record.id(),
             DigestDomain::Exhaustion,
             record.to_canonical_bytes(),
-        ),
-        ConsumerFactWrite::Stop(record) => (
+        )],
+        ConsumerFactWrite::Stop(record) => vec![(
             record.id(),
             DigestDomain::GroupStop,
             record.to_canonical_bytes(),
-        ),
-        ConsumerFactWrite::Result(record) => (
+        )],
+        ConsumerFactWrite::Result(record) => vec![(
             record.id(),
             GroupResultRecord::DOMAIN,
             record.to_canonical_bytes(),
-        ),
-        ConsumerFactWrite::Claim(record) => (
+        )],
+        ConsumerFactWrite::Claim(record) => vec![(
             record.id(),
             MemberClaimRecord::DOMAIN,
             record.to_canonical_bytes(),
-        ),
+        )],
+        ConsumerFactWrite::Cancellation { claim, terminal } => vec![
+            (
+                claim.id(),
+                MemberClaimRecord::DOMAIN,
+                claim.to_canonical_bytes(),
+            ),
+            (
+                terminal.id(),
+                TerminalDisposition::DOMAIN,
+                terminal.to_canonical_bytes(),
+            ),
+        ],
     };
-    admit_all(content, registry, &[body])
+    admit_all(content, registry, &bodies)
 }
 
 #[cfg(test)]
@@ -326,6 +346,24 @@ mod tests {
             record_consumer_fact(&content, &registry, fact).unwrap();
         }
         assert_eq!(registry.enumerate(None).unwrap().len(), 4);
+
+        // A cancellation's claim and fate cross one crash cut together.
+        let terminal = TerminalDisposition::new(
+            id(RecordKind::TerminalDisposition),
+            ActivationId::from_uuid(member.as_uuid()).unwrap(),
+            giwri_domain::Disposition::Cancelled,
+        );
+        let cancellation = ConsumerFactWrite::Cancellation {
+            claim: &claim,
+            terminal: &terminal,
+        };
+        let crashing = MemoryRecordRegistry::observed_by(DurabilityObservation::by(
+            std::sync::Arc::new(CrashMidTransaction(AtomicBool::new(true))),
+        ));
+        assert!(record_consumer_fact(&content, &crashing, cancellation).is_err());
+        assert!(crashing.enumerate(None).unwrap().is_empty());
+        record_consumer_fact(&content, &crashing, cancellation).unwrap();
+        assert_eq!(crashing.enumerate(None).unwrap().len(), 2);
     }
 
     #[test]

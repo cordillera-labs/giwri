@@ -19,6 +19,17 @@ fn awaken_with(
     arguments: &[String],
     association: crate::history_association::AssociationRequest,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
+    awaken_in_flight(root, text, entry, arguments, association, 2)
+}
+
+fn awaken_in_flight(
+    root: &Path,
+    text: &str,
+    entry: &[String],
+    arguments: &[String],
+    association: crate::history_association::AssociationRequest,
+    max_in_flight: usize,
+) -> Result<(AwakenPayload, bool), GiwriError> {
     let ritual = write_ritual(root, text);
     let search = crate::local_config::LocalConfigSearch::of_this_process();
     let mut choose = unlinked_association_answer;
@@ -36,7 +47,7 @@ fn awaken_with(
         &search,
         association,
         &mut choose,
-        2,
+        max_in_flight,
     )
 }
 
@@ -316,10 +327,6 @@ fn unsupported_surfaces_are_refused_before_anything_runs() {
             "stdin",
         ),
         (
-            "[ritual.summon.a]\ncommand = [\"true\"]\noutcomes.fail = { exit = 1 }\n[ritual.summon.b]\ncommand = [\"true\"]\nwhen = { producer = \"a\", outcome = \"fail\" }\n[ritual.summon.c]\ncommand = [\"true\"]\nwhen = { producer = \"a\", outcome = \"fail\" }\n[ritual.group.g]\nmembers = [\"b\", \"c\"]\nfail-fast = { stop-on = [\"execution_failed\"] }\noutcomes.done = { all = \"resolved\" }\n",
-            "fail-fast",
-        ),
-        (
             "[ritual.summon.a]\ncommand = [\"true\"]\nnot-a-key = 1\n",
             "GraphInstanceAdmission",
         ),
@@ -363,4 +370,78 @@ input = [
     assert!(message(&error).contains("invocation"), "{error:?}");
     let error = resume(project.path()).unwrap_err();
     assert!(message(&error).contains("unfinished"), "{error:?}");
+}
+
+const FAIL_FAST: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "fail-fast"
+entries = ["seed"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.seed]
+command = ["sh", "-c", "printf seed > out/value"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.value = { path = "/out/value", kind = "file" }
+[ritual.summon.a]
+command = ["false"]
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+[ritual.summon.b]
+command = ["true"]
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+[ritual.summon.other]
+command = ["true"]
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+[ritual.group.suites]
+members = ["a", "b"]
+fail-fast = { stop-on = ["fail"] }
+outcomes.ok = { all = "pass" }
+outcomes.stopped = "stopped"
+[ritual.summon.report]
+command = ["true"]
+when = { producer = "suites", outcome = "stopped" }
+"#;
+
+#[test]
+fn a_fail_fast_stop_cancels_queued_members_and_resumes_settled() {
+    let project = project();
+    let unlinked = crate::history_association::AssociationRequest::Unlinked;
+    let (payload, _) = awaken_in_flight(project.path(), FAIL_FAST, &[], &[], unlinked, 1)
+        .expect("one Activation in flight runs a fail-fast group");
+    assert_eq!(attempted(&payload, "a"), ["resolved"]);
+    let b: Vec<_> = payload
+        .visits
+        .iter()
+        .filter(|visit| visit.summon == "b")
+        .collect();
+    assert_eq!(b.len(), 1);
+    assert_eq!(
+        (b[0].disposition.as_str(), b[0].attempted),
+        ("cancelled", false)
+    );
+    assert_eq!(
+        attempted(&payload, "other"),
+        ["resolved"],
+        "a non-member is not cancelled"
+    );
+    assert_eq!(attempted(&payload, "report"), ["resolved"]);
+    let (resumed, _) = resume(project.path()).expect("the stopped group is settled");
+    assert_eq!(leaves(&resumed), leaves(&payload));
+
+    let error = awaken_in_flight(project.path(), FAIL_FAST, &[], &[], unlinked, 2).unwrap_err();
+    assert!(message(&error).contains("--max-in-flight 1"), "{error:?}");
+}
+
+#[test]
+fn a_lower_layer_error_keeps_its_location() {
+    use super::Located;
+    let failed: Result<(), &str> = Err("broken");
+    assert!(message(&failed.at("here").unwrap_err()).contains("here"));
+    assert!(message(&failed.refused_at("there").unwrap_err()).contains("there"));
+    assert_eq!(failed.text(), Err("broken".to_owned()));
+    assert!(message(&failed.admitted_at(Path::new("/r.toml")).unwrap_err()).contains("r.toml"));
 }

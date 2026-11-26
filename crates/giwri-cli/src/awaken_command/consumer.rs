@@ -83,6 +83,34 @@ fn engine_error(location: &str, error: impl std::fmt::Display) -> GiwriError {
     ))
 }
 
+/// The three ways a lower layer's error leaves this module: as a failure at
+/// a location, as a refusal at a location, or as text for a caller that
+/// names its own location.
+trait Located<T> {
+    fn at(self, location: &str) -> Result<T, GiwriError>;
+    fn refused_at(self, location: &str) -> Result<T, GiwriError>;
+    fn text(self) -> Result<T, String>;
+    fn admitted_at(self, path: &Path) -> Result<T, GiwriError>;
+}
+
+impl<T, E: std::fmt::Display> Located<T> for Result<T, E> {
+    fn at(self, location: &str) -> Result<T, GiwriError> {
+        self.map_err(|error| engine_error(location, error))
+    }
+
+    fn refused_at(self, location: &str) -> Result<T, GiwriError> {
+        self.map_err(|error| unsupported(location, error.to_string()))
+    }
+
+    fn text(self) -> Result<T, String> {
+        self.map_err(|error| error.to_string())
+    }
+
+    fn admitted_at(self, path: &Path) -> Result<T, GiwriError> {
+        self.map_err(|error| graph_instance_admission_error(path, error.to_string()))
+    }
+}
+
 /// The refusals this runtime makes before anything durable is written.
 fn refuse_unsupported(
     ritual: &ConsumerRitual,
@@ -119,10 +147,10 @@ fn refuse_unsupported(
         }
     }
     for (name, group) in &ritual.groups {
-        if group.fail_fast.is_some() {
+        if group.fail_fast.is_some() && invocation.max_in_flight > 1 {
             return Err(unsupported(
                 &format!("ritual.group.{name}"),
-                "fail-fast groups (member stop and settlement claims are not yet executed)",
+                "a fail-fast group with more than one Activation in flight, whose running member's output needs private staging first; pass --max-in-flight 1",
             ));
         }
     }
@@ -140,27 +168,23 @@ pub(super) fn run(
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     let location = invocation.ritual_path.display().to_string();
     let (identity, document) =
-        ConsumerDocumentIdentity::compute(&invocation.text).map_err(|error| {
-            graph_instance_admission_error(invocation.ritual_path, error.to_string())
-        })?;
-    let validated = ValidatedConsumerRitual::validate(document.ritual).map_err(|error| {
-        graph_instance_admission_error(invocation.ritual_path, error.to_string())
-    })?;
+        ConsumerDocumentIdentity::compute(&invocation.text).admitted_at(invocation.ritual_path)?;
+    let validated =
+        ValidatedConsumerRitual::validate(document.ritual).admitted_at(invocation.ritual_path)?;
     let ritual = validated.ritual();
     let plan = validated.execution_plan();
     refuse_unsupported(ritual, &invocation)?;
     let invocation_values =
         resolve_invocation_arguments(&ritual.arguments, invocation.argument_selections)?;
     let budgets = budgets(plan, ritual, &invocation_values)?;
-    let scheduler = ConsumerScheduler::new(plan, budgets)
-        .map_err(|error| unsupported(&location, error.to_string()))?;
+    let scheduler = ConsumerScheduler::new(plan, budgets).refused_at(&location)?;
     let secrets = secret_source(invocation.secret)?;
 
     let executor_instance = ExecutorInstanceId::generate();
     let workspace = tempfile::Builder::new()
         .prefix(&format!("giwri-awaken-{executor_instance}-"))
         .tempdir_in(invocation.workspace_root)
-        .map_err(|error| engine_error(&location, error))?;
+        .at(&location)?;
     crate::project_resolution::still_anchored(invocation.anchored)?;
     let (content, index) =
         open_content_substrate_anchored(invocation.anchored, &invocation.observation)?;
@@ -256,7 +280,7 @@ pub(super) fn run(
         &invocation_values,
         &invocation_record,
     )
-    .map_err(|error| graph_instance_admission_error(invocation.ritual_path, error.to_string()))?;
+    .admitted_at(invocation.ritual_path)?;
 
     let mut driver = Driver {
         ritual,
@@ -273,6 +297,7 @@ pub(super) fn run(
         node_of: HashMap::new(),
         queue: VecDeque::new(),
         visits_report: Vec::new(),
+        stops: HashMap::new(),
     };
     driver.run(&executor, invocation.max_in_flight)?;
     let (successes, failures, pending) = driver.facts.leaves();
@@ -361,6 +386,8 @@ struct Driver<'r, 'e> {
     node_of: HashMap<RecordId, usize>,
     queue: VecDeque<Job<'r>>,
     visits_report: Vec<AwakenVisit>,
+    /// Each stopped group occurrence's `GroupStop`.
+    stops: HashMap<(usize, VisitPath, Vec<RecordId>), RecordId>,
 }
 
 impl Driver<'_, '_> {
@@ -381,6 +408,7 @@ impl Driver<'_, '_> {
                 while in_flight < max_in_flight.max(1)
                     && let Some(job) = self.queue.pop_front()
                 {
+                    self.claim_launch(job.fact)?;
                     let sender = sender.clone();
                     scope.spawn(move || {
                         let outcome = executor.execute(&job.plan, job.runtime);
@@ -401,10 +429,7 @@ impl Driver<'_, '_> {
     /// Decide and record to a fixpoint.
     fn step(&mut self) -> Result<(), GiwriError> {
         loop {
-            let decisions = self
-                .scheduler
-                .decide(&self.facts)
-                .map_err(|error| unsupported("Ritual", error.to_string()))?;
+            let decisions = self.scheduler.decide(&self.facts).refused_at("Ritual")?;
             if decisions.is_empty() {
                 return Ok(());
             }
@@ -439,13 +464,13 @@ impl Driver<'_, '_> {
                     self.visits[scope.as_slice()].id(),
                 )
                 .and_then(|record| record.with_decision_point(anchors.clone()))
-                .map_err(|error| engine_error("Ritual", error))?;
+                .at("Ritual")?;
                 record_consumer_fact(
                     self.content,
                     self.registry,
                     ConsumerFactWrite::Exhaustion(&record),
                 )
-                .map_err(|error| engine_error("Ritual", error))?;
+                .at("Ritual")?;
                 record.id()
             }
             ConsumerDecision::Cohort {
@@ -455,28 +480,26 @@ impl Driver<'_, '_> {
                 members,
                 outcome,
             } => {
-                let key = GroupStopKey::new(
-                    self.continuation_record.id(),
-                    self.plan.nodes()[*node].name.clone(),
-                    self.visit_ids(scope),
-                    anchors.clone(),
-                )
-                .map_err(|error| engine_error("Ritual", error))?;
+                let key = self.occurrence_key(*node, scope, anchors)?;
+                let stop = self
+                    .stops
+                    .get(&(*node, scope.clone(), anchors.clone()))
+                    .copied();
                 let record = GroupResultRecord::new(
                     RecordId::generate(RecordKind::GroupResult),
                     self.continuation_record.id(),
                     key,
                     members.clone(),
                     outcome.clone(),
-                    None,
+                    stop,
                 )
-                .map_err(|error| engine_error("Ritual", error))?;
+                .at("Ritual")?;
                 record_consumer_fact(
                     self.content,
                     self.registry,
                     ConsumerFactWrite::Result(&record),
                 )
-                .map_err(|error| engine_error("Ritual", error))?;
+                .at("Ritual")?;
                 debug_assert_eq!(
                     fact.as_ref().and_then(|fact| fact.result.clone()),
                     Some(cohort_result(outcome.as_ref()))
@@ -487,36 +510,145 @@ impl Driver<'_, '_> {
                 node,
                 scope,
                 anchors,
-            } => {
-                // Fail-fast groups are refused before the run starts, so a
-                // stop is recorded only for a recovered occurrence.
-                let key = GroupStopKey::new(
-                    self.continuation_record.id(),
-                    self.plan.nodes()[*node].name.clone(),
-                    self.visit_ids(scope),
-                    anchors.clone(),
-                )
-                .map_err(|error| engine_error("Ritual", error))?;
-                let record = GroupStopRecord::new(
-                    RecordId::generate(RecordKind::GroupStop),
-                    self.continuation_record.id(),
-                    key,
-                )
-                .map_err(|error| engine_error("Ritual", error))?;
-                record_consumer_fact(
-                    self.content,
-                    self.registry,
-                    ConsumerFactWrite::Stop(&record),
-                )
-                .map_err(|error| engine_error("Ritual", error))?;
-                self.facts
-                    .record_stop(*node, scope.clone(), anchors.clone());
-                return Ok(());
-            }
+            } => return self.stop(*node, scope, anchors),
         };
         self.facts
             .insert(id, fact.expect("every decision but a stop records a fact"))
-            .map_err(|error| engine_error("Ritual", error))
+            .at("Ritual")
+    }
+
+    fn occurrence_key(
+        &self,
+        group: usize,
+        scope: &[(usize, u32)],
+        anchors: &[RecordId],
+    ) -> Result<GroupStopKey, GiwriError> {
+        GroupStopKey::new(
+            self.continuation_record.id(),
+            self.plan.nodes()[group].name.clone(),
+            self.visit_ids(scope),
+            anchors.to_vec(),
+        )
+        .at("Ritual")
+    }
+
+    /// The fail-fast group occurrence `member` belongs to: a member shares
+    /// its occurrence's scope and anchors.
+    fn fail_fast_occurrence(&self, member: RecordId) -> Option<(usize, VisitPath, Vec<RecordId>)> {
+        let fact = self
+            .facts
+            .fact(member)
+            .expect("a queued member is admitted");
+        self.plan
+            .nodes()
+            .iter()
+            .position(|group| {
+                group.cohort.as_ref().is_some_and(|cohort| {
+                    cohort.fail_fast.is_some() && cohort.members.contains(&fact.node)
+                })
+            })
+            .map(|group| (group, fact.scope.clone(), fact.anchors.clone()))
+    }
+
+    /// A fail-fast member's launch claim, recorded before it can start.
+    fn claim_launch(&self, member: RecordId) -> Result<(), GiwriError> {
+        let Some((group, scope, anchors)) = self.fail_fast_occurrence(member) else {
+            return Ok(());
+        };
+        let claim = giwri_engine::MemberClaimRecord::new(
+            RecordId::generate(RecordKind::MemberClaim),
+            self.continuation_record.id(),
+            self.occurrence_key(group, &scope, &anchors)?,
+            member,
+            giwri_engine::MemberClaim::Launch,
+        )
+        .at("Ritual")?;
+        record_consumer_fact(
+            self.content,
+            self.registry,
+            ConsumerFactWrite::Claim(&claim),
+        )
+        .at("Ritual")?;
+        Ok(())
+    }
+
+    /// Record a group occurrence's stop, then cancel each of its members
+    /// still queued, without starting it. Only one Activation is ever in
+    /// flight with a fail-fast group, so no member is running here.
+    fn stop(
+        &mut self,
+        group: usize,
+        scope: &[(usize, u32)],
+        anchors: &[RecordId],
+    ) -> Result<(), GiwriError> {
+        let key = self.occurrence_key(group, scope, anchors)?;
+        let record = GroupStopRecord::new(
+            RecordId::generate(RecordKind::GroupStop),
+            self.continuation_record.id(),
+            key.clone(),
+        )
+        .at("Ritual")?;
+        record_consumer_fact(
+            self.content,
+            self.registry,
+            ConsumerFactWrite::Stop(&record),
+        )
+        .at("Ritual")?;
+        self.facts
+            .record_stop(group, scope.to_vec(), anchors.to_vec());
+        self.stops
+            .insert((group, scope.to_vec(), anchors.to_vec()), record.id());
+        let occurrence = Some((group, scope.to_vec(), anchors.to_vec()));
+        let (cancelled, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue)
+            .into_iter()
+            .partition(|job| self.fail_fast_occurrence(job.fact) == occurrence);
+        self.queue = kept.into();
+        for job in cancelled {
+            let claim = giwri_engine::MemberClaimRecord::new(
+                RecordId::generate(RecordKind::MemberClaim),
+                self.continuation_record.id(),
+                key.clone(),
+                job.fact,
+                giwri_engine::MemberClaim::Cancel,
+            )
+            .at("Ritual")?;
+            let terminal = giwri_engine::TerminalDisposition::new(
+                RecordId::generate(RecordKind::TerminalDisposition),
+                ActivationId::from_uuid(job.fact.as_uuid())
+                    .expect("an Activation id is an ActivationId"),
+                Disposition::Cancelled,
+            )
+            .in_continuation(self.continuation);
+            record_consumer_fact(
+                self.content,
+                self.registry,
+                ConsumerFactWrite::Cancellation {
+                    claim: &claim,
+                    terminal: &terminal,
+                },
+            )
+            .at("Ritual")?;
+            self.fates.insert(job.fact, (terminal.id(), None));
+            let node = self.node_of[&job.fact];
+            self.visits_report.push(AwakenVisit {
+                summon: self.plan.nodes()[node].name.to_string(),
+                disposition: disposition_keyword(Disposition::Cancelled).to_owned(),
+                attempted: false,
+                diagnostic: None,
+                created: None,
+            });
+            self.facts
+                .settle(
+                    job.fact,
+                    SettledResult {
+                        disposition: Disposition::Cancelled,
+                        labels: None,
+                        slots: std::collections::BTreeSet::new(),
+                    },
+                )
+                .at("Ritual")?;
+        }
+        Ok(())
     }
 
     fn evidence(&self, fact: RecordId) -> Result<AdmittedEvidence, GiwriError> {
@@ -524,7 +656,7 @@ impl Driver<'_, '_> {
             RecordKind::Activation => AdmittedEvidence::settled(fact, self.fates[&fact].0),
             _ => AdmittedEvidence::recorded(fact),
         };
-        made.map_err(|error| engine_error("Ritual", error))
+        made.at("Ritual")
     }
 
     #[expect(
@@ -570,7 +702,7 @@ impl Driver<'_, '_> {
                     now,
                 )
             }
-            .map_err(|error| engine_error(&location, error))?;
+            .at(&location)?;
             Some(record)
         } else {
             None
@@ -611,7 +743,7 @@ impl Driver<'_, '_> {
             self.visit_ids(key_scope),
             admission.anchors.clone(),
         )
-        .map_err(|error| engine_error(&location, error))?;
+        .at(&location)?;
         let decision = AdmissionRecord::new(
             decision_id,
             AdmissionParts {
@@ -625,7 +757,7 @@ impl Driver<'_, '_> {
                 visit: visit.as_ref().map(LoopVisitRecord::id),
             },
         )
-        .map_err(|error| engine_error(&location, error))?;
+        .at(&location)?;
         let loop_visit = visit
             .as_ref()
             .map(LoopVisitRecord::id)
@@ -638,7 +770,7 @@ impl Driver<'_, '_> {
             loop_visit,
             now,
         )
-        .map_err(|error| engine_error(&location, error))?;
+        .at(&location)?;
         record_consumer_admission(
             self.content,
             self.registry,
@@ -649,7 +781,7 @@ impl Driver<'_, '_> {
                 visit: visit.as_ref(),
             },
         )
-        .map_err(|error| engine_error(&location, error))?;
+        .at(&location)?;
         if let Some(visit) = visit {
             self.visits.insert(admission.scope.clone(), visit);
         }
@@ -676,8 +808,7 @@ impl Driver<'_, '_> {
         .with_environment_additions(plan_values.typed.environment());
         if let Some(outcomes) = &summon.control.outcomes {
             plan = plan.classified_by(
-                OutcomeContract::new(&summon.slots, outcomes.clone())
-                    .map_err(|error| unsupported(&location, error.to_string()))?,
+                OutcomeContract::new(&summon.slots, outcomes.clone()).refused_at(&location)?,
             );
         }
         self.queue.push_back(Job {
@@ -807,7 +938,7 @@ impl Driver<'_, '_> {
                     let value = CanonicalJson::saturating_integer(i128::from(value));
                     self.content
                         .preserve(DigestDomain::JsonValue, &value.to_canonical_bytes())
-                        .map_err(|error| engine_error(&location, error))?;
+                        .at(&location)?;
                     supplied.push(
                         giwri_engine::VerifiedTypedValue::json(
                             source.clone(),
@@ -818,7 +949,7 @@ impl Driver<'_, '_> {
                                 max: i64::from(giwri_engine::MAX_LOOP_VISITS),
                             },
                         )
-                        .map_err(|error| engine_error(&location, error))?,
+                        .at(&location)?,
                     );
                 }
             }
@@ -837,10 +968,8 @@ impl Driver<'_, '_> {
             &[],
             &targets,
         )
-        .map_err(|error| engine_error(&location, error))?;
-        let set = match resolve_inputs(self.content, activation, &routed, None)
-            .map_err(|error| engine_error(&location, error))?
-        {
+        .at(&location)?;
+        let set = match resolve_inputs(self.content, activation, &routed, None).at(&location)? {
             Resolution::Coherent(set) => set,
             Resolution::Conflicted(_) => {
                 return Err(unsupported(
@@ -853,7 +982,7 @@ impl Driver<'_, '_> {
             .with_typed_deliveries(typed.provenance().to_vec())
             .in_continuation(self.continuation)
             .with_admission(pins)
-            .map_err(|error| engine_error(&location, error))?;
+            .at(&location)?;
         Ok((
             set,
             PlanValues {
@@ -883,14 +1012,9 @@ impl Driver<'_, '_> {
         })?;
         let producer = &self.ritual.summons[&reference.producer];
         let value = match producer.slots[&reference.slot].kind {
-            SlotKind::Tree => {
-                ImmutableValue::tree(digest).map_err(|error| engine_error(location, error))?
-            }
-            SlotKind::File => {
-                ImmutableValue::file(digest).map_err(|error| engine_error(location, error))?
-            }
-            SlotKind::Json => json_file_projection(self.content, digest)
-                .map_err(|error| engine_error(location, error))?,
+            SlotKind::Tree => ImmutableValue::tree(digest).at(location)?,
+            SlotKind::File => ImmutableValue::file(digest).at(location)?,
+            SlotKind::Json => json_file_projection(self.content, digest).at(location)?,
             SlotKind::Collection => return Err(unsupported(location, "collection inputs")),
         };
         let supply = PredecessorValue::new(
@@ -909,7 +1033,7 @@ impl Driver<'_, '_> {
             },
             supply,
         )
-        .map_err(|error| engine_error(location, error))
+        .at(location)
     }
 
     fn complete(
@@ -919,7 +1043,7 @@ impl Driver<'_, '_> {
     ) -> Result<(), GiwriError> {
         let node = self.node_of[&fact];
         let location = self.location(node);
-        let outcome = outcome.map_err(|error| engine_error(&location, error))?;
+        let outcome = outcome.at(&location)?;
         let ActivationOutcome::Attempted(attempt) = &outcome else {
             return Err(unsupported(
                 &location,
@@ -971,9 +1095,7 @@ impl Driver<'_, '_> {
             diagnostic: outcome.undelivered_launch(),
             created: None,
         });
-        self.facts
-            .settle(fact, result)
-            .map_err(|error| engine_error(&location, error))
+        self.facts.settle(fact, result).at(&location)
     }
 }
 
@@ -1033,15 +1155,8 @@ fn recovered_projection(
             .selected_records()
             .iter()
             .filter(|record| record.kind() == kind)
-            .map(|record| {
-                content
-                    .load(&record.digest())
-                    .map_err(|error| error.to_string())
-            })
+            .map(|record| content.load(&record.digest()).text())
             .collect()
-    };
-    let decoded = |kind, error: &str| -> Result<Vec<Vec<u8>>, String> {
-        load(kind).map_err(|cause| format!("{error}: {cause}"))
     };
     let visits: HashMap<RecordId, &LoopVisitRecord> = branch
         .loop_visits()
@@ -1078,11 +1193,9 @@ fn recovered_projection(
     }
 
     let mut results: HashMap<RecordId, SettledResult> = HashMap::new();
-    for bytes in decoded(RecordKind::ActivationResolution, "an ActivationResolution")? {
-        let facts = giwri_engine::ActivationResolutionFacts::decode(&bytes)
-            .map_err(|error| error.to_string())?;
-        let slots =
-            giwri_engine::recorded_slot_values(&bytes).map_err(|error| error.to_string())?;
+    for bytes in load(RecordKind::ActivationResolution)? {
+        let facts = giwri_engine::ActivationResolutionFacts::decode(&bytes).text()?;
+        let slots = giwri_engine::recorded_slot_values(&bytes).text()?;
         let activation = RecordId::new(RecordKind::Activation, facts.activation().as_uuid())
             .expect("an ActivationId is a UUIDv7");
         results.insert(
@@ -1094,9 +1207,8 @@ fn recovered_projection(
             },
         );
     }
-    for bytes in decoded(RecordKind::TerminalDisposition, "a TerminalDisposition")? {
-        let terminal =
-            giwri_engine::TerminalDisposition::decode(&bytes).map_err(|error| error.to_string())?;
+    for bytes in load(RecordKind::TerminalDisposition)? {
+        let terminal = giwri_engine::TerminalDisposition::decode(&bytes).text()?;
         let activation = RecordId::new(RecordKind::Activation, terminal.activation().as_uuid())
             .expect("an ActivationId is a UUIDv7");
         results.insert(
@@ -1109,9 +1221,8 @@ fn recovered_projection(
         );
     }
     let mut pins: HashMap<RecordId, Vec<RecordId>> = HashMap::new();
-    for bytes in decoded(RecordKind::ResolvedInputSet, "a ResolvedInputSet")? {
-        let set =
-            giwri_engine::ResolvedInputSet::decode(&bytes).map_err(|error| error.to_string())?;
+    for bytes in load(RecordKind::ResolvedInputSet)? {
+        let set = giwri_engine::ResolvedInputSet::decode(&bytes).text()?;
         let mut reads = Vec::new();
         for pin in set.admission().unwrap_or_default() {
             let (fact, guard) = match pin {
@@ -1129,8 +1240,8 @@ fn recovered_projection(
     }
 
     let mut pending: Vec<(RecordId, giwri_engine::consumer_admission::ConsumerFact)> = Vec::new();
-    for bytes in decoded(RecordKind::AdmissionDecision, "an AdmissionDecision")? {
-        let decision = AdmissionRecord::decode(&bytes).map_err(|error| error.to_string())?;
+    for bytes in load(RecordKind::AdmissionDecision)? {
+        let decision = AdmissionRecord::decode(&bytes).text()?;
         let node = plan.node_named(decision.key().consumer()).ok_or_else(|| {
             format!(
                 "AdmissionDecision {} names no node of the pinned plan",
@@ -1173,8 +1284,8 @@ fn recovered_projection(
             },
         ));
     }
-    for bytes in decoded(RecordKind::Exhaustion, "an Exhaustion")? {
-        let record = ExhaustionRecord::decode(&bytes).map_err(|error| error.to_string())?;
+    for bytes in load(RecordKind::Exhaustion)? {
+        let record = ExhaustionRecord::decode(&bytes).text()?;
         let scope = path_of(record.final_visit())?;
         let loop_index = scope.last().expect("a final visit is a visit").0;
         pending.push((
@@ -1193,8 +1304,8 @@ fn recovered_projection(
             },
         ));
     }
-    for bytes in decoded(RecordKind::GroupResult, "a GroupResult")? {
-        let record = GroupResultRecord::decode(&bytes).map_err(|error| error.to_string())?;
+    for bytes in load(RecordKind::GroupResult)? {
+        let record = GroupResultRecord::decode(&bytes).text()?;
         let node = plan.node_named(record.key().group()).ok_or_else(|| {
             format!(
                 "GroupResult {} names no group of the pinned plan",
@@ -1215,6 +1326,16 @@ fn recovered_projection(
     }
     // Facts arrive in causal order: each joins once everything it names has.
     let mut projection = AdmissionProjection::default();
+    for stop in branch.group_stops() {
+        let node = plan
+            .node_named(stop.key().group())
+            .ok_or_else(|| format!("GroupStop {} names no group of the pinned plan", stop.id()))?;
+        projection.record_stop(
+            node,
+            scope_of(stop.key().scope_path())?,
+            stop.key().anchors().to_vec(),
+        );
+    }
     while !pending.is_empty() {
         let before = pending.len();
         let mut waiting = Vec::new();
@@ -1225,9 +1346,7 @@ fn recovered_projection(
                 .chain(&fact.reads)
                 .all(|other| projection.fact(*other).is_some());
             if ready {
-                projection
-                    .insert(id, fact)
-                    .map_err(|error| error.to_string())?;
+                projection.insert(id, fact).text()?;
             } else {
                 waiting.push((id, fact));
             }
@@ -1262,10 +1381,12 @@ pub(super) fn resume_settled(
     let instance = branch.graph_instance_record();
     let bytes = content
         .load(&instance.definition_text())
-        .map_err(|error| refuse(error.to_string()))?;
-    let text = String::from_utf8(bytes).map_err(|error| refuse(error.to_string()))?;
-    let (identity, document) =
-        ConsumerDocumentIdentity::compute(&text).map_err(|error| refuse(error.to_string()))?;
+        .text()
+        .map_err(&refuse)?;
+    let text = String::from_utf8(bytes).text().map_err(&refuse)?;
+    let (identity, document) = ConsumerDocumentIdentity::compute(&text)
+        .text()
+        .map_err(&refuse)?;
     if identity.definition_text() != instance.definition_text()
         || identity.normalized_fault_overlay() != instance.normalized_fault_overlay()
         || identity.normalized_run_metadata() != instance.normalized_run_metadata()
@@ -1276,15 +1397,15 @@ pub(super) fn resume_settled(
         ));
     }
     let validated = ValidatedConsumerRitual::validate(document.ritual)
-        .map_err(|error| refuse(error.to_string()))?;
+        .text()
+        .map_err(&refuse)?;
     let plan = validated.execution_plan();
     let (facts, budgets) =
         recovered_projection(content, branch, plan, validated.ritual()).map_err(refuse)?;
-    let scheduler =
-        ConsumerScheduler::new(plan, budgets).map_err(|error| refuse(error.to_string()))?;
-    let decisions = scheduler
-        .decide(&facts)
-        .map_err(|error| refuse(error.to_string()))?;
+    let scheduler = ConsumerScheduler::new(plan, budgets)
+        .text()
+        .map_err(&refuse)?;
+    let decisions = scheduler.decide(&facts).text().map_err(&refuse)?;
     let (successes, failures, pending) = facts.leaves();
     if !decisions.is_empty() || pending != 0 {
         return Err(unsupported(
