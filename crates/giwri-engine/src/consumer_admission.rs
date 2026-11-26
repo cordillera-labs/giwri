@@ -47,6 +47,10 @@ impl SettledResult {
 
     /// A member's result as a cohort counts it: its labels, `resolved` for a
     /// resolution without labels, otherwise its disposition keyword.
+    ///
+    /// # Panics
+    ///
+    /// Never: every disposition keyword is a valid name.
     #[must_use]
     pub fn member_result(&self) -> MemberResult {
         let keyword = || {
@@ -380,6 +384,9 @@ pub struct ConsumerScheduler<'plan> {
 
 type OccurrenceKey = (usize, VisitPath, Vec<RecordId>);
 
+/// The anchors an `again` alternative held on, and the fact each atom read.
+type AnchorsAndEvidence = (Vec<RecordId>, Vec<RecordId>);
+
 #[derive(Default)]
 struct Batch {
     decisions: Vec<ConsumerDecision>,
@@ -450,6 +457,10 @@ impl<'plan> ConsumerScheduler<'plan> {
     ///
     /// Refuses an ambiguous resolution, a fact naming an unknown fact, an
     /// overlapping cohort, or a step that would pass the activation ceiling.
+    ///
+    /// # Panics
+    ///
+    /// Never: the ceiling is a constant that fits in `usize`.
     pub fn decide(
         &self,
         facts: &AdmissionProjection,
@@ -494,10 +505,10 @@ impl<'plan> ConsumerScheduler<'plan> {
             .map_or_else(Vec::new, |index| scope[..=index].to_vec())
     }
 
-    fn facts_of<'a>(
-        facts: &'a AdmissionProjection,
+    fn facts_of(
+        facts: &AdmissionProjection,
         node: usize,
-    ) -> impl Iterator<Item = (RecordId, &'a ConsumerFact)> + 'a {
+    ) -> impl Iterator<Item = (RecordId, &ConsumerFact)> + '_ {
         facts
             .order
             .iter()
@@ -519,18 +530,17 @@ impl<'plan> ConsumerScheduler<'plan> {
         scope: &[(usize, u32)],
     ) -> Vec<RecordId> {
         let context = self.node(producer).scope;
-        let found: Vec<RecordId> = match Self::prefix_for(context, scope) {
-            Some(prefix) => Self::facts_at(facts, producer, &prefix),
-            None => {
-                let within = self.deepest_enclosing(
-                    scope,
-                    context.expect("only a loop context can fail to prefix a scope"),
-                );
-                Self::facts_of(facts, producer)
-                    .filter(|(_, fact)| fact.scope.starts_with(&within))
-                    .map(|(id, _)| id)
-                    .collect()
-            }
+        let found: Vec<RecordId> = if let Some(prefix) = Self::prefix_for(context, scope) {
+            Self::facts_at(facts, producer, &prefix)
+        } else {
+            let within = self.deepest_enclosing(
+                scope,
+                context.expect("only a loop context can fail to prefix a scope"),
+            );
+            Self::facts_of(facts, producer)
+                .filter(|(_, fact)| fact.scope.starts_with(&within))
+                .map(|(id, _)| id)
+                .collect()
         };
         found
             .into_iter()
@@ -675,7 +685,7 @@ impl<'plan> ConsumerScheduler<'plan> {
         facts: &AdmissionProjection,
         loop_index: usize,
         scope: &[(usize, u32)],
-    ) -> Result<Option<(Vec<RecordId>, Vec<RecordId>)>, AdmissionFault> {
+    ) -> Result<Option<AnchorsAndEvidence>, AdmissionFault> {
         let entry = self.plan.loops()[loop_index].entry;
         for alternative in &self.node(entry).again {
             let aligned: Vec<usize> = alternative.decision_point.iter().copied().collect();
@@ -939,6 +949,10 @@ impl<'plan> ConsumerScheduler<'plan> {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each source class's pinning rule is stated once, beside the others"
+    )]
     fn pin_inputs(
         &self,
         facts: &AdmissionProjection,

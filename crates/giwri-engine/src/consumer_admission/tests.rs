@@ -589,10 +589,7 @@ fn an_unselected_guard_is_a_proven_absence_and_a_selected_one_is_required() {
 
 #[test]
 fn an_empty_outcome_set_admits_no_labelled_consumer() {
-    let run = run(GUARDED, &[], |node, _| match node {
-        "classify" => resolved(&[], &[]),
-        _ => resolved(&[], &[]),
-    });
+    let run = run(GUARDED, &[], |_, _| resolved(&[], &[]));
     assert_eq!(run.count("selected"), 0);
     // The guard is resolved with no label, so the join proves the absence.
     assert_eq!(run.count("join"), 1);
@@ -799,6 +796,6 @@ fn input_resolutions_and_member_results_are_named_by_their_relation() {
         AdmissionFault::Divergent(RecordId::generate(RecordKind::Activation)),
         AdmissionFault::OverlappingCohort(name("g")),
     ] {
-        assert!(!fault.to_string().is_empty());
+        assert_ne!(fault.to_string(), String::new());
     }
 }

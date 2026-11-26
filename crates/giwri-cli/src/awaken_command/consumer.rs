@@ -384,7 +384,7 @@ struct Driver<'r, 'e> {
     visits_report: Vec<AwakenVisit>,
 }
 
-impl<'r> Driver<'r, '_> {
+impl Driver<'_, '_> {
     fn location(&self, node: usize) -> String {
         format!("ritual.summon.{}", self.plan.nodes()[node].name)
     }
@@ -429,7 +429,7 @@ impl<'r> Driver<'r, '_> {
             if decisions.is_empty() {
                 return Ok(());
             }
-            for decision in decisions {
+            for decision in &decisions {
                 self.record(decision)?;
             }
         }
@@ -441,9 +441,9 @@ impl<'r> Driver<'r, '_> {
             .collect()
     }
 
-    fn record(&mut self, decision: ConsumerDecision) -> Result<(), GiwriError> {
+    fn record(&mut self, decision: &ConsumerDecision) -> Result<(), GiwriError> {
         let fact = decision.fact(self.plan);
-        let id = match &decision {
+        let id = match decision {
             ConsumerDecision::Admit(admission) => self.admit(admission)?,
             ConsumerDecision::Exhaust {
                 loop_index,
@@ -734,6 +734,10 @@ impl<'r> Driver<'r, '_> {
     /// Build the input set one admission pinned: ordinary values from
     /// producers' resolutions, typed deliveries for visit and invocation
     /// values, and the positional admission member.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "every pinned position kind becomes its input value and its durable pin together"
+    )]
     fn inputs(
         &self,
         admission: &PlannedAdmission,

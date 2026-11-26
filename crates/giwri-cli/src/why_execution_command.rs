@@ -2734,13 +2734,13 @@ fn load_graph_instance_invocation_arguments(
     )
 }
 
+/// How text output names the pins a consumer-declared instance has none of.
+const CONSUMER_SURFACE: &str = "consumer-declared";
+
 #[expect(
     clippy::manual_map,
     reason = "the explicit Some/None match keeps both persisted optional digest shapes in coverage"
 )]
-/// How text output names the pins a consumer-declared instance has none of.
-const CONSUMER_SURFACE: &str = "consumer-declared";
-
 fn digest_spelling(digest: Option<ContentDigest>) -> Option<String> {
     match digest {
         Some(digest) => Some(digest.to_string()),

@@ -763,7 +763,8 @@ fn resolution_outcome(
         | (ActivationResolution::SCHEMA_WITH_SELECTION_EVIDENCE, None, _) => {
             Err(RecordDecodeError::MissingMember("outcome".to_owned()))
         }
-        (ActivationResolution::SCHEMA_WITH_SELECTION_EVIDENCE, Some(_), None) => Err(
+        (ActivationResolution::SCHEMA_WITH_SELECTION_EVIDENCE, Some(_), None)
+        | (ActivationResolution::SCHEMA_WITH_OUTCOME_SET, None, None) => Err(
             RecordDecodeError::MissingMember("outcome_selection".to_owned()),
         ),
         (ActivationResolution::SCHEMA_WITH_OUTCOME_SET, None, Some(selection)) => {
@@ -774,9 +775,6 @@ fn resolution_outcome(
                 "schema 4 ActivationResolution states an outcome set, never one outcome".to_owned(),
             ))
         }
-        (ActivationResolution::SCHEMA_WITH_OUTCOME_SET, None, None) => Err(
-            RecordDecodeError::MissingMember("outcome_selection".to_owned()),
-        ),
         _ => Err(RecordDecodeError::UnsupportedSchema(i64::from(schema))),
     }
 }
@@ -1026,7 +1024,7 @@ mod outcome_set_tests {
             let (id, references) =
                 ActivationResolution::content_references_from_body(&bytes).unwrap();
             assert_eq!(id, classified.id());
-            assert!(references.is_empty());
+            assert_eq!(references, Vec::new());
         }
     }
 

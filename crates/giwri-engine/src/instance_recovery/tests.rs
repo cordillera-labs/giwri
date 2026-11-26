@@ -7488,6 +7488,7 @@ fn an_outcome_substitution_without_a_matching_hit_decision_fails_closed() {
     let facts = ActivationResolutionFacts::decode(&resolution.to_canonical_bytes())
         .expect("the outcome substitution is a valid record");
     let selected = SelectedControlRecords {
+        admission_decisions: Vec::new(),
         loop_visits: Vec::new(),
         route_decisions: Vec::new(),
         edge_obligations: Vec::new(),

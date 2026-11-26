@@ -291,7 +291,7 @@ mod anchored_tests {
         let mut sorted = anchors;
         sorted.sort_by_key(ToString::to_string);
         assert_eq!(decoded.anchors(), sorted.as_slice());
-        assert!(plain().anchors().is_empty());
+        assert_eq!(plain().anchors(), &[] as &[RecordId]);
     }
 
     #[test]
