@@ -403,6 +403,10 @@ where
 /// As [`record_terminal`]; also [`TerminalGroupError::UnsettledStage`] for
 /// an attempt that does not settle its Activation, which has no final record
 /// to stage.
+///
+/// # Panics
+///
+/// Never: a fate checked above has its body preserved beside the result's.
 pub fn stage_terminal<P, Q, R>(
     content: &ContentStore<P>,
     staging: &ContentStore<Q>,
@@ -446,6 +450,10 @@ where
 /// A staged object that is missing or does not verify is refused with the
 /// store's own vocabulary and nothing is admitted; such a settlement is held
 /// for repair, never turned into a different result.
+///
+/// # Panics
+///
+/// Never: a [`crate::SettlementBinding`] stages both of its final bodies.
 pub fn publish_staged_terminal<P, Q, R>(
     content: &ContentStore<P>,
     staging: &ContentStore<Q>,
@@ -470,7 +478,9 @@ where
     let mut transaction = registry.begin()?;
     transaction.admit(
         binding.result().0,
-        bodies.0.expect("a SettlementBinding stages its WakingResult body"),
+        bodies
+            .0
+            .expect("a SettlementBinding stages its WakingResult body"),
     )?;
     transaction.admit(
         binding.fate().0,

@@ -3631,7 +3631,10 @@ fn a_staged_terminal_publishes_only_through_its_binding_and_converges() {
     )
     .unwrap();
     assert!(staging.contains(&result_body).unwrap());
-    assert!(!cas.contains(&slot).unwrap(), "staging never touches the CAS");
+    assert!(
+        !cas.contains(&slot).unwrap(),
+        "staging never touches the CAS"
+    );
     assert!(!cas.contains(&result_body).unwrap());
     assert!(registry.lookup(result.id()).unwrap().is_none());
 
@@ -3651,7 +3654,10 @@ fn a_staged_terminal_publishes_only_through_its_binding_and_converges() {
     )));
     assert!(publish_staged_terminal(&interrupted, &staging, &crashing, &binding).is_err());
     assert!(crashing.lookup(result.id()).unwrap().is_none());
-    assert!(interrupted.contains(&slot).unwrap(), "the values went first");
+    assert!(
+        interrupted.contains(&slot).unwrap(),
+        "the values went first"
+    );
 
     for _ in 0..2 {
         assert_eq!(
@@ -3667,5 +3673,8 @@ fn a_staged_terminal_publishes_only_through_its_binding_and_converges() {
     let empty = store();
     let missing = publish_staged_terminal(&store(), &empty, &MemoryRecordRegistry::new(), &binding)
         .unwrap_err();
-    assert!(missing.to_string().contains("no preserved value"), "{missing}");
+    assert!(
+        missing.to_string().contains("no preserved value"),
+        "{missing}"
+    );
 }

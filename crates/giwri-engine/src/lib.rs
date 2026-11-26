@@ -417,8 +417,6 @@ pub use execution_view::{
 pub use exhaustion_record::ExhaustionRecord;
 pub use git_provenance::{DirtySummary, GitProvenance, HeadState, observe_git};
 pub use group_stop_record::{GroupStopKey, GroupStopRecord};
-pub use member_arbitration::{GroupArbiter, SettlementArbitration, WakingAdmission};
-pub use settlement_staging::{STAGING_DIRECTORY, SettlementStaging};
 pub use harvest::{
     CandidateChange, HarvestCandidate, HarvestError, harvest_candidates, harvestable_roots,
 };
@@ -455,6 +453,7 @@ pub use loop_visit_record::{
     LoopVisitParent, LoopVisitRecord, MAX_LOOP_VISITS, PreviousLoopVisit,
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
+pub use member_arbitration::{GroupArbiter, MemberGate, SettlementArbitration, WakingAdmission};
 pub use process_environment::{
     EffectiveEnvironment, EffectiveVariable, EnvironmentVariableSource,
     InvocationEnvironmentSelection, secret_path_variable,
@@ -465,6 +464,7 @@ pub use publish::{
     publish_safe, publish_safe_file, safe_publish_disposition,
 };
 pub use publish_mutation::MergeConflict;
+pub use settlement_staging::{STAGING_DIRECTORY, SettlementStaging};
 
 pub use provenance::{
     ActivationRecord, EffectiveArgumentReference, EffectiveConfigurationSnapshot,
@@ -580,6 +580,6 @@ pub use view_assembly::{
 #[cfg(target_os = "linux")]
 pub use stdio_fragment::{StdioFragment, record_stdio_fragment};
 pub use waking::{
-    ActivationOutcome, Attempt, ExecutionFailure, Executor, StreamRouting, observed_slots,
-    retained_evidence, sandbox_spec, scope_grant,
+    ActivationOutcome, Attempt, ExecutionFailure, Executor, SettlementGate, StagedOutcome,
+    StreamRouting, observed_slots, retained_evidence, sandbox_spec, scope_grant,
 };

@@ -270,7 +270,10 @@ impl SettlementBinding {
             _ => return Err(BodyReader::wrong_shape("fate", "an Activation fate record")),
         };
         if result.1.domain() != DigestDomain::WakingResult {
-            return Err(BodyReader::wrong_shape("result_body", "a WakingResult body"));
+            return Err(BodyReader::wrong_shape(
+                "result_body",
+                "a WakingResult body",
+            ));
         }
         if fate.1.domain() != fate_domain {
             return Err(BodyReader::wrong_shape("fate_body", "the fate's own body"));
@@ -338,12 +341,8 @@ impl SettlementBinding {
     }
 
     fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
-        let identity = |member: &str| {
-            reader.named(member, |text| text.parse::<RecordId>().ok())
-        };
-        let digest = |member: &str| {
-            reader.named(member, |text| text.parse::<ContentDigest>().ok())
-        };
+        let identity = |member: &str| reader.named(member, |text| text.parse::<RecordId>().ok());
+        let digest = |member: &str| reader.named(member, |text| text.parse::<ContentDigest>().ok());
         let staged = reader
             .array("staged")?
             .iter()
@@ -570,9 +569,9 @@ impl MemberClaimRecord {
                     "final",
                     RecordKind::TerminalDisposition,
                 )?),
-                MemberClaim::Settlement => {
-                    ClaimBinding::Settlement(reader.object("settlement", SettlementBinding::decode)?)
-                }
+                MemberClaim::Settlement => ClaimBinding::Settlement(
+                    reader.object("settlement", SettlementBinding::decode)?,
+                ),
                 MemberClaim::Launch | MemberClaim::Cancel => {
                     return Err(BodyReader::wrong_shape(
                         "claim",
@@ -582,7 +581,9 @@ impl MemberClaimRecord {
             });
             Ok(record)
         }) {
-            Err(RecordDecodeError::UnsupportedSchema(schema)) if schema == i64::from(Self::SCHEMA) => {
+            Err(RecordDecodeError::UnsupportedSchema(schema))
+                if schema == i64::from(Self::SCHEMA) =>
+            {
                 BodyReader::of_record_schema(&body, Self::SCHEMA, unbound)?
             }
             decoded => decoded?,
@@ -749,7 +750,10 @@ mod tests {
     }
 
     fn binding() -> SettlementBinding {
-        let result = (id(RecordKind::WakingResult), digest(DigestDomain::WakingResult, b"r"));
+        let result = (
+            id(RecordKind::WakingResult),
+            digest(DigestDomain::WakingResult, b"r"),
+        );
         let fate = (
             id(RecordKind::ActivationResolution),
             digest(DigestDomain::ActivationResolution, b"f"),
@@ -773,7 +777,11 @@ mod tests {
             MemberClaimRecord::stop(id(RecordKind::MemberClaim), owner, key(), member, cancelled)
                 .unwrap();
         let bytes = stop.to_canonical_bytes();
-        assert!(String::from_utf8(bytes.clone()).unwrap().contains("\"schema\":2"));
+        assert!(
+            String::from_utf8(bytes.clone())
+                .unwrap()
+                .contains("\"schema\":2")
+        );
         let decoded = MemberClaimRecord::decode(&bytes).unwrap();
         assert_eq!(decoded, stop);
         assert_eq!(decoded.cancelled_fate(), Some(cancelled));
@@ -806,7 +814,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(unbound.cancelled_fate(), None);
-        assert!(String::from_utf8(unbound.to_canonical_bytes()).unwrap().contains("\"schema\":1"));
+        assert!(
+            String::from_utf8(unbound.to_canonical_bytes())
+                .unwrap()
+                .contains("\"schema\":1")
+        );
 
         let rewritten = MemberClaimRecord::settlement(
             id(RecordKind::MemberClaim),
@@ -827,7 +839,10 @@ mod tests {
     #[test]
     fn malformed_bindings_are_refused() {
         let waking = WakingId::generate();
-        let result = (id(RecordKind::WakingResult), digest(DigestDomain::WakingResult, b"r"));
+        let result = (
+            id(RecordKind::WakingResult),
+            digest(DigestDomain::WakingResult, b"r"),
+        );
         let terminal = (
             id(RecordKind::TerminalDisposition),
             digest(DigestDomain::TerminalDisposition, b"t"),
@@ -836,9 +851,13 @@ mod tests {
         assert!(SettlementBinding::new(waking, terminal, terminal, [terminal.1]).is_err());
         assert!(SettlementBinding::new(waking, result, result, [result.1]).is_err());
         let mismatched = (terminal.0, digest(DigestDomain::ActivationResolution, b"t"));
-        assert!(SettlementBinding::new(waking, result, mismatched, [result.1, mismatched.1]).is_err());
+        assert!(
+            SettlementBinding::new(waking, result, mismatched, [result.1, mismatched.1]).is_err()
+        );
         let foreign = (result.0, digest(DigestDomain::FileContent, b"r"));
-        assert!(SettlementBinding::new(waking, foreign, terminal, [foreign.1, terminal.1]).is_err());
+        assert!(
+            SettlementBinding::new(waking, foreign, terminal, [foreign.1, terminal.1]).is_err()
+        );
         assert!(SettlementBinding::new(waking, result, terminal, [result.1]).is_err());
         assert!(
             MemberClaimRecord::stop(
@@ -853,9 +872,14 @@ mod tests {
 
         let owner = id(RecordKind::ExecutionContinuation);
         let member = id(RecordKind::Activation);
-        let settlement =
-            MemberClaimRecord::settlement(id(RecordKind::MemberClaim), owner, key(), member, binding())
-                .unwrap();
+        let settlement = MemberClaimRecord::settlement(
+            id(RecordKind::MemberClaim),
+            owner,
+            key(),
+            member,
+            binding(),
+        )
+        .unwrap();
         let text = String::from_utf8(settlement.to_canonical_bytes()).unwrap();
         let staged = settlement.settlement_binding().unwrap().staged();
         let reordered = text.replacen(
@@ -872,7 +896,10 @@ mod tests {
         ] {
             let changed = text.replace(from, to);
             assert_ne!(changed, text, "{from}");
-            assert!(MemberClaimRecord::decode(changed.as_bytes()).is_err(), "{from}");
+            assert!(
+                MemberClaimRecord::decode(changed.as_bytes()).is_err(),
+                "{from}"
+            );
         }
         let unbound_settlement = text.replace("\"schema\":2", "\"schema\":1");
         assert!(MemberClaimRecord::decode(unbound_settlement.as_bytes()).is_err());

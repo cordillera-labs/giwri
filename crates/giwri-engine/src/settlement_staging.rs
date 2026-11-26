@@ -64,6 +64,10 @@ impl SettlementStaging {
     ///
     /// Returns the storage failure that kept the layout from being created
     /// or its directories from being synchronized.
+    ///
+    /// # Panics
+    ///
+    /// Never: a staging directory is two components beneath `engine_root`.
     pub fn create(engine_root: &Path, waking: WakingId) -> StoreResult<Self> {
         let directory = Self::directory_for(engine_root, waking);
         let parent = directory
@@ -95,10 +99,12 @@ impl SettlementStaging {
     /// read.
     pub fn open(engine_root: &Path, waking: WakingId) -> StoreResult<Option<Self>> {
         let directory = Self::directory_for(engine_root, waking);
-        Ok(LocalObjectStore::open_existing(&directory)?.map(|objects| Self {
-            directory,
-            content: ContentStore::new(objects),
-        }))
+        Ok(
+            LocalObjectStore::open_existing(&directory)?.map(|objects| Self {
+                directory,
+                content: ContentStore::new(objects),
+            }),
+        )
     }
 
     /// The staging's own content store.
@@ -174,11 +180,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let project = SettlementStaging::engine_root_of(directory.path());
         let waking = WakingId::generate();
-        assert!(
-            SettlementStaging::open(&project, waking)
-                .unwrap()
-                .is_none()
-        );
+        assert!(SettlementStaging::open(&project, waking).unwrap().is_none());
         let staging = SettlementStaging::create(&project, waking).unwrap();
         let directory = SettlementStaging::directory_for(&project, waking);
         assert!(directory.starts_with(directory_root(&project)));
@@ -221,6 +223,7 @@ mod tests {
 
     #[test]
     fn staging_that_cannot_be_made_or_read_is_a_storage_failure() {
+        use std::os::unix::fs::PermissionsExt as _;
         let scratch = tempfile::tempdir().unwrap();
         let project = scratch.path().join(".giwri");
         let blocked = scratch.path().join("file");
@@ -240,7 +243,6 @@ mod tests {
         let directory = SettlementStaging::directory_for(&project, waking);
         let parent = directory.parent().unwrap().to_path_buf();
         let locked = SettlementStaging::create(&project, WakingId::generate()).unwrap();
-        use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o500)).unwrap();
         let refused = locked.discard();
         std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -251,11 +253,7 @@ mod tests {
     }
 
     fn running_as_root() -> bool {
-        std::fs::metadata("/proc/self")
-            .map(|metadata| {
-                use std::os::unix::fs::MetadataExt as _;
-                metadata.uid() == 0
-            })
-            .unwrap_or(false)
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::metadata("/proc/self").is_ok_and(|metadata| metadata.uid() == 0)
     }
 }

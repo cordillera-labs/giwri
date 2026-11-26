@@ -19,9 +19,10 @@
 //! never leave two winners: whatever was admitted is the winner, and what was
 //! not was never a claim.
 
-use crate::GroupStopKey;
-use giwri_domain::RecordId;
+use crate::{ConsumerFactWrite, GroupStopKey, MemberClaimRecord, record_consumer_fact};
+use giwri_domain::{RecordId, RecordKind};
 use giwri_sandbox::StopRequest;
+use giwri_store::{ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, StoreError};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -161,6 +162,11 @@ impl GroupArbiter {
     ///
     /// Returns what `record` refused with; the occurrence is then not
     /// stopped and nothing is delivered.
+    ///
+    /// # Panics
+    ///
+    /// When `record` answers a different number of fates than it was handed
+    /// members, which is a caller's defect.
     pub fn stop<E>(
         &self,
         key: &GroupStopKey,
@@ -174,9 +180,7 @@ impl GroupArbiter {
         let mut open: Vec<RecordId> = occurrence
             .members
             .iter()
-            .filter(|(_, state)| {
-                matches!(state, MemberState::Dispatched | MemberState::Running(_))
-            })
+            .filter(|(_, state)| matches!(state, MemberState::Dispatched | MemberState::Running(_)))
             .map(|(member, _)| *member)
             .collect();
         open.sort_by_key(ToString::to_string);
@@ -200,10 +204,86 @@ impl GroupArbiter {
     }
 }
 
+/// One fail-fast member's [`crate::SettlementGate`]: its arbitration in
+/// `arbiter`, and the settlement claim it admits — by `owner`, in `content`
+/// and `registry` — when its runner's staged output is durable.
+#[derive(Debug)]
+pub struct MemberGate<'a, P: PhysicalObjectStore, R: RecordRegistry> {
+    arbiter: &'a GroupArbiter,
+    key: GroupStopKey,
+    member: RecordId,
+    owner: RecordId,
+    stop: StopRequest,
+    content: &'a ContentStore<P>,
+    registry: &'a R,
+}
+
+impl<'a, P: PhysicalObjectStore, R: RecordRegistry> MemberGate<'a, P, R> {
+    /// The gate of `member` of the occurrence `key`, written by `owner`.
+    #[must_use]
+    pub fn new(
+        arbiter: &'a GroupArbiter,
+        key: GroupStopKey,
+        member: RecordId,
+        owner: RecordId,
+        content: &'a ContentStore<P>,
+        registry: &'a R,
+    ) -> Self {
+        Self {
+            arbiter,
+            key,
+            member,
+            owner,
+            stop: StopRequest::new(),
+            content,
+            registry,
+        }
+    }
+}
+
+impl<P, R> crate::SettlementGate for MemberGate<'_, P, R>
+where
+    P: PhysicalObjectStore + Sync,
+    R: RecordRegistry + Sync,
+{
+    fn admit_waking(
+        &self,
+        admit: &mut dyn FnMut() -> Result<Finalized, crate::ExecutionRecordError>,
+    ) -> Result<WakingAdmission<Finalized>, crate::ExecutionRecordError> {
+        self.arbiter
+            .admit_waking(&self.key, self.member, &self.stop, admit)
+    }
+
+    fn stop_request(&self) -> &StopRequest {
+        &self.stop
+    }
+
+    fn claim_settlement(
+        &self,
+        binding: &crate::SettlementBinding,
+    ) -> Result<SettlementArbitration, StoreError> {
+        self.arbiter.settle(&self.key, self.member, || {
+            let claim = MemberClaimRecord::settlement(
+                RecordId::generate(RecordKind::MemberClaim),
+                self.owner,
+                self.key.clone(),
+                self.member,
+                binding.clone(),
+            )
+            .expect("a gate's owner, member and binding are of their families");
+            record_consumer_fact(
+                self.content,
+                self.registry,
+                ConsumerFactWrite::Claim(&claim),
+            )
+            .map(drop)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_domain::RecordKind;
     use giwri_grammar::Name;
     use std::sync::Barrier;
 
@@ -232,6 +312,10 @@ mod tests {
         assert_eq!(never(), Err(()));
     }
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "it stands in for the stop's record writer, which can fail"
+    )]
     fn fates(open: &[RecordId]) -> Result<Vec<RecordId>, ()> {
         Ok(open
             .iter()
@@ -296,7 +380,10 @@ mod tests {
             arbiter.admit_waking(&key, only, &StopRequest::new(), || Err::<(), _>("full")),
             Err("full")
         );
-        assert_eq!(arbiter.stop(&key, |_| Err::<Vec<RecordId>, _>("full")), Err("full"));
+        assert_eq!(
+            arbiter.stop(&key, |_| Err::<Vec<RecordId>, _>("full")),
+            Err("full")
+        );
         assert!(!arbiter.is_stopped(&key));
         assert_eq!(arbiter.settle(&key, only, || Err("full")), Err("full"));
         assert_eq!(
