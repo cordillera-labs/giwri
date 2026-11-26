@@ -43,7 +43,7 @@ include = []
         .unwrap()
         .graph;
     let selected = graph.ritual().entries.clone();
-    let invocation_values = resolve_invocation_arguments(&graph, &[]).unwrap();
+    let invocation_values = resolve_invocation_arguments(&graph.ritual().arguments, &[]).unwrap();
     let effective = EffectiveConfigurationSnapshot::with_invocation_values(
         &selected,
         giwri_engine::EntrySelectionSource::AutomaticSoleEntry,

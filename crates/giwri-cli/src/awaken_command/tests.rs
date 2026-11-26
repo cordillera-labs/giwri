@@ -1875,7 +1875,7 @@ fn invocation_arguments_resolve_defaults_and_build_the_v2_configuration() {
     .unwrap();
 
     let values = resolve_invocation_arguments(
-        &loaded.graph,
+        &loaded.graph.ritual().arguments,
         &["retries=3".to_owned(), "region=\"east\"".to_owned()],
     )
     .unwrap();
@@ -1914,7 +1914,7 @@ fn invocation_arguments_reject_bad_json_duplicates_unknowns_and_missing_values()
     .unwrap();
     let resolve = |values: &[&str]| {
         resolve_invocation_arguments(
-            &loaded.graph,
+            &loaded.graph.ritual().arguments,
             &values
                 .iter()
                 .map(|value| (*value).to_owned())

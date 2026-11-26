@@ -92,6 +92,15 @@ pub fn load_for_validation(path: &Path) -> Result<Validated, GiwriError> {
     })))
 }
 
+/// The exact source text of `path`, before any surface is chosen.
+///
+/// # Errors
+///
+/// As [`load`], for an unreadable file.
+pub(crate) fn read_source(path: &Path) -> Result<String, GiwriError> {
+    read(path)
+}
+
 fn read(path: &Path) -> Result<String, GiwriError> {
     Ok(fs::read_to_string(path).map_err(|source| {
         CliError::new(

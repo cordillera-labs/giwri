@@ -96,6 +96,7 @@ mod report;
 mod resume;
 
 use engine_initialization::new_empty_engine;
+mod consumer;
 
 #[allow(unused_imports)]
 pub use report::AwakenVisit;
@@ -4316,7 +4317,7 @@ fn secret_source(
 /// Ritual's declarations. This is deliberately pure and runs before any
 /// Capture or content/registry write.
 fn resolve_invocation_arguments(
-    graph: &ValidatedRitual,
+    arguments: &BTreeMap<Name, giwri_grammar::ArgumentDefinition>,
     selections: &[String],
 ) -> Result<InvocationValues, GiwriError> {
     let mut provided = BTreeMap::new();
@@ -4356,7 +4357,7 @@ fn resolve_invocation_arguments(
     }
 
     let mut declarations = BTreeMap::new();
-    for (name, definition) in &graph.ritual().arguments {
+    for (name, definition) in arguments {
         let declaration =
             ArgumentDeclaration::new(definition.shape.clone(), definition.default.clone())
                 .expect("ValidatedRitual arguments have shape-compatible defaults");
@@ -4492,7 +4493,29 @@ fn run_observed_with_local_config(
     // Read once per invocation, beside the configuration it is combined with.
     let local = crate::local_config::LocalConfig::read(local_config_search)?;
     let (unmapped, policy) = crate::local_config::resolve_unmapped_policy(&config, &local);
-    let loaded = crate::document_loading::load(ritual_path)?;
+    let text = crate::document_loading::read_source(ritual_path)?;
+    if consumer::declares_consumer_surface(&text) {
+        return consumer::run(
+            consumer::ConsumerInvocation {
+                anchored,
+                ritual_path,
+                text,
+                entry,
+                argument_selections,
+                unsandboxed,
+                secret,
+                observation,
+                workspace_root,
+                config: &config,
+                policy: &policy,
+                unmapped,
+                association: association_request,
+                max_in_flight,
+            },
+            warnings,
+        );
+    }
+    let loaded = crate::document_loading::load_text(text)?;
 
     let mut selected = std::collections::BTreeSet::new();
     for name in entry {
@@ -4521,7 +4544,8 @@ fn run_observed_with_local_config(
     // visit sources into each Activation's recorded typed input set. The
     // scheduler preflight below refuses only typed shapes this execution path
     // does not yet support, before any durable instance state is admitted.
-    let invocation_values = resolve_invocation_arguments(&loaded.graph, argument_selections)?;
+    let invocation_values =
+        resolve_invocation_arguments(&loaded.graph.ritual().arguments, argument_selections)?;
     if let Some(unsupported) =
         unsupported_execution_bounded_routed(&loaded.graph, &resolved_entries)
     {
