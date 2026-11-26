@@ -141,6 +141,10 @@ pub enum LocalCasReclamationError {
     UnsupportedRecordFamily(RecordKind),
     /// A typed reference names no local object in the complete inventory.
     MissingReferencedObject(ContentDigest),
+    /// A fail-fast member's settlement claim won, and the objects it binds
+    /// are still in its private staging rather than the CAS: recovery (a
+    /// resume) must publish them before anything can be reclaimed.
+    PendingSettlement(RecordId),
     /// Enumeration and a subsequent stat/load did not agree on one object.
     InventoryChanged(StorageObjectId),
     /// Aggregate payload lengths overflowed the report's integer range.
@@ -185,6 +189,11 @@ impl fmt::Display for LocalCasReclamationError {
                 f,
                 "cannot reclaim local CAS while admitted {kind} records lack a typed reference decoder"
             ),
+            Self::PendingSettlement(claim) => write!(
+                f,
+                "cannot reclaim local CAS while settlement claim {claim} awaits publication from \
+                 its staging; resume the run first"
+            ),
             Self::MissingReferencedObject(digest) => {
                 write!(
                     f,
@@ -226,6 +235,7 @@ impl Error for LocalCasReclamationError {
             | Self::BodyDomainMismatch { .. }
             | Self::UnsupportedRecordFamily(_)
             | Self::MissingReferencedObject(_)
+            | Self::PendingSettlement(_)
             | Self::InventoryChanged(_)
             | Self::PayloadSizeOverflow => None,
         }
@@ -266,7 +276,15 @@ pub fn plan_local_cas_reclamation<R: RecordRegistry>(
     let mut pending = VecDeque::new();
     for record in &registered {
         pending.push_back(record.digest());
-        pending.extend(decode_record_references(content, *record)?);
+        let references = decode_record_references(content, *record)?;
+        if record.kind() == RecordKind::MemberClaim
+            && references
+                .iter()
+                .any(|digest| !by_digest.contains_key(digest))
+        {
+            return Err(LocalCasReclamationError::PendingSettlement(record.id()));
+        }
+        pending.extend(references);
     }
 
     let mut reachable = HashSet::with_capacity(by_digest.len());

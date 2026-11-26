@@ -75,9 +75,7 @@ fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationErro
         | RecordKind::MappedOccurrence
         | RecordKind::Promotion
         | RecordKind::Interment
-        | RecordKind::Resurrection
-        | RecordKind::GroupResult
-        | RecordKind::MemberClaim => {
+        | RecordKind::Resurrection => {
             return Err(LocalCasReclamationError::UnsupportedRecordFamily(kind));
         }
         RecordKind::Waking => Waking::DOMAIN,
@@ -92,6 +90,8 @@ fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationErro
         RecordKind::AdmissionDecision => DigestDomain::AdmissionDecision,
         RecordKind::Exhaustion => DigestDomain::Exhaustion,
         RecordKind::GroupStop => DigestDomain::GroupStop,
+        RecordKind::GroupResult => crate::GroupResultRecord::DOMAIN,
+        RecordKind::MemberClaim => crate::MemberClaimRecord::DOMAIN,
     })
 }
 
@@ -128,17 +128,43 @@ fn decode_typed_body(
         | RecordKind::BoundaryFailure
         | RecordKind::StdioFragment
         | RecordKind::ReuseDecision => decode_boundary(kind, bytes),
-        RecordKind::ExpansionInstance
-        | RecordKind::MappedOccurrence
-        | RecordKind::AdmissionDecision
+        RecordKind::GroupResult | RecordKind::MemberClaim => decode_group(kind, bytes),
+        // Their bodies name records, not payloads, but this build's
+        // reclamation still refuses them (tests pin it): a project holding
+        // any is not reclaimed at all, which is the fail-closed answer.
+        RecordKind::AdmissionDecision
         | RecordKind::Exhaustion
         | RecordKind::GroupStop
-        | RecordKind::GroupResult
-        | RecordKind::MemberClaim
+        | RecordKind::ExpansionInstance
+        | RecordKind::MappedOccurrence
         | RecordKind::Promotion
         | RecordKind::Interment
         | RecordKind::Resurrection => Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),
     }
+}
+
+/// A fail-fast group's result and member claims (plan §4.8). A result
+/// names records, not payloads; a settlement claim's binding names every
+/// object its member's staging published into the CAS.
+fn decode_group(
+    kind: RecordKind,
+    bytes: &[u8],
+) -> Result<(RecordId, Vec<ContentDigest>), LocalCasReclamationError> {
+    let malformed = |error: RecordDecodeError| decode_error(kind, &error);
+    if kind == RecordKind::GroupResult {
+        return crate::GroupResultRecord::decode(bytes)
+            .map(|body| (body.id(), Vec::new()))
+            .map_err(malformed);
+    }
+    crate::MemberClaimRecord::decode(bytes)
+        .map(|body| {
+            let staged = body
+                .settlement_binding()
+                .map(|binding| binding.staged().to_vec())
+                .unwrap_or_default();
+            (body.id(), staged)
+        })
+        .map_err(malformed)
 }
 
 fn decode_history(

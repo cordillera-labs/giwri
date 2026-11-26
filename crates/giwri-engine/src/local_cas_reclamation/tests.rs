@@ -816,3 +816,118 @@ fn reclamation_error_display_and_source_are_complete() {
         }
     }
 }
+
+fn group_key() -> crate::GroupStopKey {
+    crate::GroupStopKey::new(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        giwri_grammar::Name::new("suites").unwrap(),
+        Vec::new(),
+        vec![RecordId::generate(RecordKind::Activation)],
+    )
+    .unwrap()
+}
+
+/// A settlement claim whose staged objects were published, beside a
+/// result: every bound object stays reachable, and only true residue is a
+/// candidate. The same claim with its objects still in staging refuses the
+/// whole plan rather than leave a dangling reference.
+#[test]
+fn a_settlement_claim_keeps_what_it_published_and_refuses_while_still_staged() {
+    let (_root, content) = project();
+    let registry = MemoryRecordRegistry::new();
+    let key = group_key();
+    let owner = key.scope_continuation();
+    let slot = content
+        .preserve(DigestDomain::FileContent, b"a published slot")
+        .unwrap()
+        .digest();
+    let result_body = digest(DigestDomain::WakingResult, b"staged result body");
+    let fate_body = digest(DigestDomain::ActivationResolution, b"staged fate body");
+    let binding = crate::SettlementBinding::new(
+        giwri_domain::WakingId::generate(),
+        (RecordId::generate(RecordKind::WakingResult), result_body),
+        (
+            RecordId::generate(RecordKind::ActivationResolution),
+            fate_body,
+        ),
+        [slot, result_body, fate_body],
+    )
+    .unwrap();
+    let member = RecordId::generate(RecordKind::Activation);
+    let claim = crate::MemberClaimRecord::settlement(
+        RecordId::generate(RecordKind::MemberClaim),
+        owner,
+        key.clone(),
+        member,
+        binding,
+    )
+    .unwrap();
+    let result = crate::GroupResultRecord::new(
+        RecordId::generate(RecordKind::GroupResult),
+        owner,
+        key,
+        vec![member],
+        None,
+        None,
+    )
+    .unwrap();
+    for (id, domain, bytes) in [
+        (
+            claim.id(),
+            DigestDomain::MemberClaim,
+            claim.to_canonical_bytes(),
+        ),
+        (
+            result.id(),
+            DigestDomain::GroupResult,
+            result.to_canonical_bytes(),
+        ),
+    ] {
+        admit_untyped_record(&content, &registry, id, domain, &bytes);
+    }
+
+    let pending = plan_local_cas_reclamation(&content, &registry).unwrap_err();
+    assert!(
+        matches!(pending, LocalCasReclamationError::PendingSettlement(id) if id == claim.id()),
+        "{pending}"
+    );
+    assert!(pending.to_string().contains("resume the run first"));
+    assert!(std::error::Error::source(&pending).is_none());
+
+    // Publication puts the bound bodies in the CAS; now nothing is missing.
+    for (domain, bytes) in [
+        (DigestDomain::WakingResult, &b"staged result body"[..]),
+        (DigestDomain::ActivationResolution, &b"staged fate body"[..]),
+    ] {
+        content.preserve(domain, bytes).unwrap();
+    }
+    let orphan = content
+        .preserve(DigestDomain::FileContent, b"residue")
+        .unwrap()
+        .digest();
+    let plan = plan_local_cas_reclamation(&content, &registry).unwrap();
+    assert_eq!(
+        plan.candidates()
+            .iter()
+            .map(LocalCasReclamationCandidate::digest)
+            .collect::<Vec<_>>(),
+        vec![orphan],
+        "the published slot and both bound bodies stay reachable"
+    );
+}
+
+#[test]
+fn malformed_group_results_and_claims_refuse_the_plan() {
+    for (kind, domain) in [
+        (RecordKind::GroupResult, DigestDomain::GroupResult),
+        (RecordKind::MemberClaim, DigestDomain::MemberClaim),
+    ] {
+        let (_root, content) = project();
+        let registry = MemoryRecordRegistry::new();
+        admit_untyped_record(&content, &registry, RecordId::generate(kind), domain, b"{}");
+        assert!(matches!(
+            plan_local_cas_reclamation(&content, &registry),
+            Err(LocalCasReclamationError::MalformedRecordBody { kind: found, .. }) if found == kind
+        ));
+    }
+}
