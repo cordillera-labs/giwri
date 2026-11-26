@@ -432,8 +432,9 @@ fn a_fail_fast_stop_cancels_queued_members_and_resumes_settled() {
     let (resumed, _) = resume(project.path()).expect("the stopped group is settled");
     assert_eq!(leaves(&resumed), leaves(&payload));
 
-    let error = awaken_in_flight(project.path(), FAIL_FAST, &[], &[], unlinked, 2).unwrap_err();
-    assert!(message(&error).contains("--max-in-flight 1"), "{error:?}");
+    let (concurrent, _) = awaken_in_flight(project.path(), FAIL_FAST, &[], &[], unlinked, 2)
+        .expect("a fail-fast group also runs with several members in flight");
+    assert_eq!(attempted(&concurrent, "report"), ["resolved"]);
 }
 
 #[test]
