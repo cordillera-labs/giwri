@@ -1076,6 +1076,7 @@ enum Resolved {
     Pending,
 }
 
+// clone-accepted: the live reading of a decision's reads, in the scheduler's `PinnedInput` vocabulary; the CLI's recovered reading uses the durable `AdmittedInput` one.
 impl ConsumerDecision {
     /// The fact this decision records, as the projection reads it; `None`
     /// for a stop, which the projection holds as a marker.

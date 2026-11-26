@@ -3022,6 +3022,7 @@ fn require_body_identity(expected: RecordId, stated: RecordId) -> Result<(), Rec
     }
 }
 
+// clone-accepted: the signature is shared with decode_consumer_fact, which wraps this function and only remaps its failure.
 fn decode_admitted_identity<P, T>(
     content: &ContentStore<P>,
     registered: RegisteredRecord,
@@ -3039,6 +3040,7 @@ where
 /// A consumer-declared control fact, or the refusal that it cannot be
 /// recovered: an undecodable 0.6 fact is a broken lineage, not one family's
 /// unreadable body to skip.
+// clone-accepted: the same decode signature as decode_admitted_identity, which this delegates to.
 fn decode_consumer_fact<P, T>(
     content: &ContentStore<P>,
     registered: RegisteredRecord,

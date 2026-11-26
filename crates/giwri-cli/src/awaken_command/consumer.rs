@@ -28,13 +28,12 @@ use giwri_engine::consumer_admission::{
 use giwri_engine::{
     ActivationFate, ActivationOutcome, ActivationPlan, ActivationRecord, AdmissionKind,
     AdmissionParts, AdmissionRecord, AdmissionRecordKey, AdmittedCondition, AdmittedEvidence,
-    AdmittedInput, BoundScope, ConsumerAdmissionWrite, ConsumerFactWrite,
-    EffectiveConfigurationSnapshot, ExecutionContinuationRecord, Executor, ExhaustionRecord,
-    GraphInstanceRecord, GroupResultRecord, GroupStopKey, GroupStopRecord, ImmutableValue,
-    InputGuardProof, InvocationValues, InvocationValuesRecord, LoopVisitRecord,
-    MaterializationCache, MaterializationSource, OutcomeContract, PredecessorValue, ProjectAnchor,
-    Resolution, RoutedInput, ViewSpec, record_consumer_admission, record_consumer_fact,
-    resolve_inputs,
+    AdmittedInput, ConsumerAdmissionWrite, ConsumerFactWrite, EffectiveConfigurationSnapshot,
+    ExecutionContinuationRecord, Executor, ExhaustionRecord, GraphInstanceRecord,
+    GroupResultRecord, GroupStopKey, GroupStopRecord, ImmutableValue, InputGuardProof,
+    InvocationValues, InvocationValuesRecord, LoopVisitRecord, MaterializationCache,
+    OutcomeContract, PredecessorValue, ProjectAnchor, Resolution, RoutedInput,
+    record_consumer_admission, record_consumer_fact, resolve_inputs,
 };
 use giwri_grammar::{
     AdmissionValueSource, ConsumerInputSource, ConsumerRitual, ConsumerRitualDocument,
@@ -679,32 +678,10 @@ impl Driver<'_, '_> {
         let runtime = giwri_ritual::consumer_effective_runtime(self.ritual, &node.name)
             .expect("consumer validation resolves every Summon's Runtime");
         let legacy = routed_summon(summon, plan_values.typed_declarations);
-        let mut scopes: Vec<BoundScope> = set
-            .inputs()
-            .iter()
-            .map(|input| {
-                let source =
-                    if matches!(input.value().kind(), giwri_domain::TreeEntryKind::Directory) {
-                        MaterializationSource::Tree(input.value().content())
-                    } else {
-                        MaterializationSource::File {
-                            content: input.value().content(),
-                            executable: false,
-                        }
-                    };
-                BoundScope::inheriting(
-                    giwri_grammar::BindingKind::Read,
-                    input.target().clone(),
-                    source,
-                )
-            })
-            .collect();
-        scopes.extend_from_slice(plan_values.typed.view_scopes());
-        scopes.extend(
-            summon
-                .bindings
-                .iter()
-                .map(|binding| BoundScope::fresh(binding.kind, binding.path.clone())),
+        let view = super::Engine::<'_, '_, super::AnySandbox>::view_spec(
+            &legacy,
+            &set,
+            plan_values.typed.view_scopes(),
         );
         let mut plan = ActivationPlan::of_summon(
             activation,
@@ -714,7 +691,7 @@ impl Driver<'_, '_> {
             runtime.definition(),
             self.ritual.diagnostic_capture,
             set.id(),
-            ViewSpec::new(scopes),
+            view,
         )
         .with_environment_additions(plan_values.typed.environment());
         if let Some(outcomes) = &summon.control.outcomes {
@@ -1051,6 +1028,7 @@ pub(super) fn declares_consumer_surface(text: &str) -> bool {
     ConsumerRitualDocument::is_declared_by(text)
 }
 
+// clone-accepted: the recovered reads are derived from the durable `AdmittedInput` vocabulary while the live projection derives them from the scheduler's `PinnedInput`; the two vocabularies differ, and the revenance conformance run proves they agree.
 /// The projection a recovered consumer-declared branch states, rebuilt from
 /// its records alone: what every Activation, exhaustion and cohort result
 /// was admitted on and read, and how each settled.

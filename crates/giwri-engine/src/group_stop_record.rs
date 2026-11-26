@@ -259,6 +259,7 @@ pub(crate) fn occurrence_key_value(key: &GroupStopKey) -> CanonicalJson {
 }
 
 /// Reads [`occurrence_key_value`] back, refusing anchors out of order.
+// clone-accepted: the nested-key decoder of the families keyed on a group occurrence reads the same members as GroupStop's flat body, which keeps its own frozen layout.
 pub(crate) fn decode_occurrence_key(
     reader: &BodyReader<'_>,
 ) -> Result<GroupStopKey, RecordDecodeError> {

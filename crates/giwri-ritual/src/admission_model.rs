@@ -57,6 +57,7 @@ pub(crate) enum ModelSource {
     Given,
 }
 
+// clone-accepted: the published execution plan restates this projection over its own public source type.
 impl ModelSource {
     pub(crate) const fn producer(&self) -> Option<usize> {
         match self {
@@ -564,6 +565,7 @@ impl AdmissionModel {
     }
 
     /// Whether loop `outer` is `inner` or encloses it.
+    // clone-accepted: the published execution plan restates this parent walk over its own loop list.
     pub(crate) fn encloses(&self, outer: usize, inner: usize) -> bool {
         let mut current = Some(inner);
         while let Some(index) = current {

@@ -51,6 +51,7 @@ pub enum PlanSource {
     Given,
 }
 
+// clone-accepted: the plan is the validator's model published as its own public vocabulary; sharing the private model type would expose it, so the one-line projection is restated.
 impl PlanSource {
     /// The producer node the source reads, if any.
     #[must_use]
@@ -317,6 +318,7 @@ impl ConsumerExecutionPlan {
     }
 
     /// Whether loop `outer` is `inner` or encloses it.
+    // clone-accepted: the same parent walk as the validator's private model, over the plan's own published loop list.
     #[must_use]
     pub fn encloses(&self, outer: usize, inner: usize) -> bool {
         let mut current = Some(inner);
