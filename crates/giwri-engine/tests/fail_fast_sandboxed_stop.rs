@@ -70,6 +70,10 @@ fn name(value: &str) -> Name {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one real sandboxed attempt, its concurrent stop, and every fact that must not follow, read in order"
+)]
 fn a_running_sandboxed_member_whose_stop_wins_is_cancelled_and_publishes_nothing() {
     let scratch = tempfile::tempdir().unwrap();
     let Some(sandbox) = sandbox(scratch.path()) else {
