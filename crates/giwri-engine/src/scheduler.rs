@@ -431,6 +431,10 @@ pub enum ActivationOrigin {
     /// A non-root Summon records the full incoming edge set used by its
     /// AND-join, including edges that were not activated.
     IncomingEdges(Vec<ActivationEdgeOrigin>),
+    /// A consumer-declared (0.6) Activation names the `AdmissionDecision`
+    /// that admitted it, in the same registry transaction. The decision, not
+    /// a producer, is why it exists.
+    Admission(RecordId),
 }
 
 /// The identity and cause of one visit, made available to the decider before

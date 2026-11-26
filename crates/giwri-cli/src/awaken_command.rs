@@ -3490,7 +3490,8 @@ impl<S: Sandbox> ActivationDecider for Engine<'_, '_, S> {
             return Ok(());
         }
         let obligation_ids: Vec<_> = match context.origin() {
-            giwri_engine::ActivationOrigin::Entry { .. } => Vec::new(),
+            giwri_engine::ActivationOrigin::Entry { .. }
+            | giwri_engine::ActivationOrigin::Admission(_) => Vec::new(),
             giwri_engine::ActivationOrigin::IncomingEdges(edges) => edges
                 .iter()
                 .filter(|edge| edge.activated())

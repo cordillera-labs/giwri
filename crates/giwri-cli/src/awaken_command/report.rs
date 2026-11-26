@@ -475,6 +475,8 @@ fn activation_was_skipped(activation: &giwri_engine::ActivationRecord) -> bool {
         giwri_engine::ActivationOrigin::IncomingEdges(edges) => {
             edges.iter().any(|edge| !edge.activated())
         }
+        // A consumer-declared Activation exists only because it was admitted.
+        giwri_engine::ActivationOrigin::Admission(_) => false,
     }
 }
 

@@ -118,7 +118,7 @@ fn name(value: &str) -> Name {
 fn incoming_edges(origin: &ActivationOrigin) -> Option<&[ActivationEdgeOrigin]> {
     match origin {
         ActivationOrigin::IncomingEdges(edges) => Some(edges),
-        ActivationOrigin::Entry { .. } => None,
+        ActivationOrigin::Entry { .. } | ActivationOrigin::Admission(_) => None,
     }
 }
 

@@ -2132,6 +2132,7 @@ fn activation_provenance(
             None,
             edges.iter().map(convert_edge).collect(),
         ),
+        ActivationOrigin::Admission(_) => ("admission", None, None, Vec::new()),
     };
     if let ActivationOrigin::IncomingEdges(edges) = activation.origin() {
         for edge in edges {

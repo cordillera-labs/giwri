@@ -13,6 +13,7 @@ use giwri_domain::{
 };
 use giwri_grammar::{Disposition, Name};
 use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry};
+use std::collections::BTreeSet;
 use std::fmt;
 
 /// What one recorded `ActivationResolution` says about the Activation it
@@ -32,6 +33,7 @@ pub struct ActivationResolutionFacts {
     basis: Basis,
     outcome: Option<Name>,
     outcome_selection: Option<OutcomeSelectionEvidence>,
+    outcomes: Option<BTreeSet<Name>>,
     continuation: Option<ExecutionContinuationId>,
     observed_at: Option<ObservationTimestamp>,
 }
@@ -48,12 +50,14 @@ impl ActivationResolutionFacts {
         let schema = resolution_schema(&body)?;
         BodyReader::of_record_projection_schema(&body, schema, |reader| {
             let (outcome, outcome_selection) = resolution_outcome(reader, schema)?;
+            let outcomes = resolution_outcome_set(reader, schema)?;
             Ok(Self {
                 id: record_identity(reader, RecordKind::ActivationResolution)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 basis: reader.named("basis", Basis::of_recorded)?,
                 outcome,
                 outcome_selection,
+                outcomes,
                 continuation: reader.optional_continuation()?,
                 observed_at: optional_timestamp(reader, "observed_at")?,
             })
@@ -89,6 +93,14 @@ impl ActivationResolutionFacts {
     #[must_use]
     pub const fn outcome_selection(&self) -> Option<OutcomeSelectionEvidence> {
         self.outcome_selection
+    }
+
+    /// The canonical authored outcome set of a schema-4 classifier
+    /// resolution, possibly empty; absent for every earlier layout and for a
+    /// resolution of a Summon that declares no outcomes.
+    #[must_use]
+    pub const fn outcomes(&self) -> Option<&BTreeSet<Name>> {
+        self.outcomes.as_ref()
     }
 
     /// The continuation that owns this resolution, when recorded.
@@ -363,6 +375,7 @@ pub struct ActivationResolution {
     basis: Basis,
     outcome: Option<Name>,
     outcome_selection: Option<OutcomeSelectionEvidence>,
+    outcomes: Option<BTreeSet<Name>>,
     continuation: Option<ExecutionContinuationId>,
     observed_at: Option<ObservationTimestamp>,
     slots: Vec<SlotCandidate>,
@@ -377,6 +390,9 @@ impl ActivationResolution {
     pub const SCHEMA_WITH_OUTCOME: i32 = 2;
     /// The resolution layout that records outcome selection evidence.
     pub const SCHEMA_WITH_SELECTION_EVIDENCE: i32 = 3;
+    /// The 0.6 classifier layout: a canonical, possibly empty, authored
+    /// outcome *set* and the exit selection evidence that classified it.
+    pub const SCHEMA_WITH_OUTCOME_SET: i32 = 4;
 
     /// The resolution of `activation` on `basis`, exposing `slots`.
     #[must_use]
@@ -404,6 +420,7 @@ impl ActivationResolution {
             basis,
             outcome: None,
             outcome_selection: None,
+            outcomes: None,
             continuation: None,
             observed_at: Some(observed_at),
             slots,
@@ -421,6 +438,7 @@ impl ActivationResolution {
     #[must_use]
     pub fn with_outcome(mut self, outcome: Name) -> Self {
         self.outcome = Some(outcome);
+        self.outcomes = None;
         self.outcome_selection = None;
         self
     }
@@ -429,6 +447,7 @@ impl ActivationResolution {
     #[must_use]
     pub fn with_value_outcome(mut self, outcome: Name) -> Self {
         self.outcome = Some(outcome);
+        self.outcomes = None;
         self.outcome_selection = Some(OutcomeSelectionEvidence::Value);
         self
     }
@@ -437,6 +456,18 @@ impl ActivationResolution {
     #[must_use]
     pub fn with_exit_outcome(mut self, outcome: Name, exit_code: i32) -> Self {
         self.outcome = Some(outcome);
+        self.outcomes = None;
+        self.outcome_selection = Some(OutcomeSelectionEvidence::Exit { exit_code });
+        self
+    }
+
+    /// Records the complete set of authored labels an exit classified, and
+    /// the physical exit code that classified it (schema 4). An empty set is
+    /// a successful classification with no label, never a failure.
+    #[must_use]
+    pub fn with_exit_outcome_set(mut self, outcomes: BTreeSet<Name>, exit_code: i32) -> Self {
+        self.outcome = None;
+        self.outcomes = Some(outcomes);
         self.outcome_selection = Some(OutcomeSelectionEvidence::Exit { exit_code });
         self
     }
@@ -520,6 +551,12 @@ impl ActivationResolution {
         self.outcome_selection
     }
 
+    /// The schema-4 authored outcome set, when this resolution classified one.
+    #[must_use]
+    pub const fn outcomes(&self) -> Option<&BTreeSet<Name>> {
+        self.outcomes.as_ref()
+    }
+
     /// The continuation that owns this resolution, when recorded.
     #[must_use]
     pub const fn continuation(&self) -> Option<ExecutionContinuationId> {
@@ -566,6 +603,7 @@ impl ActivationResolution {
             reader.named("activation", |text| text.parse::<ActivationId>().ok())?;
             reader.named("basis", Basis::of_recorded)?;
             resolution_outcome(reader, schema)?;
+            resolution_outcome_set(reader, schema)?;
             reader.optional_continuation()?;
             optional_timestamp(reader, "observed_at")?;
             let references = reader.object("slot", |slots| {
@@ -614,6 +652,16 @@ impl ActivationResolution {
         if let Some(outcome) = &self.outcome {
             members.push(member("outcome", CanonicalJson::string(outcome.as_str())));
         }
+        if let Some(outcomes) = &self.outcomes {
+            members.push(member(
+                "outcomes",
+                CanonicalJson::array(
+                    outcomes
+                        .iter()
+                        .map(|label| CanonicalJson::string(label.as_str())),
+                ),
+            ));
+        }
         if let Some(selection) = self.outcome_selection {
             members.push(member(
                 "outcome_selection",
@@ -647,7 +695,9 @@ impl ActivationResolution {
                     .collect(),
             ),
         ));
-        if self.outcome_selection.is_some() {
+        if self.outcomes.is_some() {
+            body_with_schema(Self::SCHEMA_WITH_OUTCOME_SET, members)
+        } else if self.outcome_selection.is_some() {
             body_with_schema(Self::SCHEMA_WITH_SELECTION_EVIDENCE, members)
         } else if self.outcome.is_some() {
             body_with_schema(Self::SCHEMA_WITH_OUTCOME, members)
@@ -679,6 +729,9 @@ fn resolution_schema(body: &CanonicalJson) -> Result<i32, RecordDecodeError> {
         }
         value if value == i64::from(ActivationResolution::SCHEMA_WITH_SELECTION_EVIDENCE) => {
             Ok(ActivationResolution::SCHEMA_WITH_SELECTION_EVIDENCE)
+        }
+        value if value == i64::from(ActivationResolution::SCHEMA_WITH_OUTCOME_SET) => {
+            Ok(ActivationResolution::SCHEMA_WITH_OUTCOME_SET)
         }
         _ => Err(RecordDecodeError::UnsupportedSchema(schema)),
     }
@@ -713,8 +766,52 @@ fn resolution_outcome(
         (ActivationResolution::SCHEMA_WITH_SELECTION_EVIDENCE, Some(_), None) => Err(
             RecordDecodeError::MissingMember("outcome_selection".to_owned()),
         ),
+        (ActivationResolution::SCHEMA_WITH_OUTCOME_SET, None, Some(selection)) => {
+            Ok((None, Some(selection)))
+        }
+        (ActivationResolution::SCHEMA_WITH_OUTCOME_SET, Some(_), _) => {
+            Err(RecordDecodeError::Malformed(
+                "schema 4 ActivationResolution states an outcome set, never one outcome".to_owned(),
+            ))
+        }
+        (ActivationResolution::SCHEMA_WITH_OUTCOME_SET, None, None) => Err(
+            RecordDecodeError::MissingMember("outcome_selection".to_owned()),
+        ),
         _ => Err(RecordDecodeError::UnsupportedSchema(i64::from(schema))),
     }
+}
+
+/// The schema-4 outcome set: required there as a strictly sorted array of
+/// distinct names, and absent from every earlier layout.
+fn resolution_outcome_set(
+    reader: &BodyReader<'_>,
+    schema: i32,
+) -> Result<Option<BTreeSet<Name>>, RecordDecodeError> {
+    if schema != ActivationResolution::SCHEMA_WITH_OUTCOME_SET {
+        if reader.optional_member("outcomes").is_some() {
+            return Err(RecordDecodeError::Malformed(format!(
+                "schema {schema} ActivationResolution cannot state an outcome set"
+            )));
+        }
+        return Ok(None);
+    }
+    let labels = reader
+        .array("outcomes")?
+        .iter()
+        .map(|value| {
+            value
+                .text()
+                .and_then(|text| Name::new(text).ok())
+                .ok_or_else(|| BodyReader::wrong_shape("outcomes", "authored outcome names"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if labels.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(BodyReader::wrong_shape(
+            "outcomes",
+            "a strictly sorted set of distinct outcome names",
+        ));
+    }
+    Ok(Some(labels.into_iter().collect()))
 }
 
 fn optional_outcome_selection(
@@ -890,5 +987,96 @@ impl ActivationFate {
                 .to_canonical_bytes()
                 .expect("an admitted CaptureRecord has a canonical authority envelope"),
         }
+    }
+}
+
+#[cfg(test)]
+mod outcome_set_tests {
+    use super::*;
+
+    fn name(text: &str) -> Name {
+        Name::new(text).unwrap()
+    }
+
+    fn resolution() -> ActivationResolution {
+        ActivationResolution::new(
+            RecordId::generate(RecordKind::ActivationResolution),
+            ActivationId::generate(),
+            Basis::Waking(WakingId::generate()),
+            Vec::new(),
+        )
+    }
+
+    #[test]
+    fn a_classified_set_round_trips_as_schema_four_including_the_empty_set() {
+        for labels in [BTreeSet::new(), BTreeSet::from([name("api"), name("auth")])] {
+            let classified = resolution().with_exit_outcome_set(labels.clone(), 1);
+            assert_eq!(classified.outcomes(), Some(&labels));
+            assert_eq!(classified.outcome(), None);
+            let bytes = classified.to_canonical_bytes();
+            let text = String::from_utf8(bytes.clone()).unwrap();
+            assert!(text.contains("\"schema\":4"), "{text}");
+            let facts = ActivationResolutionFacts::decode(&bytes).unwrap();
+            assert_eq!(facts.outcomes(), Some(&labels));
+            assert_eq!(facts.outcome(), None);
+            assert_eq!(
+                facts.outcome_selection(),
+                Some(OutcomeSelectionEvidence::Exit { exit_code: 1 })
+            );
+            let (id, references) =
+                ActivationResolution::content_references_from_body(&bytes).unwrap();
+            assert_eq!(id, classified.id());
+            assert!(references.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_singleton_or_unclassified_layout_keeps_its_own_schema_and_no_set() {
+        let plain = resolution();
+        let facts = ActivationResolutionFacts::decode(&plain.to_canonical_bytes()).unwrap();
+        assert_eq!(facts.outcomes(), None);
+        let singleton = resolution()
+            .with_exit_outcome_set(BTreeSet::from([name("x")]), 0)
+            .with_exit_outcome(name("pass"), 0);
+        assert_eq!(singleton.outcomes(), None);
+        let text = String::from_utf8(singleton.to_canonical_bytes()).unwrap();
+        assert!(text.contains("\"schema\":3"), "{text}");
+        assert_eq!(
+            resolution()
+                .with_exit_outcome_set(BTreeSet::new(), 0)
+                .with_outcome(name("pass"))
+                .outcomes(),
+            None
+        );
+        assert_eq!(
+            resolution()
+                .with_exit_outcome_set(BTreeSet::new(), 0)
+                .with_value_outcome(name("pass"))
+                .outcomes(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_malformed_outcome_set_is_refused() {
+        let classified =
+            resolution().with_exit_outcome_set(BTreeSet::from([name("a"), name("b")]), 0);
+        let text = String::from_utf8(classified.to_canonical_bytes()).unwrap();
+        let unsorted = text.replace("[\"a\",\"b\"]", "[\"b\",\"a\"]");
+        assert!(ActivationResolutionFacts::decode(unsorted.as_bytes()).is_err());
+        let not_names = text.replace("[\"a\",\"b\"]", "[1]");
+        assert!(ActivationResolutionFacts::decode(not_names.as_bytes()).is_err());
+        let with_outcome = text.replace("\"outcomes\"", "\"outcome\":\"a\",\"outcomes\"");
+        assert!(ActivationResolutionFacts::decode(with_outcome.as_bytes()).is_err());
+        let without_selection = text.replace(
+            ",\"outcome_selection\":{\"exit_code\":0,\"kind\":\"exit\"}",
+            "",
+        );
+        assert_ne!(without_selection, text);
+        assert!(ActivationResolutionFacts::decode(without_selection.as_bytes()).is_err());
+        let legacy = String::from_utf8(resolution().to_canonical_bytes())
+            .unwrap()
+            .replace("\"slot\"", "\"outcomes\":[],\"slot\"");
+        assert!(ActivationResolutionFacts::decode(legacy.as_bytes()).is_err());
     }
 }

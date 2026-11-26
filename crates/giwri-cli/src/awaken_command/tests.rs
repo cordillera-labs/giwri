@@ -943,7 +943,8 @@ after = ["left", "right"]
             let context = scheduler.contexts[&Name::new("join").unwrap()].clone();
             let edge = match context.origin() {
                 giwri_engine::ActivationOrigin::IncomingEdges(edges) => &edges[0],
-                giwri_engine::ActivationOrigin::Entry { .. } => panic!("join is not an entry"),
+                giwri_engine::ActivationOrigin::Entry { .. }
+                | giwri_engine::ActivationOrigin::Admission(_) => panic!("join is not an entry"),
             };
             let source_activation = edge
                 .source_activation()
@@ -1125,7 +1126,8 @@ after = ["left", "right"]
                     .iter()
                     .find(|edge| edge.producer() == &Name::new("right").unwrap())
                     .unwrap(),
-                giwri_engine::ActivationOrigin::Entry { .. } => panic!("join is not an entry"),
+                giwri_engine::ActivationOrigin::Entry { .. }
+                | giwri_engine::ActivationOrigin::Admission(_) => panic!("join is not an entry"),
             };
             let source = edge.source_activation().unwrap();
 
@@ -1200,7 +1202,8 @@ after = ["left", "right"]
             let mut context = scheduler.contexts[&Name::new("join").unwrap()].clone();
             let edges = match context.origin() {
                 giwri_engine::ActivationOrigin::IncomingEdges(edges) => edges,
-                giwri_engine::ActivationOrigin::Entry { .. } => panic!("join is not an entry"),
+                giwri_engine::ActivationOrigin::Entry { .. }
+                | giwri_engine::ActivationOrigin::Admission(_) => panic!("join is not an entry"),
             };
             let activation = ActivationRecord::new(&context, engine.continuation);
             assert_eq!(
@@ -1340,7 +1343,8 @@ after = ["left", "right"]
             let join = scheduler.contexts[&Name::new("join").unwrap()].clone();
             let edges = match join.origin() {
                 giwri_engine::ActivationOrigin::IncomingEdges(edges) => edges,
-                giwri_engine::ActivationOrigin::Entry { .. } => panic!("join is not an entry"),
+                giwri_engine::ActivationOrigin::Entry { .. }
+                | giwri_engine::ActivationOrigin::Admission(_) => panic!("join is not an entry"),
             };
             for edge in edges {
                 engine.obligations_by_source_and_target.insert(
@@ -1386,7 +1390,8 @@ after = ["left", "right"]
             let context = scheduler.contexts[&Name::new("join").unwrap()].clone();
             let edges = match context.origin() {
                 giwri_engine::ActivationOrigin::IncomingEdges(edges) => edges,
-                giwri_engine::ActivationOrigin::Entry { .. } => panic!("join is not an entry"),
+                giwri_engine::ActivationOrigin::Entry { .. }
+                | giwri_engine::ActivationOrigin::Admission(_) => panic!("join is not an entry"),
             };
             let left = edges
                 .iter()

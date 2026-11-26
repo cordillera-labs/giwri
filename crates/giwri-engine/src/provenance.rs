@@ -2272,6 +2272,10 @@ fn origin_value(origin: &ActivationOrigin) -> CanonicalJson {
             member("edges", CanonicalJson::array(edges.iter().map(edge_value))),
             member("kind", CanonicalJson::string("incoming_edges")),
         ]),
+        ActivationOrigin::Admission(decision) => CanonicalJson::object_of_distinct_members(vec![
+            member("decision", CanonicalJson::string(decision.to_string())),
+            member("kind", CanonicalJson::string("admission")),
+        ]),
     }
 }
 
@@ -2336,6 +2340,11 @@ fn decode_origin(reader: &BodyReader<'_>) -> Result<ActivationOrigin, RecordDeco
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(ActivationOrigin::IncomingEdges(edges))
         }
+        "admission" => Ok(ActivationOrigin::Admission(parse_reference(
+            reader.text("decision")?,
+            "origin.decision",
+            RecordKind::AdmissionDecision,
+        )?)),
         _ => Err(RecordDecodeError::UnreadableValue {
             member: "origin.kind".to_owned(),
             value: kind,
@@ -4034,7 +4043,7 @@ mod tests {
     fn incoming_edges(origin: &ActivationOrigin) -> Option<&[ActivationEdgeOrigin]> {
         match origin {
             ActivationOrigin::IncomingEdges(edges) => Some(edges),
-            ActivationOrigin::Entry { .. } => None,
+            ActivationOrigin::Entry { .. } | ActivationOrigin::Admission(_) => None,
         }
     }
 

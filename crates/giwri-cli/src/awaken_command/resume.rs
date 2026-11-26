@@ -2294,7 +2294,8 @@ pub(super) fn refuse_unresolved_route_rewrites(
             giwri_engine::ActivationOrigin::IncomingEdges(origins) => {
                 origins.iter().find(|origin| origin.producer() == producer)
             }
-            giwri_engine::ActivationOrigin::Entry { .. } => None,
+            giwri_engine::ActivationOrigin::Entry { .. }
+            | giwri_engine::ActivationOrigin::Admission(_) => None,
         }) else {
             return Err(format!(
                 "selected branch has no recorded origin for edge '{producer}' -> '{}'; no child continuation was admitted",
