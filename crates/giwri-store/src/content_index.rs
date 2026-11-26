@@ -73,7 +73,9 @@ impl ContentKind {
             | DigestDomain::ReuseDecision
             | DigestDomain::AdmissionDecision
             | DigestDomain::Exhaustion
-            | DigestDomain::GroupStop => Self::Record,
+            | DigestDomain::GroupStop
+            | DigestDomain::GroupResult
+            | DigestDomain::MemberClaim => Self::Record,
             DigestDomain::DefinitionText
             | DigestDomain::NormalizedDefinition
             | DigestDomain::NormalizedFaultOverlay

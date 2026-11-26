@@ -241,6 +241,45 @@ impl GroupStopRecord {
     }
 }
 
+/// The group-occurrence key as one nested object, shared by the families
+/// that are keyed on a group occurrence beside `GroupStop`.
+pub(crate) fn occurrence_key_value(key: &GroupStopKey) -> CanonicalJson {
+    let ids = |ids: &[RecordId]| {
+        CanonicalJson::array(ids.iter().map(|id| CanonicalJson::string(id.to_string())))
+    };
+    CanonicalJson::object_of_distinct_members(vec![
+        member("anchors", ids(&key.anchors)),
+        member("group", CanonicalJson::string(key.group.as_str())),
+        member(
+            "scope_continuation",
+            CanonicalJson::string(key.scope_continuation.to_string()),
+        ),
+        member("scope_path", ids(&key.scope_path)),
+    ])
+}
+
+/// Reads [`occurrence_key_value`] back, refusing anchors out of order.
+pub(crate) fn decode_occurrence_key(
+    reader: &BodyReader<'_>,
+) -> Result<GroupStopKey, RecordDecodeError> {
+    let scope_continuation = typed_reference(
+        reader,
+        "scope_continuation",
+        RecordKind::ExecutionContinuation,
+    )?;
+    let group = reader.named("group", |text| text.parse::<Name>().ok())?;
+    let scope_path = decode_id_array(reader, "scope_path", RecordKind::LoopVisit)?;
+    let anchors = decode_id_array_any(reader, "anchors")?;
+    let key = GroupStopKey::new(scope_continuation, group, scope_path, anchors.clone())?;
+    if key.anchors != anchors {
+        return Err(BodyReader::wrong_shape(
+            "anchors",
+            "sorted unique common anchor fact identities",
+        ));
+    }
+    Ok(key)
+}
+
 fn decode_id_array(
     reader: &BodyReader<'_>,
     member_name: &str,

@@ -158,10 +158,15 @@ pub enum DigestDomain {
     /// Canonical `GroupStop` bodies: a fail-fast stop for one scoped group
     /// occurrence.
     GroupStop,
+    /// Canonical `GroupResult` bodies: one group occurrence's cohort result.
+    GroupResult,
+    /// Canonical `MemberClaim` bodies: one claim on a fail-fast member's
+    /// final record or settlement.
+    MemberClaim,
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 46] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -206,6 +211,8 @@ impl DigestDomain {
         Self::AdmissionDecision,
         Self::Exhaustion,
         Self::GroupStop,
+        Self::GroupResult,
+        Self::MemberClaim,
     ];
 
     #[must_use]
@@ -255,6 +262,8 @@ impl DigestDomain {
             Self::AdmissionDecision => "admission-decision",
             Self::Exhaustion => "exhaustion",
             Self::GroupStop => "group-stop",
+            Self::GroupResult => "group-result",
+            Self::MemberClaim => "member-claim",
         }
     }
 
@@ -310,6 +319,8 @@ impl DigestDomain {
             Self::AdmissionDecision => "giwri:v1:admission-decision",
             Self::Exhaustion => "giwri:v1:exhaustion",
             Self::GroupStop => "giwri:v1:group-stop",
+            Self::GroupResult => "giwri:v1:group-result",
+            Self::MemberClaim => "giwri:v1:member-claim",
         }
     }
 }
@@ -680,6 +691,8 @@ mod tests {
             (DigestDomain::AdmissionDecision, "admission-decision"),
             (DigestDomain::Exhaustion, "exhaustion"),
             (DigestDomain::GroupStop, "group-stop"),
+            (DigestDomain::GroupResult, "group-result"),
+            (DigestDomain::MemberClaim, "member-claim"),
         ];
         assert_eq!(cases.len(), DigestDomain::ALL.len());
         for (domain, name) in cases {

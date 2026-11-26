@@ -26,13 +26,20 @@ pub struct ExhaustionRecord {
     loop_entry: Name,
     /// The visit whose `again` decision held at the final budget boundary.
     final_visit: RecordId,
+    /// Schema 2: the decision-point facts the `again` alternative held on,
+    /// in canonical order. Empty only for a schema-1 body, which no runtime
+    /// writes: without them the fact has no causal predecessors to walk.
+    anchors: Vec<RecordId>,
 }
 
 impl ExhaustionRecord {
     /// Digest domain for canonical `Exhaustion` bodies.
     pub const DOMAIN: DigestDomain = DigestDomain::Exhaustion;
-    /// This family's closed canonical body schema.
+    /// This family's first, anchor-free canonical body schema.
     pub const SCHEMA: i32 = 1;
+    /// The layout the consumer-declared runtime writes: schema 1 plus the
+    /// decision-point anchor facts.
+    pub const SCHEMA_WITH_ANCHORS: i32 = 2;
 
     /// Creates an exhaustion fact from its local identity and typed references.
     ///
@@ -57,9 +64,51 @@ impl ExhaustionRecord {
             scope_continuation,
             loop_entry,
             final_visit,
+            anchors: Vec::new(),
         };
         record.validate()?;
         Ok(record)
+    }
+
+    /// The same fact with the decision-point facts its `again` alternative
+    /// held on, as schema 2.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an empty or repeated anchor set, or an anchor that is not an
+    /// `Activation`, `GroupResult`, or `Exhaustion` fact.
+    pub fn with_decision_point(
+        mut self,
+        mut anchors: Vec<RecordId>,
+    ) -> Result<Self, RecordDecodeError> {
+        anchors.sort_by_key(ToString::to_string);
+        self.anchors = anchors;
+        self.validate_anchors()?;
+        Ok(self)
+    }
+
+    /// The decision-point facts, in canonical order; empty for schema 1.
+    #[must_use]
+    pub fn anchors(&self) -> &[RecordId] {
+        &self.anchors
+    }
+
+    fn validate_anchors(&self) -> Result<(), RecordDecodeError> {
+        if self.anchors.is_empty()
+            || self.anchors.windows(2).any(|pair| pair[0] == pair[1])
+            || self.anchors.iter().any(|anchor| {
+                !matches!(
+                    anchor.kind(),
+                    RecordKind::Activation | RecordKind::GroupResult | RecordKind::Exhaustion
+                )
+            })
+        {
+            return Err(BodyReader::wrong_shape(
+                "anchors",
+                "distinct decision-point facts in canonical order",
+            ));
+        }
+        Ok(())
     }
 
     /// The record identity.
@@ -95,28 +144,37 @@ impl ExhaustionRecord {
     /// Encodes this family's closed canonical V1 body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
-        body_with_schema(
-            Self::SCHEMA,
-            vec![
-                member(
-                    "continuation",
-                    CanonicalJson::string(self.continuation.to_string()),
-                ),
-                member(
-                    "final_visit",
-                    CanonicalJson::string(self.final_visit.to_string()),
-                ),
-                member("id", CanonicalJson::string(self.id.to_string())),
-                member(
-                    "loop_entry",
-                    CanonicalJson::string(self.loop_entry.as_str()),
-                ),
-                member(
-                    "scope_continuation",
-                    CanonicalJson::string(self.scope_continuation.to_string()),
-                ),
-            ],
-        )
+        let mut members = vec![
+            member(
+                "continuation",
+                CanonicalJson::string(self.continuation.to_string()),
+            ),
+            member(
+                "final_visit",
+                CanonicalJson::string(self.final_visit.to_string()),
+            ),
+            member("id", CanonicalJson::string(self.id.to_string())),
+            member(
+                "loop_entry",
+                CanonicalJson::string(self.loop_entry.as_str()),
+            ),
+            member(
+                "scope_continuation",
+                CanonicalJson::string(self.scope_continuation.to_string()),
+            ),
+        ];
+        if self.anchors.is_empty() {
+            return body_with_schema(Self::SCHEMA, members);
+        }
+        members.push(member(
+            "anchors",
+            CanonicalJson::array(
+                self.anchors
+                    .iter()
+                    .map(|anchor| CanonicalJson::string(anchor.to_string())),
+            ),
+        ));
+        body_with_schema(Self::SCHEMA_WITH_ANCHORS, members)
     }
 
     /// Decodes one complete, canonical, closed `Exhaustion` V1 body.
@@ -127,8 +185,33 @@ impl ExhaustionRecord {
     /// schemas, and references from the wrong record families.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let value = parsed(bytes)?;
-        let record = BodyReader::of_record_schema(&value, Self::SCHEMA, |reader| {
+        let anchored = value.members().is_some_and(|members| {
+            members.iter().any(|(name, schema)| {
+                name == "schema" && schema.integral() == Some(i64::from(Self::SCHEMA_WITH_ANCHORS))
+            })
+        });
+        let schema = if anchored {
+            Self::SCHEMA_WITH_ANCHORS
+        } else {
+            Self::SCHEMA
+        };
+        let record = BodyReader::of_record_schema(&value, schema, |reader| {
+            let anchors = if anchored {
+                reader
+                    .array("anchors")?
+                    .iter()
+                    .map(|anchor| {
+                        anchor
+                            .text()
+                            .and_then(|text| text.parse::<RecordId>().ok())
+                            .ok_or_else(|| BodyReader::wrong_shape("anchors", "record identities"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                Vec::new()
+            };
             Ok(Self {
+                anchors,
                 id: record_identity(reader, RecordKind::Exhaustion)?,
                 continuation: typed_reference(
                     reader,
@@ -145,6 +228,9 @@ impl ExhaustionRecord {
             })
         })?;
         record.validate()?;
+        if anchored {
+            record.validate_anchors()?;
+        }
         if record.to_canonical_bytes() != bytes {
             return Err(BodyReader::wrong_shape("exhaustion", "canonical V1 bytes"));
         }
@@ -164,6 +250,66 @@ impl ExhaustionRecord {
             "scope_continuation",
         )?;
         validate_record_kind(self.final_visit, RecordKind::LoopVisit, "final_visit")
+    }
+}
+
+#[cfg(test)]
+mod anchored_tests {
+    use super::*;
+
+    fn id(kind: RecordKind) -> RecordId {
+        RecordId::generate(kind)
+    }
+
+    fn plain() -> ExhaustionRecord {
+        ExhaustionRecord::new(
+            id(RecordKind::Exhaustion),
+            id(RecordKind::ExecutionContinuation),
+            id(RecordKind::ExecutionContinuation),
+            Name::new("attempt").unwrap(),
+            id(RecordKind::LoopVisit),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn an_anchored_exhaustion_round_trips_as_schema_two() {
+        let anchors = vec![
+            id(RecordKind::Activation),
+            id(RecordKind::GroupResult),
+            id(RecordKind::Exhaustion),
+        ];
+        let record = plain().with_decision_point(anchors.clone()).unwrap();
+        let bytes = record.to_canonical_bytes();
+        assert!(
+            String::from_utf8(bytes.clone())
+                .unwrap()
+                .contains("\"schema\":2")
+        );
+        let decoded = ExhaustionRecord::decode(&bytes).unwrap();
+        assert_eq!(decoded, record);
+        let mut sorted = anchors;
+        sorted.sort_by_key(ToString::to_string);
+        assert_eq!(decoded.anchors(), sorted.as_slice());
+        assert!(plain().anchors().is_empty());
+    }
+
+    #[test]
+    fn a_malformed_decision_point_is_refused() {
+        let fact = id(RecordKind::Activation);
+        assert!(plain().with_decision_point(Vec::new()).is_err());
+        assert!(plain().with_decision_point(vec![fact, fact]).is_err());
+        assert!(
+            plain()
+                .with_decision_point(vec![id(RecordKind::LoopVisit)])
+                .is_err()
+        );
+        let record = plain().with_decision_point(vec![fact]).unwrap();
+        let text = String::from_utf8(record.to_canonical_bytes()).unwrap();
+        let empty = text.replace(&format!("[\"{fact}\"]"), "[]");
+        assert!(ExhaustionRecord::decode(empty.as_bytes()).is_err());
+        let unreadable = text.replace(&format!("[\"{fact}\"]"), "[7]");
+        assert!(ExhaustionRecord::decode(unreadable.as_bytes()).is_err());
     }
 }
 

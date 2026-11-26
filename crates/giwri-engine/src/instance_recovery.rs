@@ -2738,20 +2738,66 @@ impl BranchOwnership {
                     }
                 }
                 RecordKind::AdmissionDecision => {
-                    return Err(RecoveryFailure::InvalidBranch {
-                        detail: format!(
-                            "admitted admission decision {} cannot be recovered before its typed decoder and ownership rules are implemented",
-                            registered.id()
-                        ),
-                    });
+                    let value = decode_consumer_fact(
+                        content,
+                        registered,
+                        crate::AdmissionRecord::decode,
+                        crate::AdmissionRecord::id,
+                    )?;
+                    // The writer places the decision in one lineage; the
+                    // scope continuation in its key is what siblings share.
+                    OwnerFact {
+                        owner: Some(value.owner()),
+                        activation: Some(execution_activation_id(value.activation())),
+                        legacy_root_owner: false,
+                        joined_record: Some(value.resolved_inputs()),
+                        other_joined_record: value.visit(),
+                    }
                 }
                 RecordKind::Exhaustion => {
-                    return Err(RecoveryFailure::InvalidBranch {
-                        detail: format!(
-                            "admitted exhaustion {} cannot be recovered before its typed decoder and ownership rules are implemented",
-                            registered.id()
-                        ),
-                    });
+                    let value = decode_consumer_fact(
+                        content,
+                        registered,
+                        crate::ExhaustionRecord::decode,
+                        crate::ExhaustionRecord::id,
+                    )?;
+                    OwnerFact {
+                        owner: Some(value.continuation()),
+                        activation: None,
+                        legacy_root_owner: false,
+                        joined_record: Some(value.final_visit()),
+                        other_joined_record: None,
+                    }
+                }
+                RecordKind::GroupResult => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        crate::GroupResultRecord::decode,
+                        crate::GroupResultRecord::id,
+                    )?;
+                    OwnerFact {
+                        owner: Some(value.owner()),
+                        activation: None,
+                        legacy_root_owner: false,
+                        joined_record: value.key().scope_path().last().copied(),
+                        other_joined_record: None,
+                    }
+                }
+                RecordKind::MemberClaim => {
+                    let value = decode_admitted_identity(
+                        content,
+                        registered,
+                        crate::MemberClaimRecord::decode,
+                        crate::MemberClaimRecord::id,
+                    )?;
+                    OwnerFact {
+                        owner: Some(value.owner()),
+                        activation: Some(execution_activation_id(value.member())),
+                        legacy_root_owner: false,
+                        joined_record: None,
+                        other_joined_record: None,
+                    }
                 }
                 RecordKind::GroupStop => {
                     let value = decode_admitted_identity(
@@ -2870,6 +2916,28 @@ where
     let value = decode_admitted(content, registered, decode)?;
     require_body_identity(registered.id(), identity(&value))?;
     Ok(value)
+}
+
+/// A consumer-declared control fact, or the refusal that it cannot be
+/// recovered: an undecodable 0.6 fact is a broken lineage, not one family's
+/// unreadable body to skip.
+fn decode_consumer_fact<P, T>(
+    content: &ContentStore<P>,
+    registered: RegisteredRecord,
+    decode: impl FnOnce(&[u8]) -> Result<T, RecordDecodeError>,
+    identity: impl FnOnce(&T) -> RecordId,
+) -> Result<T, RecoveryFailure>
+where
+    P: PhysicalObjectStore,
+{
+    decode_admitted_identity(content, registered, decode, identity).map_err(|failure| match failure
+    {
+        RecoveryFailure::Undecodable { record, cause } => invalid_branch(format!(
+            "admitted {} {record} cannot be recovered: {cause}",
+            record.kind()
+        )),
+        other => other,
+    })
 }
 
 fn decode_selected_family<P, T>(
@@ -3472,6 +3540,11 @@ fn validate_activation_reference(
         }
     }
     Ok(())
+}
+
+fn execution_activation_id(record: RecordId) -> ActivationId {
+    ActivationId::from_uuid(record.as_uuid())
+        .expect("a typed Activation reference is a UUIDv7 ActivationId")
 }
 
 fn execution_continuation_id(record: RecordId) -> ExecutionContinuationId {

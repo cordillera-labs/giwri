@@ -75,7 +75,9 @@ fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationErro
         | RecordKind::MappedOccurrence
         | RecordKind::Promotion
         | RecordKind::Interment
-        | RecordKind::Resurrection => {
+        | RecordKind::Resurrection
+        | RecordKind::GroupResult
+        | RecordKind::MemberClaim => {
             return Err(LocalCasReclamationError::UnsupportedRecordFamily(kind));
         }
         RecordKind::Waking => Waking::DOMAIN,
@@ -131,6 +133,8 @@ fn decode_typed_body(
         | RecordKind::AdmissionDecision
         | RecordKind::Exhaustion
         | RecordKind::GroupStop
+        | RecordKind::GroupResult
+        | RecordKind::MemberClaim
         | RecordKind::Promotion
         | RecordKind::Interment
         | RecordKind::Resurrection => Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),

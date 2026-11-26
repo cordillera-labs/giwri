@@ -469,7 +469,10 @@ input = [
         let seed = plan.node_named(&Name::new("seed").unwrap()).unwrap();
         let group = plan.node_named(&Name::new("both").unwrap()).unwrap();
         let after = &plan.nodes()[plan.node_named(&Name::new("after").unwrap()).unwrap()];
-        assert_eq!(after.inputs[0].guard, Some((seed, Name::new("pick").unwrap())));
+        assert_eq!(
+            after.inputs[0].guard,
+            Some((seed, Name::new("pick").unwrap()))
+        );
         assert_eq!(after.inputs[1].source, PlanSource::Disposition(seed));
         assert_eq!(after.inputs[2].source, PlanSource::Given);
         assert_eq!(after.inputs[2].source.producer(), None);
@@ -488,7 +491,10 @@ input = [
     fn every_model_source_and_test_has_a_plan_counterpart() {
         let slot = Name::new("out").unwrap();
         for (model, expected) in [
-            (ModelSource::Slot(1, slot.clone()), PlanSource::Slot(1, slot)),
+            (
+                ModelSource::Slot(1, slot.clone()),
+                PlanSource::Slot(1, slot),
+            ),
             (ModelSource::Disposition(2), PlanSource::Disposition(2)),
             (ModelSource::Evidence(3), PlanSource::Evidence(3)),
             (ModelSource::State(4), PlanSource::State(4)),
@@ -536,5 +542,4 @@ input = [
             assert_eq!(plan_kind(model), expected);
         }
     }
-
 }

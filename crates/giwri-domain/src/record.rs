@@ -128,11 +128,15 @@ pub enum RecordKind {
     Exhaustion,
     /// A fail-fast cohort stop for one scoped group occurrence.
     GroupStop,
+    /// A concurrency group occurrence's order-free cohort result.
+    GroupResult,
+    /// A launch, cancel, stop, or settlement claim on one fail-fast member.
+    MemberClaim,
 }
 
 impl RecordKind {
     /// Every record family, for exhaustive traversal and conformance checks.
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 38] = [
         Self::Grimoire,
         Self::RitualRevision,
         Self::TetherResolution,
@@ -169,6 +173,8 @@ impl RecordKind {
         Self::AdmissionDecision,
         Self::Exhaustion,
         Self::GroupStop,
+        Self::GroupResult,
+        Self::MemberClaim,
     ];
 
     /// Returns the stable canonical keyword naming this record family.
@@ -211,6 +217,8 @@ impl RecordKind {
             Self::AdmissionDecision => "admission_decision",
             Self::Exhaustion => "exhaustion",
             Self::GroupStop => "group_stop",
+            Self::GroupResult => "group_result",
+            Self::MemberClaim => "member_claim",
         }
     }
 }
@@ -365,6 +373,8 @@ mod tests {
             (RecordKind::AdmissionDecision, "admission_decision"),
             (RecordKind::Exhaustion, "exhaustion"),
             (RecordKind::GroupStop, "group_stop"),
+            (RecordKind::GroupResult, "group_result"),
+            (RecordKind::MemberClaim, "member_claim"),
         ];
 
         assert_eq!(cases.len(), RecordKind::ALL.len());
