@@ -66,8 +66,7 @@ mod waking_result;
 
 pub use activation_resolution::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, Basis,
-    ExitSelectionVerificationError, OutcomeSelectionEvidence, recorded_slot_values,
-    verify_exit_selection_against_admitted_waking_result,
+    OutcomeSelectionEvidence, recorded_slot_values,
 };
 pub use admission::{
     ExecutionRecordError, TerminalGroupError, WakingAdmissions, publish_staged_terminal,

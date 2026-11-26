@@ -1,18 +1,15 @@
 use crate::capture::CaptureRecord;
-use crate::exec_records::WakingResultRoutingFacts;
 use crate::input_conflict::TerminalDisposition;
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, activation_observation_members, body_with_schema,
     current_timestamp, member, optional_timestamp, parsed, record_identity,
 };
 use crate::slot_observation::{SlotCandidate, SlotObservation};
-use crate::terminal::RecordedAttempt;
 use giwri_domain::{
     ActivationId, CanonicalJson, ContentDigest, DigestDomain, ExecutionContinuationId,
     ObservationTimestamp, RecordId, RecordKind, WakingId,
 };
 use giwri_grammar::{Disposition, Name};
-use giwri_store::{ContentStore, PhysicalObjectStore, RecordRegistry};
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -114,167 +111,6 @@ impl ActivationResolutionFacts {
     pub const fn observed_at(&self) -> Option<ObservationTimestamp> {
         self.observed_at
     }
-}
-
-/// Why an exit-selected resolution could not be tied to its admitted attempt.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ExitSelectionVerificationError {
-    /// The resolution is not based on a physical attempt.
-    NotAttemptBased,
-    /// The resolution lacks schema-3 exit-selection evidence.
-    NotExitSelected,
-    /// No admitted `WakingResult` records the source Waking.
-    MissingWakingResult { waking: WakingId },
-    /// More than one admitted `WakingResult` records the source Waking.
-    MultipleWakingResults { waking: WakingId },
-    /// The admitted attempt belongs to another Activation.
-    ActivationMismatch {
-        resolution: ActivationId,
-        result: ActivationId,
-    },
-    /// The physical attempt was a signal, timeout, or pre-launch failure.
-    PhysicalAttemptNotExit {
-        result: RecordId,
-        attempt: RecordedAttempt,
-    },
-    /// The `WakingResult` records a failed classification rather than a resolved gate.
-    SourceNotResolved { result: RecordId },
-    /// The recorded physical exit code differs from the selection evidence.
-    ExitCodeMismatch { expected: i32, actual: i32 },
-    /// An admitted `WakingResult` could not be read and validated.
-    UnreadableResult { result: RecordId, detail: String },
-    /// The registry or content store could not answer.
-    Storage(String),
-}
-
-impl fmt::Display for ExitSelectionVerificationError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotAttemptBased => {
-                f.write_str("an exit-selected ActivationResolution must be based on a Waking")
-            }
-            Self::NotExitSelected => f.write_str(
-                "the ActivationResolution does not carry schema-3 exit-selection evidence",
-            ),
-            Self::MissingWakingResult { waking } => {
-                write!(f, "no admitted WakingResult records source Waking {waking}")
-            }
-            Self::MultipleWakingResults { waking } => write!(
-                f,
-                "more than one admitted WakingResult records source Waking {waking}"
-            ),
-            Self::ActivationMismatch { resolution, result } => write!(
-                f,
-                "the resolution names Activation {resolution}, but its WakingResult names {result}"
-            ),
-            Self::PhysicalAttemptNotExit { result, attempt } => write!(
-                f,
-                "WakingResult {result} records {attempt:?}, not a physical exit"
-            ),
-            Self::SourceNotResolved { result } => write!(
-                f,
-                "WakingResult {result} does not record a resolved exit-selected outcome"
-            ),
-            Self::ExitCodeMismatch { expected, actual } => write!(
-                f,
-                "the resolution records exit code {expected}, but its WakingResult records {actual}"
-            ),
-            Self::UnreadableResult { result, detail } => {
-                write!(f, "admitted WakingResult {result} is unreadable: {detail}")
-            }
-            Self::Storage(detail) => f.write_str(detail),
-        }
-    }
-}
-
-impl std::error::Error for ExitSelectionVerificationError {}
-
-/// Verifies schema-3 exit evidence against the unique admitted result for its
-/// source Waking. This is a staging primitive: callers must not infer exact-
-/// reuse eligibility from it until all lookup and recovery paths invoke it.
-///
-/// This implementation enumerates and validates every admitted `WakingResult`
-/// in the supplied registry to find the source Waking. Its cost is O(registry
-/// size), and a malformed unrelated result can make it refuse globally. Before
-/// using it in lookup or recovery, preserve selected-lineage isolation and
-/// replace this scan with an appropriately verified snapshot or index.
-///
-/// # Errors
-///
-/// Refuses missing or ambiguous result admissions, a Waking or Activation
-/// mismatch, a physical attempt that did not exit successfully through a
-/// resolved classification, or a differing recorded exit code.
-pub fn verify_exit_selection_against_admitted_waking_result<P, R>(
-    content: &ContentStore<P>,
-    registry: &R,
-    resolution: &ActivationResolutionFacts,
-) -> Result<(), ExitSelectionVerificationError>
-where
-    P: PhysicalObjectStore,
-    R: RecordRegistry,
-{
-    let Some(waking) = resolution.basis().waking() else {
-        return Err(ExitSelectionVerificationError::NotAttemptBased);
-    };
-    let Some(OutcomeSelectionEvidence::Exit { exit_code }) = resolution.outcome_selection() else {
-        return Err(ExitSelectionVerificationError::NotExitSelected);
-    };
-
-    let admissions = registry
-        .enumerate(Some(RecordKind::WakingResult))
-        .map_err(|error| ExitSelectionVerificationError::Storage(error.to_string()))?;
-    let mut matching = None;
-    for admission in admissions {
-        let bytes = content
-            .load(&admission.digest())
-            .map_err(|error| ExitSelectionVerificationError::Storage(error.to_string()))?;
-        let result = WakingResultRoutingFacts::decode(&bytes).map_err(|error| {
-            ExitSelectionVerificationError::UnreadableResult {
-                result: admission.id(),
-                detail: error.to_string(),
-            }
-        })?;
-        if result.id() != admission.id() {
-            return Err(ExitSelectionVerificationError::UnreadableResult {
-                result: admission.id(),
-                detail: format!("the body states identity {}", result.id()),
-            });
-        }
-        if result.waking() == waking {
-            if matching.is_some() {
-                return Err(ExitSelectionVerificationError::MultipleWakingResults { waking });
-            }
-            matching = Some(result);
-        }
-    }
-    let result = matching.ok_or(ExitSelectionVerificationError::MissingWakingResult { waking })?;
-    if result.activation() != resolution.activation() {
-        return Err(ExitSelectionVerificationError::ActivationMismatch {
-            resolution: resolution.activation(),
-            result: result.activation(),
-        });
-    }
-    let actual = match result.attempt() {
-        RecordedAttempt::Exited(actual) => actual,
-        attempt => {
-            return Err(ExitSelectionVerificationError::PhysicalAttemptNotExit {
-                result: result.id(),
-                attempt,
-            });
-        }
-    };
-    if result.classification().disposition() != Disposition::Resolved {
-        return Err(ExitSelectionVerificationError::SourceNotResolved {
-            result: result.id(),
-        });
-    }
-    if actual != exit_code {
-        return Err(ExitSelectionVerificationError::ExitCodeMismatch {
-            expected: exit_code,
-            actual,
-        });
-    }
-    Ok(())
 }
 
 /// What an `ActivationResolution`'s values are the values *of*.
@@ -1052,6 +888,47 @@ mod outcome_set_tests {
                 .with_value_outcome(name("pass"))
                 .outcomes(),
             None
+        );
+    }
+
+    #[test]
+    fn a_malformed_schema_or_selection_is_refused() {
+        let classified = resolution().with_exit_outcome_set(BTreeSet::from([name("a")]), 7);
+        let text = String::from_utf8(classified.to_canonical_bytes()).unwrap();
+        let decode = |from: &str, to: &str| {
+            let mutated = text.replacen(from, to, 1);
+            assert_ne!(mutated, text, "{from} is in {text}");
+            ActivationResolutionFacts::decode(mutated.as_bytes()).unwrap_err()
+        };
+        assert_eq!(
+            decode("\"schema\":4", "\"schemata\":4"),
+            RecordDecodeError::MissingMember("schema".to_owned())
+        );
+        assert_eq!(
+            decode("\"schema\":4", "\"schema\":\"4\""),
+            RecordDecodeError::UnexpectedShape {
+                member: "schema".to_owned(),
+                expected: "an integer",
+            }
+        );
+        assert_eq!(
+            decode("\"schema\":4", "\"schema\":9"),
+            RecordDecodeError::UnsupportedSchema(9)
+        );
+        assert!(matches!(
+            decode("\"outcomes\":[\"a\"]", "\"outcome\":\"a\""),
+            RecordDecodeError::Malformed(_)
+        ));
+        assert!(matches!(
+            decode("\"exit_code\":7", "\"exit_code\":99999999999"),
+            RecordDecodeError::UnexpectedShape { .. }
+        ));
+        assert_eq!(
+            decode("\"kind\":\"exit\"", "\"kind\":\"signal\""),
+            RecordDecodeError::UnreadableValue {
+                member: "kind".to_owned(),
+                value: "signal".to_owned(),
+            }
         );
     }
 

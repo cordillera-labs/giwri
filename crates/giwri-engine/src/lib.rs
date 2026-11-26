@@ -403,12 +403,11 @@ pub use engine_private_location::EnginePrivateLocation;
 pub use exec_records::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, Basis, CaptureRetention,
     CleanupOutcome, EnvelopeScope, EnvelopeSummary, EvidenceRetention, ExecutionRecordError,
-    ExitSelectionVerificationError, HarvestEvidenceError, HarvestedChange, HarvestedValue,
-    ObtainedRuntimeReference, OutcomeSelectionEvidence, RecordedSlot, StdioFacts, StreamEnvelope,
-    StreamFact, TerminalGroupError, WAKING_RECORD_SCHEMA, Waking, WakingAdmissions, WakingResult,
+    HarvestEvidenceError, HarvestedChange, HarvestedValue, ObtainedRuntimeReference,
+    OutcomeSelectionEvidence, RecordedSlot, StdioFacts, StreamEnvelope, StreamFact,
+    TerminalGroupError, WAKING_RECORD_SCHEMA, Waking, WakingAdmissions, WakingResult,
     WakingResultEvidence, WakingResultFacts, WakingResultRoutingFacts, harvest_evidence,
     publish_staged_terminal, record_terminal, record_waking, recorded_slot_values, stage_terminal,
-    verify_exit_selection_against_admitted_waking_result,
 };
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope, discard_tree,
