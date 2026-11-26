@@ -414,14 +414,14 @@ fn graph_instance_pins_captured_file_and_tree_values_but_not_identity_digests() 
 
         assert_eq!(references, expected);
         for identity_only in [
-            instance.normalized_ritual(),
+            instance.normalized_ritual().expect("normalized identity"),
             instance
                 .normalized_fault_overlay()
                 .expect("overlay identity"),
             instance
                 .normalized_run_metadata()
                 .expect("metadata identity"),
-            instance.elaborated_graph(),
+            instance.elaborated_graph().expect("elaborated identity"),
         ] {
             assert!(!references.contains(&identity_only));
         }

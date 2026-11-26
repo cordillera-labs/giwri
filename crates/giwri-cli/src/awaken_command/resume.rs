@@ -234,10 +234,10 @@ pub(super) fn load_pinned_ritual(
     let loaded = crate::document_loading::load_text(source_text)
         .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
     if loaded.identity.definition_text() != instance.definition_text()
-        || loaded.identity.normalized_definition() != instance.normalized_ritual()
+        || Some(loaded.identity.normalized_definition()) != instance.normalized_ritual()
         || loaded.identity.normalized_fault_overlay() != instance.normalized_fault_overlay()
         || loaded.identity.normalized_run_metadata() != instance.normalized_run_metadata()
-        || giwri_ritual::elaborated_graph_digest(&loaded.graph) != instance.elaborated_graph()
+        || Some(giwri_ritual::elaborated_graph_digest(&loaded.graph)) != instance.elaborated_graph()
     {
         return Err(graph_instance_admission_error(
             project_root,

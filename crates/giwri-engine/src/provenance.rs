@@ -43,6 +43,9 @@ pub fn source_path_spelling(path: &std::path::Path) -> String {
         .to_owned()
 }
 
+/// The recorded spelling of a consumer-declared (0.6) `GraphInstance`.
+const CONSUMER_DECLARED_SURFACE: &str = "consumer_declared";
+
 /// The typed source locator pinned by a `GraphInstance`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GraphInstanceSource {
@@ -65,10 +68,12 @@ pub enum GraphInstanceSource {
 pub struct GraphInstanceRecord {
     id: RecordId,
     definition_text: ContentDigest,
-    normalized_ritual: ContentDigest,
+    /// `None` exactly for a consumer-declared (0.6) instance, whose surface
+    /// has no producer-routed normalization or elaboration to pin.
+    normalized_ritual: Option<ContentDigest>,
     normalized_fault_overlay: Option<ContentDigest>,
     normalized_run_metadata: Option<ContentDigest>,
-    elaborated_graph: ContentDigest,
+    elaborated_graph: Option<ContentDigest>,
     effective_configuration: ContentDigest,
     admission_capture: RecordId,
     admission_tree: ContentDigest,
@@ -154,10 +159,10 @@ impl GraphInstanceRecord {
         Ok(Self {
             id,
             definition_text,
-            normalized_ritual,
+            normalized_ritual: Some(normalized_ritual),
             normalized_fault_overlay,
             normalized_run_metadata,
-            elaborated_graph,
+            elaborated_graph: Some(elaborated_graph),
             effective_configuration,
             admission_capture,
             admission_tree,
@@ -181,9 +186,25 @@ impl GraphInstanceRecord {
         self.definition_text
     }
 
-    /// Normalized authored Ritual identity.
+    /// The same run root pinned on the consumer-declared surface: it has the
+    /// exact definition text and its unchanged overlay and metadata
+    /// identities, and no producer-routed normalization or elaborated graph.
+    #[must_use = "the consumer-declared root is a new value"]
+    pub fn on_consumer_surface(mut self) -> Self {
+        self.normalized_ritual = None;
+        self.elaborated_graph = None;
+        self
+    }
+
+    /// Whether this instance runs the consumer-declared (0.6) surface.
     #[must_use]
-    pub const fn normalized_ritual(&self) -> ContentDigest {
+    pub const fn is_consumer_declared(&self) -> bool {
+        self.normalized_ritual.is_none()
+    }
+
+    /// Normalized authored Ritual identity; `None` on the consumer surface.
+    #[must_use]
+    pub const fn normalized_ritual(&self) -> Option<ContentDigest> {
         self.normalized_ritual
     }
 
@@ -199,9 +220,9 @@ impl GraphInstanceRecord {
         self.normalized_run_metadata
     }
 
-    /// Elaborated graph identity.
+    /// Elaborated graph identity; `None` on the consumer surface.
     #[must_use]
-    pub const fn elaborated_graph(&self) -> ContentDigest {
+    pub const fn elaborated_graph(&self) -> Option<ContentDigest> {
         self.elaborated_graph
     }
 
@@ -274,22 +295,30 @@ impl GraphInstanceRecord {
                 CanonicalJson::string(self.effective_configuration.to_string()),
             ),
             member(
-                "elaborated_graph",
-                CanonicalJson::string(self.elaborated_graph.to_string()),
-            ),
-            member(
                 "executor_profile",
                 CanonicalJson::string(&self.executor_profile),
             ),
             member("giwri_version", CanonicalJson::string(&self.giwri_version)),
             member("id", CanonicalJson::string(self.id.to_string())),
-            member(
-                "normalized_ritual",
-                CanonicalJson::string(self.normalized_ritual.to_string()),
-            ),
             member("source", source_value(&self.source)),
             member("started_at", timestamp_value(self.started_at)),
         ];
+        match (self.normalized_ritual, self.elaborated_graph) {
+            (Some(normalized), Some(elaborated)) => {
+                members.push(member(
+                    "elaborated_graph",
+                    CanonicalJson::string(elaborated.to_string()),
+                ));
+                members.push(member(
+                    "normalized_ritual",
+                    CanonicalJson::string(normalized.to_string()),
+                ));
+            }
+            _ => members.push(member(
+                "surface",
+                CanonicalJson::string(CONSUMER_DECLARED_SURFACE),
+            )),
+        }
         if let Some(digest) = self.normalized_fault_overlay {
             members.push(member(
                 "normalized_fault_overlay",
@@ -323,16 +352,39 @@ impl GraphInstanceRecord {
         BodyReader::of_record(&value, |reader| {
             let id = record_identity(reader, RecordKind::GraphInstance)?;
             let definition_text = reader.digest("definition_text", DigestDomain::DefinitionText)?;
-            let normalized_ritual =
-                reader.digest("normalized_ritual", DigestDomain::NormalizedDefinition)?;
+            let consumer_declared = match reader.optional_text("surface")? {
+                None => false,
+                Some(CONSUMER_DECLARED_SURFACE) => true,
+                Some(other) => {
+                    return Err(RecordDecodeError::UnreadableValue {
+                        member: "surface".to_owned(),
+                        value: other.to_owned(),
+                    });
+                }
+            };
+            let producer_routed = |reader: &BodyReader<'_>| -> Result<_, RecordDecodeError> {
+                Ok((
+                    reader.digest("normalized_ritual", DigestDomain::NormalizedDefinition)?,
+                    reader.digest("elaborated_graph", DigestDomain::ElaboratedGraph)?,
+                ))
+            };
+            // The consumer surface pins a placeholder pair only while the
+            // shared constructor validates; it is removed below, so its
+            // bytes never carry one.
+            let (normalized_ritual, elaborated_graph) = if consumer_declared {
+                (
+                    ContentDigest::compute(DigestDomain::NormalizedDefinition, b""),
+                    ContentDigest::compute(DigestDomain::ElaboratedGraph, b""),
+                )
+            } else {
+                producer_routed(reader)?
+            };
             let overlay_domain = DigestDomain::NormalizedFaultOverlay;
             let fault_overlay =
                 reader.optional_digest("normalized_fault_overlay", overlay_domain)?;
             let metadata_domain = DigestDomain::NormalizedRunMetadata;
             let run_metadata =
                 reader.optional_digest("normalized_run_metadata", metadata_domain)?;
-            let elaborated_graph =
-                reader.digest("elaborated_graph", DigestDomain::ElaboratedGraph)?;
             let configuration_domain = DigestDomain::EffectiveConfiguration;
             let configuration = reader.digest("effective_configuration", configuration_domain)?;
             let admission_capture =
@@ -346,7 +398,7 @@ impl GraphInstanceRecord {
                 .optional_text("ritual_revision")?
                 .map(|text| parse_reference(text, "ritual_revision", RecordKind::RitualRevision))
                 .transpose()?;
-            Self::new(
+            let record = Self::new(
                 id,
                 definition_text,
                 normalized_ritual,
@@ -361,7 +413,12 @@ impl GraphInstanceRecord {
                 executor_profile,
                 giwri_version,
                 ritual_revision,
-            )
+            )?;
+            Ok(if consumer_declared {
+                record.on_consumer_surface()
+            } else {
+                record
+            })
         })
     }
 }
@@ -4119,7 +4176,7 @@ mod tests {
         );
         assert_eq!(
             associated.normalized_ritual(),
-            digest(DigestDomain::NormalizedDefinition)
+            Some(digest(DigestDomain::NormalizedDefinition))
         );
         assert_eq!(
             associated.normalized_fault_overlay(),
@@ -4131,7 +4188,7 @@ mod tests {
         );
         assert_eq!(
             associated.elaborated_graph(),
-            digest(DigestDomain::ElaboratedGraph)
+            Some(digest(DigestDomain::ElaboratedGraph))
         );
         assert_eq!(
             associated.effective_configuration(),
@@ -4147,6 +4204,36 @@ mod tests {
             associated.started_at(),
             ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized)
         );
+    }
+
+    #[test]
+    fn a_consumer_declared_instance_pins_no_routed_identity_and_round_trips() {
+        let routed = graph_instance(GraphInstanceSource::ExternalLocalPath(PathBuf::from(
+            "/elsewhere/ritual.toml",
+        )));
+        assert!(!routed.is_consumer_declared());
+        let consumer = routed.clone().on_consumer_surface();
+        assert!(consumer.is_consumer_declared());
+        assert_eq!(consumer.normalized_ritual(), None);
+        assert_eq!(consumer.elaborated_graph(), None);
+        let bytes = consumer.to_canonical_bytes();
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(text.contains("\"surface\":\"consumer_declared\""));
+        assert!(!text.contains("normalized_ritual") && !text.contains("elaborated_graph"));
+        assert_eq!(GraphInstanceRecord::decode(&bytes).unwrap(), consumer);
+        assert_eq!(
+            GraphInstanceRecord::decode(&routed.to_canonical_bytes()).unwrap(),
+            routed
+        );
+        let other = text.replace("consumer_declared", "elsewhere");
+        assert!(GraphInstanceRecord::decode(other.as_bytes()).is_err());
+        let routed_text = String::from_utf8(routed.to_canonical_bytes()).unwrap();
+        let both = routed_text.replacen(
+            "\"source\"",
+            "\"surface\":\"consumer_declared\",\"source\"",
+            1,
+        );
+        assert!(GraphInstanceRecord::decode(both.as_bytes()).is_err());
     }
 
     #[test]

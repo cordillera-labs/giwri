@@ -742,12 +742,16 @@ pub struct WhyGraphInstance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admission_capture_clock_quality: Option<String>,
     pub definition_text: WhyPinnedContent,
-    pub normalized_ritual: String,
+    /// Absent exactly for a consumer-declared (0.6) instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normalized_ritual: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normalized_fault_overlay: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normalized_run_metadata: Option<String>,
-    pub elaborated_graph: String,
+    /// Absent exactly for a consumer-declared (0.6) instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elaborated_graph: Option<String>,
     pub effective_configuration: WhyPinnedContent,
     /// Canonical JSON values frozen by the root `InvocationValues` fact.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2595,10 +2599,10 @@ pub fn explain_graph_instance(
             identity: instance.definition_text().to_string(),
             content: definition_text,
         },
-        normalized_ritual: instance.normalized_ritual().to_string(),
+        normalized_ritual: digest_spelling(instance.normalized_ritual()),
         normalized_fault_overlay: digest_spelling(instance.normalized_fault_overlay()),
         normalized_run_metadata: digest_spelling(instance.normalized_run_metadata()),
-        elaborated_graph: instance.elaborated_graph().to_string(),
+        elaborated_graph: digest_spelling(instance.elaborated_graph()),
         effective_configuration: WhyPinnedContent {
             identity: instance.effective_configuration().to_string(),
             content: configuration_text,
@@ -2734,6 +2738,9 @@ fn load_graph_instance_invocation_arguments(
     clippy::manual_map,
     reason = "the explicit Some/None match keeps both persisted optional digest shapes in coverage"
 )]
+/// How text output names the pins a consumer-declared instance has none of.
+const CONSUMER_SURFACE: &str = "consumer-declared";
+
 fn digest_spelling(digest: Option<ContentDigest>) -> Option<String> {
     match digest {
         Some(digest) => Some(digest.to_string()),
@@ -2791,7 +2798,7 @@ fn validate_revision_association(
                 corrupt_provenance(location, "GraphInstance names no admitted RitualRevision")
             })?;
         let normalized = revision.normalized();
-        if normalized.ritual() != instance.normalized_ritual()
+        if Some(normalized.ritual()) != instance.normalized_ritual()
             || normalized.fault_overlay() != instance.normalized_fault_overlay()
             || normalized.run_metadata() != instance.normalized_run_metadata()
         {
@@ -3996,7 +4003,9 @@ fn render_graph_instance_overview(answer: &WhyGraphInstance) -> Vec<String> {
     }
     lines.push(format!(
         "  Ritual {}, graph {}, effective configuration {}",
-        answer.normalized_ritual, answer.elaborated_graph, answer.effective_configuration.identity
+        answer.normalized_ritual.as_deref().unwrap_or(CONSUMER_SURFACE),
+        answer.elaborated_graph.as_deref().unwrap_or(CONSUMER_SURFACE),
+        answer.effective_configuration.identity
     ));
     for argument in &answer.invocation_arguments {
         lines.push(format!(
@@ -5014,10 +5023,10 @@ mod tests {
         GraphInstanceRecord::new(
             old.id(),
             definition_text,
-            old.normalized_ritual(),
+            old.normalized_ritual().expect("a producer-routed instance"),
             old.normalized_fault_overlay(),
             old.normalized_run_metadata(),
-            old.elaborated_graph(),
+            old.elaborated_graph().expect("a producer-routed instance"),
             effective_configuration,
             old.admission_capture(),
             admission_tree,
@@ -9142,10 +9151,10 @@ mod tests {
         recorded.graph_instances[0] = GraphInstanceRecord::new(
             existing.id(),
             existing.definition_text(),
-            existing.normalized_ritual(),
+            existing.normalized_ritual().expect("a producer-routed instance"),
             existing.normalized_fault_overlay(),
             existing.normalized_run_metadata(),
-            existing.elaborated_graph(),
+            existing.elaborated_graph().expect("a producer-routed instance"),
             existing.effective_configuration(),
             existing.admission_capture(),
             existing.admission_tree(),
@@ -9331,10 +9340,10 @@ mod tests {
         recorded.graph_instances[0] = GraphInstanceRecord::new(
             old.id(),
             old.definition_text(),
-            old.normalized_ritual(),
+            old.normalized_ritual().expect("a producer-routed instance"),
             old.normalized_fault_overlay(),
             old.normalized_run_metadata(),
-            old.elaborated_graph(),
+            old.elaborated_graph().expect("a producer-routed instance"),
             old.effective_configuration(),
             standalone.id(),
             standalone.tree(),
@@ -9421,7 +9430,7 @@ mod tests {
             ),
             old.normalized_fault_overlay(),
             old.normalized_run_metadata(),
-            old.elaborated_graph(),
+            old.elaborated_graph().expect("a producer-routed instance"),
             old.effective_configuration(),
             old.admission_capture(),
             old.admission_tree(),
@@ -9703,10 +9712,10 @@ mod tests {
                     identity: "definition".to_owned(),
                     content: "source".to_owned(),
                 },
-                normalized_ritual: "ritual".to_owned(),
+                normalized_ritual: Some("ritual".to_owned()),
                 normalized_fault_overlay: None,
                 normalized_run_metadata: None,
-                elaborated_graph: "graph".to_owned(),
+                elaborated_graph: Some("graph".to_owned()),
                 effective_configuration: WhyPinnedContent {
                     identity: "configuration".to_owned(),
                     content: "{}".to_owned(),

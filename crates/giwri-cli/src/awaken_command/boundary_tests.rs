@@ -5880,10 +5880,10 @@ fn admit_corrupt_graph_root(
     let instance = GraphInstanceRecord::new(
         giwri_domain::RecordId::generate(RecordKind::GraphInstance),
         definition,
-        original.normalized_ritual(),
+        original.normalized_ritual().expect("a producer-routed instance"),
         original.normalized_fault_overlay(),
         original.normalized_run_metadata(),
-        original.elaborated_graph(),
+        original.elaborated_graph().expect("a producer-routed instance"),
         configuration,
         capture.id(),
         capture.tree(),
