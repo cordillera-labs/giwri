@@ -1349,11 +1349,15 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 
 ### Phase 6 — Engine
 
-- [ ] 6.1 Implement consumer-side admission over settled facts, and the `AdmissionDecision` record and transaction.
+- [x] 6.1 Implement consumer-side admission over settled facts, and the `AdmissionDecision` record and transaction.
 - [ ] 6.2 Implement loop visits: path identity, admission by visit, decision points and `Exhaustion`, and the per-parent restart. Re-key `LoopVisitKey` and its origins (§5.5).
+  - Remaining (2026-11-25): path identity, admission by visit, decision points and `Exhaustion` are implemented and recorded; the per-parent restart is exercised only by scheduler unit tests, not through recorded nested visits; `LoopVisitKey` keeps the landed schema-2 parent-qualified key rather than a §5.5 re-key; resuming a branch with an unfinished visit is refused. See the 2026-11-25 decision-log entry.
 - [ ] 6.3 Implement history resolution (§5.4) in `ResolvedInputSet`, with explicit absences and state selection; add occurrence-qualified guard-proof inputs and negative selection barriers without changing ordinary historical optional reads.
+  - Remaining (2026-11-25): positional pins, explicit and guard-proven absences and the four resolution kinds are recorded; state selection and evidence inputs are refused, not implemented.
 - [ ] 6.4 Implement groups: `GroupResult`, `GroupStop`, member stop and settlement claims with serialized arbitration, durable private staging and recovery-completable CAS publication, the idempotent stop request, one final record per member, launch checks against `GroupStop`, divergent-claim detection, and `GroupStop`-aware recovery and reclamation.
+  - Remaining (2026-11-25) _(deferred)_: `GroupResult` is recorded and recovered and quorum cohorts execute; the `MemberClaim` family is defined but not written; fail-fast groups are refused. Staging, the claims, running-member cancellation, launch checks and reclamation remain. See `DEFERRED.md`.
 - [ ] 6.5 Verify the terminal classification contract for **all matching named outcome labels**, successful empty sets, claimed nonzero exits, and unioned outcome-specific slots; encode canonical outcome sets and gate-selector evidence in resolutions/reuse witnesses while preserving historical singleton decoding.
+  - Remaining (2026-11-25): classification, schema-4 outcome sets and exit selection evidence are implemented; reuse witnesses are not, because 0.6 exact reuse is refused.
 - [ ] 6.6 Remove `RouteDecision`, `EdgeObligation`, and `JoinDecision`. Re-key the dependent families (§5.5), and implement the derived frontier and leaf classification (§6).
 
 ### Phase 7 — Command line

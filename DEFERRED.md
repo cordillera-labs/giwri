@@ -10,6 +10,12 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Status:** Pending | Completed | Cancelled
 -->
 
+## Fail-fast group execution in the 0.6 runtime (2026-11-25)
+- **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` item 6.4; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-25 entry).
+- **What remains:** Write `MemberClaim` launch, cancel, stop and settlement claims with serialized arbitration; stage member output privately and durably, publishing to the CAS only after a settlement claim wins; cancel a running member when a `GroupStop` wins, and cancel queued members without launching them; check launches against `GroupStop`; recover and reclaim with `GroupStop` and the claims. Targets: `consumer_admission_execution::fail_fast_cancels_queued_members_without_starting_them` and `fail_fast_partial_artifact`.
+- **Why deferred:** It needs a staged-attempt mode in the executor and mid-flight cancellation of a running Waking, neither of which exists. The non-group and quorum paths were completed and gated first, as the task allowed. Until then the 0.6 runtime refuses fail-fast groups before writing anything.
+- **Status:** Pending
+
 ## IDE graph view of Ritual topology and runs (2026-11-07)
 - **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` §7.4, which defines the static topology document and the runtime overlay document as versioned `giwri-protocol` contracts.
 - **What remains:**
