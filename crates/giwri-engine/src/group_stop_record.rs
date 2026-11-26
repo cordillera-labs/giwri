@@ -340,7 +340,6 @@ fn validate_anchors(anchors: &[RecordId]) -> Result<(), RecordDecodeError> {
     Ok(())
 }
 
-// clone-accepted: GroupStop's own canonical-key validation remains local instead of linking this versioned record protocol to staged AdmissionDecision code.
 fn has_duplicates(ids: &[RecordId]) -> bool {
     let mut rendered = ids.iter().map(ToString::to_string).collect::<Vec<_>>();
     rendered.sort();
