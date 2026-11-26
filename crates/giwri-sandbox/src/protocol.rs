@@ -264,8 +264,12 @@ fn control_header<R: BufRead>(reader: &mut R) -> Result<(), ProtocolError> {
             found: String::new(),
         },
     )?;
+    control_header_line(&line)
+}
+
+fn control_header_line(line: &str) -> Result<(), ProtocolError> {
     let Some(line) = line.strip_suffix('\n') else {
-        return Err(field(&line, "the v7 header must end with a newline"));
+        return Err(field(line, "the v7 header must end with a newline"));
     };
     let mut parts = line.split(' ');
     if parts.next() != Some(REQUEST_HEADER) {
@@ -640,8 +644,8 @@ fn push_secret_lines(
 ///
 /// The outer v7 header and byte-counted frame are followed by the unchanged
 /// v6 request encoding. This lets a v7 reader stop at the exact point where
-/// later control lines begin. Runtime launch does not use this encoder until
-/// the helper's streaming transport is wired.
+/// later control lines begin. A stoppable launch uses it; every other launch
+/// keeps the v6 one-shot request.
 ///
 /// # Errors
 ///
@@ -677,6 +681,37 @@ pub fn decode_stop_control_request<R: BufRead>(
     reader: &mut R,
 ) -> Result<(SetupStage, SandboxSpec), ProtocolError> {
     control_header(reader)?;
+    framed_request(reader)
+}
+
+/// Reads whichever request revision the stream begins with: a v6 one-shot
+/// request, read to its end, or a v7 framed request, after which the reader
+/// is left at its control stream. The answer says which, because only a v7
+/// stream carries later control frames.
+///
+/// # Errors
+///
+/// Refuses what [`decode_request`] or [`decode_stop_control_request`] refuses.
+pub fn decode_any_request<R: BufRead>(
+    reader: &mut R,
+) -> Result<(SetupStage, SandboxSpec, bool), ProtocolError> {
+    let first = bounded_line(reader, MAX_CONTROL_LINE_BYTES, "request header")?.unwrap_or_default();
+    if first.starts_with(&format!(
+        "{REQUEST_HEADER} {STOP_CONTROL_PROTOCOL_VERSION} "
+    )) {
+        control_header_line(&first)?;
+        let (stage, spec) = framed_request(reader)?;
+        return Ok((stage, spec, true));
+    }
+    let mut text = Zeroizing::new(first);
+    reader
+        .read_to_string(&mut text)
+        .map_err(|error| field("request", format!("the request could not be read: {error}")))?;
+    let (stage, spec) = decode_request(&text)?;
+    Ok((stage, spec, false))
+}
+
+fn framed_request<R: BufRead>(reader: &mut R) -> Result<(SetupStage, SandboxSpec), ProtocolError> {
     let line = bounded_line(reader, MAX_CONTROL_LINE_BYTES, "request length")?.ok_or(
         ProtocolError::Missing {
             field: "request-bytes",
@@ -1146,6 +1181,40 @@ mod tests {
         let v6 = encode_request(&spec, SetupStage::RootConstruction).unwrap();
         assert!(v6.starts_with(&format!("{REQUEST_HEADER} {PROTOCOL_VERSION} ")));
         assert_eq!(PROTOCOL_VERSION, 6);
+    }
+
+    #[test]
+    fn either_request_revision_is_read_and_says_whether_control_follows() {
+        let spec = full_spec();
+        let mut text = encode_stop_control_request(&spec, SetupStage::NamespaceCreation).unwrap();
+        text.push_str(encode_control_frame(HelperControl::Stop));
+        let mut input = std::io::Cursor::new(text.as_bytes());
+        let (stage, decoded, controlled) = decode_any_request(&mut input).unwrap();
+        assert_eq!((stage, controlled), (SetupStage::NamespaceCreation, true));
+        assert_eq!(decoded, spec);
+        assert_eq!(
+            read_control_frame(&mut input).unwrap(),
+            Some(HelperControl::Stop)
+        );
+
+        let v6 = encode_request(&spec, SetupStage::RootConstruction).unwrap();
+        let (stage, decoded, controlled) =
+            decode_any_request(&mut std::io::Cursor::new(v6.as_bytes())).unwrap();
+        assert_eq!((stage, controlled), (SetupStage::RootConstruction, false));
+        assert_eq!(decoded, spec);
+
+        let foreign = format!("{REQUEST_HEADER} {STOP_CONTROL_PROTOCOL_VERSION} other/0\n");
+        assert!(matches!(
+            decode_any_request(&mut std::io::Cursor::new(foreign.as_bytes())),
+            Err(ProtocolError::Build { .. })
+        ));
+        assert!(matches!(
+            decode_any_request(&mut std::io::Cursor::new(b"")),
+            Err(ProtocolError::Header { .. })
+        ));
+        let unreadable: &[u8] = b"GIWRI-SANDBOX-REQUEST 6 x\n\xff\n";
+        let error = decode_any_request(&mut std::io::Cursor::new(unreadable)).unwrap_err();
+        assert!(error.to_string().contains("could not be read"), "{error}");
     }
 
     #[test]
