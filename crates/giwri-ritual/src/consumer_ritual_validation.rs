@@ -5,6 +5,7 @@ use crate::admission_model::{AdmissionModel, NodeKind};
 use crate::admission_reachability::{ExplorationLimits, Findings, Reachability};
 use crate::admission_scopes::{ScopeFacts, check_scopes, place_non_members};
 use crate::consumer_contracts::check_contracts;
+use crate::consumer_execution_plan::ConsumerExecutionPlan;
 use crate::consumer_graph::graph_declarations;
 use crate::consumer_topology::{ConsumerTopology, Validation, describe};
 use crate::{
@@ -19,8 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// A consumer-declared Ritual that passed every static check.
 ///
 /// It can only be constructed by [`ValidatedConsumerRitual::validate`]. It
-/// carries what validation proved, and nothing an executor would need beyond
-/// that: there is no 0.6 executor yet.
+/// carries what validation proved, including the admission plan an executor
+/// runs ([`Self::execution_plan`]), so that execution never re-derives it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ValidatedConsumerRitual {
     ritual: ConsumerRitual,
@@ -30,6 +31,7 @@ pub struct ValidatedConsumerRitual {
     work: ConsumerWorkCeiling,
     timing_dependent: BTreeSet<(Name, usize)>,
     topology: ConsumerTopology,
+    plan: ConsumerExecutionPlan,
 }
 
 impl ValidatedConsumerRitual {
@@ -66,6 +68,7 @@ impl ValidatedConsumerRitual {
             work: &work,
         });
         Ok(Self {
+            plan: ConsumerExecutionPlan::of_model(&analysis.model),
             topology,
             edges: graph
                 .edges()
@@ -116,6 +119,13 @@ impl ValidatedConsumerRitual {
     #[must_use]
     pub const fn topology(&self) -> &ConsumerTopology {
         &self.topology
+    }
+
+    /// The admission plan an executor runs: the alternatives, frontiers,
+    /// scopes and loop forest this validation explored.
+    #[must_use]
+    pub const fn execution_plan(&self) -> &ConsumerExecutionPlan {
+        &self.plan
     }
 
     /// Optional inputs whose presence depends on when a stop cancelled their

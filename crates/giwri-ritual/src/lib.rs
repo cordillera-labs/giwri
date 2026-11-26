@@ -35,6 +35,7 @@ mod consumer_cohort_model;
 mod consumer_contracts;
 mod consumer_dependencies;
 mod consumer_exact_reuse;
+mod consumer_execution_plan;
 mod consumer_graph;
 mod consumer_group_admission;
 mod consumer_input_validation;
@@ -93,6 +94,10 @@ pub use consumer_dependencies::{
     summon_dependencies,
 };
 pub use consumer_exact_reuse::{ExactReuseError, validate_exact_reuse};
+pub use consumer_execution_plan::{
+    ConsumerExecutionPlan, PlanAlternative, PlanAtom, PlanCohort, PlanInput, PlanLoop, PlanNode,
+    PlanNodeKind, PlanSource, PlanState, PlanTest,
+};
 pub use consumer_graph::{
     ConsumerGraph, ConsumerGraphError, ConsumerGraphNode, ConsumerGraphSite, ConsumerLoopAnalysis,
 };
