@@ -2,8 +2,8 @@
 //! independently of the reference model.
 use giwri_domain::{ContentDigest, DigestDomain, Disposition};
 use giwri_engine::{
-    AttemptOutcome, DetailCode, OutcomeSelectionEvidence, SlotCandidate, SlotFailure,
-    SlotObservation, classify_exit_outcome_set,
+    AttemptOutcome, DetailCode, OutcomeSelectionEvidence, OutcomeSetExitError, SlotCandidate,
+    SlotFailure, SlotObservation, classify_exit_outcome_set,
 };
 use giwri_grammar::{GateOutcome, Name, SlotKind};
 use giwri_sandbox::TerminalOutcome;
@@ -160,6 +160,59 @@ fn classifier_failure_cannot_be_mistaken_for_empty_outcomes() {
     assert_eq!(
         result.classification.disposition(),
         Disposition::ExecutionFailed
+    );
+    assert_eq!(result.outcomes, None);
+}
+
+#[test]
+fn each_contract_refusal_names_its_slot_or_outcome() {
+    let refused = |observations: &[SlotObservation],
+                   common: &BTreeSet<Name>,
+                   outcomes: &BTreeMap<Name, GateOutcome>| {
+        let error = classify_exit_outcome_set(&exit(0), observations, common, outcomes)
+            .map(|_| ())
+            .unwrap_err();
+        (error.clone(), error.to_string())
+    };
+    assert_eq!(
+        refused(&[filled("flags"), filled("flags")], &common(), &labelled()),
+        (
+            OutcomeSetExitError::DuplicateObservation(n("flags")),
+            "slot 'flags' has duplicate observations".to_owned()
+        )
+    );
+    assert_eq!(
+        refused(&[], &BTreeSet::from([n("auth_report")]), &labelled()),
+        (
+            OutcomeSetExitError::CommonSlotIsConditional(n("auth_report")),
+            "slot 'auth_report' cannot be common and outcome-specific".to_owned()
+        )
+    );
+    assert_eq!(
+        refused(
+            &[],
+            &common(),
+            &BTreeMap::from([(n("chosen"), gate("value='result.ok'\neq=true"))])
+        ),
+        (
+            OutcomeSetExitError::NonExitSelector(n("chosen")),
+            "outcome 'chosen' does not use an exit selector".to_owned()
+        )
+    );
+}
+
+#[test]
+fn a_selected_slot_never_observed_counts_as_missing() {
+    let result = classify_exit_outcome_set(
+        &exit(0),
+        &[filled("flags"), filled("api_report")],
+        &common(),
+        &labelled(),
+    )
+    .unwrap();
+    assert_eq!(
+        result.classification.disposition(),
+        Disposition::ContractFailed
     );
     assert_eq!(result.outcomes, None);
 }

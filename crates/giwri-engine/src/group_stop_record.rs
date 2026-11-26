@@ -493,4 +493,100 @@ mod tests {
         let noncanonical = [b" ".as_slice(), canonical.as_slice()].concat();
         assert!(GroupStopRecord::decode(&noncanonical).is_err());
     }
+
+    /// The stop body with one member replaced.
+    fn with_member(stop: &GroupStopRecord, name: &str, value: CanonicalJson) -> Vec<u8> {
+        let canonical = CanonicalJson::parse(&stop.to_canonical_bytes()).unwrap();
+        let mut members = canonical.members().unwrap().to_vec();
+        members
+            .iter_mut()
+            .find(|(member, _)| member == name)
+            .unwrap()
+            .1 = value;
+        CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
+    }
+
+    #[test]
+    fn identities_of_the_wrong_family_are_refused() {
+        let wrong = id(RecordKind::Activation);
+        let group = Name::new("test_shards").unwrap();
+        assert!(GroupStopKey::new(wrong, group.clone(), vec![], vec![]).is_err());
+        assert!(
+            GroupStopKey::new(
+                id(RecordKind::ExecutionContinuation),
+                group,
+                vec![wrong],
+                vec![]
+            )
+            .is_err()
+        );
+        assert!(GroupStopRecord::new(wrong, id(RecordKind::ExecutionContinuation), key()).is_err());
+        assert!(GroupStopRecord::new(id(RecordKind::GroupStop), wrong, key()).is_err());
+    }
+
+    #[test]
+    fn a_stop_naming_an_unreadable_identity_is_refused_at_its_member() {
+        let stop = GroupStopRecord::new(
+            id(RecordKind::GroupStop),
+            id(RecordKind::ExecutionContinuation),
+            key(),
+        )
+        .unwrap();
+        let text = |value: &str| CanonicalJson::string(value);
+        for (member, value) in [
+            (
+                "scope_continuation",
+                text(&id(RecordKind::Activation).to_string()),
+            ),
+            (
+                "scope_path",
+                CanonicalJson::array([CanonicalJson::integer(1)]),
+            ),
+            ("scope_path", CanonicalJson::array([text("not-an-id")])),
+            (
+                "scope_path",
+                CanonicalJson::array([text(&id(RecordKind::Activation).to_string())]),
+            ),
+            ("anchors", CanonicalJson::array([CanonicalJson::integer(1)])),
+            ("anchors", CanonicalJson::array([text("not-an-id")])),
+        ] {
+            let error =
+                GroupStopRecord::decode(&with_member(&stop, member, value.clone())).unwrap_err();
+            assert!(
+                error.to_string().contains(member),
+                "{member} {value:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_nested_occurrence_key_round_trips_and_refuses_unsorted_or_mistyped_members() {
+        let key = key();
+        let value = occurrence_key_value(&key);
+        assert_eq!(
+            BodyReader::item("key", &value, decode_occurrence_key),
+            Ok(key.clone())
+        );
+        let mut members = value.members().unwrap().to_vec();
+        let reversed: Vec<_> = key
+            .anchors()
+            .iter()
+            .rev()
+            .map(|anchor| CanonicalJson::string(anchor.to_string()))
+            .collect();
+        members
+            .iter_mut()
+            .find(|(name, _)| name == "anchors")
+            .unwrap()
+            .1 = CanonicalJson::array(reversed);
+        let unsorted = CanonicalJson::object_of_distinct_members(members.clone());
+        assert!(BodyReader::item("key", &unsorted, decode_occurrence_key).is_err());
+        members
+            .iter_mut()
+            .find(|(name, _)| name == "scope_continuation")
+            .unwrap()
+            .1 = CanonicalJson::string(id(RecordKind::Activation).to_string());
+        let mistyped = CanonicalJson::object_of_distinct_members(members);
+        assert!(BodyReader::item("key", &mistyped, decode_occurrence_key).is_err());
+    }
 }

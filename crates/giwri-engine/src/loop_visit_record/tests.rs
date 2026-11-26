@@ -1116,3 +1116,62 @@ pub(super) fn schema_two_root_visit() -> LoopVisitRecord {
     )
     .unwrap()
 }
+
+#[test]
+fn a_parent_must_be_a_distinct_loop_visit_when_built_or_decoded() {
+    let instance = graph_instance();
+    let continuation = continuation(instance.id());
+    let id = record_id(RecordKind::LoopVisit, "37");
+    let build = |parent| {
+        LoopVisitRecord::first_at_with_parent(
+            id,
+            &instance,
+            &continuation,
+            Name::new("review").unwrap(),
+            Some(parent),
+            2,
+            Vec::new(),
+            ObservationTimestamp::new(1_759_500_000_127, ClockQuality::Unknown),
+        )
+    };
+    for parent in [id, record_id(RecordKind::Activation, "38")] {
+        assert!(matches!(
+            build(parent),
+            Err(RecordDecodeError::UnexpectedShape { member, .. }) if member == "parent_visit"
+        ));
+    }
+    assert!(matches!(
+        LoopVisitRecord::first_at_with_parent(
+            record_id(RecordKind::Activation, "41"),
+            &instance,
+            &continuation,
+            Name::new("review").unwrap(),
+            None,
+            2,
+            Vec::new(),
+            ObservationTimestamp::new(1_759_500_000_127, ClockQuality::Unknown),
+        ),
+        Err(RecordDecodeError::UnexpectedShape { member, .. }) if member == "id"
+    ));
+    let record = build(record_id(RecordKind::LoopVisit, "39")).unwrap();
+    let body = CanonicalJson::parse(&record.to_canonical_bytes()).unwrap();
+    for parent in [
+        CanonicalJson::integer(7),
+        CanonicalJson::string(record_id(RecordKind::Activation, "40").to_string()),
+    ] {
+        assert_wrong_shape(
+            &replace_member(&body, "parent", parent).to_canonical_bytes(),
+            "parent",
+        );
+    }
+    assert_eq!(
+        LoopVisitRecord::decode(
+            &replace_member(&body, "parent", CanonicalJson::string("not-an-id"))
+                .to_canonical_bytes()
+        ),
+        Err(RecordDecodeError::UnreadableValue {
+            member: "parent".to_owned(),
+            value: "not-an-id".to_owned(),
+        })
+    );
+}

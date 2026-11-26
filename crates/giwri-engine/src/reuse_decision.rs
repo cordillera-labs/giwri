@@ -1248,4 +1248,140 @@ mod tests {
         assert!(std::error::Error::source(&failure).is_some());
         assert!(format!("{failure:?}").contains("Storage"));
     }
+
+    /// A substitution of a source admitted with exactly `body`.
+    fn substitute_over(
+        body: impl FnOnce(RecordId, ContentDigest) -> Vec<u8>,
+        outcome: Option<&str>,
+    ) -> SubstitutionError {
+        let root = TempDir::new().expect("a temporary root");
+        let store =
+            ContentStore::new(LocalObjectStore::create(root.path()).expect("an object store"));
+        let registry = MemoryRecordRegistry::new();
+        let activation = ActivationId::generate();
+        let source_id = source();
+        let value = store
+            .preserve(DigestDomain::FileContent, b"the substituted value")
+            .expect("the value preserves")
+            .digest();
+        let preserved = store
+            .preserve(ActivationResolution::DOMAIN, &body(source_id, value))
+            .expect("source body preserves");
+        let mut transaction = registry.begin().expect("a transaction");
+        transaction
+            .admit(source_id, preserved)
+            .expect("source admits");
+        transaction.finalize().expect("source finalizes");
+        let decision = ReuseDecision::hit_with_outcome_witnesses(
+            RecordId::generate(RecordKind::ReuseDecision),
+            activation,
+            Some(key()),
+            source_id,
+            1,
+        );
+        let mut substituted = resolution(activation, source_id);
+        if let Some(outcome) = outcome {
+            substituted = substituted.with_outcome(Name::new(outcome).unwrap());
+        }
+        record_substitution(&store, &registry, &decision, &substituted)
+            .expect_err("the substitution is refused")
+    }
+
+    fn attempt_source(id: RecordId, value: ContentDigest, basis: Basis) -> ActivationResolution {
+        ActivationResolution::new(
+            id,
+            ActivationId::generate(),
+            basis,
+            vec![SlotCandidate::new(
+                Name::new("report").unwrap(),
+                SlotKind::File,
+                value,
+            )],
+        )
+    }
+
+    #[test]
+    fn a_source_that_is_not_a_readable_attempt_resolution_is_refused() {
+        let unreadable = [
+            substitute_over(|_, _| b"{}".to_vec(), None),
+            substitute_over(
+                |_, value| {
+                    attempt_source(source(), value, Basis::Waking(WakingId::generate()))
+                        .to_canonical_bytes()
+                },
+                None,
+            ),
+            substitute_over(
+                |id, value| {
+                    attempt_source(id, value, Basis::Substitution(source())).to_canonical_bytes()
+                },
+                None,
+            ),
+        ];
+        for refused in unreadable {
+            assert!(
+                matches!(
+                    &refused,
+                    SubstitutionError::Group(SubstitutionGroupError::SourceUnreadable { .. })
+                ),
+                "{refused:?}"
+            );
+            assert!(
+                refused
+                    .to_string()
+                    .contains("is not a readable attempt resolution"),
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_source_outcome_without_selector_evidence_cannot_be_reused() {
+        let refused = substitute_over(
+            |id, value| {
+                attempt_source(id, value, Basis::Waking(WakingId::generate()))
+                    .with_outcome(Name::new("accepted").unwrap())
+                    .to_canonical_bytes()
+            },
+            Some("accepted"),
+        );
+        assert!(
+            matches!(
+                &refused,
+                SubstitutionError::Group(SubstitutionGroupError::OutcomeEvidenceUnavailable { .. })
+            ),
+            "{refused:?}"
+        );
+        assert!(
+            refused
+                .to_string()
+                .contains("no recorded selector evidence")
+        );
+    }
+
+    #[test]
+    fn a_decision_without_a_readable_schema_is_refused() {
+        let rendered =
+            String::from_utf8(hit(ActivationId::generate(), source()).to_canonical_bytes())
+                .expect("canonical JSON");
+        assert_eq!(
+            ReuseDecision::decode(
+                rendered
+                    .replace(r#""schema":1"#, r#""schemata":1"#)
+                    .as_bytes()
+            ),
+            Err(RecordDecodeError::MissingMember("schema".to_owned()))
+        );
+        assert_eq!(
+            ReuseDecision::decode(
+                rendered
+                    .replace(r#""schema":1"#, r#""schema":"1""#)
+                    .as_bytes()
+            ),
+            Err(RecordDecodeError::UnexpectedShape {
+                member: "schema".to_owned(),
+                expected: "an integer",
+            })
+        );
+    }
 }
