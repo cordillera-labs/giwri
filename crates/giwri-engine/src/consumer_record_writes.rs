@@ -361,7 +361,7 @@ mod tests {
             std::sync::Arc::new(CrashMidTransaction(AtomicBool::new(true))),
         ));
         assert!(record_consumer_fact(&content, &crashing, cancellation).is_err());
-        assert!(crashing.enumerate(None).unwrap().is_empty());
+        assert_eq!(crashing.enumerate(None).unwrap().len(), 0);
         record_consumer_fact(&content, &crashing, cancellation).unwrap();
         assert_eq!(crashing.enumerate(None).unwrap().len(), 2);
     }
