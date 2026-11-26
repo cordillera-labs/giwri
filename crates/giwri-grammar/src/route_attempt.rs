@@ -86,10 +86,6 @@ impl RouteAttempt {
     ///
     /// Refuses unknown kinds/categories/subtypes, inappropriate members,
     /// out-of-range numbers, and inconsistent setup stage/step pairs.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the legacy parser keeps its complete pre-launch taxonomy together until route syntax is removed"
-    )]
     pub fn from_authored(
         value: &toml::Value,
         location: &str,
@@ -111,11 +107,6 @@ impl RouteAttempt {
                 Self::Signalled(narrow(&reader.required(route_attempt::SIGNAL)?, "signal")?)
             }
             AttemptKind::TimedOut => Self::TimedOut,
-            AttemptKind::Cancelled => {
-                return Err(kind_entry.error(DefinitionErrorKind::InvalidRouteAttempt(
-                    "cancelled is not a legacy route attempt".to_owned(),
-                )));
-            }
             AttemptKind::NeverLaunched => {
                 let category = reader.required(route_attempt::CATEGORY)?;
                 match category.string()? {

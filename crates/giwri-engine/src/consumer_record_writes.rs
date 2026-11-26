@@ -242,10 +242,8 @@ mod tests {
         let activation_record =
             RecordId::new(RecordKind::Activation, activation_id.as_uuid()).unwrap();
         let continuation = id(RecordKind::ExecutionContinuation);
-        let inputs = match crate::resolve_inputs(&store, activation_id, &[], None).unwrap() {
-            crate::Resolution::Coherent(set) => set,
-            crate::Resolution::Conflicted(_) => unreachable!("an empty set cannot conflict"),
-        };
+        let inputs = crate::dataflow_fixture::reading_at(&store, activation_id, &[], None)
+            .expect("an empty set cannot conflict");
         let decision = AdmissionRecord::new(
             id(RecordKind::AdmissionDecision),
             AdmissionParts {

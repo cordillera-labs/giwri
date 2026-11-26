@@ -66,8 +66,7 @@
 //! spells lowest in the one canonical `kind:uuid` spelling — the same
 //! lexicographic order [`giwri_store::RecordRegistry::enumerate`] already
 //! yields, so no second ordering notion is introduced — and records how many
-//! *distinct* witnesses it chose among. Schema 1 compares slot values; schema 2
-//! also compares the selected outcome on each source resolution.
+//! *distinct* slot-value vectors it chose among.
 //!
 //! That order is arbitrary and deterministic and is explicitly **not** a
 //! chronology. [`RecordId`] derives no `Ord` and must not gain one; the
@@ -88,12 +87,11 @@ use std::collections::{BTreeMap, HashMap};
 /// Named because it appears in three signatures here and reads better than the
 /// pair spelled out each time.
 type SlotValues = Vec<(Name, ContentDigest)>;
-type Witness = (Option<Name>, SlotValues);
 
 /// Every eligible source, keyed by its record identity's one canonical
 /// spelling — which is both the deterministic selection order and the order a
 /// `BTreeMap` already holds.
-type Eligible = BTreeMap<String, (RecordId, Witness)>;
+type Eligible = BTreeMap<String, (RecordId, SlotValues)>;
 
 /// Every admitted attempt-based resolution, by the exact Activation/Waking
 /// pair it resolves.
@@ -102,7 +100,7 @@ type Eligible = BTreeMap<String, (RecordId, Witness)>;
 /// candidate Wakings. No order is asked of it: the selection order lives in
 /// [`Eligible`], and snapshot order only decides which duplicate resolutions
 /// of one exact attempt is kept.
-type Resolutions = HashMap<(ActivationId, WakingId), (RecordId, Option<Name>, SlotValues)>;
+type Resolutions = HashMap<(ActivationId, WakingId), (RecordId, SlotValues)>;
 
 /// Whether a recorded fault intervention applies to one attempt.
 ///
@@ -175,8 +173,6 @@ impl From<StoreError> for LookupFailure {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Substitution {
     source: RecordId,
-    outcome: Option<Name>,
-    outcome_witnesses: bool,
     values: SlotValues,
     witnesses: u32,
 }
@@ -188,26 +184,13 @@ impl Substitution {
         self.source
     }
 
-    /// The selected source outcome, absent for schema-1 resolutions.
-    #[must_use]
-    pub fn outcome(&self) -> Option<&Name> {
-        self.outcome.as_ref()
-    }
-
-    /// Whether selected outcomes participate in this hit's witness count.
-    #[must_use]
-    pub const fn uses_outcome_witnesses(&self) -> bool {
-        self.outcome_witnesses
-    }
-
     /// The values it states, by declared slot name.
     #[must_use]
     pub fn values(&self) -> &[(Name, ContentDigest)] {
         &self.values
     }
 
-    /// How many distinct witnesses the eligible sources held, as defined by
-    /// the decision's record schema.
+    /// How many distinct slot-value vectors the eligible sources held.
     #[must_use]
     pub const fn witnesses(&self) -> u32 {
         self.witnesses
@@ -275,21 +258,18 @@ where
     if !candidates.is_empty() {
         let resolutions = admitted_resolutions(content, &snapshot)?;
         for (activation, waking) in candidates {
-            let Some((source, outcome, values)) = resolutions.get(&(activation, waking)) else {
+            let Some((source, values)) = resolutions.get(&(activation, waking)) else {
                 continue;
             };
             if first_absent_value(content, values)?.is_some() {
                 absent = true;
                 continue;
             }
-            eligible.insert(
-                source.to_string(),
-                (*source, (outcome.clone(), values.clone())),
-            );
+            eligible.insert(source.to_string(), (*source, values.clone()));
         }
     }
 
-    let Some((_, (source, (outcome, values)))) = eligible.iter().next() else {
+    let Some((_, (source, values))) = eligible.iter().next() else {
         return Ok((
             ReuseAnswer::Miss {
                 reason: refusal(unconfined, absent),
@@ -297,7 +277,6 @@ where
             None,
         ));
     };
-    let outcome_witnesses = eligible.values().any(|(_, (outcome, _))| outcome.is_some());
     let witnesses = distinct_witnesses(&eligible);
     Ok((
         ReuseAnswer::Hit {
@@ -306,8 +285,6 @@ where
         },
         Some(Substitution {
             source: *source,
-            outcome: outcome.clone(),
-            outcome_witnesses,
             values: values.clone(),
             witnesses,
         }),
@@ -330,17 +307,17 @@ const fn refusal(unconfined: bool, absent: bool) -> MissReason {
     }
 }
 
-/// How many distinct outcome-and-slot vectors the eligible sources held.
+/// How many distinct slot-value vectors the eligible sources held.
 ///
 /// Record identity, Activation and basis are excluded from the comparison
 /// because each of them is per-Activation-unique: counting them would make
 /// every additional source a new witness and the number would say nothing about
 /// whether the `exact` claim held.
 fn distinct_witnesses(eligible: &Eligible) -> u32 {
-    let mut vectors: Vec<&Witness> = Vec::new();
-    for (_, witness) in eligible.values() {
-        if !vectors.contains(&witness) {
-            vectors.push(witness);
+    let mut vectors: Vec<&SlotValues> = Vec::new();
+    for (_, values) in eligible.values() {
+        if !vectors.contains(&values) {
+            vectors.push(values);
         }
     }
     u32::try_from(vectors.len()).unwrap_or(u32::MAX)
@@ -390,11 +367,9 @@ where
         if facts.outcome().is_some() {
             continue;
         }
-        resolutions.entry((facts.activation(), waking)).or_insert((
-            facts.id(),
-            facts.outcome().cloned(),
-            values,
-        ));
+        resolutions
+            .entry((facts.activation(), waking))
+            .or_insert((facts.id(), values));
     }
     Ok(resolutions)
 }

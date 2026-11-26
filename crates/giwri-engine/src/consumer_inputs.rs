@@ -256,12 +256,13 @@ mod tests {
 
     fn empty_set() -> ResolvedInputSet {
         let (store, _) = fixture::store();
-        match crate::resolve_inputs(&store, giwri_domain::ActivationId::generate(), &[], None)
-            .unwrap()
-        {
-            crate::Resolution::Coherent(set) => set,
-            crate::Resolution::Conflicted(_) => unreachable!("an empty set cannot conflict"),
-        }
+        crate::dataflow_fixture::reading_at(
+            &store,
+            giwri_domain::ActivationId::generate(),
+            &[],
+            None,
+        )
+        .expect("an empty set cannot conflict")
     }
 
     #[test]
@@ -305,6 +306,20 @@ mod tests {
             );
         }
         assert_eq!(resolution_of_keyword("elsewhere"), None);
+    }
+
+    #[test]
+    fn a_guard_naming_a_classifier_of_another_family_is_refused() {
+        let pin = AdmittedInput::Absent {
+            guard: Some(InputGuardProof {
+                classifier: id(RecordKind::Waking),
+                ..proof(false)
+            }),
+        };
+        assert!(matches!(
+            empty_set().with_admission(vec![pin]),
+            Err(RecordDecodeError::UnexpectedShape { member, .. }) if member == "admission.classifier"
+        ));
     }
 
     #[test]

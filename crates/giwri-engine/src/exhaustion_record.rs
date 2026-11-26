@@ -406,6 +406,40 @@ mod tests {
     }
 
     #[test]
+    fn every_continuation_reference_is_checked_for_its_family() {
+        let record = valid_record();
+        let text = String::from_utf8(record.to_canonical_bytes()).unwrap();
+        let foreign = id(RecordKind::Activation).to_string();
+        for member in ["continuation", "scope_continuation"] {
+            let value = if member == "continuation" {
+                record.continuation()
+            } else {
+                record.scope_continuation()
+            };
+            let changed = text.replacen(
+                &format!("\"{member}\":\"{value}\""),
+                &format!("\"{member}\":\"{foreign}\""),
+                1,
+            );
+            assert_ne!(changed, text, "{member}");
+            assert!(
+                ExhaustionRecord::decode(changed.as_bytes()).is_err(),
+                "{member}"
+            );
+        }
+        assert!(
+            ExhaustionRecord::new(
+                id(RecordKind::Exhaustion),
+                id(RecordKind::ExecutionContinuation),
+                id(RecordKind::Activation),
+                Name::new("review").unwrap(),
+                id(RecordKind::LoopVisit),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn exhaustion_decoder_refuses_unknown_fields_from_a_valid_body() {
         let record = valid_record();
         let parsed = CanonicalJson::parse(&record.to_canonical_bytes()).unwrap();

@@ -204,16 +204,14 @@ pub enum AttemptKind {
     Signalled,
     TimedOut,
     NeverLaunched,
-    Cancelled,
 }
 
 impl AttemptKind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 4] = [
         Self::Exited,
         Self::Signalled,
         Self::TimedOut,
         Self::NeverLaunched,
-        Self::Cancelled,
     ];
 
     #[must_use]
@@ -223,7 +221,6 @@ impl AttemptKind {
             Self::Signalled => "signalled",
             Self::TimedOut => "timed_out",
             Self::NeverLaunched => "never_launched",
-            Self::Cancelled => "cancelled",
         }
     }
 

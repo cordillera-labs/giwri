@@ -668,11 +668,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         })
         .map_err(unreadable_histories)?;
 
-        let outcome_witnesses = substitution
-            .as_ref()
-            .is_some_and(Substitution::uses_outcome_witnesses);
-        let decision =
-            answer.map(|answer| build_reuse_decision(plan, key, answer, outcome_witnesses));
+        let decision = answer.map(|answer| build_reuse_decision(plan, key, answer));
         if let Some(found) = substitution {
             let decision = decision.expect("a substitution is only found through a decision");
             return self
@@ -972,11 +968,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             plan.activation(),
             found.source(),
             slots,
-        );
-        let resolution = match found.outcome().cloned() {
-            Some(outcome) => resolution.with_outcome(outcome),
-            None => resolution,
-        }
+        )
         .in_continuation(plan.continuation());
         record_substitution(self.content, self.registry, decision, &resolution)
             .map_err(unrecorded_substitution)?;
@@ -1884,26 +1876,14 @@ fn build_reuse_decision(
     plan: &ActivationPlan,
     key: Option<crate::reuse_key::ReuseKey>,
     answer: ReuseAnswer,
-    outcome_witnesses: bool,
 ) -> ReuseDecision {
-    let id = plan.mint_record(RecordKind::ReuseDecision);
-    let decision = if outcome_witnesses {
-        match answer {
-            ReuseAnswer::Hit { source, witnesses } => ReuseDecision::hit_with_outcome_witnesses(
-                id,
-                plan.activation(),
-                key,
-                source,
-                witnesses,
-            ),
-            ReuseAnswer::Miss { .. } => {
-                unreachable!("an outcome-bearing witness set can only be a hit")
-            }
-        }
-    } else {
-        ReuseDecision::new(id, plan.activation(), key, answer)
-    };
-    decision.in_continuation(plan.continuation())
+    ReuseDecision::new(
+        plan.mint_record(RecordKind::ReuseDecision),
+        plan.activation(),
+        key,
+        answer,
+    )
+    .in_continuation(plan.continuation())
 }
 
 /// The one refusal for every way the recorded histories could not be read.
@@ -6401,17 +6381,6 @@ mod tests {
         key: crate::reuse_key::ReuseKey,
         value: &[u8],
     ) -> RecordId {
-        source_of_with_outcome(store, registry, plan, key, value, None)
-    }
-
-    fn source_of_with_outcome(
-        store: &Store,
-        registry: &MemoryRecordRegistry,
-        plan: &ActivationPlan,
-        key: crate::reuse_key::ReuseKey,
-        value: &[u8],
-        outcome: Option<Name>,
-    ) -> RecordId {
         let source_plan = ActivationPlan::of_summon(
             ActivationId::generate(),
             plan.continuation(),
@@ -6456,9 +6425,6 @@ mod tests {
                 held,
             )],
         );
-        let resolution = outcome.map_or(resolution.clone(), |outcome| {
-            resolution.with_outcome(outcome)
-        });
         let body = store
             .preserve(
                 ActivationResolution::DOMAIN,
@@ -6617,10 +6583,10 @@ mod tests {
         );
         let attempt = outcome_of(&selected);
         assert_eq!(outcome_set(&attempt), Some(BTreeSet::from([name("fail")])));
-        let Some(ActivationFate::Resolved(resolution)) = attempt.fate() else {
-            panic!("the claimed exit resolves");
-        };
-        assert_eq!(resolution.slots().len(), 1);
+        assert!(
+            matches!(attempt.fate(), Some(ActivationFate::Resolved(resolution)) if resolution.slots().len() == 1),
+            "the claimed exit resolves with its one slot"
+        );
     }
 
     #[test]
@@ -6781,14 +6747,7 @@ mod tests {
             .waking()
             .reuse_key()
             .expect("a strong realization identifies the contract");
-        let source = source_of_with_outcome(
-            &engine.store,
-            &registry,
-            &first,
-            key,
-            b"the prior answer",
-            None,
-        );
+        let source = source_of(&engine.store, &registry, &first, key, b"the prior answer");
         let attempts_before = wakings(&engine.store, &registry).len();
         let results_before = registry
             .enumerate(Some(RecordKind::WakingResult))

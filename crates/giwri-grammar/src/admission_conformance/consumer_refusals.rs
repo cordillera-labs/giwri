@@ -68,7 +68,7 @@ fn malformed_predicates_are_refused_at_their_key() {
         ),
         (
             "{producer='a', disposition='resolved', attempt={kind='cancelled'}}",
-            "when.attempt.kind: invalid route attempt predicate: cancelled is not a legacy route attempt",
+            "when.attempt.kind: invalid route attempt predicate: kind must be exited, signalled, timed_out, or never_launched",
         ),
         (
             "{all=[{exhausted='Bad Name'}]}",

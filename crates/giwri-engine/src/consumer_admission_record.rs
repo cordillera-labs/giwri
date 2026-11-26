@@ -804,6 +804,40 @@ mod tests {
     }
 
     #[test]
+    fn typed_references_and_the_key_are_checked_when_built_and_decoded() {
+        let mut wrong_inputs = parts(AdmissionKind::When, None);
+        wrong_inputs.resolved_inputs = id(RecordKind::Activation);
+        assert!(AdmissionRecord::new(id(RecordKind::AdmissionDecision), wrong_inputs).is_err());
+        let visit = id(RecordKind::LoopVisit);
+        let record = AdmissionRecord::new(
+            id(RecordKind::AdmissionDecision),
+            parts(AdmissionKind::FirstVisit, Some(visit)),
+        )
+        .unwrap();
+        let text = String::from_utf8(record.to_canonical_bytes()).unwrap();
+        let foreign = id(RecordKind::Activation).to_string();
+        let path = record.key().scope_path()[0];
+        for (from, to) in [
+            (record.resolved_inputs().to_string(), foreign.clone()),
+            (
+                record.key().scope_continuation().to_string(),
+                foreign.clone(),
+            ),
+            (
+                format!("\"scope_path\":[\"{path}\"]"),
+                format!("\"scope_path\":[\"{path}\",\"{path}\"]"),
+            ),
+        ] {
+            let changed = text.replacen(&from, &to, 1);
+            assert_ne!(changed, text, "{from}");
+            assert!(
+                AdmissionRecord::decode(changed.as_bytes()).is_err(),
+                "{from}"
+            );
+        }
+    }
+
+    #[test]
     fn only_runtime_evaluated_conditions_have_a_recorded_form() {
         let producer = name("gate");
         assert_eq!(

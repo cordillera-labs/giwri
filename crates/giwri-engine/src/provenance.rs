@@ -440,7 +440,7 @@ impl GraphInstanceRecord {
                 .optional_text("ritual_revision")?
                 .map(|text| parse_reference(text, "ritual_revision", RecordKind::RitualRevision))
                 .transpose()?;
-            let record = Self::new(
+            Self::new(
                 id,
                 definition_text,
                 normalized_ritual,
@@ -455,11 +455,13 @@ impl GraphInstanceRecord {
                 executor_profile,
                 giwri_version,
                 ritual_revision,
-            )?;
-            Ok(if consumer_declared {
-                record.on_consumer_surface()
-            } else {
-                record
+            )
+            .map(|record| {
+                if consumer_declared {
+                    record.on_consumer_surface()
+                } else {
+                    record
+                }
             })
         })
     }
@@ -5433,5 +5435,31 @@ mod tests {
             activation.origin = ActivationOrigin::IncomingEdges(vec![invalid_edge]);
             assert!(ActivationRecord::decode(&activation.to_canonical_bytes()).is_err());
         }
+    }
+
+    #[test]
+    fn an_admitted_activation_checks_its_continuation_and_decision_families() {
+        let decision = RecordId::generate(RecordKind::AdmissionDecision);
+        let admitted = |continuation: RecordKind| {
+            ActivationRecord::admitted(
+                RecordId::generate(RecordKind::Activation),
+                RecordId::generate(continuation),
+                Name::new("join").unwrap(),
+                decision,
+                None,
+                crate::record_encoding::current_timestamp(),
+            )
+        };
+        assert!(admitted(RecordKind::Activation).is_err());
+        let record = admitted(RecordKind::ExecutionContinuation).unwrap();
+        assert_eq!(record.origin(), &ActivationOrigin::Admission(decision));
+        let text = String::from_utf8(record.to_canonical_bytes()).unwrap();
+        let foreign = text.replacen(
+            &decision.to_string(),
+            &RecordId::generate(RecordKind::RouteDecision).to_string(),
+            1,
+        );
+        assert_ne!(foreign, text);
+        assert!(ActivationRecord::decode(foreign.as_bytes()).is_err());
     }
 }

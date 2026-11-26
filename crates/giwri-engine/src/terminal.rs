@@ -813,10 +813,6 @@ impl RecordedAttempt {
         BodyReader::item("outcome", value, |outcome| {
             let kind = outcome.named("kind", AttemptKind::of_keyword)?;
             match kind {
-                AttemptKind::Cancelled => Err(BodyReader::wrong_shape(
-                    "kind",
-                    "a recorded attempt outcome supported by this schema",
-                )),
                 AttemptKind::Exited => Ok(Self::Exited(
                     i32::try_from(outcome.integral("detail")?)
                         .expect("validation above proved this is an encodable i32 exit code"),
@@ -900,12 +896,6 @@ impl AttemptOutcome {
                 // shape this runtime cannot construct and therefore cannot have
                 // written, so admitting it would be admitting a record from
                 // somewhere else as one of ours.
-                AttemptKind::Cancelled => {
-                    return Err(BodyReader::wrong_shape(
-                        "kind",
-                        "a recorded attempt outcome supported by this schema",
-                    ));
-                }
                 AttemptKind::Exited | AttemptKind::Signalled => {
                     if reason.is_some() {
                         return Err(BodyReader::wrong_shape(
@@ -1589,15 +1579,13 @@ mod tests {
             DetailCode::GroupStop.evidence_shape(),
             EvidenceShape::GroupStop
         );
+        let group_stop = TerminalEvidence::decode(
+            EvidenceShape::GroupStop,
+            "terminal_evidence",
+            &CanonicalJson::null(),
+        );
         assert!(
-            matches!(
-                TerminalEvidence::decode(
-                    EvidenceShape::GroupStop,
-                    "terminal_evidence",
-                    &CanonicalJson::null(),
-                ),
-                Err(RecordDecodeError::Malformed(_))
-            ),
+            matches!(group_stop, Err(RecordDecodeError::Malformed(_))),
             "GroupStop evidence belongs to its group-specific record schema"
         );
         assert!(EvidenceShape::Absent < EvidenceShape::Bindings);

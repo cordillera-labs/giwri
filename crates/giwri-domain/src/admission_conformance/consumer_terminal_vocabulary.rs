@@ -25,10 +25,9 @@ fn new_terminal_codes_have_closed_typed_ownership() {
         DetailCode::of_keyword("group_stop"),
         Some(DetailCode::GroupStop)
     );
-    assert_eq!(
-        AttemptKind::of_keyword("cancelled"),
-        Some(AttemptKind::Cancelled)
-    );
+    // A stopped member records no attempt, so `cancelled` is a disposition
+    // and never a physical attempt kind.
+    assert_eq!(AttemptKind::of_keyword("cancelled"), None);
 }
 
 #[test]
