@@ -206,6 +206,7 @@ mod boundary_failure;
 mod bounded_causal_walk;
 mod capture;
 mod capture_walk;
+pub mod consumer_admission;
 mod consumer_admission_record;
 mod consumer_group_records;
 mod edge_obligation_record;

@@ -352,6 +352,44 @@ pub(crate) fn stopped_over(fail_fast: &FailFast, settled: &MemberTally<'_>, memb
     stop_fires(Some(fail_fast), count, members)
 }
 
+/// The declared outcomes one complete group occurrence satisfies, as the
+/// runtime reads them: the `stopped` outcome when its `GroupStop` was
+/// recorded, otherwise the count forms over the members' final results. This
+/// is the validator's own evaluation, so a validated cohort yields at most one
+/// name and none is the unmatched result.
+#[must_use]
+pub fn settle_cohort(
+    outcomes: &BTreeMap<Name, CohortOutcome>,
+    results: &[MemberResult],
+    fail_fast: Option<&FailFast>,
+    stopped: bool,
+) -> Vec<Name> {
+    let names: Vec<&Name> = outcomes.keys().collect();
+    let tallied = member_tally(results);
+    satisfied_outcomes(outcomes, &tallied, fail_fast.filter(|_| stopped))
+        .into_iter()
+        .map(|index| names[index].clone())
+        .collect()
+}
+
+/// Whether the members settled so far fire the fail-fast stop of a group
+/// of `members` members.
+#[must_use]
+pub fn fail_fast_fires(fail_fast: &FailFast, settled: &[MemberResult], members: u64) -> bool {
+    stopped_over(fail_fast, &member_tally(settled), members)
+}
+
+fn member_tally(results: &[MemberResult]) -> Vec<(&MemberResult, u64)> {
+    let mut tallied: Vec<(&MemberResult, u64)> = Vec::new();
+    for result in results {
+        match tallied.iter_mut().find(|(seen, _)| *seen == result) {
+            Some((_, count)) => *count += 1,
+            None => tallied.push((result, 1)),
+        }
+    }
+    tallied
+}
+
 fn collect_gaps(
     outcomes: &BTreeMap<Name, CohortOutcome>,
     members: RangeInclusive<u64>,
@@ -422,4 +460,57 @@ fn compositions(
         counts[index] = value;
         compositions(remaining - value, index + 1, counts, budget, visit)
     })
+}
+
+#[cfg(test)]
+mod runtime_tests {
+    use super::*;
+
+    #[test]
+    fn the_runtime_settles_a_cohort_through_the_validator_evaluation() {
+        let name = |text: &str| Name::new(text).unwrap();
+        let result = |labels: &[&str]| {
+            labels
+                .iter()
+                .map(|label| name(label))
+                .collect::<MemberResult>()
+        };
+        let approve = BTreeSet::from([name("approve")]);
+        let outcomes = BTreeMap::from([
+            (
+                name("approve"),
+                CohortOutcome::AtLeast {
+                    threshold: giwri_grammar::CohortThreshold::Count(2),
+                    of: approve.clone(),
+                },
+            ),
+            (
+                name("changes"),
+                CohortOutcome::FewerThan {
+                    threshold: giwri_grammar::CohortThreshold::Count(2),
+                    of: approve,
+                },
+            ),
+            (name("stopped"), CohortOutcome::Stopped),
+        ]);
+        let members = [
+            result(&["approve"]),
+            result(&["approve"]),
+            result(&["execution_failed"]),
+        ];
+        assert_eq!(
+            settle_cohort(&outcomes, &members, None, false),
+            vec![name("approve")]
+        );
+        let fail_fast = FailFast {
+            stop_on: BTreeSet::from([name("execution_failed")]),
+            tolerate: None,
+        };
+        assert_eq!(
+            settle_cohort(&outcomes, &members, Some(&fail_fast), true),
+            vec![name("stopped")]
+        );
+        assert!(fail_fast_fires(&fail_fast, &members[2..], 3));
+        assert!(!fail_fast_fires(&fail_fast, &members[..2], 3));
+    }
 }

@@ -1,0 +1,804 @@
+//! The scheduler driven to quiescence over real validated plans, with each
+//! Activation's result supplied by an oracle. Every expectation below is the
+//! reference model's (`spikes/admission-model`, `rev8_3`) reading of the
+//! same Ritual; the names and visit counts are the ones the real-binary
+//! conformance tests assert.
+
+use super::*;
+use giwri_domain::RecordKind;
+use giwri_grammar::ConsumerRitualDocument;
+use giwri_ritual::ValidatedConsumerRitual;
+
+fn name(text: &str) -> Name {
+    Name::new(text).unwrap()
+}
+
+fn plan(text: &str) -> ConsumerExecutionPlan {
+    let document = ConsumerRitualDocument::parse(text).expect("the specimen parses");
+    ValidatedConsumerRitual::validate(document.ritual)
+        .expect("the specimen validates")
+        .execution_plan()
+        .clone()
+}
+
+fn resolved(labels: &[&str], slots: &[&str]) -> SettledResult {
+    SettledResult {
+        disposition: Disposition::Resolved,
+        labels: Some(labels.iter().map(|label| name(label)).collect()),
+        slots: slots.iter().map(|slot| name(slot)).collect(),
+    }
+}
+
+fn failed(disposition: Disposition) -> SettledResult {
+    SettledResult {
+        disposition,
+        labels: None,
+        slots: BTreeSet::new(),
+    }
+}
+
+/// One admitted Activation, as the trace reports it.
+#[derive(Debug, Clone)]
+struct Admitted {
+    id: RecordId,
+    name: String,
+    ordinal: u32,
+    admission: PlannedAdmission,
+}
+
+struct Run {
+    facts: AdmissionProjection,
+    admitted: Vec<Admitted>,
+    stops: usize,
+    exhaustions: usize,
+}
+
+impl Run {
+    fn count(&self, node: &str) -> usize {
+        self.admitted
+            .iter()
+            .filter(|item| item.name == node)
+            .count()
+    }
+
+    fn of(&self, node: &str, ordinal: u32) -> &Admitted {
+        self.admitted
+            .iter()
+            .find(|item| item.name == node && item.ordinal == ordinal)
+            .unwrap_or_else(|| panic!("{node} visit {ordinal} was not admitted"))
+    }
+}
+
+fn family(decision: &ConsumerDecision) -> RecordKind {
+    match decision {
+        ConsumerDecision::Admit(_) => RecordKind::Activation,
+        ConsumerDecision::Exhaust { .. } => RecordKind::Exhaustion,
+        ConsumerDecision::Cohort { .. } => RecordKind::GroupResult,
+        ConsumerDecision::Stop { .. } => RecordKind::GroupStop,
+    }
+}
+
+/// Drive the step to quiescence. Pending Activations settle one at a time,
+/// in admission order, so the trace is the `--max-in-flight 1` schedule; a
+/// stopped group's unsettled members settle `cancelled`.
+fn run(text: &str, budgets: &[u32], oracle: impl Fn(&str, u32) -> SettledResult) -> Run {
+    let plan = plan(text);
+    let mut facts = AdmissionProjection::default();
+    let mut admitted: Vec<Admitted> = Vec::new();
+    let (mut stops, mut exhaustions) = (0, 0);
+    let mut stopped_members: HashSet<RecordId> = HashSet::new();
+    loop {
+        let scheduler = ConsumerScheduler::new(&plan, budgets.to_vec()).unwrap();
+        let decisions = scheduler.decide(&facts).unwrap();
+        for decision in &decisions {
+            let id = RecordId::generate(family(decision));
+            match decision {
+                ConsumerDecision::Stop {
+                    node,
+                    scope,
+                    anchors,
+                } => {
+                    stops += 1;
+                    let cohort = plan.nodes()[*node].cohort.as_ref().unwrap();
+                    for member in admitted.iter().filter(|item| {
+                        cohort.members.contains(&item.admission.node)
+                            && item.admission.scope == *scope
+                            && item.admission.anchors == *anchors
+                    }) {
+                        stopped_members.insert(member.id);
+                    }
+                    facts.record_stop(*node, scope.clone(), anchors.clone());
+                }
+                ConsumerDecision::Admit(admission) => admitted.push(Admitted {
+                    id,
+                    name: plan.nodes()[admission.node].name.to_string(),
+                    ordinal: admission.scope.last().map_or(0, |visit| visit.1),
+                    admission: admission.clone(),
+                }),
+                ConsumerDecision::Exhaust { .. } => exhaustions += 1,
+                ConsumerDecision::Cohort { .. } => {}
+            }
+            if let Some(fact) = decision.fact(&plan) {
+                facts.insert(id, fact).unwrap();
+            }
+        }
+        let pending = admitted
+            .iter()
+            .find(|item| facts.fact(item.id).unwrap().result.is_none())
+            .cloned();
+        match pending {
+            Some(item) => {
+                let result = if stopped_members.contains(&item.id) {
+                    failed(Disposition::Cancelled)
+                } else {
+                    oracle(&item.name, item.ordinal)
+                };
+                facts.settle(item.id, result).unwrap();
+            }
+            None if decisions.is_empty() => break,
+            None => {}
+        }
+    }
+    Run {
+        facts,
+        admitted,
+        stops,
+        exhaustions,
+    }
+}
+
+const FAN_OUT: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "fanout"
+entries = ["producer"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.producer]
+command = ["true"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.value = { path = "/out/value", kind = "file" }
+[ritual.summon.first]
+command = ["true"]
+input = [{ from = "producer.value", target = "/in/value", access = "read" }]
+[ritual.summon.second]
+command = ["true"]
+input = [{ from = "producer.value", target = "/in/value", access = "read" }]
+"#;
+
+#[test]
+fn consumers_pull_one_producer_without_routing() {
+    let run = run(FAN_OUT, &[], |_, _| resolved(&[], &["value"]));
+    for node in ["producer", "first", "second"] {
+        assert_eq!(run.count(node), 1, "{node}");
+    }
+    let producer = run.of("producer", 0).id;
+    let first = run.of("first", 0);
+    assert_eq!(first.admission.anchors, vec![producer]);
+    assert_eq!(first.admission.kind, AdmissionKind::When);
+    assert_eq!(
+        first.admission.inputs,
+        vec![PinnedInput::Fact {
+            fact: producer,
+            resolution: InputResolution::SameVisit,
+            guard: None,
+        }]
+    );
+    assert_eq!(run.facts.leaves(), (2, 0, 0));
+}
+
+#[test]
+fn a_producer_without_the_slot_blocks_a_required_reader() {
+    let run = run(FAN_OUT, &[], |_, _| resolved(&[], &[]));
+    assert_eq!(run.count("first"), 0);
+    assert_eq!(run.facts.leaves(), (1, 0, 0));
+    let failed_run = self::run(FAN_OUT, &[], |_, _| failed(Disposition::ExecutionFailed));
+    assert_eq!(failed_run.count("first"), 0);
+    assert_eq!(failed_run.facts.leaves(), (0, 1, 0));
+}
+
+const CLAIMED: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "claimed"
+entries = ["gate"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.gate]
+command = ["true"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+[ritual.summon.diagnose]
+command = ["true"]
+when = { producer = "gate", outcome = "fail" }
+input = [{ from = "gate.report", target = "/in/report", access = "read" }]
+"#;
+
+#[test]
+fn an_outcome_admits_only_its_consumer() {
+    let fail = run(CLAIMED, &[], |node, _| {
+        if node == "gate" {
+            resolved(&["fail"], &["report"])
+        } else {
+            resolved(&[], &[])
+        }
+    });
+    assert_eq!(fail.count("diagnose"), 1);
+    assert_eq!(fail.facts.leaves(), (1, 0, 0));
+    let pass = run(CLAIMED, &[], |_, _| resolved(&["pass"], &["report"]));
+    assert_eq!(pass.count("diagnose"), 0);
+    assert_eq!(pass.facts.leaves(), (1, 0, 0));
+}
+
+const QUORUM: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "quorum"
+entries = ["seed"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.seed]
+command = ["true"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.value = { path = "/out/value", kind = "file" }
+[ritual.summon.one]
+command = ["true"]
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+outcomes.approve = { exit = 0 }
+outcomes.changes = { exit = 1 }
+[ritual.summon.two]
+command = ["true"]
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+outcomes.approve = { exit = 0 }
+outcomes.changes = { exit = 1 }
+[ritual.summon.three]
+command = ["true"]
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+outcomes.approve = { exit = 0 }
+outcomes.changes = { exit = 1 }
+[ritual.group.reviewers]
+members = ["one", "two", "three"]
+outcomes.approve = { at-least = 2, of = "approve" }
+outcomes.changes = { fewer-than = 2, of = "approve" }
+[ritual.summon.accept]
+command = ["true"]
+when = { producer = "reviewers", outcome = "approve" }
+[ritual.summon.revise]
+command = ["true"]
+when = { producer = "reviewers", outcome = "changes" }
+"#;
+
+#[test]
+fn a_quorum_counts_a_failed_member_and_selects_one_outcome() {
+    let run = run(QUORUM, &[], |node, _| match node {
+        "seed" => resolved(&[], &["value"]),
+        "three" => failed(Disposition::ExecutionFailed),
+        _ => resolved(&["approve"], &[]),
+    });
+    assert_eq!(run.count("accept"), 1);
+    assert_eq!(run.count("revise"), 0);
+    let group = run
+        .facts
+        .ids()
+        .iter()
+        .copied()
+        .find(|id| run.facts.fact(*id).unwrap().family == FactFamily::Group)
+        .unwrap();
+    assert_eq!(run.facts.fact(group).unwrap().reads.len(), 3);
+    assert_eq!(run.of("accept", 0).admission.anchors, vec![group]);
+    assert_eq!(run.facts.leaves(), (1, 0, 0));
+}
+
+const FAIL_FAST: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "fail-fast"
+entries = ["seed"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.seed]
+command = ["true"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.value = { path = "/out/value", kind = "file" }
+[ritual.summon.a]
+command = ["true"]
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+[ritual.summon.b]
+command = ["true"]
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.note = { path = "/out/note", kind = "file" }
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+[ritual.group.suites]
+members = ["a", "b"]
+fail-fast = { stop-on = ["fail"] }
+outcomes.ok = { all = "pass" }
+outcomes.stopped = "stopped"
+[ritual.summon.report]
+command = ["true"]
+when = { producer = "suites", outcome = "stopped" }
+input = [{ from = "b.note", target = "/in/note", access = "read", optional = true }]
+[ritual.summon.ship]
+command = ["true"]
+when = { producer = "suites", outcome = "ok" }
+"#;
+
+#[test]
+fn a_fail_fast_stop_settles_the_group_stopped_once() {
+    let stopped = run(FAIL_FAST, &[], |node, _| match node {
+        "seed" => resolved(&[], &["value"]),
+        _ => resolved(&["fail"], &["note"]),
+    });
+    assert_eq!(stopped.stops, 1);
+    assert_eq!(stopped.count("report"), 1);
+    // `b` was queued when `a` stopped the group: its cancellation has no
+    // slot, so the optional read is a proven absence, not a partial value.
+    assert_eq!(
+        stopped.of("report", 0).admission.inputs,
+        vec![PinnedInput::Absent { guard: None }]
+    );
+    assert_eq!(stopped.count("ship"), 0);
+    let passing = run(FAIL_FAST, &[], |node, _| match node {
+        "seed" => resolved(&[], &["value"]),
+        _ => resolved(&["pass"], &[]),
+    });
+    assert_eq!(passing.stops, 0);
+    assert_eq!(passing.count("ship"), 1);
+}
+
+const RETRY: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "retry"
+entries = ["attempt"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.limit]
+kind = "json"
+shape = { type = "integer", min = 1, max = 4 }
+default = 3
+[ritual.summon.attempt]
+command = ["true"]
+max_visits = { from = "invocation.limit" }
+again = { producer = "attempt", outcome = "retry" }
+input = [
+  { from = "attempt.iteration.number", env = "ROUND" },
+  { from = "attempt.iteration.max_visits", env = "LIMIT" },
+]
+outcomes.ok = { exit = 0 }
+outcomes.retry = { exit = 75 }
+[ritual.summon.done]
+command = ["true"]
+when = { any = [{ producer = "attempt", outcome = "ok" }, { exhausted = "attempt" }] }
+"#;
+
+#[test]
+fn a_stateless_retry_advances_the_visit_until_it_succeeds() {
+    let run = run(RETRY, &[3], |node, ordinal| match (node, ordinal) {
+        ("attempt", 1) => resolved(&["retry"], &[]),
+        _ => resolved(&["ok"], &[]),
+    });
+    assert_eq!(run.count("attempt"), 2);
+    assert_eq!(run.count("done"), 1);
+    assert_eq!(run.exhaustions, 0);
+    let first = run.of("attempt", 1);
+    let second = run.of("attempt", 2);
+    assert_eq!(first.admission.kind, AdmissionKind::FirstVisit);
+    assert_eq!(second.admission.kind, AdmissionKind::Again);
+    assert_eq!(second.admission.anchors, vec![first.id]);
+    assert_eq!(
+        second.admission.inputs,
+        vec![
+            PinnedInput::VisitNumber {
+                number: 2,
+                visit: second.admission.scope.clone(),
+            },
+            PinnedInput::VisitLimit(3),
+        ]
+    );
+    assert_eq!(run.facts.leaves(), (1, 0, 0));
+}
+
+#[test]
+fn a_held_again_on_the_final_visit_records_one_exhaustion() {
+    let run = run(RETRY, &[2], |_, _| resolved(&["retry"], &[]));
+    assert_eq!(run.count("attempt"), 2);
+    assert_eq!(run.exhaustions, 1);
+    assert_eq!(run.count("done"), 1);
+    let exhaustion = run
+        .facts
+        .ids()
+        .iter()
+        .copied()
+        .find(|id| run.facts.fact(*id).unwrap().family == FactFamily::Exhaustion)
+        .unwrap();
+    assert_eq!(
+        run.facts.fact(exhaustion).unwrap().anchors,
+        vec![run.of("attempt", 2).id]
+    );
+    assert_eq!(run.facts.leaves(), (1, 0, 0));
+}
+
+const REVENANCE: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "conditional-revenance"
+entries = ["classify"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.limit]
+kind = "json"
+shape = { type = "integer", min = 3, max = 3 }
+default = 3
+[ritual.summon.classify]
+command = ["true"]
+max_visits = { from = "invocation.limit" }
+again = { producer = "join", outcome = "again" }
+input = [{ from = "classify.iteration.number", env = "ROUND" }]
+outcomes.auth = { exit = 0 }
+outcomes.api = { exit = 1 }
+[ritual.summon.auth]
+command = ["true"]
+when = { producer = "classify", outcome = "auth" }
+input = [{ from = "classify.iteration.number", env = "ROUND" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+[ritual.summon.api]
+command = ["true"]
+when = { producer = "classify", outcome = "api" }
+input = [{ from = "classify.iteration.number", env = "ROUND" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+[ritual.summon.join]
+command = ["true"]
+input = [
+  { from = "classify.iteration.number", env = "ROUND" },
+  { from = "auth.report", target = "/in/auth", access = "read", when = { producer = "classify", outcome = "auth" } },
+  { from = "api.report", target = "/in/api", access = "read", when = { producer = "classify", outcome = "api" } },
+]
+outcomes.again = { exit = 0 }
+outcomes.done = { exit = 1 }
+[ritual.summon.done]
+command = ["true"]
+when = { producer = "join", outcome = "done" }
+"#;
+
+#[test]
+fn a_guarded_join_reads_only_the_current_selected_branch_across_visits() {
+    let run = run(REVENANCE, &[3], |node, ordinal| match (node, ordinal) {
+        ("classify", 2) => resolved(&["api"], &[]),
+        ("classify", _) => resolved(&["auth"], &[]),
+        ("auth" | "api", _) => resolved(&[], &["report"]),
+        ("join", 3) => resolved(&["done"], &[]),
+        ("join", _) => resolved(&["again"], &[]),
+        _ => resolved(&[], &[]),
+    });
+    for (node, count) in [
+        ("classify", 3),
+        ("auth", 2),
+        ("api", 1),
+        ("join", 3),
+        ("done", 1),
+    ] {
+        assert_eq!(run.count(node), count, "{node}");
+    }
+    // Visit 2: the auth report of visit 1 is not read; the absence is proven
+    // by visit 2's own classifier.
+    let classify = run.of("classify", 2).id;
+    let join = run.of("join", 2);
+    assert_eq!(
+        join.admission.inputs[1],
+        PinnedInput::Absent {
+            guard: Some(GuardProof {
+                classifier: classify,
+                label: name("auth"),
+                selected: false,
+            }),
+        }
+    );
+    assert_eq!(
+        join.admission.inputs[2],
+        PinnedInput::Fact {
+            fact: run.of("api", 2).id,
+            resolution: InputResolution::SameVisit,
+            guard: Some(GuardProof {
+                classifier: classify,
+                label: name("api"),
+                selected: true,
+            }),
+        }
+    );
+    assert!(matches!(
+        join.admission.inputs[0],
+        PinnedInput::VisitNumber { number: 2, .. }
+    ));
+    assert_eq!(run.of("classify", 3).admission.anchors, vec![join.id]);
+    assert_eq!(run.facts.leaves(), (1, 0, 0));
+}
+
+#[test]
+fn a_failed_classifier_admits_no_guarded_reader() {
+    let run = run(REVENANCE, &[3], |node, _| match node {
+        "classify" => failed(Disposition::ExecutionFailed),
+        _ => resolved(&[], &[]),
+    });
+    assert_eq!(run.count("join"), 0);
+    assert_eq!(run.facts.leaves(), (0, 1, 0));
+}
+
+const GUARDED: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "guarded"
+entries = ["classify"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.classify]
+command = ["true"]
+outcomes.pick = { exit = 0 }
+outcomes.elsewhere = { exit = 1 }
+[ritual.summon.selected]
+command = ["true"]
+when = { producer = "classify", outcome = "pick" }
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+[ritual.summon.join]
+command = ["true"]
+input = [
+  { from = "selected.report", target = "/in/report", access = "read", when = { producer = "classify", outcome = "pick" } },
+]
+"#;
+
+#[test]
+fn an_unselected_guard_is_a_proven_absence_and_a_selected_one_is_required() {
+    let unselected = run(GUARDED, &[], |node, _| match node {
+        "classify" => resolved(&["elsewhere"], &[]),
+        _ => resolved(&[], &[]),
+    });
+    assert_eq!(unselected.count("selected"), 0);
+    assert_eq!(unselected.count("join"), 1);
+    assert!(matches!(
+        unselected.of("join", 0).admission.inputs[0],
+        PinnedInput::Absent {
+            guard: Some(GuardProof {
+                selected: false,
+                ..
+            })
+        }
+    ));
+    assert_eq!(unselected.facts.leaves(), (1, 0, 0));
+
+    let selected_without_slot = run(GUARDED, &[], |node, _| match node {
+        "classify" => resolved(&["pick"], &[]),
+        _ => resolved(&[], &[]),
+    });
+    assert_eq!(selected_without_slot.count("selected"), 1);
+    assert_eq!(selected_without_slot.count("join"), 0);
+
+    let selected = run(GUARDED, &[], |node, _| match node {
+        "classify" => resolved(&["pick"], &[]),
+        _ => resolved(&[], &["report"]),
+    });
+    assert_eq!(selected.count("join"), 1);
+}
+
+#[test]
+fn an_empty_outcome_set_admits_no_labelled_consumer() {
+    let run = run(GUARDED, &[], |node, _| match node {
+        "classify" => resolved(&[], &[]),
+        _ => resolved(&[], &[]),
+    });
+    assert_eq!(run.count("selected"), 0);
+    // The guard is resolved with no label, so the join proves the absence.
+    assert_eq!(run.count("join"), 1);
+}
+
+#[test]
+fn unsupported_plans_and_budgets_are_refused_before_any_decision() {
+    let retry = plan(RETRY);
+    assert!(matches!(
+        ConsumerScheduler::new(&retry, Vec::new()),
+        Err(AdmissionFault::Unsupported(_))
+    ));
+    assert!(matches!(
+        ConsumerScheduler::new(&retry, vec![0]),
+        Err(AdmissionFault::Unsupported(_))
+    ));
+    assert_eq!(
+        ConsumerScheduler::new(&retry, vec![3]).unwrap().budget(0),
+        3
+    );
+    let value = plan(
+        r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "value"
+entries = ["gate"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.gate]
+command = ["true"]
+[ritual.summon.next]
+command = ["true"]
+when = { producer = "gate", disposition = "execution_failed", attempt = { kind = "exited", exit_code = 2 } }
+"#,
+    );
+    let refusal = ConsumerScheduler::new(&value, Vec::new()).unwrap_err();
+    assert!(
+        refusal.to_string().contains("value, detail or attempt"),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn the_projection_is_an_identity_preserving_union() {
+    let plan = plan(FAN_OUT);
+    let mut facts = AdmissionProjection::default();
+    let id = RecordId::generate(RecordKind::Activation);
+    let fact = ConsumerFact {
+        family: FactFamily::Activation,
+        node: 0,
+        scope: Vec::new(),
+        anchors: Vec::new(),
+        reads: Vec::new(),
+        result: None,
+    };
+    facts.insert(id, fact.clone()).unwrap();
+    facts.insert(id, fact.clone()).unwrap();
+    let mut other = fact.clone();
+    other.node = 1;
+    assert_eq!(facts.insert(id, other), Err(AdmissionFault::Divergent(id)));
+    let unknown = RecordId::generate(RecordKind::Activation);
+    let mut dangling = fact;
+    dangling.anchors = vec![unknown];
+    assert_eq!(
+        facts.insert(RecordId::generate(RecordKind::Activation), dangling),
+        Err(AdmissionFault::UnknownFact(unknown))
+    );
+    facts.settle(id, resolved(&[], &["value"])).unwrap();
+    facts.settle(id, resolved(&[], &["value"])).unwrap();
+    assert_eq!(
+        facts.settle(id, resolved(&[], &[])),
+        Err(AdmissionFault::Divergent(id))
+    );
+    assert_eq!(
+        facts.settle(unknown, resolved(&[], &[])),
+        Err(AdmissionFault::UnknownFact(unknown))
+    );
+    assert!(
+        ConsumerDecision::Stop {
+            node: 0,
+            scope: Vec::new(),
+            anchors: Vec::new()
+        }
+        .fact(&plan)
+        .is_none()
+    );
+    assert!(!facts.is_stopped(0, &[], &[]));
+}
+
+#[test]
+fn two_occurrences_in_one_current_scope_are_an_ambiguity_not_a_choice() {
+    let plan = plan(GUARDED);
+    let classify = plan.node_named(&name("classify")).unwrap();
+    let mut facts = AdmissionProjection::default();
+    for _ in 0..2 {
+        facts
+            .insert(
+                RecordId::generate(RecordKind::Activation),
+                ConsumerFact {
+                    family: FactFamily::Activation,
+                    node: classify,
+                    scope: Vec::new(),
+                    anchors: Vec::new(),
+                    reads: Vec::new(),
+                    result: Some(resolved(&["elsewhere"], &[])),
+                },
+            )
+            .unwrap();
+    }
+    let scheduler = ConsumerScheduler::new(&plan, Vec::new()).unwrap();
+    let fault = scheduler.decide(&facts).unwrap_err();
+    assert_eq!(fault, AdmissionFault::Ambiguous(name("classify")));
+    assert!(fault.to_string().contains("one occurrence"));
+}
+
+#[test]
+fn the_activation_ceiling_is_enforced_at_decision_time() {
+    let plan = plan(FAN_OUT);
+    let producer = plan.node_named(&name("producer")).unwrap();
+    let mut facts = AdmissionProjection::default();
+    let seed = RecordId::generate(RecordKind::Activation);
+    facts
+        .insert(
+            seed,
+            ConsumerFact {
+                family: FactFamily::Activation,
+                node: producer,
+                scope: Vec::new(),
+                anchors: Vec::new(),
+                reads: Vec::new(),
+                result: Some(resolved(&[], &["value"])),
+            },
+        )
+        .unwrap();
+    let ceiling = usize::try_from(MAX_CONSUMER_ACTIVATIONS).unwrap();
+    for _ in 1..ceiling {
+        facts
+            .insert(
+                RecordId::generate(RecordKind::Activation),
+                ConsumerFact {
+                    family: FactFamily::Activation,
+                    node: producer,
+                    scope: vec![(7, 1)],
+                    anchors: Vec::new(),
+                    reads: Vec::new(),
+                    result: None,
+                },
+            )
+            .unwrap();
+    }
+    let scheduler = ConsumerScheduler::new(&plan, Vec::new()).unwrap();
+    let fault = scheduler.decide(&facts).unwrap_err();
+    assert_eq!(fault, AdmissionFault::ActivationCeiling);
+    assert!(fault.to_string().contains("100000"));
+}
+
+#[test]
+fn input_resolutions_and_member_results_are_named_by_their_relation() {
+    assert_eq!(
+        InputResolution::between(&[(0, 2)], &[(0, 2)]),
+        InputResolution::SameVisit
+    );
+    assert_eq!(
+        InputResolution::between(&[], &[(0, 2)]),
+        InputResolution::EnclosingScope
+    );
+    assert_eq!(
+        InputResolution::between(&[(0, 1)], &[(0, 2)]),
+        InputResolution::PreviousVisit
+    );
+    assert_eq!(
+        InputResolution::between(&[(1, 1)], &[]),
+        InputResolution::ExitedLoop
+    );
+    assert_eq!(
+        InputResolution::between(&[(1, 1)], &[(0, 1)]),
+        InputResolution::ExitedLoop
+    );
+    for (resolution, keyword) in [
+        (InputResolution::SameVisit, "same_visit"),
+        (InputResolution::PreviousVisit, "previous_visit"),
+        (InputResolution::EnclosingScope, "enclosing_scope"),
+        (InputResolution::ExitedLoop, "exited_loop"),
+    ] {
+        assert_eq!(resolution.keyword(), keyword);
+    }
+    assert_eq!(
+        resolved(&["a", "b"], &[]).member_result(),
+        BTreeSet::from([name("a"), name("b")])
+    );
+    assert_eq!(
+        resolved(&[], &[]).member_result(),
+        BTreeSet::from([name("resolved")])
+    );
+    assert_eq!(
+        failed(Disposition::Cancelled).member_result(),
+        BTreeSet::from([name("cancelled")])
+    );
+    assert_eq!(cohort_result(None).disposition, Disposition::ContractFailed);
+    assert_eq!(canonical(&[]), Vec::<RecordId>::new());
+    for fault in [
+        AdmissionFault::Unsupported("x".to_owned()),
+        AdmissionFault::UnknownFact(RecordId::generate(RecordKind::Activation)),
+        AdmissionFault::Divergent(RecordId::generate(RecordKind::Activation)),
+        AdmissionFault::OverlappingCohort(name("g")),
+    ] {
+        assert!(!fault.to_string().is_empty());
+    }
+}
