@@ -1252,8 +1252,21 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // A breach outranks whatever the wait saw. The group was ended for it,
         // so the recorded exit is the engine's own doing, and reporting the
         // payload's status would attribute GIWRI's decision to the command.
+        let mut outcome_set = None;
         let classification = if drained.iter().any(|(_, observed)| observed.breached()) {
             TerminalClassification::detailed(DispositionDetail::stdio_capture_limit_exceeded())
+        } else if let Some(contract) = plan.outcome_contract() {
+            let classified = crate::classify_exit_outcome_set(
+                &outcome,
+                &candidates,
+                contract.common_slots(),
+                contract.outcomes(),
+            )
+            .expect("an OutcomeContract is refused at construction unless it classifies");
+            outcome_set = classified.outcomes.zip(classified.selection).map(|(set, selection)| {
+                (set, selection, classified.resolved_slots)
+            });
+            classified.classification
         } else {
             classify(&outcome, &candidates)
         };
@@ -1299,7 +1312,24 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             elapsed,
         );
 
-        let fate = Self::fate(plan, waking, &classification, &result);
+        let fate = Self::fate(plan, waking, &classification, &result).map(|fate| {
+            match (fate, outcome_set) {
+                (
+                    ActivationFate::Resolved(_),
+                    Some((set, crate::OutcomeSelectionEvidence::Exit { exit_code }, slots)),
+                ) => ActivationFate::Resolved(
+                    ActivationResolution::new(
+                        plan.mint_record(RecordKind::ActivationResolution),
+                        plan.activation(),
+                        crate::Basis::Waking(waking.waking()),
+                        slots,
+                    )
+                    .with_exit_outcome_set(set, exit_code)
+                    .in_continuation(plan.continuation()),
+                ),
+                (fate, _) => fate,
+            }
+        });
         record_terminal(
             self.content,
             self.registry,
@@ -6207,6 +6237,115 @@ mod tests {
             decisions(&engine.store, &registry).is_empty(),
             "a declared `never` is explained by the keyword and this absence"
         );
+    }
+
+    fn contracted(script: &str, extra: &str, outcomes: &[(&str, &[i32], &[&str])]) -> ActivationPlan {
+        let plan = shell(script, extra);
+        let outcomes = outcomes
+            .iter()
+            .map(|(label, codes, slots)| {
+                (
+                    name(label),
+                    giwri_grammar::GateOutcome {
+                        selector: giwri_grammar::GateSelector::Exit(codes.iter().copied().collect()),
+                        slots: (!slots.is_empty())
+                            .then(|| slots.iter().map(|slot| name(slot)).collect()),
+                    },
+                )
+            })
+            .collect();
+        let contract = crate::OutcomeContract::new(plan.slots(), outcomes).expect("an exit contract");
+        plan.classified_by(contract)
+    }
+
+    fn outcome_of(plan: &ActivationPlan) -> Attempt {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized)
+        .execute(plan, any_effective_runtime())
+        .expect("the attempt reached a known outcome")
+        .expect_attempted()
+    }
+
+    fn outcome_set(attempt: &Attempt) -> Option<BTreeSet<Name>> {
+        match attempt.fate() {
+            Some(ActivationFate::Resolved(resolution)) => resolution.outcomes().cloned(),
+            _ => None,
+        }
+    }
+
+    /// §4.2: every matching label, the successful empty set, and a claimed
+    /// nonzero exit all resolve; an unclaimed nonzero exit does not.
+    #[test]
+    fn an_outcome_contract_classifies_the_whole_matching_label_set() {
+        let both = contracted("exit 0", "", &[("api", &[0], &[]), ("auth", &[0], &[])]);
+        let attempt = outcome_of(&both);
+        assert_eq!(
+            outcome_set(&attempt),
+            Some(BTreeSet::from([name("api"), name("auth")]))
+        );
+        let empty = contracted("exit 0", "", &[("fail", &[1], &[]), ("retry", &[75], &[])]);
+        assert_eq!(outcome_set(&outcome_of(&empty)), Some(BTreeSet::new()));
+        let claimed = contracted("exit 75", "", &[("retry", &[75], &[])]);
+        let attempt = outcome_of(&claimed);
+        assert_eq!(attempt.disposition(), Disposition::Resolved);
+        assert_eq!(outcome_set(&attempt), Some(BTreeSet::from([name("retry")])));
+        let unclaimed = contracted("exit 9", "", &[("retry", &[75], &[])]);
+        let attempt = outcome_of(&unclaimed);
+        assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
+        assert_eq!(outcome_set(&attempt), None);
+    }
+
+    /// A selected label's slot is required; an unselected label's is not.
+    #[test]
+    fn a_selected_label_requires_its_slot_and_an_unselected_one_does_not() {
+        let slots = "slots.report = { path = \"/dist/report\", kind = \"file\" }";
+        let missing = contracted("exit 1", slots, &[("fail", &[1], &["report"]), ("pass", &[0], &[])]);
+        assert_eq!(outcome_of(&missing).disposition(), Disposition::ContractFailed);
+        let unselected = contracted("exit 0", slots, &[("fail", &[1], &["report"]), ("pass", &[0], &[])]);
+        let attempt = outcome_of(&unselected);
+        assert_eq!(attempt.disposition(), Disposition::Resolved);
+        assert_eq!(outcome_set(&attempt), Some(BTreeSet::from([name("pass")])));
+        let selected = contracted(
+            "printf r > dist/report; exit 1",
+            slots,
+            &[("fail", &[1], &["report"]), ("pass", &[0], &[])],
+        );
+        let attempt = outcome_of(&selected);
+        assert_eq!(outcome_set(&attempt), Some(BTreeSet::from([name("fail")])));
+        let Some(ActivationFate::Resolved(resolution)) = attempt.fate() else {
+            panic!("the claimed exit resolves");
+        };
+        assert_eq!(resolution.slots().len(), 1);
+    }
+
+    #[test]
+    fn a_non_exit_selector_is_refused_before_any_process_runs() {
+        let plan = shell("exit 0", "");
+        let outcomes = BTreeMap::from([(
+            name("ok"),
+            giwri_grammar::GateOutcome {
+                selector: giwri_grammar::GateSelector::Value {
+                    path: giwri_grammar::OutputPath {
+                        slot: name("verdict"),
+                        fields: Vec::new(),
+                    },
+                    comparison: giwri_grammar::RouteComparison::Lt(1),
+                },
+                slots: None,
+            },
+        )]);
+        assert!(crate::OutcomeContract::new(plan.slots(), outcomes).is_err());
+        assert!(plan.outcome_contract().is_none());
     }
 
     /// One accessor answers where an Activation's values are, however it

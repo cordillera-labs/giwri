@@ -49,7 +49,7 @@ use giwri_grammar::{
     RuntimeDefinition, SecretRequirement, SlotRef, StreamName, Summon, SummonSlot,
 };
 use giwri_sandbox::{CaptureMode, SandboxKind};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
@@ -252,6 +252,58 @@ pub struct ActivationPlan {
     ceiling: Option<AuthoredDuration>,
     coordinates: AttemptCoordinates,
     authority: AttemptAuthority,
+    outcome_contract: Option<OutcomeContract>,
+}
+
+/// A consumer-declared Summon's exit-selector outcome contract (§4.2): the
+/// slots every resolution requires, and each label's selector and extra
+/// slots. A Waking under a contract is classified into its whole outcome set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutcomeContract {
+    common_slots: BTreeSet<Name>,
+    outcomes: BTreeMap<Name, giwri_grammar::GateOutcome>,
+}
+
+impl OutcomeContract {
+    /// The contract of a Summon declaring `slots` and `outcomes`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a non-exit selector, the one refusal classification would
+    /// otherwise make after the process ran: the common slots are the
+    /// declared slots no label names, so they cannot overlap a label's.
+    pub fn new(
+        slots: &BTreeMap<Name, SummonSlot>,
+        outcomes: BTreeMap<Name, giwri_grammar::GateOutcome>,
+    ) -> Result<Self, crate::OutcomeSetExitError> {
+        let mut conditional = BTreeSet::new();
+        for (name, outcome) in &outcomes {
+            if !matches!(outcome.selector, giwri_grammar::GateSelector::Exit(_)) {
+                return Err(crate::OutcomeSetExitError::NonExitSelector(name.clone()));
+            }
+            conditional.extend(outcome.slots.iter().flatten().cloned());
+        }
+        Ok(Self {
+            common_slots: slots
+                .keys()
+                .filter(|slot| !conditional.contains(*slot))
+                .cloned()
+                .collect(),
+            outcomes,
+        })
+    }
+
+    /// The slots every resolution requires.
+    #[must_use]
+    pub const fn common_slots(&self) -> &BTreeSet<Name> {
+        &self.common_slots
+    }
+
+    /// Each label's selector and outcome-specific slots.
+    #[must_use]
+    pub const fn outcomes(&self) -> &BTreeMap<Name, giwri_grammar::GateOutcome> {
+        &self.outcomes
+    }
 }
 
 impl ActivationPlan {
@@ -307,7 +359,21 @@ impl ActivationPlan {
             ceiling: summon.timeout,
             coordinates: AttemptCoordinates::first(),
             authority: AttemptAuthority::Final,
+            outcome_contract: None,
         }
+    }
+
+    /// The same plan, classified into its outcome set under `contract`.
+    #[must_use]
+    pub fn classified_by(mut self, contract: OutcomeContract) -> Self {
+        self.outcome_contract = Some(contract);
+        self
+    }
+
+    /// The outcome contract a consumer-declared Summon is classified under.
+    #[must_use]
+    pub const fn outcome_contract(&self) -> Option<&OutcomeContract> {
+        self.outcome_contract.as_ref()
     }
 
     /// The same plan, at `coordinates`.

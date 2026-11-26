@@ -352,7 +352,7 @@ mod hermetic_least_authority_conformance;
 #[cfg(all(test, target_os = "linux"))]
 mod hermetic_store_least_authority_conformance;
 
-pub use activation::{ActivationPlan, AttemptCoordinates, ReuseOutcome, plan_reuse};
+pub use activation::{ActivationPlan, AttemptCoordinates, OutcomeContract, ReuseOutcome, plan_reuse};
 pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
 // One name, and it is this crate's own vocabulary rather than the walk's:
 // `EnginePrivateLocation` says which half of a path is somebody's claim about
