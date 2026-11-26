@@ -1046,3 +1046,291 @@ fn routed_summon(summon: &ConsumerSummon, typed_inputs: Vec<TypedInput>) -> giwr
 pub(super) fn declares_consumer_surface(text: &str) -> bool {
     ConsumerRitualDocument::is_declared_by(text)
 }
+
+/// The projection a recovered consumer-declared branch states, rebuilt from
+/// its records alone: what every Activation, exhaustion and cohort result
+/// was admitted on and read, and how each settled.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass reads each consumer family of the selected lineage cut"
+)]
+fn recovered_projection(
+    content: &ContentStore<LocalObjectStore>,
+    branch: &giwri_engine::BranchRecovery,
+    plan: &ConsumerExecutionPlan,
+    ritual: &ConsumerRitual,
+) -> Result<(AdmissionProjection, Vec<u32>), String> {
+    let load = |kind: RecordKind| -> Result<Vec<Vec<u8>>, String> {
+        branch
+            .selected_records()
+            .iter()
+            .filter(|record| record.kind() == kind)
+            .map(|record| {
+                content
+                    .load(&record.digest())
+                    .map_err(|error| error.to_string())
+            })
+            .collect()
+    };
+    let decoded = |kind, error: &str| -> Result<Vec<Vec<u8>>, String> {
+        load(kind).map_err(|cause| format!("{error}: {cause}"))
+    };
+    let visits: HashMap<RecordId, &LoopVisitRecord> = branch
+        .loop_visits()
+        .iter()
+        .map(|visit| (visit.id(), visit))
+        .collect();
+    let path_of = |mut visit: RecordId| -> Result<VisitPath, String> {
+        let mut path = Vec::new();
+        loop {
+            let record = visits
+                .get(&visit)
+                .ok_or_else(|| format!("missing LoopVisit {visit}"))?;
+            let loop_index = plan
+                .node_named(record.cycle_entry())
+                .and_then(|node| plan.nodes()[node].entry_of)
+                .ok_or_else(|| format!("LoopVisit {visit} names no loop of the pinned plan"))?;
+            path.push((loop_index, record.ordinal()));
+            match record.parent() {
+                giwri_engine::LoopVisitParent::Visit(parent) => visit = parent,
+                _ => break,
+            }
+        }
+        path.reverse();
+        Ok(path)
+    };
+    let scope_of = |ids: &[RecordId]| {
+        ids.last()
+            .map_or_else(|| Ok(Vec::new()), |last| path_of(*last))
+    };
+    let mut budgets = vec![1; plan.loops().len()];
+    for visit in branch.loop_visits() {
+        let path = path_of(visit.id())?;
+        budgets[path.last().expect("a visit path ends with its own visit").0] = visit.budget();
+    }
+
+    let mut results: HashMap<RecordId, SettledResult> = HashMap::new();
+    for bytes in decoded(RecordKind::ActivationResolution, "an ActivationResolution")? {
+        let facts = giwri_engine::ActivationResolutionFacts::decode(&bytes)
+            .map_err(|error| error.to_string())?;
+        let slots =
+            giwri_engine::recorded_slot_values(&bytes).map_err(|error| error.to_string())?;
+        let activation = RecordId::new(RecordKind::Activation, facts.activation().as_uuid())
+            .expect("an ActivationId is a UUIDv7");
+        results.insert(
+            activation,
+            SettledResult {
+                disposition: Disposition::Resolved,
+                labels: facts.outcomes().cloned(),
+                slots: slots.into_iter().map(|(slot, _)| slot).collect(),
+            },
+        );
+    }
+    for bytes in decoded(RecordKind::TerminalDisposition, "a TerminalDisposition")? {
+        let terminal =
+            giwri_engine::TerminalDisposition::decode(&bytes).map_err(|error| error.to_string())?;
+        let activation = RecordId::new(RecordKind::Activation, terminal.activation().as_uuid())
+            .expect("an ActivationId is a UUIDv7");
+        results.insert(
+            activation,
+            SettledResult {
+                disposition: terminal.disposition(),
+                labels: None,
+                slots: std::collections::BTreeSet::new(),
+            },
+        );
+    }
+    let mut pins: HashMap<RecordId, Vec<RecordId>> = HashMap::new();
+    for bytes in decoded(RecordKind::ResolvedInputSet, "a ResolvedInputSet")? {
+        let set =
+            giwri_engine::ResolvedInputSet::decode(&bytes).map_err(|error| error.to_string())?;
+        let mut reads = Vec::new();
+        for pin in set.admission().unwrap_or_default() {
+            let (fact, guard) = match pin {
+                AdmittedInput::Value { fact, guard, .. } => (Some(*fact), guard.as_ref()),
+                AdmittedInput::Absent { guard } => (None, guard.as_ref()),
+                _ => (None, None),
+            };
+            for id in fact.into_iter().chain(guard.map(|proof| proof.classifier)) {
+                if !reads.contains(&id) {
+                    reads.push(id);
+                }
+            }
+        }
+        pins.insert(set.id(), reads);
+    }
+
+    let mut pending: Vec<(RecordId, giwri_engine::consumer_admission::ConsumerFact)> = Vec::new();
+    for bytes in decoded(RecordKind::AdmissionDecision, "an AdmissionDecision")? {
+        let decision = AdmissionRecord::decode(&bytes).map_err(|error| error.to_string())?;
+        let node = plan.node_named(decision.key().consumer()).ok_or_else(|| {
+            format!(
+                "AdmissionDecision {} names no node of the pinned plan",
+                decision.id()
+            )
+        })?;
+        let mut scope = scope_of(decision.key().scope_path())?;
+        if let Some(visit) = decision.visit() {
+            scope = path_of(visit)?;
+        }
+        pending.push((
+            decision.activation(),
+            giwri_engine::consumer_admission::ConsumerFact {
+                family: giwri_engine::consumer_admission::FactFamily::Activation,
+                node,
+                scope,
+                anchors: decision.key().anchors().to_vec(),
+                reads: pins
+                    .get(&decision.resolved_inputs())
+                    .cloned()
+                    .unwrap_or_default(),
+                result: results
+                    .get(&decision.activation())
+                    .cloned()
+                    .map(|mut result| {
+                        if ritual.summons[decision.key().consumer()]
+                            .control
+                            .outcomes
+                            .is_some()
+                            && result.disposition == Disposition::Resolved
+                        {
+                            result
+                                .labels
+                                .get_or_insert_with(std::collections::BTreeSet::new);
+                        } else {
+                            result.labels = None;
+                        }
+                        result
+                    }),
+            },
+        ));
+    }
+    for bytes in decoded(RecordKind::Exhaustion, "an Exhaustion")? {
+        let record = ExhaustionRecord::decode(&bytes).map_err(|error| error.to_string())?;
+        let scope = path_of(record.final_visit())?;
+        let loop_index = scope.last().expect("a final visit is a visit").0;
+        pending.push((
+            record.id(),
+            giwri_engine::consumer_admission::ConsumerFact {
+                family: giwri_engine::consumer_admission::FactFamily::Exhaustion,
+                node: plan.loops()[loop_index].exhaustion,
+                scope,
+                anchors: record.anchors().to_vec(),
+                reads: Vec::new(),
+                result: Some(SettledResult {
+                    disposition: Disposition::Resolved,
+                    labels: None,
+                    slots: std::collections::BTreeSet::new(),
+                }),
+            },
+        ));
+    }
+    for bytes in decoded(RecordKind::GroupResult, "a GroupResult")? {
+        let record = GroupResultRecord::decode(&bytes).map_err(|error| error.to_string())?;
+        let node = plan.node_named(record.key().group()).ok_or_else(|| {
+            format!(
+                "GroupResult {} names no group of the pinned plan",
+                record.id()
+            )
+        })?;
+        pending.push((
+            record.id(),
+            giwri_engine::consumer_admission::ConsumerFact {
+                family: giwri_engine::consumer_admission::FactFamily::Group,
+                node,
+                scope: scope_of(record.key().scope_path())?,
+                anchors: record.key().anchors().to_vec(),
+                reads: record.members().to_vec(),
+                result: Some(cohort_result(record.outcome())),
+            },
+        ));
+    }
+    // Facts arrive in causal order: each joins once everything it names has.
+    let mut projection = AdmissionProjection::default();
+    while !pending.is_empty() {
+        let before = pending.len();
+        let mut waiting = Vec::new();
+        for (id, fact) in pending {
+            let ready = fact
+                .anchors
+                .iter()
+                .chain(&fact.reads)
+                .all(|other| projection.fact(*other).is_some());
+            if ready {
+                projection
+                    .insert(id, fact)
+                    .map_err(|error| error.to_string())?;
+            } else {
+                waiting.push((id, fact));
+            }
+        }
+        if waiting.len() == before {
+            return Err("the recorded facts name facts outside the selected lineage".to_owned());
+        }
+        pending = waiting;
+    }
+    Ok((projection, budgets))
+}
+
+/// `giwri resume` of a consumer-declared run. A settled branch — nothing
+/// pending and nothing the pinned plan would still admit — resumes as no
+/// work; anything else is refused rather than guessed at.
+pub(super) fn resume_settled(
+    content: &ContentStore<LocalObjectStore>,
+    branch: &giwri_engine::BranchRecovery,
+    project_root: &Path,
+    parent: RecordId,
+) -> Result<(AwakenPayload, bool), GiwriError> {
+    let refuse = |detail: String| graph_instance_admission_error(project_root, detail);
+    let instance = branch.graph_instance_record();
+    let bytes = content
+        .load(&instance.definition_text())
+        .map_err(|error| refuse(error.to_string()))?;
+    let text = String::from_utf8(bytes).map_err(|error| refuse(error.to_string()))?;
+    let (identity, document) =
+        ConsumerDocumentIdentity::compute(&text).map_err(|error| refuse(error.to_string()))?;
+    if identity.definition_text() != instance.definition_text()
+        || identity.normalized_fault_overlay() != instance.normalized_fault_overlay()
+        || identity.normalized_run_metadata() != instance.normalized_run_metadata()
+    {
+        return Err(refuse(
+            "the pinned DefinitionText does not reproduce the GraphInstance's recorded identity"
+                .to_owned(),
+        ));
+    }
+    let validated = ValidatedConsumerRitual::validate(document.ritual)
+        .map_err(|error| refuse(error.to_string()))?;
+    let plan = validated.execution_plan();
+    let (facts, budgets) =
+        recovered_projection(content, branch, plan, validated.ritual()).map_err(refuse)?;
+    let scheduler =
+        ConsumerScheduler::new(plan, budgets).map_err(|error| refuse(error.to_string()))?;
+    let decisions = scheduler
+        .decide(&facts)
+        .map_err(|error| refuse(error.to_string()))?;
+    let (successes, failures, pending) = facts.leaves();
+    if !decisions.is_empty() || pending != 0 {
+        return Err(unsupported(
+            "resume",
+            "resuming unfinished work of a 0.6 run; only a settled branch resumes, as no work",
+        ));
+    }
+    let payload = AwakenPayload {
+        entries: validated
+            .ritual()
+            .entries
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+        sandbox: instance.executor_profile().to_owned(),
+        visits: Vec::new(),
+        outcome: Some(leaf_report(successes, failures, pending)),
+        resume: Some(super::report::ResumeReport {
+            parent: parent.to_string(),
+            child: None,
+            no_work: true,
+        }),
+    };
+    let sound = super::report::is_sound(&payload);
+    Ok((payload, sound))
+}

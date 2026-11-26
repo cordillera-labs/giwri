@@ -552,6 +552,7 @@ struct SelectedControlRecords {
     join_decisions: Vec<JoinDecisionRecord>,
     terminal_occurrences: Vec<TerminalOccurrenceRecord>,
     group_stops: Vec<crate::GroupStopRecord>,
+    admission_decisions: Vec<crate::AdmissionRecord>,
     resolution_facts: Vec<ActivationResolutionFacts>,
     waking_results: Vec<WakingResultRoutingFacts>,
     reuse_decisions: Vec<ReuseDecision>,
@@ -1205,15 +1206,19 @@ where
     validate_selected_substitution_outcomes(&control, &ownership.resolution_facts)?;
     validate_selected_attempt_outcomes(&control)?;
     validate_selected_group_stops(&control.group_stops, &member_ids, &continuations)?;
-    validate_recovered_control_lineage(
-        &activation_records,
-        &control,
-        &continuations,
-        pins.invocation_values
-            .as_ref()
-            .map(InvocationValuesRecord::id),
-        &ownership,
-    )?;
+    if pins.graph.is_consumer_declared() {
+        validate_consumer_lineage(&activation_records, &control, &continuations)?;
+    } else {
+        validate_recovered_control_lineage(
+            &activation_records,
+            &control,
+            &continuations,
+            pins.invocation_values
+                .as_ref()
+                .map(InvocationValuesRecord::id),
+            &ownership,
+        )?;
+    }
 
     let branch_history = SelectedHistory {
         content,
@@ -1239,6 +1244,119 @@ where
         group_stops: control.group_stops,
         frontier: branch_frontier,
     })
+}
+
+/// The lineage law of a consumer-declared branch: every admitted Activation
+/// and its `AdmissionDecision` name each other; no two decisions claim one
+/// causal key (a different body is a divergent claim, the same body a second
+/// occurrence of one admission); every visit is schema 2, minted by exactly
+/// the decision that names it, and each later visit follows its immediate
+/// prior visit through an `again` decision. No producer-routed control family
+/// may appear in such a branch.
+fn validate_consumer_lineage(
+    activations: &[ActivationRecord],
+    control: &SelectedControlRecords,
+    continuations: &HashMap<RecordId, ExecutionContinuationRecord>,
+) -> Result<(), RecoveryFailure> {
+    if !control.route_decisions.is_empty()
+        || !control.edge_obligations.is_empty()
+        || !control.join_decisions.is_empty()
+    {
+        return Err(invalid_branch(
+            "a consumer-declared branch holds producer-routed control records".to_owned(),
+        ));
+    }
+    let decisions: HashMap<RecordId, &crate::AdmissionRecord> = control
+        .admission_decisions
+        .iter()
+        .map(|decision| (decision.id(), decision))
+        .collect();
+    let mut keys: HashMap<&crate::AdmissionRecordKey, &crate::AdmissionRecord> = HashMap::new();
+    for decision in &control.admission_decisions {
+        if let Some(rival) = keys.insert(decision.key(), decision) {
+            let claim = if rival.same_semantic_body_as(decision) {
+                "a second occurrence of one admission"
+            } else {
+                "a divergent claim"
+            };
+            return Err(invalid_branch(format!(
+                "AdmissionDecisions {} and {} for '{}' are {claim}",
+                rival.id(),
+                decision.id(),
+                decision.key().consumer()
+            )));
+        }
+    }
+    let by_activation: HashMap<RecordId, &ActivationRecord> = activations
+        .iter()
+        .map(|activation| (activation.id(), activation))
+        .collect();
+    for decision in &control.admission_decisions {
+        let admitted = by_activation
+            .get(&decision.activation())
+            .is_some_and(|activation| {
+                activation.origin() == &crate::ActivationOrigin::Admission(decision.id())
+                    && activation.continuation() == decision.owner()
+                    && activation.summon() == decision.key().consumer()
+            });
+        if !admitted {
+            return Err(invalid_branch(format!(
+                "AdmissionDecision {} does not name the Activation it admits",
+                decision.id()
+            )));
+        }
+    }
+    for activation in activations {
+        if !matches!(activation.origin(), crate::ActivationOrigin::Admission(decision) if decisions.contains_key(decision))
+        {
+            return Err(invalid_branch(format!(
+                "Activation {} of a consumer-declared branch has no AdmissionDecision",
+                activation.id()
+            )));
+        }
+    }
+    let visits: HashMap<RecordId, &crate::LoopVisitRecord> = control
+        .loop_visits
+        .iter()
+        .map(|visit| (visit.id(), visit))
+        .collect();
+    let mut visit_keys = HashSet::new();
+    for visit in &control.loop_visits {
+        let minted = control
+            .admission_decisions
+            .iter()
+            .find(|decision| decision.visit() == Some(visit.id()));
+        let follows = match (visit.previous(), minted) {
+            (_, None) => false,
+            (None, Some(decision)) => decision.kind() == crate::AdmissionKind::FirstVisit,
+            (Some(previous), Some(decision)) => {
+                decision.kind() == crate::AdmissionKind::Again
+                    && previous.back_edge_decision() == decision.id()
+                    && visits.get(&previous.visit()).is_some_and(|prior| {
+                        prior.cycle_entry() == visit.cycle_entry()
+                            && prior.scope_continuation() == visit.scope_continuation()
+                            && prior.parent() == visit.parent()
+                            && prior.budget() == visit.budget()
+                            && prior.ordinal().checked_add(1) == Some(visit.ordinal())
+                            && continuation_descends_from(
+                                visit.continuation(),
+                                prior.continuation(),
+                                continuations,
+                            )
+                    })
+            }
+        };
+        if visit.causal_key().is_legacy_unqualified()
+            || !visit_keys.insert(visit.causal_key())
+            || !follows
+        {
+            return Err(invalid_branch(format!(
+                "LoopVisit {} is not minted by the admission that names it, in order",
+                visit.id()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Refuses recurrence histories whose visit chain cannot be replayed exactly.
@@ -3007,6 +3125,13 @@ where
             RecordKind::GroupStop,
             crate::GroupStopRecord::decode,
             crate::GroupStopRecord::id,
+        )?,
+        admission_decisions: decode_selected_family(
+            content,
+            selected,
+            RecordKind::AdmissionDecision,
+            crate::AdmissionRecord::decode,
+            crate::AdmissionRecord::id,
         )?,
         resolution_facts: decode_selected_family(
             content,

@@ -85,6 +85,9 @@ pub(super) fn run_resume_anchored_impl_with_observation_and_policy(
     )
     .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
     let parent = continuation_record_id(continuation);
+    if branch.graph_instance_record().is_consumer_declared() {
+        return super::consumer::resume_settled(content.as_ref(), &branch, project_root, parent);
+    }
     let prepared = prepare_resume(
         content.as_ref(),
         branch,
