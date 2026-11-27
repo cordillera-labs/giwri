@@ -2768,6 +2768,7 @@ fn resumed_coordinates(state: &giwri_engine::FrontierState) -> giwri_engine::Att
 mod explain;
 
 pub(crate) use explain::branch_outcome as consumer_branch_outcome;
+pub(crate) use explain::{branch_overlay as consumer_branch_overlay, path_key};
 
 #[cfg(test)]
 mod boundary_tests;
@@ -2777,6 +2778,8 @@ mod condition_tests;
 mod delivery_tests;
 #[cfg(test)]
 mod explain_tests;
+#[cfg(test)]
+mod overlay_tests;
 #[cfg(test)]
 mod resume_tests;
 #[cfg(test)]

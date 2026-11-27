@@ -30,12 +30,16 @@ impl Output {
 }
 
 fn graph(source: &str, flags: &[&str]) -> Output {
+    run("graph", source, flags)
+}
+
+fn run(command: &str, source: &str, flags: &[&str]) -> Output {
     let directory = TempDir::new().unwrap();
     let ritual = directory.path().join("ritual.toml");
     fs::write(&ritual, source).unwrap();
     let mut args = vec!["giwri"];
     args.extend(flags);
-    args.push("graph");
+    args.push(command);
     args.push(ritual.to_str().unwrap());
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let code = crate::execute(&args, &mut stdout, &mut stderr);
@@ -753,4 +757,183 @@ fn the_text_view_shows_an_attempt_condition() {
         super::condition_text(&condition),
         "b execution_failed attempt {\"code\":3,\"kind\":\"exited\"}"
     );
+}
+
+/// Every shipped example, by name.
+const EXAMPLES: [(&str, &str); 6] = [
+    (
+        "boundary-summons",
+        include_str!("../../../../examples/boundary-summons/ritual.toml"),
+    ),
+    (
+        "bounded-review",
+        include_str!("../../../../examples/bounded-review/ritual.toml"),
+    ),
+    (
+        "feature-loop",
+        include_str!("../../../../examples/feature-loop/ritual.toml"),
+    ),
+    (
+        "hermetic-hello",
+        include_str!("../../../../examples/hermetic-hello/ritual.toml"),
+    ),
+    (
+        "least-authority",
+        include_str!("../../../../examples/least-authority/ritual.toml"),
+    ),
+    (
+        "secret-delivery",
+        include_str!("../../../../examples/secret-delivery/ritual.toml"),
+    ),
+];
+
+/// `check` accepts every shipped example and every accepted fixture, and
+/// lists exactly the static document's diagnostics: one line each, after
+/// a verdict naming how many. Its JSON is the static document itself, byte
+/// for byte, so the reports and the topology they name travel together.
+#[test]
+fn check_lists_the_reports_of_every_accepted_ritual() {
+    let fixtures = [REPAIR, REVIEW, FEATURE, REVENANCE, EXACT];
+    for source in EXAMPLES.iter().map(|(_, source)| *source).chain(fixtures) {
+        let output = run("check", source, &[]);
+        assert!(
+            output.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let view = String::from_utf8(output.stdout).unwrap();
+        let document = document(source);
+        let reports = document["diagnostics"].as_array().unwrap();
+        let mut lines = view.lines();
+        assert_eq!(
+            lines.next().unwrap(),
+            format!(
+                "ritual {}: accepted with {} report{}",
+                text(&document["ritual"]),
+                reports.len(),
+                if reports.len() == 1 { "" } else { "s" }
+            )
+        );
+        let listed: Vec<String> = lines.map(ToOwned::to_owned).collect();
+        let expected: Vec<String> = reports
+            .iter()
+            .map(|found| {
+                format!(
+                    "  {} at {}: {}",
+                    text(&found["code"]),
+                    text(&found["location"]),
+                    text(&found["message"])
+                )
+            })
+            .collect();
+        assert_eq!(listed, expected);
+        let json = run("check", source, &["--json"]);
+        assert!(json.success());
+        assert_eq!(json.stdout, bytes(source));
+    }
+}
+
+/// The §7.3 reports of the shipped examples, by code: what an author of
+/// each is told without being refused.
+#[test]
+fn check_reports_each_shipped_example_by_code() {
+    let codes = |source: &str| -> BTreeSet<String> {
+        document(source)["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|found| text(&found["code"]))
+            .collect()
+    };
+    for (name, source) in EXAMPLES {
+        let expected: &[&str] = match name {
+            // Its review group's fail-fast stop can cancel the reviewers
+            // whose notes are read optionally, and the outer feature loop's
+            // exhaustion is left unhandled by design (§2.3). The bounded
+            // review's `report` claims both its gate's `done` and its
+            // exhaustion, so it has only failure reports.
+            "feature-loop" => &[
+                "timing_dependent_input",
+                "unhandled_exhaustion",
+                "unhandled_failure",
+            ],
+            _ => &["unhandled_failure"],
+        };
+        assert_eq!(
+            codes(source),
+            expected.iter().map(|code| (*code).to_owned()).collect(),
+            "{name}"
+        );
+    }
+}
+
+/// One report is counted in the singular.
+#[test]
+fn check_counts_a_single_report_in_the_singular() {
+    let one = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"one\"\nentries = [\"only\"]\n\
+        default-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.only]\ncommand = [\"true\"]\n";
+    let output = run("check", one, &[]);
+    assert!(output.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "ritual one: accepted with 1 report\n  unhandled_failure at ritual.summon.only: results of \
+         'only' ending execution_failed are handled by nothing and end as a failure leaf\n"
+    );
+}
+
+/// A refused Ritual fails `check` with its refusal and no document, exactly
+/// as `validate` and `graph` refuse it; a 0.5.1 document has no topology.
+#[test]
+fn check_fails_on_a_refusal_and_an_earlier_schema() {
+    let refused = REPAIR.replace("entries = [\"a\"]", "entries = [\"b\"]");
+    let output = run("check", &refused, &["--json"]);
+    assert_eq!(output.code, ExitCode::from(1));
+    let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "invalid_entry");
+    assert_eq!(envelope.get("payload"), None);
+    let validated = run("validate", &refused, &["--json"]);
+    assert_eq!(validated.stdout, output.stdout);
+    let output = run("check", &refused, &[]);
+    assert_eq!(output.code, ExitCode::from(1));
+    assert_eq!(output.stdout, b"");
+    assert_eq!(output.stderr, run("validate", &refused, &[]).stderr);
+
+    let earlier = include_str!("../../tests/fixtures/legacy-0.5.1/recurrence-exhaustion.toml");
+    let output = run("check", earlier, &["--json"]);
+    assert_eq!(output.code, ExitCode::from(1));
+    let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "schema_has_no_topology");
+}
+
+/// `--file` always names a document, so a file whose name parses as a
+/// record identity is still read as a Ritual.
+#[test]
+fn file_names_a_document_even_when_it_looks_like_a_record() {
+    let directory = TempDir::new().unwrap();
+    let name = "graph_instance:01920000-0000-7000-8000-000000000001";
+    let ritual = directory.path().join(name);
+    fs::write(&ritual, REPAIR).unwrap();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let code = crate::execute(
+        &[
+            "giwri",
+            "--json",
+            "graph",
+            "--file",
+            ritual.to_str().unwrap(),
+        ],
+        &mut stdout,
+        &mut stderr,
+    );
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(stdout, bytes(REPAIR));
+    // Named both ways it is the ordinary usage error, not an overlay.
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let code = crate::execute(
+        &["giwri", "graph", name, "--file", ritual.to_str().unwrap()],
+        &mut stdout,
+        &mut stderr,
+    );
+    assert_eq!(code, ExitCode::from(2));
+    assert_eq!(stdout, b"");
 }

@@ -73,8 +73,18 @@ pub enum Command {
         file: FileArgs,
     },
     /// Describe the static topology of a 0.6.0 Ritual: nodes, edges, loops,
-    /// cohorts, claimants, diagnostics, and work ceilings.
+    /// cohorts, claimants, diagnostics, and work ceilings. Given a typed
+    /// `graph_instance:<uuid>` instead of a document, overlay that recorded
+    /// run on its pinned definition's topology: visits, Activations, group
+    /// results, live claimants, and leaves. `--file` always names a document.
     Graph {
+        #[command(flatten)]
+        file: FileArgs,
+    },
+    /// Validate a 0.6.0 Ritual and list the reports that do not refuse it:
+    /// unhandled outcomes and failures, cohort coverage gaps, timing-dependent
+    /// reads, and per-visit work.
+    Check {
         #[command(flatten)]
         file: FileArgs,
     },
@@ -541,6 +551,7 @@ mod tests {
             Command::Validate { .. } => "validate".to_owned(),
             Command::Inspect { .. } => "inspect".to_owned(),
             Command::Graph { .. } => "graph".to_owned(),
+            Command::Check { .. } => "check".to_owned(),
             Command::Why { question, .. } => format!(
                 "why.{}",
                 match question {

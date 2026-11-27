@@ -10,112 +10,15 @@
 use super::Recorded;
 use giwri_domain::{RecordId, RecordKind};
 use giwri_engine::{AdmittedCondition, AdmittedInput};
-use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
-/// One consumer-declared Activation's recorded admission.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyAdmission {
-    /// The `AdmissionDecision` record.
-    pub decision: String,
-    /// `when`, `first_visit` or `again`.
-    pub kind: String,
-    /// The Activation's visit path (`review#2/plan#1`), empty at the root.
-    pub scope: String,
-    /// The `LoopVisit` records of that path, outermost first; a loop entry's
-    /// last is the visit it opened.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub visits: Vec<String>,
-    /// The alternative that held, one rendered condition each; empty for an
-    /// alternative with no condition (an entry, or an implicit inputs one).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub alternative: Vec<String>,
-    /// The settled facts it was admitted on.
-    pub anchors: Vec<WhyAdmittedFact>,
-    /// The fact each condition was evaluated on, in condition order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub evidence: Vec<WhyAdmissionEvidence>,
-    /// Every input position as admission pinned it: the authored inputs,
-    /// then stdin, then a loop entry's state selections.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub inputs: Vec<WhyAdmittedInput>,
-    /// The group occurrence this Activation is a member of.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<WhyGroupMembership>,
-}
-
-/// A fact named by an admission, with what it is a fact of.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyAdmittedFact {
-    pub fact: String,
-    /// The Summon, group or exhausted loop entry it is a fact of.
-    pub of: String,
-}
-
-/// The settled fact one condition read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyAdmissionEvidence {
-    pub fact: WhyAdmittedFact,
-    /// The fate that settled an Activation fact.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fate: Option<String>,
-    /// The `WakingResult` a detail or attempt test read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub waking_result: Option<String>,
-}
-
-/// One pinned input position.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyAdmittedInput {
-    pub position: usize,
-    /// `value`, `absent`, `given`, `visit_number` or `visit_limit`.
-    pub kind: String,
-    /// The producer fact a `value` reads.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fact: Option<WhyAdmittedFact>,
-    /// How a `value` was reached: `same_visit`, `previous_visit`,
-    /// `enclosing_scope` or `exited_loop`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resolution: Option<String>,
-    /// The classifier occurrence that decided a guarded position.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub guard: Option<WhyGuardProof>,
-    /// A `visit_number`'s ordinal, or a `visit_limit`'s budget.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub number: Option<u32>,
-    /// The `LoopVisit` a `visit_number` names.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub visit: Option<String>,
-}
-
-/// A guard proof as recorded.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyGuardProof {
-    pub classifier: String,
-    pub classification: String,
-    pub label: String,
-    pub selected: bool,
-}
-
-/// A member's group occurrence.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyGroupMembership {
-    pub group: String,
-    /// The occurrence's `GroupResult`, once every member settled.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub result: Option<String>,
-    /// Its order-free outcome set; empty is a resolved occurrence no
-    /// outcome holds on.
-    #[serde(default)]
-    pub outcomes: Vec<String>,
-    /// The `GroupStop` the occurrence's result names.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stop: Option<String>,
-    /// This member's recorded claims (`launch`, `cancel`, `stop`,
-    /// `settlement`), in record order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub claims: Vec<String>,
-}
+/// The recorded admission's shapes are the runtime overlay's (plan §7.4),
+/// defined once in `giwri-protocol`.
+pub use giwri_protocol::{
+    OverlayAdmission as WhyAdmission, OverlayEvidence as WhyAdmissionEvidence,
+    OverlayFact as WhyAdmittedFact, OverlayGuard as WhyGuardProof,
+    OverlayInput as WhyAdmittedInput, OverlayMembership as WhyGroupMembership,
+};
 
 impl Recorded {
     /// What a recorded fact is a fact of: an Activation's Summon, a
@@ -145,7 +48,7 @@ impl Recorded {
     }
 
     /// A visit path, rendered from its `LoopVisit` records.
-    fn visit_text(&self, visits: &[RecordId]) -> String {
+    pub(super) fn visit_text(&self, visits: &[RecordId]) -> String {
         visits
             .iter()
             .map(|id| {
@@ -162,6 +65,17 @@ impl Recorded {
 
     /// The recorded admission of one consumer-declared Activation.
     pub(super) fn admission_of(&self, activation: RecordId) -> Option<WhyAdmission> {
+        self.admission_in(activation, &|_| true)
+    }
+
+    /// The recorded admission of one consumer-declared Activation, with
+    /// its group occurrence read only from the records `visible` admits:
+    /// one selected lineage's, for the runtime overlay.
+    pub(super) fn admission_in(
+        &self,
+        activation: RecordId,
+        visible: &dyn Fn(RecordId) -> bool,
+    ) -> Option<WhyAdmission> {
         let decision = self
             .admission_decisions
             .iter()
@@ -200,7 +114,7 @@ impl Recorded {
                 .enumerate()
                 .map(|(position, pin)| self.admitted_input(position, pin))
                 .collect(),
-            group: self.membership(activation),
+            group: self.membership(activation, visible),
         })
     }
 
@@ -250,15 +164,19 @@ impl Recorded {
 
     /// The group occurrence a member belongs to: its result once recorded,
     /// and its own claims.
-    fn membership(&self, activation: RecordId) -> Option<WhyGroupMembership> {
+    fn membership(
+        &self,
+        activation: RecordId,
+        visible: &dyn Fn(RecordId) -> bool,
+    ) -> Option<WhyGroupMembership> {
         let result = self
             .group_results
             .iter()
-            .find(|result| result.members().contains(&activation));
+            .find(|result| visible(result.id()) && result.members().contains(&activation));
         let claims: Vec<_> = self
             .member_claims
             .iter()
-            .filter(|claim| claim.member() == activation)
+            .filter(|claim| visible(claim.id()) && claim.member() == activation)
             .collect();
         let group = match (result, claims.first()) {
             (Some(result), _) => result.key().group(),

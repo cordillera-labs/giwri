@@ -9,7 +9,11 @@ use crate::awaken_command::report::{ClaimantMiss, ClaimantReport, LeafReport, Ou
 use giwri_domain::{RecordId, RecordKind};
 use giwri_engine::LoopVisitRecord;
 use giwri_engine::consumer_admission::{
-    AdmissionFault, AdmissionMiss, AdmissionProjection, ConsumerScheduler, LeafAnnotation,
+    AdmissionFault, AdmissionMiss, AdmissionProjection, ConsumerScheduler, FactFamily,
+    LeafAnnotation,
+};
+use giwri_protocol::{
+    OverlayActivation, OverlayAdmission, OverlayExhaustion, OverlayResult, OverlayVisit,
 };
 use giwri_ritual::ConsumerExecutionPlan;
 use giwri_store::{ContentStore, LocalObjectStore};
@@ -217,18 +221,267 @@ pub(crate) fn branch_outcome(
     branch: &giwri_engine::BranchRecovery,
     project_root: &Path,
 ) -> Result<OutcomeReport, GiwriError> {
+    derived(content, branch, project_root, |derivation| {
+        Ok(derivation.outcome)
+    })
+}
+
+/// What the runtime overlay (plan §7.4) reads off one recorded branch
+/// beside `report`'s outcome, which it carries unchanged: the pinned
+/// definition's static topology, every visit and every admitted
+/// Activation, each sorted by visit path and node.
+pub(crate) struct BranchOverlay {
+    pub(crate) topology: giwri_protocol::StaticTopology,
+    pub(crate) outcome: OutcomeReport,
+    pub(crate) visits: Vec<OverlayVisit>,
+    pub(crate) activations: Vec<OverlayActivation>,
+}
+
+/// The runtime overlay's derivation of one recorded branch, under the same
+/// pinned plan, projection and frontier as [`branch_outcome`]. `admission`
+/// renders an admitted Activation's recorded `AdmissionDecision`.
+pub(crate) fn branch_overlay(
+    content: &ContentStore<LocalObjectStore>,
+    branch: &giwri_engine::BranchRecovery,
+    project_root: &Path,
+    admission: &dyn Fn(RecordId) -> OverlayAdmission,
+) -> Result<BranchOverlay, GiwriError> {
+    derived(content, branch, project_root, |derivation| {
+        let Derivation {
+            pinned,
+            recovered,
+            held,
+            outcome,
+        } = derivation;
+        let plan = pinned.validated.execution_plan();
+        let visits = overlay_visits(plan, &recovered, &outcome);
+        let timing = pinned.validated.timing_dependent_inputs();
+        let mut activations: Vec<OverlayActivation> = recovered
+            .facts
+            .ids()
+            .iter()
+            .filter_map(|id| {
+                let fact = recovered.facts.fact(*id)?;
+                (fact.family == FactFamily::Activation).then_some((*id, fact))
+            })
+            .map(|(id, fact)| {
+                let node = &plan.nodes()[fact.node].name;
+                let state = match (&fact.result, held.contains(&id)) {
+                    (Some(_), _) => "settled",
+                    (None, true) => "held",
+                    (None, false) => "active",
+                };
+                OverlayActivation {
+                    activation: id.to_string(),
+                    node: node.to_string(),
+                    scope: scope_text(plan, &fact.scope),
+                    state: state.to_owned(),
+                    result: fact.result.as_ref().map(|result| OverlayResult {
+                        fate: recovered
+                            .fates
+                            .get(&id)
+                            .expect("a settled Activation's fate is read beside its result")
+                            .0
+                            .to_string(),
+                        disposition: result.disposition.key().to_owned(),
+                        outcomes: result
+                            .labels
+                            .as_ref()
+                            .map(|labels| labels.iter().map(ToString::to_string).collect()),
+                    }),
+                    admission: admission(id),
+                    timing_dependent: timing
+                        .iter()
+                        .filter(|(summon, _)| summon == node)
+                        .map(|(_, position)| *position)
+                        .collect(),
+                }
+            })
+            .collect();
+        activations.sort_by(|left, right| {
+            path_key(&left.scope)
+                .cmp(&path_key(&right.scope))
+                .then_with(|| left.node.cmp(&right.node))
+        });
+        Ok(BranchOverlay {
+            topology: crate::graph_command::static_topology(pinned.validated.topology()),
+            outcome,
+            visits,
+            activations,
+        })
+    })
+}
+
+/// A rendered visit path as a sortable key: each step's entry and ordinal,
+/// so `review#10` follows `review#9`.
+pub(crate) fn path_key(path: &str) -> Vec<(&str, u32)> {
+    path.split('/')
+        .filter(|step| !step.is_empty())
+        .map(|step| {
+            let (entry, ordinal) = step
+                .rsplit_once('#')
+                .expect("a rendered visit step is `entry#ordinal`");
+            (
+                entry,
+                ordinal
+                    .parse()
+                    .expect("a rendered visit ordinal is a number"),
+            )
+        })
+        .collect()
+}
+
+/// Whether `scope` is `path` or lies within it.
+fn within(scope: &str, path: &str) -> bool {
+    scope
+        .strip_prefix(path)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// Every recorded visit with its status (plan §7.4, "the visit tree"),
+/// read off the projection and `report`'s own leaves and claimants.
+fn overlay_visits(
+    plan: &ConsumerExecutionPlan,
+    recovered: &super::Recovered,
+    outcome: &OutcomeReport,
+) -> Vec<OverlayVisit> {
+    let facts = &recovered.facts;
+    let live: Vec<&str> = outcome
+        .claimants
+        .iter()
+        .filter(|claimant| claimant.class != "closed")
+        .map(|claimant| claimant.scope.as_str())
+        .collect();
+    let mut visits: Vec<OverlayVisit> = recovered
+        .visits
+        .iter()
+        .map(|(path, record)| {
+            let (loop_index, ordinal) = *path.last().expect("a visit path names its visit");
+            let parent = &path[..path.len() - 1];
+            let mut next = parent.to_vec();
+            next.push((loop_index, ordinal + 1));
+            // A sibling visit of the same loop in the same parent visit.
+            let sibling = |scope: &[(usize, u32)]| {
+                scope.len() >= path.len()
+                    && scope[..parent.len()] == *parent
+                    && scope[parent.len()].0 == loop_index
+            };
+            let inside = |scope: &[(usize, u32)]| scope.starts_with(path);
+            let mut exhaustion = None;
+            let mut exited_by = std::collections::BTreeSet::new();
+            for id in facts.ids() {
+                let fact = facts.fact(*id).expect("a projection lists only its facts");
+                match fact.family {
+                    FactFamily::Exhaustion if fact.scope == *path => {
+                        exhaustion = Some(OverlayExhaustion {
+                            fact: id.to_string(),
+                            handled: !outcome
+                                .leaves
+                                .iter()
+                                .any(|leaf| leaf.fact == id.to_string()),
+                        });
+                    }
+                    FactFamily::Activation
+                        if !sibling(&fact.scope)
+                            && fact.anchors.iter().any(|anchor| {
+                                facts
+                                    .fact(*anchor)
+                                    .is_some_and(|anchored| inside(&anchored.scope))
+                            }) =>
+                    {
+                        exited_by.insert(plan.nodes()[fact.node].name.to_string());
+                    }
+                    _ => {}
+                }
+            }
+            let path_text = scope_text(plan, path);
+            let next_text = scope_text(plan, &next);
+            let status = if exhaustion.is_some() {
+                "exhausted"
+            } else if recovered.visits.contains_key(&next) {
+                "continued"
+            } else if !exited_by.is_empty() {
+                "exited"
+            } else if live
+                .iter()
+                .any(|scope| within(scope, &path_text) || within(scope, &next_text))
+            {
+                "running"
+            } else {
+                "ended"
+            };
+            OverlayVisit {
+                path: path_text,
+                visit: record.id().to_string(),
+                entry: plan.nodes()[plan.loops()[loop_index].entry]
+                    .name
+                    .to_string(),
+                ordinal,
+                parent: (!parent.is_empty()).then(|| scope_text(plan, parent)),
+                budget: record.budget(),
+                status: status.to_owned(),
+                exited_by: exited_by.into_iter().collect(),
+                exhaustion,
+            }
+        })
+        .collect();
+    visits.sort_by(|left, right| path_key(&left.path).cmp(&path_key(&right.path)));
+    visits
+}
+
+/// One recorded branch's derivation under its pinned run.
+struct Derivation {
+    pinned: PinnedRun,
+    recovered: super::Recovered,
+    held: HashSet<RecordId>,
+    outcome: OutcomeReport,
+}
+
+/// Derives one recorded branch's projection and §6 outcome under the run's
+/// pinned plan, and hands them to `then`.
+fn derived<T>(
+    content: &ContentStore<LocalObjectStore>,
+    branch: &giwri_engine::BranchRecovery,
+    project_root: &Path,
+    then: impl FnOnce(Derivation) -> Result<T, GiwriError>,
+) -> Result<T, GiwriError> {
     let pinned = PinnedRun::load(content, branch, project_root)?;
     let plan = pinned.validated.execution_plan();
     let ritual = pinned.validated.ritual();
-    let scheduler = pinned.scheduler().admitted_at(project_root)?;
     let recovered =
         recovered_projection(content, branch, plan, ritual).admitted_at(project_root)?;
-    outcome(
-        &scheduler,
-        plan,
-        &recovered.facts,
-        &held(branch, ritual),
-        branch.loop_visits(),
-    )
-    .admitted_at(project_root)
+    let held = held(branch, ritual);
+    let outcome = {
+        let scheduler = pinned.scheduler().admitted_at(project_root)?;
+        outcome(
+            &scheduler,
+            plan,
+            &recovered.facts,
+            &held,
+            branch.loop_visits(),
+        )
+        .admitted_at(project_root)?
+    };
+    then(Derivation {
+        pinned,
+        recovered,
+        held,
+        outcome,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{path_key, within};
+
+    #[test]
+    fn a_visit_path_is_ordered_and_contained_by_its_steps() {
+        assert_eq!(path_key(""), []);
+        assert!(path_key("review#9") < path_key("review#10"));
+        assert!(path_key("outer#1/inner#2") < path_key("outer#2"));
+        assert!(within("outer#1", "outer#1"));
+        assert!(within("outer#1/inner#1", "outer#1"));
+        assert!(!within("review#10", "review#1"));
+        assert!(!within("", "review#1"));
+    }
 }

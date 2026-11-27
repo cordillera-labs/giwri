@@ -224,7 +224,7 @@ fn an_unsafe_ambiguous_waking_holds_the_branch() {
 /// and closing on the inner exhaustion. `__CRASH__` names the one
 /// (outer, inner) visit pair — or the outer visit, for `close` — whose
 /// payload makes the cut.
-const NESTED: &str = r#"
+pub(super) const NESTED: &str = r#"
 giwri_schema = "0.6.0"
 [ritual]
 name = "nested"
@@ -574,7 +574,7 @@ fn a_relaunched_activation_is_delivered_its_recorded_pins() {
 }
 
 /// `release` waits admitted behind `a`'s cut and never crosses.
-const HELD_PUBLISH: &str = r#"
+pub(super) const HELD_PUBLISH: &str = r#"
 giwri_schema = "0.6.0"
 [ritual]
 name = "held"

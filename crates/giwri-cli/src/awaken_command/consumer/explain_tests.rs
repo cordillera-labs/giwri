@@ -33,7 +33,7 @@ fn records<T>(
         .collect()
 }
 
-fn graph_instance(root: &Path) -> String {
+pub(super) fn graph_instance(root: &Path) -> String {
     let [instance] = records(
         root,
         RecordKind::GraphInstance,
@@ -45,7 +45,7 @@ fn graph_instance(root: &Path) -> String {
 }
 
 /// `report --json`'s payload and its text.
-fn reported(root: &Path) -> (Value, String) {
+pub(super) fn reported(root: &Path) -> (Value, String) {
     let instance = graph_instance(root);
     let json = crate::why_execution_command::run_report_anchored(true, &held(root), &instance)
         .expect("the instance reports");
@@ -61,7 +61,7 @@ fn report_text_again(root: &Path) -> String {
 }
 
 /// Every Activation of one Summon, in identity (creation) order.
-fn activations(root: &Path, summon: &str) -> Vec<RecordId> {
+pub(super) fn activations(root: &Path, summon: &str) -> Vec<RecordId> {
     let mut found: Vec<RecordId> = records(
         root,
         RecordKind::Activation,
@@ -76,7 +76,7 @@ fn activations(root: &Path, summon: &str) -> Vec<RecordId> {
 }
 
 /// `why activation`'s JSON payload and text for one Activation.
-fn why(root: &Path, activation: RecordId) -> (Value, String) {
+pub(super) fn why(root: &Path, activation: RecordId) -> (Value, String) {
     let id = activation.as_uuid().to_string();
     let ask = |json| {
         crate::why_execution_command::run_anchored(
@@ -101,7 +101,7 @@ fn why(root: &Path, activation: RecordId) -> (Value, String) {
     )
 }
 
-fn find<'v>(list: &'v Value, field: &str, name: &str, scope: &str) -> &'v Value {
+pub(super) fn find<'v>(list: &'v Value, field: &str, name: &str, scope: &str) -> &'v Value {
     list.as_array()
         .unwrap()
         .iter()
@@ -119,7 +119,7 @@ fn misses(claimant: &Value) -> Vec<&str> {
         .collect()
 }
 
-const DECISIONS: &str = r#"
+pub(super) const DECISIONS: &str = r#"
 giwri_schema = "0.6.0"
 [ritual]
 name = "decisions"
@@ -491,7 +491,7 @@ when = { producer = "g", disposition = "execution_failed" }
     );
 }
 
-const QUORUM: &str = r#"
+pub(super) const QUORUM: &str = r#"
 giwri_schema = "0.6.0"
 [ritual]
 name = "quorum"
@@ -535,7 +535,7 @@ fn a_counted_group_member_names_its_result_and_no_claim() {
     assert!(leaf["fact"].as_str().unwrap().starts_with("group_result:"));
 }
 
-const RETRY: &str = r#"
+pub(super) const RETRY: &str = r#"
 giwri_schema = "0.6.0"
 [ritual]
 name = "retry"
@@ -627,7 +627,7 @@ fn a_guarded_input_is_explained_by_its_proof() {
     }
 }
 
-const FAIL_FAST: &str = r#"
+pub(super) const FAIL_FAST: &str = r#"
 giwri_schema = "0.6.0"
 [ritual]
 name = "fail-fast"

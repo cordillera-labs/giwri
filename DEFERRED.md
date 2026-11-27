@@ -40,6 +40,7 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
   - The runtime overlay on that graph: the visit tree, live classes, resolved inputs, and leaves.
   - Layout belongs to the view.
   - Optionally, later: streaming overlay updates instead of re-reading a snapshot.
+  - *Added 2026-11-27 (item 7.2):* both contracts now exist: `giwri graph <path> --json` (`StaticTopology`) and `giwri graph graph_instance:<uuid> --json` (`RuntimeOverlay`, which carries its static document). The view can be built on them.
   - *Added 2026-11-27 (phase 8):* the existing desktop viewer still renders the producer-routed static plan (`giwri_cli::load` + `inspect_payload`), which refuses a 0.6.0 Ritual. Since every shipped example is 0.6.0, `scripts/desktop-screenshot.sh` photographs the frozen 0.5.1 copy `crates/giwri-cli/tests/fixtures/legacy-0.5.1/boundary-summons.toml`. When the view renders the static topology document, point the screenshot back at `examples/boundary-summons/ritual.toml` (and the workflow's path filter with it).
 - **Why deferred:** The engine has to compute and publish the topology first, and that is what the admission plan does. The view is a consumer of the contract and adds no control semantics. Building it before the contract and the scheduler land would mean rendering a model that doesn't exist yet.
 - **Status:** Pending

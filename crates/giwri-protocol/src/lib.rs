@@ -2,7 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
+mod overlay;
 mod topology;
+pub use overlay::*;
 pub use topology::*;
 
 pub const PROTOCOL_VERSION: u32 = 1;

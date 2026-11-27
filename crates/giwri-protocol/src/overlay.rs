@@ -1,0 +1,321 @@
+//! The runtime overlay document of one recorded `GraphInstance` (plan §7.4).
+//!
+//! It is carried inside a [`crate::MachineEnvelope`] and has its own schema
+//! number, [`RUNTIME_OVERLAY_SCHEMA`]. It is a projection of the verified
+//! records of the instance's selected lineages, computed by the same code
+//! that `report` and `why activation` use, so it is never a second source of
+//! truth. Each lineage is one [`OverlayBranch`], tagged by its leaf
+//! continuation. Within a branch every list is sorted by visit path and node
+//! name, never by record identity, so an overlay whose identities are
+//! replaced by stable placeholders does not depend on completion order.
+//!
+//! The leaf, claimant and admission shapes are also `report`'s and
+//! `why activation`'s payload members: they are defined once, here, and a
+//! change to them changes this schema number.
+
+use crate::StaticTopology;
+use serde::{Deserialize, Serialize};
+
+/// The schema number of [`RuntimeOverlay`].
+pub const RUNTIME_OVERLAY_SCHEMA: u32 = 1;
+
+/// One `GraphInstance` at one verified registry snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeOverlay {
+    pub overlay_schema: u32,
+    /// The `GraphInstance` record.
+    pub graph_instance: String,
+    /// The `JsonValue` content identity of the sorted list of every record
+    /// identity the overlay was computed from: the union of its branches'
+    /// selected records. A view compares it to say whether it is stale.
+    pub snapshot: String,
+    /// The static topology of the instance's pinned definition, which every
+    /// node id below names. It is carried whole because no definition digest
+    /// exists for a 0.6 Ritual to refer to it by.
+    pub topology: StaticTopology,
+    /// One entry per selected leaf continuation, ordered by its identity
+    /// as `report` orders them.
+    pub branches: Vec<OverlayBranch>,
+}
+
+/// One selected lineage of the instance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayBranch {
+    /// The lineage's leaf `ExecutionContinuation`.
+    pub leaf_continuation: String,
+    /// Every `LoopVisit` of the lineage, by visit path.
+    pub visits: Vec<OverlayVisit>,
+    /// Every claimant not yet settled, with its live class (plan §6).
+    pub claimants: Vec<OverlayClaimant>,
+    /// Every admitted Activation, by visit path and node.
+    pub activations: Vec<OverlayActivation>,
+    /// Every group occurrence's recorded `GroupResult`.
+    pub cohorts: Vec<OverlayCohort>,
+    /// Every `GroupStop` of the lineage.
+    pub stops: Vec<OverlayStop>,
+    /// Every terminal leaf (plan §6).
+    pub leaves: Vec<OverlayLeaf>,
+}
+
+/// One loop visit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayVisit {
+    /// Its visit path (`prep#2/plan#1`).
+    pub path: String,
+    /// The `LoopVisit` record.
+    pub visit: String,
+    /// The loop's entry, a node id of the static document.
+    pub entry: String,
+    pub ordinal: u32,
+    /// The enclosing visit's path; absent at the root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// The loop's visit budget in this run.
+    pub budget: u32,
+    /// `continued` (a next visit was admitted), `exhausted`, `exited` (a
+    /// claimant outside the visit was admitted on its facts), `running`
+    /// (something in it, or its next visit, is still live), or `ended`
+    /// (none of these: nothing continued, exhausted, or exited it).
+    pub status: String,
+    /// The claimants outside the visit admitted on its facts, by node id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exited_by: Vec<String>,
+    /// The visit's `Exhaustion`, when it was the final visit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exhaustion: Option<OverlayExhaustion>,
+}
+
+/// A visit's exhaustion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayExhaustion {
+    /// The `Exhaustion` record.
+    pub fact: String,
+    /// Whether something claims it: an unhandled exhaustion is an
+    /// `exhausted` leaf.
+    pub handled: bool,
+}
+
+/// One admitted Activation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayActivation {
+    /// The `Activation` record.
+    pub activation: String,
+    /// Its Summon, a node id of the static document.
+    pub node: String,
+    /// Its visit path, empty at the root.
+    pub scope: String,
+    /// `active`, `held`, or `settled`.
+    pub state: String,
+    /// Its settled result, once settled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<OverlayResult>,
+    /// Its recorded admission, as `why activation` renders it.
+    pub admission: OverlayAdmission,
+    /// The input positions validation lists as timing-dependent (plan
+    /// §4.1, §4.8): a fail-fast stop can decide whether they are present.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timing_dependent: Vec<usize>,
+}
+
+/// A settled Activation's result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayResult {
+    /// The record that settled it: its `ActivationResolution`,
+    /// `TerminalDisposition`, or boundary `Capture`.
+    pub fate: String,
+    pub disposition: String,
+    /// Its outcome set; absent when it has no outcome contract or failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcomes: Option<Vec<String>>,
+}
+
+/// One group occurrence's result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayCohort {
+    /// The `GroupResult` record.
+    pub result: String,
+    /// The group, a node id of the static document.
+    pub group: String,
+    /// Its visit path, empty at the root.
+    pub scope: String,
+    /// Its order-free outcome set.
+    pub outcomes: Vec<String>,
+    /// Its members' Activations, each also listed among the activations
+    /// with its own final result.
+    pub members: Vec<String>,
+    /// The `GroupStop` it names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<String>,
+}
+
+/// One fail-fast stop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayStop {
+    /// The `GroupStop` record.
+    pub stop: String,
+    pub group: String,
+    /// Its occurrence's visit path, empty at the root.
+    pub scope: String,
+    /// The occurrence's common anchors.
+    pub anchors: Vec<String>,
+}
+
+/// One terminal leaf of a consumer-declared branch.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OverlayLeaf {
+    /// The fact's record identity: an `Activation`, `Exhaustion` or
+    /// `GroupResult`.
+    pub fact: String,
+    /// The Summon, group, or exhausted loop's entry it is a fact of.
+    pub node: String,
+    /// Its visit path (`review#2/plan#1`), empty at the root.
+    pub scope: String,
+    /// `success`, `failure`, `exhausted` or `blocked`.
+    pub class: String,
+    /// For `blocked`, the claimant that required it and became impossible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stranded_by: Option<String>,
+    /// For `failure`, each required input of a never-admitted consumer it
+    /// left without a value, as `consumer:producer.slot`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsatisfied: Vec<String>,
+}
+
+/// One potential claimant of a consumer-declared branch.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OverlayClaimant {
+    pub summon: String,
+    /// `when`, `first_visit` or `again`.
+    pub kind: String,
+    /// The visit path it would be admitted in, empty at the root.
+    pub scope: String,
+    /// `active`, `admissible`, `waiting`, `held` or `closed`.
+    pub class: String,
+    /// Its admitted Activation, when active or held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activation: Option<String>,
+    /// Each alternative's first miss, for a waiting or closed claimant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub misses: Vec<OverlayMiss>,
+}
+
+/// Why one alternative of a claimant does not admit it: the scheduler's
+/// own first failing check.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OverlayMiss {
+    /// The alternative's position among the claimant's alternatives.
+    pub alternative: usize,
+    /// `unselected`, `no_occurrence`, `condition_false`,
+    /// `not_continuing`, `visit_budget`, `state_unavailable` or
+    /// `input_unavailable`.
+    pub kind: String,
+    /// The settled fact a false condition was evaluated on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fact: Option<String>,
+    /// The engine's statement of the miss.
+    pub statement: String,
+}
+
+/// One consumer-declared Activation's recorded admission.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayAdmission {
+    /// The `AdmissionDecision` record.
+    pub decision: String,
+    /// `when`, `first_visit` or `again`.
+    pub kind: String,
+    /// The Activation's visit path (`review#2/plan#1`), empty at the root.
+    pub scope: String,
+    /// The `LoopVisit` records of that path, outermost first; a loop entry's
+    /// last is the visit it opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub visits: Vec<String>,
+    /// The alternative that held, one rendered condition each; empty for an
+    /// alternative with no condition (an entry, or an implicit inputs one).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternative: Vec<String>,
+    /// The settled facts it was admitted on.
+    pub anchors: Vec<OverlayFact>,
+    /// The fact each condition was evaluated on, in condition order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<OverlayEvidence>,
+    /// Every input position as admission pinned it: the authored inputs,
+    /// then stdin, then a loop entry's state selections.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<OverlayInput>,
+    /// The group occurrence this Activation is a member of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<OverlayMembership>,
+}
+
+/// A fact named by an admission, with what it is a fact of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayFact {
+    pub fact: String,
+    /// The Summon, group or exhausted loop entry it is a fact of.
+    pub of: String,
+}
+
+/// The settled fact one condition read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayEvidence {
+    pub fact: OverlayFact,
+    /// The fate that settled an Activation fact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fate: Option<String>,
+    /// The `WakingResult` a detail or attempt test read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waking_result: Option<String>,
+}
+
+/// One pinned input position.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayInput {
+    pub position: usize,
+    /// `value`, `absent`, `given`, `visit_number` or `visit_limit`.
+    pub kind: String,
+    /// The producer fact a `value` reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fact: Option<OverlayFact>,
+    /// How a `value` was reached: `same_visit`, `previous_visit`,
+    /// `enclosing_scope` or `exited_loop`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<String>,
+    /// The classifier occurrence that decided a guarded position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<OverlayGuard>,
+    /// A `visit_number`'s ordinal, or a `visit_limit`'s budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
+    /// The `LoopVisit` a `visit_number` names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visit: Option<String>,
+}
+
+/// A guard proof as recorded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayGuard {
+    pub classifier: String,
+    pub classification: String,
+    pub label: String,
+    pub selected: bool,
+}
+
+/// A member's group occurrence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayMembership {
+    pub group: String,
+    /// The occurrence's `GroupResult`, once every member settled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    /// Its order-free outcome set; empty is a resolved occurrence no
+    /// outcome holds on.
+    #[serde(default)]
+    pub outcomes: Vec<String>,
+    /// The `GroupStop` the occurrence's result names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<String>,
+    /// This member's recorded claims (`launch`, `cancel`, `stop`,
+    /// `settlement`), in record order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claims: Vec<String>,
+}

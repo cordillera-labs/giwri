@@ -5,12 +5,19 @@ grammar. The owner-approved [consumer-declared admission plan](../agent-plans/20
 specifies the replacement 0.6 surface, amended by [conditional outcome sets and causal eligibility](conditional-outcomes-and-causal-eligibility.md).
 
 A root document with `giwri_schema = "0.6.0"` is parsed and completely checked by
-`giwri validate` and `giwri graph`, and by nothing else. `giwri graph` renders
+`giwri validate`, `giwri graph`, and `giwri check`, and by nothing else. `giwri graph` renders
 the validated Ritual's static topology (plan §7.4): a text view, or under
 `--json` the canonical `StaticTopology` document (topology schema 1) with its
 nodes, edges, loops, cohorts, claimants, diagnostics, and work ceilings. It
-carries no source locations and no definition digest yet. A 0.5.1 document has
-no topology, and `giwri graph` refuses it with `schema_has_no_topology`. Every
+carries no source locations and no definition digest yet. `giwri check` lists
+that document's diagnostics, the §7.3 reports that never refuse a Ritual, and
+exits 0 for any accepted Ritual; its `--json` is the same document. Given a
+recorded `graph_instance:<uuid>` instead of a path, `giwri graph` renders the
+runtime overlay (`RuntimeOverlay`, overlay schema 1): per selected lineage,
+the visit tree, each Activation's recorded admission and result, group
+results and stops, live claimants, and leaves, beside the pinned definition's
+static document. A 0.5.1 document or instance has
+no topology, and `giwri graph` and `giwri check` refuse it with `schema_has_no_topology`. Every
 `giwri awaken` runs a 0.6.0 Ritual, and refuses before writing anything the
 forms its runtime does not execute yet (listed in the consumer-admission
 decision log, 2026-11-25, as narrowed on 2026-11-26 and 2026-11-27). `inspect`, `why`, and `ritual record` still refuse

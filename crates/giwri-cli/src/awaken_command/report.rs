@@ -95,61 +95,11 @@ pub struct OutcomeReport {
     pub claimants: Vec<ClaimantReport>,
 }
 
-/// One terminal leaf of a consumer-declared branch.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct LeafReport {
-    /// The fact's record identity: an `Activation`, `Exhaustion` or
-    /// `GroupResult`.
-    pub fact: String,
-    /// The Summon, group, or exhausted loop's entry it is a fact of.
-    pub node: String,
-    /// Its visit path (`review#2/plan#1`), empty at the root.
-    pub scope: String,
-    /// `success`, `failure`, `exhausted` or `blocked`.
-    pub class: String,
-    /// For `blocked`, the claimant that required it and became impossible.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stranded_by: Option<String>,
-    /// For `failure`, each required input of a never-admitted consumer it
-    /// left without a value, as `consumer:producer.slot`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unsatisfied: Vec<String>,
-}
-
-/// One potential claimant of a consumer-declared branch.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ClaimantReport {
-    pub summon: String,
-    /// `when`, `first_visit` or `again`.
-    pub kind: String,
-    /// The visit path it would be admitted in, empty at the root.
-    pub scope: String,
-    /// `active`, `admissible`, `waiting`, `held` or `closed`.
-    pub class: String,
-    /// Its admitted Activation, when active or held.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub activation: Option<String>,
-    /// Each alternative's first miss, for a waiting or closed claimant.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub misses: Vec<ClaimantMiss>,
-}
-
-/// Why one alternative of a claimant does not admit it: the scheduler's
-/// own first failing check.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ClaimantMiss {
-    /// The alternative's position among the claimant's alternatives.
-    pub alternative: usize,
-    /// `unselected`, `no_occurrence`, `condition_false`,
-    /// `not_continuing`, `visit_budget`, `state_unavailable` or
-    /// `input_unavailable`.
-    pub kind: String,
-    /// The settled fact a false condition was evaluated on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fact: Option<String>,
-    /// The engine's statement of the miss.
-    pub statement: String,
-}
+/// A consumer-declared branch's leaf, claimant and miss: the runtime
+/// overlay's shapes (plan §7.4), defined once in `giwri-protocol`.
+pub use giwri_protocol::{
+    OverlayClaimant as ClaimantReport, OverlayLeaf as LeafReport, OverlayMiss as ClaimantMiss,
+};
 
 /// The highest admitted visit and frozen budget for one recurrence scope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

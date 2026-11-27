@@ -10,12 +10,12 @@ use crate::document_loading::{Validated, load_for_validation};
 use giwri_domain::CanonicalJson;
 use giwri_grammar::CONSUMER_SCHEMA_VERSION;
 use giwri_protocol::{
-    MachineEnvelope, MachineWarning, STATIC_TOPOLOGY_SCHEMA, StaticTopology, TopologyActivations,
-    TopologyAlternative, TopologyAnchor, TopologyBudget, TopologyCase, TopologyCeilings,
-    TopologyClaim, TopologyCohort, TopologyCohortOutcome, TopologyCondition, TopologyCount,
-    TopologyDiagnostic, TopologyEdge, TopologyExit, TopologyFailFast, TopologyLimit, TopologyLoop,
-    TopologyNode, TopologyOutcomes, TopologyPopulation, TopologyProducer, TopologyTest,
-    TopologyThreshold,
+    MachineEnvelope, MachineWarning, RuntimeOverlay, STATIC_TOPOLOGY_SCHEMA, StaticTopology,
+    TopologyActivations, TopologyAlternative, TopologyAnchor, TopologyBudget, TopologyCase,
+    TopologyCeilings, TopologyClaim, TopologyCohort, TopologyCohortOutcome, TopologyCondition,
+    TopologyCount, TopologyDiagnostic, TopologyEdge, TopologyExit, TopologyFailFast, TopologyLimit,
+    TopologyLoop, TopologyNode, TopologyOutcomes, TopologyPopulation, TopologyProducer,
+    TopologyTest, TopologyThreshold,
 };
 use giwri_ritual as ritual;
 use std::fmt::Write as _;
@@ -33,13 +33,7 @@ pub(crate) fn graph(
     json: bool,
     warnings: Vec<MachineWarning>,
 ) -> Result<String, GiwriError> {
-    let declared = match load_for_validation(path)? {
-        Validated::ConsumerDeclared(declared) => declared,
-        Validated::Executable(_) => {
-            return Err(CliError::new("giwri_schema", CliErrorKind::SchemaHasNoTopology).into());
-        }
-    };
-    let document = static_topology(declared.ritual.topology());
+    let document = topology_of(path)?;
     Ok(if json {
         canonical(&MachineEnvelope::with_warnings(document, warnings))
     } else {
@@ -47,11 +41,64 @@ pub(crate) fn graph(
     })
 }
 
+/// `giwri check`: validates the Ritual at `path` and reports the §7.3
+/// coverage reports of the accepted Ritual. They never refuse it, so an
+/// accepted Ritual succeeds whatever they say; a refused one fails with its
+/// refusal. Under `--json` the payload is the static topology document,
+/// whose `diagnostics` are the reports.
+///
+/// # Errors
+///
+/// Returns the validation refusal, or `schema_has_no_topology` for a
+/// document on the executable 0.5 surface.
+pub(crate) fn check(
+    path: &Path,
+    json: bool,
+    warnings: Vec<MachineWarning>,
+) -> Result<String, GiwriError> {
+    let document = topology_of(path)?;
+    Ok(if json {
+        canonical(&MachineEnvelope::with_warnings(document, warnings))
+    } else {
+        check_text(&document)
+    })
+}
+
+/// The validated 0.6.0 Ritual's static topology document.
+fn topology_of(path: &Path) -> Result<StaticTopology, GiwriError> {
+    match load_for_validation(path)? {
+        Validated::ConsumerDeclared(declared) => Ok(static_topology(declared.ritual.topology())),
+        Validated::Executable(_) => {
+            Err(CliError::new("giwri_schema", CliErrorKind::SchemaHasNoTopology).into())
+        }
+    }
+}
+
+/// `check`'s text: the verdict, then one line per report. Every accepted
+/// Ritual has at least one: some Summon's `execution_failed` is always
+/// unhandled, since a handler can itself fail.
+fn check_text(document: &StaticTopology) -> String {
+    let count = document.diagnostics.len();
+    let mut view = format!(
+        "ritual {}: accepted with {count} report{}",
+        document.ritual,
+        if count == 1 { "" } else { "s" }
+    );
+    for found in &document.diagnostics {
+        let _ = write!(
+            view,
+            "\n  {} at {}: {}",
+            found.code, found.location, found.message
+        );
+    }
+    view
+}
+
 /// The RFC 8785 bytes of an envelope, through the workspace's one encoder.
-fn canonical(envelope: &MachineEnvelope<StaticTopology>) -> String {
-    let plain = serde_json::to_vec(envelope).expect("a topology envelope always serializes");
+pub(crate) fn canonical<T: serde::Serialize>(envelope: &MachineEnvelope<T>) -> String {
+    let plain = serde_json::to_vec(envelope).expect("a protocol envelope always serializes");
     let value = CanonicalJson::parse(&plain)
-        .expect("a topology holds only strings, booleans, and counts below the limits");
+        .expect("a protocol document holds only strings, booleans, and counts below the limits");
     String::from_utf8(value.to_canonical_bytes()).expect("canonical JSON is UTF-8")
 }
 
@@ -361,6 +408,111 @@ pub fn text_view(document: &StaticTopology) -> String {
         ceilings.expansion_population.limit,
     );
     view
+}
+
+/// The overlay's text view: the static view of the pinned definition, then
+/// each branch's visits, Activations, group results, stops, claimants and
+/// leaves, in the document's order.
+#[must_use]
+pub fn overlay_text(overlay: &RuntimeOverlay) -> String {
+    let mut view = text_view(&overlay.topology);
+    let _ = write!(
+        view,
+        "\n\ngraph instance {} (overlay schema {}) at snapshot {}",
+        overlay.graph_instance, overlay.overlay_schema, overlay.snapshot
+    );
+    for branch in &overlay.branches {
+        let _ = write!(view, "\n\nbranch {}:", branch.leaf_continuation);
+        for visit in &branch.visits {
+            let _ = write!(
+                view,
+                "\n  visit {} {} (budget {})",
+                visit.path, visit.status, visit.budget
+            );
+            if let Some(exhaustion) = &visit.exhaustion {
+                let handled = if exhaustion.handled {
+                    "handled"
+                } else {
+                    "unhandled"
+                };
+                let _ = write!(view, ", {handled} {}", exhaustion.fact);
+            }
+            if !visit.exited_by.is_empty() {
+                let _ = write!(view, ", exited by {}", visit.exited_by.join(", "));
+            }
+        }
+        for activation in &branch.activations {
+            let _ = write!(
+                view,
+                "\n  activation {} at {}: {}",
+                activation.node,
+                place(&activation.scope),
+                activation.state
+            );
+            if let Some(result) = &activation.result {
+                let _ = write!(view, " {}", result.disposition);
+                if let Some(outcomes) = &result.outcomes {
+                    let _ = write!(view, " [{}]", outcomes.join(", "));
+                }
+            }
+            let _ = write!(
+                view,
+                " ({}, {})",
+                activation.admission.kind, activation.activation
+            );
+        }
+        for cohort in &branch.cohorts {
+            let _ = write!(
+                view,
+                "\n  group {} at {}: [{}] of {} members",
+                cohort.group,
+                place(&cohort.scope),
+                cohort.outcomes.join(", "),
+                cohort.members.len()
+            );
+            if let Some(stop) = &cohort.stop {
+                let _ = write!(view, ", stopped by {stop}");
+            }
+        }
+        for stop in &branch.stops {
+            let _ = write!(
+                view,
+                "\n  stop of {} at {}: {}",
+                stop.group,
+                place(&stop.scope),
+                stop.stop
+            );
+        }
+        for claimant in &branch.claimants {
+            let _ = write!(
+                view,
+                "\n  {} claimant {} ({}) at {}",
+                claimant.class,
+                claimant.summon,
+                claimant.kind,
+                place(&claimant.scope)
+            );
+            for miss in &claimant.misses {
+                let _ = write!(view, "\n    {}", miss.statement);
+            }
+        }
+        for leaf in &branch.leaves {
+            let _ = write!(
+                view,
+                "\n  {} leaf {} at {}: {}",
+                leaf.class,
+                leaf.node,
+                place(&leaf.scope),
+                leaf.fact
+            );
+        }
+    }
+    view
+}
+
+/// A visit path, or the root.
+fn place(scope: &str) -> &str {
+    if scope.is_empty() { "root" } else { scope }
 }
 
 /// Loops and cohorts.

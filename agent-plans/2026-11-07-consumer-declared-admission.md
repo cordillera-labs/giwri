@@ -1385,7 +1385,8 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 - [ ] 5.1 Replace `derive_edges` and `effective_policies` (`graph_structural.rs:785-896`) with the §5.1 dependency graph and the acyclic skeleton.
 - [x] 5.2 Implement loop-forest computation (§5.2), the budgets, the work ceiling, and the nesting limit (§4.4). Choose and document the two constants.
 - [ ] 5.3 Implement DNF normalization, frontiers, decision points, continuation-only classification, and previous-visit input classification.
-- [ ] 5.4 Implement the reachable-state analysis (§7.1), the gate-anchored loop rules (§7.2), and the satisfiability checks and coverage reports (§7.3).
+- [x] 5.4 Implement the reachable-state analysis (§7.1), the gate-anchored loop rules (§7.2), and the satisfiability checks and coverage reports (§7.3).
+  - Done (2026-11-27, PR 157 slice 4): the coverage reports, landed in validation and the static document on 2026-11-25, now have their command, `giwri check` (item 7.2), which was the only remaining part.
 - [ ] 5.5 Implement group and Gather validation (§4.7–§4.9), and the template rules.
 - [x] 5.6 Implement the exact-reuse restriction on stateless retry (§4.4).
 - [ ] 5.7 Produce the static topology document (§7.4) from validation's own results, as `giwri-protocol` types with their own version.
@@ -1412,7 +1413,8 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 
 - [ ] 7.1 Change `why`, `report`, and `resume` to render admissions, anchors, alternatives, visit paths, groups, absences, and leaves.
   - Progress (2026-11-27, PR 157 slice 2): `report`, `awaken`/`resume` outcomes and `why activation` render admissions, anchors, alternatives, evidence, visit paths, pinned inputs and absences (with resolution kinds and guard proofs), group results, stops and member claims, and §6's derived leaves and claimant classes (`ConsumerScheduler::frontier`; the §6 half of 6.6). Remaining: a `why` question for `Exhaustion`/`GroupResult`/`GroupStop` ids, visit paths in `why graph-instance`, and sibling-lineage coverage through the CLI. See the decision log's 2026-11-27 slice 2 entry.
-- [ ] 7.2 Add `giwri graph`, with text and `--format json` output for both the static document and the runtime overlay (§7.4). Add the `giwri check` coverage reports (§7.3), including their JSON form.
+- [x] 7.2 Add `giwri graph`, with text and `--format json` output for both the static document and the runtime overlay (§7.4). Add the `giwri check` coverage reports (§7.3), including their JSON form.
+  - Done (2026-11-27, PR 157 slice 4): `giwri graph <path>` (static, landed 2026-11-25) and `giwri graph graph_instance:<uuid>` (the `RuntimeOverlay` document, overlay schema 1, one branch per leaf continuation, computed from `report`'s derived frontier and `why activation`'s recorded admissions) under the global `--json` (Y12); `giwri check <path>` lists the §7.3 reports, and its JSON is the static document. The overlay carries the pinned definition's static document instead of a definition digest, and neither document has source locations; both remain under 5.7. Normalized golden overlays remain under 1.5. See the decision log's 2026-11-27 slice 4 entry.
 
 ### Phase 8 — Examples and migration
 

@@ -222,7 +222,11 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         } => return dispatch_store_stats(&cli, out, err),
         Command::Validate { file } => (file, DocumentCommand::Validate),
         Command::Inspect { file } => (file, DocumentCommand::Inspect),
-        Command::Graph { file } => (file, DocumentCommand::Graph),
+        Command::Graph { file } => match file.record_id() {
+            Some(graph_instance) => return dispatch_overlay(&cli, graph_instance, out, err),
+            None => (file, DocumentCommand::Graph),
+        },
+        Command::Check { file } => (file, DocumentCommand::Check),
         // The `why` family splits here rather than downstream. A
         // recorded-history question names no Ritual document and reads
         // `--project` as the project root the engine substrate lives beneath,
@@ -290,6 +294,7 @@ enum DocumentCommand<'a> {
     Validate,
     Inspect,
     Graph,
+    Check,
     Why(StaticQuestion<'a>),
 }
 
@@ -599,9 +604,22 @@ fn dispatch_resume(
     render_awaken_result(render_json, result, warnings, out, err)
 }
 
-fn dispatch_report(
+fn dispatch_report(cli: &Cli, id: &str, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    let answer = crate::why_execution_command::run_report_anchored;
+    dispatch_recorded_instance(cli, id, answer, out, err)
+}
+
+fn dispatch_overlay(cli: &Cli, id: &str, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    let answer = crate::why_execution_command::run_graph_overlay_anchored;
+    dispatch_recorded_instance(cli, id, answer, out, err)
+}
+
+/// `report` and `graph <graph-instance>`: one question about a recorded
+/// `GraphInstance`, read from the project root.
+fn dispatch_recorded_instance(
     cli: &Cli,
     graph_instance: &str,
+    answer: fn(bool, &giwri_engine::ProjectAnchor, &str) -> Result<String, GiwriError>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
@@ -609,7 +627,7 @@ fn dispatch_report(
         Ok(anchored) => anchored,
         Err(reported) => return reported,
     };
-    match crate::why_execution_command::run_report_anchored(cli.json, &anchored, graph_instance) {
+    match answer(cli.json, &anchored, graph_instance) {
         Ok(rendered) => {
             let _ = writeln!(out, "{rendered}");
             ExitCode::from(EXIT_SUCCESS)
@@ -985,6 +1003,7 @@ fn run_command(
             }
         }),
         DocumentCommand::Graph => crate::graph_command::graph(path, json, warnings),
+        DocumentCommand::Check => crate::graph_command::check(path, json, warnings),
         DocumentCommand::Inspect => {
             let loaded = load(path)?;
             let payload = inspect_payload(&loaded);

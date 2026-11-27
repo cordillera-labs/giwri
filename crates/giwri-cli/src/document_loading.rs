@@ -138,6 +138,17 @@ pub struct FileArgs {
 }
 
 impl FileArgs {
+    /// The positional argument, when it is a typed record identity rather
+    /// than a path: `graph` overlays a recorded `GraphInstance` named this
+    /// way. `--file` always names a document.
+    #[must_use]
+    pub fn record_id(&self) -> Option<&str> {
+        self.path
+            .as_deref()
+            .and_then(std::path::Path::to_str)
+            .filter(|value| self.file.is_none() && value.parse::<giwri_domain::RecordId>().is_ok())
+    }
+
     /// Resolves the one Ritual document path this invocation named.
     ///
     /// # Errors

@@ -2647,17 +2647,7 @@ pub fn explain_graph_instance_outcome(
     value: &str,
     project_root: &std::path::Path,
 ) -> Result<GraphInstanceOutcomeReport, GiwriError> {
-    let location = "report.graph-instance";
-    let (id, instance) = resolve_graph_instance(recorded, value, location)?;
-    validate_revision_association(recorded, instance, location)?;
-    let _ = graph_instance_links(recorded, id, instance, location)?;
-    let branches = giwri_engine::reconstruct_branches_from_snapshot(
-        recorded.content.as_ref(),
-        &recorded.snapshot,
-        id,
-        &Promised::nothing(),
-    )
-    .map_err(|error| unreadable(location, &error))?;
+    let (id, instance, branches) = instance_branches(recorded, value, "report.graph-instance")?;
     if instance.is_consumer_declared() {
         // Plan §6: a consumer-declared branch's leaves and frontier are
         // derived from its facts under the pinned plan, never read off
@@ -2693,6 +2683,33 @@ pub fn explain_graph_instance_outcome(
         outcome: crate::awaken_command::OutcomeReport::from_branches(&branches),
         branches: leaf_outcomes,
     })
+}
+
+/// One named `GraphInstance`, checked as `report` checks it, and every
+/// selected leaf branch of it from the one snapshot `recorded` read.
+fn instance_branches<'a>(
+    recorded: &'a Recorded,
+    value: &str,
+    location: &str,
+) -> Result<
+    (
+        RecordId,
+        &'a GraphInstanceRecord,
+        Vec<giwri_engine::BranchRecovery>,
+    ),
+    GiwriError,
+> {
+    let (id, instance) = resolve_graph_instance(recorded, value, location)?;
+    validate_revision_association(recorded, instance, location)?;
+    let _ = graph_instance_links(recorded, id, instance, location)?;
+    let branches = giwri_engine::reconstruct_branches_from_snapshot(
+        recorded.content.as_ref(),
+        &recorded.snapshot,
+        id,
+        &Promised::nothing(),
+    )
+    .map_err(|error| unreadable(location, &error))?;
+    Ok((id, instance, branches))
 }
 
 fn graph_instance_continuations(
@@ -2781,6 +2798,8 @@ fn load_graph_instance_invocation_arguments(
 }
 
 mod admission;
+mod overlay;
+pub(crate) use overlay::run_graph_overlay_anchored;
 
 /// How text output names the pins a consumer-declared instance has none of.
 const CONSUMER_SURFACE: &str = "consumer-declared";
