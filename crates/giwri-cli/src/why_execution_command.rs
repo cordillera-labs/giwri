@@ -38,7 +38,9 @@
 //! `ambiguous_retry` policy the Waking itself recorded, and never as a
 //! failure, a timeout, or an attempt that did not run.
 
-use crate::awaken_command::{GraphInstanceOutcomeReport, LeafOutcomeReport};
+use crate::awaken_command::{
+    GraphInstanceOutcomeReport, LeafOutcomeReport, consumer_branch_outcome,
+};
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::publish_transition::PublishTransition;
@@ -59,6 +61,7 @@ use giwri_engine::{
     TerminalOccurrenceCause, TerminalOccurrencePath, TerminalOccurrenceRecord, Waking,
     WakingResultEvidence, relation_keyword,
 };
+use giwri_engine::{AdmissionRecord, ExhaustionRecord, GroupResultRecord, MemberClaimRecord};
 use giwri_history::{HistoryClosure, HistoryIdentity, RitualRevisionId};
 use giwri_ritual::ProducerKind;
 use giwri_store::{
@@ -1055,10 +1058,10 @@ pub struct Recorded {
     join_decisions: Vec<JoinDecisionRecord>,
     terminal_occurrences: Vec<TerminalOccurrenceRecord>,
     /// The consumer-declared (0.6) families `why activation` renders.
-    admission_decisions: Vec<giwri_engine::AdmissionRecord>,
-    exhaustions: Vec<giwri_engine::ExhaustionRecord>,
-    group_results: Vec<giwri_engine::GroupResultRecord>,
-    member_claims: Vec<giwri_engine::MemberClaimRecord>,
+    admission_decisions: Vec<AdmissionRecord>,
+    exhaustions: Vec<ExhaustionRecord>,
+    group_results: Vec<GroupResultRecord>,
+    member_claims: Vec<MemberClaimRecord>,
     snapshot: Vec<RegisteredRecord>,
     frontier: ExecutionFrontier,
     definition_history: HistoryClosure,
@@ -1168,10 +1171,6 @@ impl Recorded {
     /// Reads every family this surface can answer from, through the ordinary
     /// trusted reads, and classifies the frontier through the one
     /// implementation of the inferred-state table.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one read per recorded family this surface answers from, each one line"
-    )]
     fn read(location: &str, anchored: &ProjectAnchor) -> Result<Self, GiwriError> {
         // Opened through the anchor's descriptor pathname, so both handles are
         // the same project's — and located by the name the operator spelled,
@@ -1242,22 +1241,11 @@ impl Recorded {
             RecordKind::TerminalOccurrence,
             TerminalOccurrenceRecord::decode,
         )?;
-        let admission_decisions = reads.family(
-            RecordKind::AdmissionDecision,
-            giwri_engine::AdmissionRecord::decode,
-        )?;
-        let exhaustions = reads.family(
-            RecordKind::Exhaustion,
-            giwri_engine::ExhaustionRecord::decode,
-        )?;
-        let group_results = reads.family(
-            RecordKind::GroupResult,
-            giwri_engine::GroupResultRecord::decode,
-        )?;
-        let member_claims = reads.family(
-            RecordKind::MemberClaim,
-            giwri_engine::MemberClaimRecord::decode,
-        )?;
+        let admission_decisions =
+            reads.family(RecordKind::AdmissionDecision, AdmissionRecord::decode)?;
+        let exhaustions = reads.family(RecordKind::Exhaustion, ExhaustionRecord::decode)?;
+        let group_results = reads.family(RecordKind::GroupResult, GroupResultRecord::decode)?;
+        let member_claims = reads.family(RecordKind::MemberClaim, MemberClaimRecord::decode)?;
         let definition_history = giwri_history::load_history(reads.content, &registry)
             .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
         Ok(Self {
@@ -2675,14 +2663,12 @@ pub fn explain_graph_instance_outcome(
         // derived from its facts under the pinned plan, never read off
         // producer-routed terminal occurrences, which it does not write.
         let mut leaf_outcomes = Vec::with_capacity(branches.len());
+        let content = recorded.content.as_ref();
         for branch in &branches {
+            let outcome = consumer_branch_outcome(content, branch, project_root)?;
             leaf_outcomes.push(LeafOutcomeReport {
                 leaf_continuation: continuation_record_id(branch.continuation()).to_string(),
-                outcome: crate::awaken_command::consumer_branch_outcome(
-                    recorded.content.as_ref(),
-                    branch,
-                    project_root,
-                )?,
+                outcome,
             });
         }
         let outcomes: Vec<_> = leaf_outcomes

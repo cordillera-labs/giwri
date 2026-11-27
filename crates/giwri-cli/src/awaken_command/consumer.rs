@@ -2493,13 +2493,14 @@ impl PinnedRun {
             .text()
             .and_then(|bytes| EffectiveConfigurationSnapshot::decode(&bytes).text())
             .map_err(&refuse)?;
-        let (invocation_values, invocation_record) = super::resume::load_pinned_invocation_facts(
+        let pinned = super::resume::load_pinned_invocation_facts(
             content,
             branch.invocation_values_record(),
             &effective,
             &validated.ritual().arguments,
             project_root,
-        )?;
+        );
+        let (invocation_values, invocation_record) = pinned?;
         Ok(Self {
             validated,
             invocation_values,
