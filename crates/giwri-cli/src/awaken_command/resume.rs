@@ -502,13 +502,15 @@ pub(super) fn project_resumable_branch(
             format!("{}; no child continuation was admitted", blocked.state()),
         ));
     }
-    if let Some(publish) = unresolved_publish_activation(branch, |summon| {
+    if let Some(publish) = unresolved_publish_activations(branch, |summon| {
         graph.ritual().summons.get(summon).is_some_and(|summon| {
             summon
                 .boundary()
                 .is_some_and(|boundary| matches!(boundary, BoundarySummon::Publish(_)))
         })
-    }) {
+    })
+    .next()
+    {
         return Err(graph_instance_admission_error(
             project_root,
             format!(
@@ -552,13 +554,13 @@ pub(super) fn project_resumable_branch(
     Ok((projection, has_work))
 }
 
-/// The first unresolved Activation of a Summon `is_publish` names: a Publish
+/// Every unresolved Activation of a Summon `is_publish` names: a Publish
 /// that may have changed the project before its outcome was recorded.
-pub(super) fn unresolved_publish_activation(
-    branch: &giwri_engine::BranchRecovery,
-    is_publish: impl Fn(&Name) -> bool,
-) -> Option<&giwri_engine::ActivationFrontier> {
-    branch.frontier().unresolved().find(|frontier| {
+pub(super) fn unresolved_publish_activations<'b>(
+    branch: &'b giwri_engine::BranchRecovery,
+    is_publish: impl Fn(&Name) -> bool + 'b,
+) -> impl Iterator<Item = &'b giwri_engine::ActivationFrontier> {
+    branch.frontier().unresolved().filter(move |frontier| {
         branch
             .activation_records()
             .iter()

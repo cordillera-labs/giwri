@@ -11,6 +11,7 @@ use giwri_protocol::EventEnvelope;
 use giwri_sandbox::SandboxKind;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
 use std::io::Write;
 
 /// One Activation's outcome, as reported to `--json`/`--events`.
@@ -82,6 +83,72 @@ pub struct OutcomeReport {
     /// remains open. This is provisional, not a terminal path reduction.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub provisional_success_fraction: Option<String>,
+    /// A consumer-declared (0.6) branch's terminal leaves (plan §6), each a
+    /// settled fact nothing claims. Absent for a producer-routed branch,
+    /// whose leaves are its recorded terminal occurrences.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leaves: Vec<LeafReport>,
+    /// A consumer-declared branch's potential claimants not yet settled,
+    /// each with its live class and, unless active or held, why each of its
+    /// alternatives does not admit it. Absent for a producer-routed branch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claimants: Vec<ClaimantReport>,
+}
+
+/// One terminal leaf of a consumer-declared branch.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LeafReport {
+    /// The fact's record identity: an `Activation`, `Exhaustion` or
+    /// `GroupResult`.
+    pub fact: String,
+    /// The Summon, group, or exhausted loop's entry it is a fact of.
+    pub node: String,
+    /// Its visit path (`review#2/plan#1`), empty at the root.
+    pub scope: String,
+    /// `success`, `failure`, `exhausted` or `blocked`.
+    pub class: String,
+    /// For `blocked`, the claimant that required it and became impossible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stranded_by: Option<String>,
+    /// For `failure`, each required input of a never-admitted consumer it
+    /// left without a value, as `consumer:producer.slot`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsatisfied: Vec<String>,
+}
+
+/// One potential claimant of a consumer-declared branch.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ClaimantReport {
+    pub summon: String,
+    /// `when`, `first_visit` or `again`.
+    pub kind: String,
+    /// The visit path it would be admitted in, empty at the root.
+    pub scope: String,
+    /// `active`, `admissible`, `waiting`, `held` or `closed`.
+    pub class: String,
+    /// Its admitted Activation, when active or held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activation: Option<String>,
+    /// Each alternative's first miss, for a waiting or closed claimant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub misses: Vec<ClaimantMiss>,
+}
+
+/// Why one alternative of a claimant does not admit it: the scheduler's
+/// own first failing check.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ClaimantMiss {
+    /// The alternative's position among the claimant's alternatives.
+    pub alternative: usize,
+    /// `unselected`, `no_occurrence`, `condition_false`,
+    /// `not_continuing`, `visit_budget`, `state_unavailable` or
+    /// `input_unavailable`.
+    pub kind: String,
+    /// The settled fact a false condition was evaluated on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fact: Option<String>,
+    /// The engine's statement of the miss.
+    pub statement: String,
 }
 
 /// The highest admitted visit and frozen budget for one recurrence scope.
@@ -104,25 +171,24 @@ pub enum OutcomeFrontier {
 }
 
 impl OutcomeReport {
-    pub(crate) fn from_branch(branch: &BranchRecovery) -> Self {
-        let (successes, failures, exhausted, blocked) = terminal_counts(branch);
-        let pending = pending_paths(branch);
-        let cycles = cycle_progress(branch);
-        let ambiguous = ambiguous_pending_attempts(branch).len();
-        let open = pending > 0;
+    /// One report from its counts; the frontier and fractions follow.
+    fn assemble(
+        cycles: Vec<CycleProgress>,
+        successes: usize,
+        failures: usize,
+        ambiguous: usize,
+        pending: usize,
+        exhausted: usize,
+        blocked: usize,
+    ) -> Self {
         let total = successes + failures + ambiguous;
-        let frontier = if open {
+        let frontier = if pending > 0 {
             OutcomeFrontier::Open
         } else if total == 0 {
             OutcomeFrontier::Unfinished
         } else {
             OutcomeFrontier::Closed
         };
-        let success_fraction =
-            (frontier == OutcomeFrontier::Closed).then(|| format!("{successes}/{total}"));
-        let provisional_success_fraction = (frontier == OutcomeFrontier::Open && total > 0)
-            .then(|| format!("{successes}/{total}"));
-
         Self {
             frontier,
             cycles,
@@ -132,8 +198,59 @@ impl OutcomeReport {
             pending,
             exhausted,
             blocked,
-            success_fraction,
-            provisional_success_fraction,
+            success_fraction: (frontier == OutcomeFrontier::Closed)
+                .then(|| format!("{successes}/{total}")),
+            provisional_success_fraction: (frontier == OutcomeFrontier::Open && total > 0)
+                .then(|| format!("{successes}/{total}")),
+            leaves: Vec::new(),
+            claimants: Vec::new(),
+        }
+    }
+
+    pub(crate) fn from_branch(branch: &BranchRecovery) -> Self {
+        let (successes, failures, exhausted, blocked) = terminal_counts(branch);
+        Self::assemble(
+            cycle_progress(branch.loop_visits()),
+            successes,
+            failures,
+            ambiguous_pending_attempts(branch).len(),
+            pending_paths(branch),
+            exhausted,
+            blocked,
+        )
+    }
+
+    /// A consumer-declared branch's report, from its derived leaves and
+    /// claimants (plan §6): a held claimant is an ambiguous outcome, and
+    /// every claimant not closed is pending.
+    pub(crate) fn of_consumer(
+        cycles: Vec<CycleProgress>,
+        leaves: Vec<LeafReport>,
+        claimants: Vec<ClaimantReport>,
+    ) -> Self {
+        let class = |name: &str| leaves.iter().filter(|leaf| leaf.class == name).count();
+        let successes = class("success");
+        let held = claimants
+            .iter()
+            .filter(|claimant| claimant.class == "held")
+            .count();
+        let pending = claimants
+            .iter()
+            .filter(|claimant| claimant.class != "closed")
+            .count();
+        let report = Self::assemble(
+            cycles,
+            successes,
+            leaves.len() - successes,
+            held,
+            pending,
+            class("exhausted"),
+            class("blocked"),
+        );
+        Self {
+            leaves,
+            claimants,
+            ..report
         }
     }
 
@@ -150,47 +267,51 @@ impl OutcomeReport {
             }
             pending.extend(pending_path_keys(branch));
             ambiguous_attempts.extend(ambiguous_pending_attempts(branch));
-            for cycle in cycle_progress(branch) {
+            for cycle in cycle_progress(branch.loop_visits()) {
                 merge_cycle_progress(&mut cycles, cycle);
             }
         }
-        let successes = terminal_occurrences
-            .values()
-            .filter(|category| **category == TerminalOccurrenceCategory::Success)
-            .count();
-        let exhausted = terminal_occurrences
-            .values()
-            .filter(|category| **category == TerminalOccurrenceCategory::Exhausted)
-            .count();
-        let blocked = terminal_occurrences
-            .values()
-            .filter(|category| **category == TerminalOccurrenceCategory::Blocked)
-            .count();
-        let failures = terminal_occurrences.len().saturating_sub(successes);
-        let ambiguous = ambiguous_attempts.len();
-        let pending = pending.len();
-        let total = successes + failures + ambiguous;
-        let frontier = if pending > 0 {
-            OutcomeFrontier::Open
-        } else if total == 0 {
-            OutcomeFrontier::Unfinished
-        } else {
-            OutcomeFrontier::Closed
+        let count = |category: TerminalOccurrenceCategory| {
+            terminal_occurrences
+                .values()
+                .filter(|recorded| **recorded == category)
+                .count()
         };
-        Self {
-            frontier,
-            cycles: cycles.into_values().collect(),
+        let successes = count(TerminalOccurrenceCategory::Success);
+        Self::assemble(
+            cycles.into_values().collect(),
             successes,
-            failures,
-            ambiguous,
-            pending,
-            exhausted,
-            blocked,
-            success_fraction: (frontier == OutcomeFrontier::Closed)
-                .then(|| format!("{successes}/{total}")),
-            provisional_success_fraction: (frontier == OutcomeFrontier::Open && total > 0)
-                .then(|| format!("{successes}/{total}")),
+            terminal_occurrences.len().saturating_sub(successes),
+            ambiguous_attempts.len(),
+            pending.len(),
+            count(TerminalOccurrenceCategory::Exhausted),
+            count(TerminalOccurrenceCategory::Blocked),
+        )
+    }
+
+    /// The instance-level report of consumer-declared leaf branches: their
+    /// leaves and claimants united, a fact shared by sibling lineages
+    /// counted once.
+    pub(crate) fn of_consumer_branches(branches: &[Self]) -> Self {
+        let mut cycles = BTreeMap::new();
+        let mut leaves = Vec::new();
+        let mut claimants = Vec::new();
+        for branch in branches {
+            for cycle in &branch.cycles {
+                merge_cycle_progress(&mut cycles, cycle.clone());
+            }
+            for leaf in &branch.leaves {
+                if !leaves.contains(leaf) {
+                    leaves.push(leaf.clone());
+                }
+            }
+            for claimant in &branch.claimants {
+                if !claimants.contains(claimant) {
+                    claimants.push(claimant.clone());
+                }
+            }
         }
+        Self::of_consumer(cycles.into_values().collect(), leaves, claimants)
     }
 }
 
@@ -225,9 +346,12 @@ pub struct LeafOutcomeReport {
     pub outcome: OutcomeReport,
 }
 
-fn cycle_progress(branch: &BranchRecovery) -> Vec<CycleProgress> {
+/// The highest recorded visit of each loop, from its `LoopVisit` records.
+pub(super) fn cycle_progress<'v>(
+    visits: impl IntoIterator<Item = &'v giwri_engine::LoopVisitRecord>,
+) -> Vec<CycleProgress> {
     let mut cycles = std::collections::BTreeMap::new();
-    for visit in branch.loop_visits() {
+    for visit in visits {
         let key = (
             visit.scope_continuation().to_string(),
             visit.cycle_entry().as_str().to_owned(),
@@ -424,8 +548,54 @@ pub(crate) fn render_graph_instance_outcome(answer: &GraphInstanceOutcomeReport)
             branch.leaf_continuation,
             outcome_summary("branch", &branch.outcome)
         ));
+        render_consumer_frontier(&branch.outcome, &mut lines);
     }
     lines.join("\n")
+}
+
+/// A visit path as text, naming the root.
+fn scope_or_root(scope: &str) -> &str {
+    if scope.is_empty() { "root" } else { scope }
+}
+
+/// A consumer-declared branch's leaves and claimants (plan §6), one line
+/// each, every miss beneath its claimant.
+fn render_consumer_frontier(outcome: &OutcomeReport, lines: &mut Vec<String>) {
+    for leaf in &outcome.leaves {
+        let mut line = format!(
+            "    {} leaf '{}' at {}: {}",
+            leaf.class,
+            leaf.node,
+            scope_or_root(&leaf.scope),
+            leaf.fact
+        );
+        if let Some(claimant) = &leaf.stranded_by {
+            let _ = write!(line, " (stranded: '{claimant}' became impossible)");
+        }
+        for gap in &leaf.unsatisfied {
+            let _ = write!(line, " (unsatisfied {gap})");
+        }
+        lines.push(line);
+    }
+    for claimant in &outcome.claimants {
+        let mut line = format!(
+            "    {} claimant '{}' ({}) at {}",
+            claimant.class,
+            claimant.summon,
+            claimant.kind,
+            scope_or_root(&claimant.scope)
+        );
+        if let Some(activation) = &claimant.activation {
+            let _ = write!(line, ": {activation}");
+        }
+        lines.push(line);
+        for miss in &claimant.misses {
+            lines.push(format!(
+                "      alternative {}: {}",
+                miss.alternative, miss.statement
+            ));
+        }
+    }
 }
 
 fn outcome_summary(subject: &str, outcome: &OutcomeReport) -> String {
@@ -764,6 +934,8 @@ mod tests {
             blocked: 0,
             success_fraction: success_fraction.map(str::to_owned),
             provisional_success_fraction: provisional_success_fraction.map(str::to_owned),
+            leaves: Vec::new(),
+            claimants: Vec::new(),
         }
     }
 
@@ -1320,5 +1492,60 @@ mod tests {
         )
         .unwrap();
         assert!(!super::activation_was_skipped(&admitted));
+    }
+
+    /// Sibling lineages share the facts recorded before they forked: the
+    /// instance-level report counts a shared leaf, and lists a shared
+    /// claimant, once, while each lineage keeps its own.
+    #[test]
+    fn consumer_branches_unite_into_one_instance_outcome() {
+        let leaf = |fact: &str, class: &str| super::LeafReport {
+            fact: fact.to_owned(),
+            node: "n".to_owned(),
+            scope: String::new(),
+            class: class.to_owned(),
+            stranded_by: None,
+            unsatisfied: Vec::new(),
+        };
+        let closed = super::ClaimantReport {
+            summon: "never".to_owned(),
+            kind: "when".to_owned(),
+            scope: String::new(),
+            class: "closed".to_owned(),
+            activation: None,
+            misses: Vec::new(),
+        };
+        let cycle = |visit| CycleProgress {
+            scope_continuation: "c".to_owned(),
+            entry: "loop".to_owned(),
+            current_visit: visit,
+            budget: 3,
+        };
+        let one = OutcomeReport::of_consumer(
+            vec![cycle(1)],
+            vec![leaf("shared", "success"), leaf("one", "blocked")],
+            vec![closed.clone()],
+        );
+        let two = OutcomeReport::of_consumer(
+            vec![cycle(2)],
+            vec![leaf("shared", "success"), leaf("two", "exhausted")],
+            vec![closed],
+        );
+        assert_eq!((one.successes, one.failures, one.blocked), (1, 1, 1));
+        let united = OutcomeReport::of_consumer_branches(&[one, two]);
+        assert_eq!(united.leaves.len(), 3);
+        assert_eq!(united.claimants.len(), 1);
+        assert_eq!(
+            (
+                united.successes,
+                united.failures,
+                united.exhausted,
+                united.blocked
+            ),
+            (1, 2, 1, 1)
+        );
+        assert_eq!(united.frontier, OutcomeFrontier::Closed);
+        assert_eq!(united.success_fraction.as_deref(), Some("1/3"));
+        assert_eq!(united.cycles, vec![cycle(2)]);
     }
 }

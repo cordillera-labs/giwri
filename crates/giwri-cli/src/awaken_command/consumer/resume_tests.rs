@@ -36,7 +36,7 @@ fn bodies(root: &Path, kind: RecordKind) -> Vec<Vec<u8>> {
 
 /// Run `text` until a payload creates `marker`, then refuse every
 /// registry transaction: the run stops there.
-fn interrupted(root: &Path, text: &str, marker: &Path, entry: &[String]) {
+pub(super) fn interrupted(root: &Path, text: &str, marker: &Path, entry: &[String]) {
     let path = write_ritual(root, text);
     let search = crate::local_config::LocalConfigSearch::of_this_process();
     let mut choose = unlinked_association_answer;
@@ -63,7 +63,7 @@ fn interrupted(root: &Path, text: &str, marker: &Path, entry: &[String]) {
 }
 
 /// Resume one continuation.
-fn resume_at(
+pub(super) fn resume_at(
     root: &Path,
     continuation: ExecutionContinuationId,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
@@ -78,7 +78,7 @@ fn resume_at(
 }
 
 /// The child continuation a resume admitted.
-fn child_of(payload: &AwakenPayload) -> ExecutionContinuationId {
+pub(super) fn child_of(payload: &AwakenPayload) -> ExecutionContinuationId {
     let child: RecordId = payload
         .resume
         .as_ref()

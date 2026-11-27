@@ -238,33 +238,6 @@ impl AdmissionProjection {
         &self.order
     }
 
-    /// The leaf classification: facts no other fact anchors on or reads,
-    /// as (successes, failures, pending). An unconsumed `Exhaustion` is a
-    /// failure: the loop ran out and nothing handled it.
-    #[must_use]
-    pub fn leaves(&self) -> (u64, u64, u64) {
-        let referenced: HashSet<RecordId> = self
-            .facts
-            .values()
-            .flat_map(|fact| fact.anchors.iter().chain(&fact.reads).copied())
-            .collect();
-        let mut tally = (0, 0, 0);
-        for id in self.order.iter().filter(|id| !referenced.contains(id)) {
-            let fact = &self.facts[id];
-            match &fact.result {
-                None => tally.2 += 1,
-                Some(result)
-                    if fact.family != FactFamily::Exhaustion
-                        && result.disposition == Disposition::Resolved =>
-                {
-                    tally.0 += 1;
-                }
-                Some(_) => tally.1 += 1,
-            }
-        }
-        tally
-    }
-
     fn activations(&self) -> usize {
         self.facts
             .values()
@@ -384,6 +357,71 @@ pub struct PlannedAdmission {
     /// A loop entry's state selections, in declared order, as
     /// [`PinnedInput::Fact`] or [`PinnedInput::Given`].
     pub states: Vec<PinnedInput>,
+}
+
+/// The first thing that keeps one admission alternative from holding, in
+/// the order the step checks: its frontier facts, its atoms, a
+/// continuation-only member's continuation, a loop entry's state, then its
+/// inputs. It is the step's own evaluation, reported instead of dropped, so
+/// an explanation of a non-admission can never disagree with the decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdmissionMiss {
+    /// The entry was not selected by the invocation.
+    Unselected,
+    /// The producer has no settled fact the claimant can anchor on or reach.
+    NoOccurrence { producer: usize },
+    /// Atom `atom` of the alternative is false on the settled `fact`.
+    ConditionFalse { atom: usize, fact: RecordId },
+    /// A continuation-only member's visit does not continue.
+    NotContinuing,
+    /// The loop entry's next visit would pass its visit budget.
+    VisitBudget { budget: u32 },
+    /// The selected source of the entry's state `state` is not resolved.
+    StateUnavailable { state: usize },
+    /// Required input `input` cannot be pinned.
+    InputUnavailable { input: usize },
+}
+
+/// One potential admission the step evaluates: a consumer, why, which of
+/// its alternatives, the scope its frontier is evaluated in, and the scope
+/// it would be admitted in.
+#[derive(Debug, Clone, Copy)]
+struct Claim<'s> {
+    consumer: usize,
+    kind: AdmissionKind,
+    alternative: usize,
+    evaluation: &'s [(usize, u32)],
+    scope: &'s [(usize, u32)],
+}
+
+/// What one evaluation on one anchor combination finds.
+enum Assessed {
+    /// The admission is already recorded, or decided in this step.
+    Recorded,
+    /// The admission this combination makes.
+    Admit(PlannedAdmission),
+    /// What does not hold.
+    Miss(AdmissionMiss),
+}
+
+/// The source a loop entry's state selects for a visit admitted as `kind`:
+/// `previous` for a later visit, `initial` for the first.
+fn state_source(state: &giwri_ritual::PlanState, kind: AdmissionKind) -> &PlanSource {
+    if kind == AdmissionKind::Again {
+        &state.previous
+    } else {
+        &state.initial
+    }
+}
+
+/// Whether one atom's test holds on a settled result.
+fn atom_holds(test: &PlanTest, result: &SettledResult) -> bool {
+    match test {
+        PlanTest::Labels(labels) => labels.iter().any(|label| result.has_label(label)),
+        PlanTest::Disposition(disposition) => result.disposition == *disposition,
+        PlanTest::Observed(test) => result.tests.contains(test),
+        PlanTest::Settled => true,
+    }
 }
 
 /// One fact the step decided to record.
@@ -665,7 +703,7 @@ impl<'plan> ConsumerScheduler<'plan> {
         }
     }
 
-    /// The fact each atom holds on, or `None` when one does not hold.
+    /// The fact each atom holds on, or the first atom's miss.
     /// `aligned` names the nodes `combo` supplies facts for.
     fn atoms_hold(
         &self,
@@ -675,31 +713,32 @@ impl<'plan> ConsumerScheduler<'plan> {
         combo: &[RecordId],
         scope: &[(usize, u32)],
         anchors: &[RecordId],
-    ) -> Result<Option<Vec<RecordId>>, AdmissionFault> {
+    ) -> Result<Result<Vec<RecordId>, AdmissionMiss>, AdmissionFault> {
         let mut evidence = Vec::with_capacity(alternative.atoms.len());
-        for atom in &alternative.atoms {
+        for (index, atom) in alternative.atoms.iter().enumerate() {
             let fact = match aligned.iter().position(|node| *node == atom.producer) {
-                Some(index) => combo[index],
+                Some(position) => combo[position],
                 None => match self.walk(facts, atom.producer, scope, anchors)? {
                     Some(fact) => fact,
-                    None => return Ok(None),
+                    None => {
+                        return Ok(Err(AdmissionMiss::NoOccurrence {
+                            producer: atom.producer,
+                        }));
+                    }
                 },
             };
-            let Some(result) = facts.settled_result(fact) else {
-                return Ok(None);
-            };
-            let holds = match &atom.test {
-                PlanTest::Labels(labels) => labels.iter().any(|label| result.has_label(label)),
-                PlanTest::Disposition(disposition) => result.disposition == *disposition,
-                PlanTest::Observed(test) => result.tests.contains(test),
-                PlanTest::Settled => true,
-            };
-            if !holds {
-                return Ok(None);
+            // A frontier fact is a settled candidate, and the walk only
+            // reaches facts behind settled anchors and reads, so the fact
+            // is settled; were it not, the atom could not hold on it yet.
+            if !facts
+                .settled_result(fact)
+                .is_some_and(|result| atom_holds(&atom.test, result))
+            {
+                return Ok(Err(AdmissionMiss::ConditionFalse { atom: index, fact }));
             }
             evidence.push(fact);
         }
-        Ok(Some(evidence))
+        Ok(Ok(evidence))
     }
 
     fn again_holds(
@@ -717,7 +756,7 @@ impl<'plan> ConsumerScheduler<'plan> {
                 .collect();
             for combo in cartesian(&candidates) {
                 let anchors = canonical(&combo);
-                if let Some(evidence) =
+                if let Ok(evidence) =
                     self.atoms_hold(facts, alternative, &aligned, &combo, scope, &anchors)?
                 {
                     return Ok(Some((anchors, evidence)));
@@ -904,63 +943,107 @@ impl<'plan> ConsumerScheduler<'plan> {
         evaluation: &[(usize, u32)],
         scope: &[(usize, u32)],
     ) -> Result<(), AdmissionFault> {
-        let node = self.node(consumer);
-        let alternative = if kind == AdmissionKind::Again {
-            &node.again[alternative_index]
-        } else {
-            &node.first[alternative_index]
+        let claim = Claim {
+            consumer,
+            kind,
+            alternative: alternative_index,
+            evaluation,
+            scope,
         };
-        let aligned: Vec<usize> = alternative.frontier.iter().copied().collect();
-        let candidates: Vec<Vec<RecordId>> = aligned
-            .iter()
-            .map(|producer| self.candidates(facts, *producer, evaluation))
-            .collect();
-        for combo in cartesian(&candidates) {
-            let anchors = canonical(&combo);
-            let key = (consumer, scope.to_vec(), anchors.clone());
-            let recorded = Self::facts_at(facts, consumer, scope);
-            if batch.keys.contains(&key)
-                || recorded.iter().any(|id| facts.facts[id].anchors == anchors)
-                || (node.entry_of.is_some()
-                    && (!recorded.is_empty() || batch.visits.contains(&(consumer, scope.to_vec()))))
-            {
-                continue;
+        for combo in self.combinations(facts, &claim) {
+            if let Assessed::Admit(admission) = self.assess(facts, batch, &claim, &combo)? {
+                batch
+                    .keys
+                    .insert((consumer, scope.to_vec(), admission.anchors.clone()));
+                if self.node(consumer).entry_of.is_some() {
+                    batch.visits.insert((consumer, scope.to_vec()));
+                }
+                batch.decisions.push(ConsumerDecision::Admit(admission));
             }
-            let Some(evidence) =
-                self.atoms_hold(facts, alternative, &aligned, &combo, evaluation, &anchors)?
-            else {
-                continue;
-            };
-            // §4.4: a continuation-only member runs only when its visit
-            // continues — an `again` alternative held at the decision point
-            // and the visit is not final.
-            if node.runs_only_when_continuing && !self.continues(facts, scope)? {
-                continue;
-            }
-            let Some(states) = self.select_states(facts, consumer, kind, scope, &anchors)? else {
-                continue;
-            };
-            let Some(inputs) = self.pin_inputs(facts, consumer, scope, &anchors, &states)? else {
-                continue;
-            };
-            batch.keys.insert(key);
-            if node.entry_of.is_some() {
-                batch.visits.insert((consumer, scope.to_vec()));
-            }
-            batch
-                .decisions
-                .push(ConsumerDecision::Admit(PlannedAdmission {
-                    node: consumer,
-                    kind,
-                    alternative: alternative_index,
-                    scope: scope.to_vec(),
-                    anchors,
-                    evidence,
-                    inputs,
-                    states,
-                }));
         }
         Ok(())
+    }
+
+    fn alternative_of<'a>(&'a self, claim: &Claim<'_>) -> &'a PlanAlternative {
+        let node = self.node(claim.consumer);
+        if claim.kind == AdmissionKind::Again {
+            &node.again[claim.alternative]
+        } else {
+            &node.first[claim.alternative]
+        }
+    }
+
+    /// Every combination of settled frontier facts the claim's alternative
+    /// could anchor on, one fact per frontier producer, in frontier order.
+    fn combinations(&self, facts: &AdmissionProjection, claim: &Claim<'_>) -> Vec<Vec<RecordId>> {
+        let candidates: Vec<Vec<RecordId>> = self
+            .alternative_of(claim)
+            .frontier
+            .iter()
+            .map(|producer| self.candidates(facts, *producer, claim.evaluation))
+            .collect();
+        cartesian(&candidates)
+    }
+
+    /// One admission evaluation on one anchor combination: the admission
+    /// it makes, that it is already recorded, or the first thing that does
+    /// not hold, in the order the step checks them.
+    fn assess(
+        &self,
+        facts: &AdmissionProjection,
+        batch: &Batch,
+        claim: &Claim<'_>,
+        combo: &[RecordId],
+    ) -> Result<Assessed, AdmissionFault> {
+        let Claim {
+            consumer,
+            kind,
+            evaluation,
+            scope,
+            ..
+        } = *claim;
+        let node = self.node(consumer);
+        let alternative = self.alternative_of(claim);
+        let aligned: Vec<usize> = alternative.frontier.iter().copied().collect();
+        let anchors = canonical(combo);
+        let key = (consumer, scope.to_vec(), anchors.clone());
+        let recorded = Self::facts_at(facts, consumer, scope);
+        if batch.keys.contains(&key)
+            || recorded.iter().any(|id| facts.facts[id].anchors == anchors)
+            || (node.entry_of.is_some()
+                && (!recorded.is_empty() || batch.visits.contains(&(consumer, scope.to_vec()))))
+        {
+            return Ok(Assessed::Recorded);
+        }
+        let evidence =
+            match self.atoms_hold(facts, alternative, &aligned, combo, evaluation, &anchors)? {
+                Ok(evidence) => evidence,
+                Err(miss) => return Ok(Assessed::Miss(miss)),
+            };
+        // §4.4: a continuation-only member runs only when its visit
+        // continues — an `again` alternative held at the decision point
+        // and the visit is not final.
+        if node.runs_only_when_continuing && !self.continues(facts, scope)? {
+            return Ok(Assessed::Miss(AdmissionMiss::NotContinuing));
+        }
+        let states = match self.select_states(facts, consumer, kind, scope, &anchors)? {
+            Ok(states) => states,
+            Err(state) => return Ok(Assessed::Miss(AdmissionMiss::StateUnavailable { state })),
+        };
+        let inputs = match self.pin_inputs(facts, consumer, scope, &anchors, &states)? {
+            Ok(inputs) => inputs,
+            Err(input) => return Ok(Assessed::Miss(AdmissionMiss::InputUnavailable { input })),
+        };
+        Ok(Assessed::Admit(PlannedAdmission {
+            node: consumer,
+            kind,
+            alternative: claim.alternative,
+            scope: scope.to_vec(),
+            anchors,
+            evidence,
+            inputs,
+            states,
+        }))
     }
 
     /// Whether the visit `scope` ends with continues: its loop's `again`
@@ -979,8 +1062,8 @@ impl<'plan> ConsumerScheduler<'plan> {
 
     /// A loop entry's state for the visit being admitted (§4.4): `initial`
     /// on visit 1, `previous` from the visit before on every later one,
-    /// each the latest fact on the walk. `None` while a selected slot is
-    /// not resolved, which leaves the visit unadmitted.
+    /// each the latest fact on the walk. The index of the first state whose
+    /// selected slot is not resolved, which leaves the visit unadmitted.
     fn select_states(
         &self,
         facts: &AdmissionProjection,
@@ -988,15 +1071,10 @@ impl<'plan> ConsumerScheduler<'plan> {
         kind: AdmissionKind,
         scope: &[(usize, u32)],
         anchors: &[RecordId],
-    ) -> Result<Option<Vec<PinnedInput>>, AdmissionFault> {
+    ) -> Result<Result<Vec<PinnedInput>, usize>, AdmissionFault> {
         let mut selected = Vec::new();
-        for state in &self.node(consumer).states {
-            let source = if kind == AdmissionKind::Again {
-                &state.previous
-            } else {
-                &state.initial
-            };
-            let PlanSource::Slot(producer, slot) = source else {
+        for (index, state) in self.node(consumer).states.iter().enumerate() {
+            let PlanSource::Slot(producer, slot) = state_source(state, kind) else {
                 // Validation allows only an invocation value or the project
                 // Capture besides a slot, and only as `initial`.
                 selected.push(PinnedInput::Given);
@@ -1008,7 +1086,7 @@ impl<'plan> ConsumerScheduler<'plan> {
                     .is_some_and(|result| result.slots.contains(slot))
             });
             let Some(fact) = found else {
-                return Ok(None);
+                return Ok(Err(index));
             };
             selected.push(PinnedInput::Fact {
                 fact,
@@ -1016,7 +1094,7 @@ impl<'plan> ConsumerScheduler<'plan> {
                 guard: None,
             });
         }
-        Ok(Some(selected))
+        Ok(Ok(selected))
     }
 
     #[expect(
@@ -1030,10 +1108,10 @@ impl<'plan> ConsumerScheduler<'plan> {
         scope: &[(usize, u32)],
         anchors: &[RecordId],
         states: &[PinnedInput],
-    ) -> Result<Option<Vec<PinnedInput>>, AdmissionFault> {
+    ) -> Result<Result<Vec<PinnedInput>, usize>, AdmissionFault> {
         let node = self.node(consumer);
         let mut pinned = Vec::with_capacity(node.inputs.len());
-        for input in &node.inputs {
+        for (index, input) in node.inputs.iter().enumerate() {
             if let Some((classifier, label)) = &input.guard {
                 // The classification itself must be resolved in this
                 // occurrence: a failed classifier is not a negative outcome.
@@ -1042,7 +1120,7 @@ impl<'plan> ConsumerScheduler<'plan> {
                     .and_then(|gate| Some((gate, facts.settled_result(gate)?)))
                     .filter(|(_, result)| result.disposition == Disposition::Resolved)
                 else {
-                    return Ok(None);
+                    return Ok(Err(index));
                 };
                 let proof = GuardProof {
                     classifier: gate,
@@ -1060,7 +1138,7 @@ impl<'plan> ConsumerScheduler<'plan> {
                     .producer()
                     .expect("validation guards only a producer's slot or disposition");
                 let Some(fact) = self.current_occurrence(facts, producer, scope)? else {
-                    return Ok(None);
+                    return Ok(Err(index));
                 };
                 let present = match (&input.source, facts.settled_result(fact)) {
                     (PlanSource::Slot(_, slot), Some(result)) => {
@@ -1070,7 +1148,7 @@ impl<'plan> ConsumerScheduler<'plan> {
                     _ => false,
                 };
                 if !present {
-                    return Ok(None);
+                    return Ok(Err(index));
                 }
                 pinned.push(PinnedInput::Fact {
                     fact,
@@ -1167,10 +1245,10 @@ impl<'plan> ConsumerScheduler<'plan> {
                 (Resolved::Absent | Resolved::Pending, true) => {
                     pinned.push(PinnedInput::Absent { guard: None });
                 }
-                (_, false) => return Ok(None),
+                (_, false) => return Ok(Err(index)),
             }
         }
-        Ok(Some(pinned))
+        Ok(Ok(pinned))
     }
 }
 
@@ -1282,6 +1360,10 @@ fn cartesian(lists: &[Vec<RecordId>]) -> Vec<Vec<RecordId>> {
             .collect()
     })
 }
+
+mod frontier;
+
+pub use frontier::{Claimant, ClaimantClass, DerivedFrontier, Leaf, LeafAnnotation, LeafClass};
 
 #[cfg(test)]
 mod tests;

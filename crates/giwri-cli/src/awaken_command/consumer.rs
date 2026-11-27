@@ -45,12 +45,10 @@ use giwri_ritual::{ConsumerDocumentIdentity, ConsumerExecutionPlan, ValidatedCon
 use giwri_sandbox::Sandbox as _;
 use giwri_store::{ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore};
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
 
-use super::report::{
-    AwakenPayload, AwakenVisit, OutcomeFrontier, OutcomeReport, disposition_keyword,
-};
+use super::report::{AwakenPayload, AwakenVisit, OutcomeReport, disposition_keyword};
 
 /// Everything one 0.6 invocation needs from the shared preflight.
 pub(super) struct ConsumerInvocation<'a> {
@@ -337,35 +335,17 @@ pub(super) fn run(
         },
     };
     driver.run(&executor, invocation.max_in_flight)?;
-    let (successes, failures, pending) = driver.facts.leaves();
+    let outcome = driver.outcome();
     let payload = AwakenPayload {
         entries: entries.iter().map(ToString::to_string).collect(),
         sandbox: sandbox_kind.keyword().to_owned(),
         visits: driver.visits_report,
-        outcome: Some(leaf_report(successes, failures, pending)),
+        outcome: Some(outcome),
         resume: None,
     };
     let sound = super::report::is_sound(&payload);
     drop(workspace);
     Ok((payload, sound))
-}
-
-fn leaf_report(successes: u64, failures: u64, pending: u64) -> OutcomeReport {
-    let count = |value: u64| usize::try_from(value).expect("a leaf count fits in usize");
-    OutcomeReport {
-        // A run returns only at quiescence and resume only resumes a
-        // settled branch, so nothing is pending here.
-        frontier: OutcomeFrontier::Closed,
-        cycles: Vec::new(),
-        successes: count(successes),
-        failures: count(failures),
-        ambiguous: 0,
-        pending: count(pending),
-        exhausted: 0,
-        blocked: 0,
-        success_fraction: None,
-        provisional_success_fraction: None,
-    }
 }
 
 /// Each loop's budget: its entry's literal `max_visits`, its invocation
@@ -613,6 +593,21 @@ impl<'r> Driver<'r, '_> {
                 self.complete(fact, outcome)?;
             }
         })
+    }
+
+    /// The run's outcome: §6's derived frontier of its projection. A run
+    /// ends only on a step whose decision over this same projection
+    /// succeeded, and the frontier evaluates exactly the claims that step
+    /// did, so it cannot fault.
+    fn outcome(&self) -> OutcomeReport {
+        explain::outcome(
+            self.scheduler,
+            self.plan,
+            &self.facts,
+            &HashSet::new(),
+            self.visits.values(),
+        )
+        .expect("the run ended on a step that decided this projection without a fault")
     }
 
     /// Decide and record to a fixpoint.
@@ -2439,6 +2434,92 @@ fn member_end(
     }
 }
 
+/// Whether `summon` is a Publish boundary Summon.
+fn is_publish(ritual: &ConsumerRitual, summon: &Name) -> bool {
+    matches!(
+        ritual
+            .summons
+            .get(summon)
+            .and_then(|summon| summon.boundary.as_ref()),
+        Some(BoundarySummon::Publish(_))
+    )
+}
+
+/// What a recorded consumer-declared run pinned: its validated Ritual,
+/// read from the instance's `DefinitionText` and never the current file,
+/// its invocation values, and its entry selection. Resume continues under
+/// it and `report` derives the frontier under it.
+pub(crate) struct PinnedRun {
+    validated: ValidatedConsumerRitual,
+    invocation_values: InvocationValues,
+    invocation_record: Option<InvocationValuesRecord>,
+    selected: BTreeSet<Name>,
+}
+
+impl PinnedRun {
+    /// The pinned run of a recovered branch. `project_root` locates a
+    /// refusal.
+    pub(crate) fn load(
+        content: &ContentStore<LocalObjectStore>,
+        branch: &giwri_engine::BranchRecovery,
+        project_root: &Path,
+    ) -> Result<Self, GiwriError> {
+        let refuse = |detail: String| graph_instance_admission_error(project_root, detail);
+        let instance = branch.graph_instance_record();
+        let bytes = content
+            .load(&instance.definition_text())
+            .text()
+            .map_err(&refuse)?;
+        let text = String::from_utf8(bytes).text().map_err(&refuse)?;
+        let (identity, document) = ConsumerDocumentIdentity::compute(&text)
+            .text()
+            .map_err(&refuse)?;
+        if identity.definition_text() != instance.definition_text()
+            || identity.normalized_fault_overlay() != instance.normalized_fault_overlay()
+            || identity.normalized_run_metadata() != instance.normalized_run_metadata()
+        {
+            return Err(refuse(
+                "the pinned DefinitionText does not reproduce the GraphInstance's recorded identity"
+                    .to_owned(),
+            ));
+        }
+        let validated = ValidatedConsumerRitual::validate(document.ritual)
+            .text()
+            .map_err(&refuse)?;
+        // The pinned configuration: its digest is the instance's, verified
+        // by the load, and its decoder re-derives it.
+        let effective = content
+            .load(&instance.effective_configuration())
+            .text()
+            .and_then(|bytes| EffectiveConfigurationSnapshot::decode(&bytes).text())
+            .map_err(&refuse)?;
+        let (invocation_values, invocation_record) = super::resume::load_pinned_invocation_facts(
+            content,
+            branch.invocation_values_record(),
+            &effective,
+            &validated.ritual().arguments,
+            project_root,
+        )?;
+        Ok(Self {
+            validated,
+            invocation_values,
+            invocation_record,
+            selected: effective.entries().iter().cloned().collect(),
+        })
+    }
+
+    /// The scheduler of the pinned plan, budgets and entry selection.
+    fn scheduler(&self) -> Result<ConsumerScheduler<'_>, String> {
+        let plan = self.validated.execution_plan();
+        let ritual = self.validated.ritual();
+        Ok(
+            ConsumerScheduler::new(plan, budgets(plan, ritual, &self.invocation_values))
+                .text()?
+                .without_entries(unselected_entries(plan, ritual, &self.selected)),
+        )
+    }
+}
+
 /// What a 0.6 resume needs beyond the recovered branch.
 #[derive(Clone, Copy)]
 pub(super) struct ConsumerResume<'a> {
@@ -2510,58 +2591,30 @@ pub(super) fn resume(
     };
     let branch = &branch;
     let instance = branch.graph_instance_record();
-    let bytes = content
-        .load(&instance.definition_text())
-        .text()
-        .map_err(&refuse)?;
-    let text = String::from_utf8(bytes).text().map_err(&refuse)?;
-    let (identity, document) = ConsumerDocumentIdentity::compute(&text)
-        .text()
-        .map_err(&refuse)?;
-    if identity.definition_text() != instance.definition_text()
-        || identity.normalized_fault_overlay() != instance.normalized_fault_overlay()
-        || identity.normalized_run_metadata() != instance.normalized_run_metadata()
-    {
-        return Err(refuse(
-            "the pinned DefinitionText does not reproduce the GraphInstance's recorded identity"
-                .to_owned(),
-        ));
-    }
-    let validated = ValidatedConsumerRitual::validate(document.ritual)
-        .text()
-        .map_err(&refuse)?;
-    let plan = validated.execution_plan();
-    let ritual = validated.ritual();
-    // The pinned configuration: its digest is the instance's, verified by
-    // the load, and its decoder re-derives it.
-    let effective = content
-        .load(&instance.effective_configuration())
-        .text()
-        .and_then(|bytes| EffectiveConfigurationSnapshot::decode(&bytes).text())
-        .map_err(&refuse)?;
-    let pinned = super::resume::load_pinned_invocation_facts(
-        content,
-        branch.invocation_values_record(),
-        &effective,
-        &ritual.arguments,
-        project_root,
-    );
-    let (invocation_values, invocation_record) = pinned?;
-    let selected: BTreeSet<Name> = effective.entries().iter().cloned().collect();
-    let scheduler = ConsumerScheduler::new(plan, budgets(plan, ritual, &invocation_values))
-        .text()
-        .map_err(&refuse)?
-        .without_entries(unselected_entries(plan, ritual, &selected));
+    let pinned = PinnedRun::load(content, branch, project_root)?;
+    let plan = pinned.validated.execution_plan();
+    let ritual = pinned.validated.ritual();
+    let invocation_values = &pinned.invocation_values;
+    let invocation_record = &pinned.invocation_record;
+    let scheduler = pinned.scheduler().map_err(&refuse)?;
     let recovered = recovered_projection(content, branch, plan, ritual).map_err(&refuse)?;
     let decisions = scheduler.decide(&recovered.facts).text().map_err(&refuse)?;
-    let entries: Vec<String> = selected.iter().map(ToString::to_string).collect();
+    let entries: Vec<String> = pinned.selected.iter().map(ToString::to_string).collect();
     if decisions.is_empty() && recovered.unsettled.is_empty() {
-        let (successes, failures, pending) = recovered.facts.leaves();
+        let outcome = explain::outcome(
+            &scheduler,
+            plan,
+            &recovered.facts,
+            &HashSet::new(),
+            recovered.visits.values(),
+        );
         let payload = AwakenPayload {
             entries,
             sandbox: instance.executor_profile().to_owned(),
             visits: Vec::new(),
-            outcome: Some(leaf_report(successes, failures, pending)),
+            outcome: Some(
+                outcome.expect("the resumed projection was just decided without a fault"),
+            ),
             resume: Some(super::report::ResumeReport {
                 parent: parent.to_string(),
                 child: None,
@@ -2577,15 +2630,10 @@ pub(super) fn resume(
             blocked.state()
         )));
     }
-    if let Some(publish) = super::resume::unresolved_publish_activation(branch, |summon| {
-        matches!(
-            ritual
-                .summons
-                .get(summon)
-                .and_then(|summon| summon.boundary.as_ref()),
-            Some(BoundarySummon::Publish(_))
-        )
-    }) {
+    if let Some(publish) =
+        super::resume::unresolved_publish_activations(branch, |summon| is_publish(ritual, summon))
+            .next()
+    {
         return Err(refuse(format!(
             "unresolved Publish Activation {} may have changed the project before its outcome was recorded; explicit reconciliation is required and no child continuation was admitted",
             publish.activation()
@@ -2661,7 +2709,7 @@ pub(super) fn resume(
         visits_report: Vec::new(),
         stops,
         attempts,
-        invocation: &invocation_values,
+        invocation: invocation_values,
         invocation_record: invocation_record
             .as_ref()
             .expect("a consumer-declared root always admits its InvocationValues")
@@ -2684,12 +2732,12 @@ pub(super) fn resume(
         driver.requeue(item, coordinates)?;
     }
     driver.run(&executor, max_in_flight)?;
-    let (successes, failures, pending) = driver.facts.leaves();
+    let outcome = driver.outcome();
     let payload = AwakenPayload {
         entries,
         sandbox: sandbox_kind.keyword().to_owned(),
         visits: driver.visits_report,
-        outcome: Some(leaf_report(successes, failures, pending)),
+        outcome: Some(outcome),
         resume: Some(super::report::ResumeReport {
             parent: parent.to_string(),
             child: Some(child.id().to_string()),
@@ -2716,12 +2764,18 @@ fn resumed_coordinates(state: &giwri_engine::FrontierState) -> giwri_engine::Att
         })
 }
 
+mod explain;
+
+pub(crate) use explain::branch_outcome as consumer_branch_outcome;
+
 #[cfg(test)]
 mod boundary_tests;
 #[cfg(test)]
 mod condition_tests;
 #[cfg(test)]
 mod delivery_tests;
+#[cfg(test)]
+mod explain_tests;
 #[cfg(test)]
 mod resume_tests;
 #[cfg(test)]

@@ -588,6 +588,10 @@ pub struct WhyActivationProvenance {
     /// Back-edge requests that were refused at this Activation's visit ceiling.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exhaustions: Vec<WhyRouteExhaustion>,
+    /// A consumer-declared Activation's recorded admission: present exactly
+    /// when `origin` is `admission`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission: Option<admission::WhyAdmission>,
 }
 
 /// One durable edge claim, with the route decision that admitted it.
@@ -1050,6 +1054,11 @@ pub struct Recorded {
     route_decisions: Vec<RouteDecisionRecord>,
     join_decisions: Vec<JoinDecisionRecord>,
     terminal_occurrences: Vec<TerminalOccurrenceRecord>,
+    /// The consumer-declared (0.6) families `why activation` renders.
+    admission_decisions: Vec<giwri_engine::AdmissionRecord>,
+    exhaustions: Vec<giwri_engine::ExhaustionRecord>,
+    group_results: Vec<giwri_engine::GroupResultRecord>,
+    member_claims: Vec<giwri_engine::MemberClaimRecord>,
     snapshot: Vec<RegisteredRecord>,
     frontier: ExecutionFrontier,
     definition_history: HistoryClosure,
@@ -1159,6 +1168,10 @@ impl Recorded {
     /// Reads every family this surface can answer from, through the ordinary
     /// trusted reads, and classifies the frontier through the one
     /// implementation of the inferred-state table.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one read per recorded family this surface answers from, each one line"
+    )]
     fn read(location: &str, anchored: &ProjectAnchor) -> Result<Self, GiwriError> {
         // Opened through the anchor's descriptor pathname, so both handles are
         // the same project's — and located by the name the operator spelled,
@@ -1229,6 +1242,22 @@ impl Recorded {
             RecordKind::TerminalOccurrence,
             TerminalOccurrenceRecord::decode,
         )?;
+        let admission_decisions = reads.family(
+            RecordKind::AdmissionDecision,
+            giwri_engine::AdmissionRecord::decode,
+        )?;
+        let exhaustions = reads.family(
+            RecordKind::Exhaustion,
+            giwri_engine::ExhaustionRecord::decode,
+        )?;
+        let group_results = reads.family(
+            RecordKind::GroupResult,
+            giwri_engine::GroupResultRecord::decode,
+        )?;
+        let member_claims = reads.family(
+            RecordKind::MemberClaim,
+            giwri_engine::MemberClaimRecord::decode,
+        )?;
         let definition_history = giwri_history::load_history(reads.content, &registry)
             .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
         Ok(Self {
@@ -1255,6 +1284,10 @@ impl Recorded {
             route_decisions,
             join_decisions,
             terminal_occurrences,
+            admission_decisions,
+            exhaustions,
+            group_results,
+            member_claims,
             snapshot,
             frontier,
             definition_history,
@@ -2182,6 +2215,7 @@ fn activation_provenance(
             .map(|id| why_loop_visit(recorded, id))
             .transpose()?,
         exhaustions: why_route_exhaustions(recorded, activation.activation_id())?,
+        admission: recorded.admission_of(activation.id()),
     })
 }
 
@@ -2623,6 +2657,7 @@ pub fn explain_graph_instance(
 pub fn explain_graph_instance_outcome(
     recorded: &Recorded,
     value: &str,
+    project_root: &std::path::Path,
 ) -> Result<GraphInstanceOutcomeReport, GiwriError> {
     let location = "report.graph-instance";
     let (id, instance) = resolve_graph_instance(recorded, value, location)?;
@@ -2635,6 +2670,31 @@ pub fn explain_graph_instance_outcome(
         &Promised::nothing(),
     )
     .map_err(|error| unreadable(location, &error))?;
+    if instance.is_consumer_declared() {
+        // Plan §6: a consumer-declared branch's leaves and frontier are
+        // derived from its facts under the pinned plan, never read off
+        // producer-routed terminal occurrences, which it does not write.
+        let mut leaf_outcomes = Vec::with_capacity(branches.len());
+        for branch in &branches {
+            leaf_outcomes.push(LeafOutcomeReport {
+                leaf_continuation: continuation_record_id(branch.continuation()).to_string(),
+                outcome: crate::awaken_command::consumer_branch_outcome(
+                    recorded.content.as_ref(),
+                    branch,
+                    project_root,
+                )?,
+            });
+        }
+        let outcomes: Vec<_> = leaf_outcomes
+            .iter()
+            .map(|leaf| leaf.outcome.clone())
+            .collect();
+        return Ok(GraphInstanceOutcomeReport {
+            graph_instance: id.to_string(),
+            outcome: crate::awaken_command::OutcomeReport::of_consumer_branches(&outcomes),
+            branches: leaf_outcomes,
+        });
+    }
     let leaf_outcomes = branches
         .iter()
         .map(|branch| LeafOutcomeReport {
@@ -2733,6 +2793,8 @@ fn load_graph_instance_invocation_arguments(
         },
     )
 }
+
+mod admission;
 
 /// How text output names the pins a consumer-declared instance has none of.
 const CONSUMER_SURFACE: &str = "consumer-declared";
@@ -3798,6 +3860,8 @@ fn render_activation_provenance(provenance: &WhyActivationProvenance, lines: &mu
                 .as_deref()
                 .unwrap_or("unknown selection rule")
         ));
+    } else if let Some(admission) = &provenance.admission {
+        admission::render(admission, lines);
     } else {
         lines.push("  incoming AND-join edges:".to_owned());
         for edge in &provenance.incoming_edges {
@@ -4212,7 +4276,7 @@ pub(crate) fn run_report_anchored(
     graph_instance: &str,
 ) -> Result<String, GiwriError> {
     let recorded = Recorded::read("report.graph-instance", anchored)?;
-    let answer = explain_graph_instance_outcome(&recorded, graph_instance)?;
+    let answer = explain_graph_instance_outcome(&recorded, graph_instance, anchored.path())?;
     Ok(answered(
         json,
         answer,
@@ -4617,6 +4681,7 @@ mod tests {
             join_decision: None,
             loop_visit: None,
             exhaustions: Vec::new(),
+            admission: None,
         };
         let mut lines = Vec::new();
 
@@ -7886,6 +7951,7 @@ mod tests {
                 join_decision: Some("join-decision".to_owned()),
                 loop_visit: None,
                 exhaustions: Vec::new(),
+                admission: None,
             }),
         };
 
@@ -9797,6 +9863,7 @@ mod tests {
                 join_decision: None,
                 loop_visit: None,
                 exhaustions: Vec::new(),
+                admission: None,
             },
         };
         let skipped_join = WhyGraphInstanceActivation {
@@ -9823,6 +9890,7 @@ mod tests {
                 join_decision: None,
                 loop_visit: None,
                 exhaustions: Vec::new(),
+                admission: None,
             },
         };
         let rendered = render_graph_instance(&answer(vec![skipped_entry, skipped_join]));

@@ -99,6 +99,7 @@ use boundary_crossing::{BoundaryProgress, Crossed, Crossings};
 use engine_initialization::new_empty_engine;
 mod consumer;
 
+pub(crate) use consumer::consumer_branch_outcome;
 #[allow(unused_imports)]
 pub use report::AwakenVisit;
 #[cfg(test)]
@@ -106,7 +107,9 @@ use report::disposition_keyword;
 pub(crate) use report::render_graph_instance_outcome;
 pub use report::{AwakenPayload, GraphInstanceOutcomeReport, LeafOutcomeReport, ResumeReport};
 #[allow(unused_imports)]
-pub use report::{CycleProgress, OutcomeFrontier, OutcomeReport};
+pub use report::{
+    ClaimantMiss, ClaimantReport, CycleProgress, LeafReport, OutcomeFrontier, OutcomeReport,
+};
 use report::{EventFact, is_sound, outcome_report, payload, summary_line, write_event};
 #[cfg(test)]
 use resume::{

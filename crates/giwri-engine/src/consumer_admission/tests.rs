@@ -43,6 +43,8 @@ struct Admitted {
 }
 
 struct Run {
+    plan: ConsumerExecutionPlan,
+    budgets: Vec<u32>,
     facts: AdmissionProjection,
     admitted: Vec<Admitted>,
     stops: usize,
@@ -50,6 +52,21 @@ struct Run {
 }
 
 impl Run {
+    /// The derived frontier's leaf counts, as a run reports them:
+    /// (successes, failures with exhausted and blocked, active).
+    fn leaves(&self) -> (usize, usize, usize) {
+        let frontier = ConsumerScheduler::new(&self.plan, self.budgets.clone())
+            .unwrap()
+            .frontier(&self.facts, &HashSet::new())
+            .unwrap();
+        let successes = frontier.leaves_of(LeafClass::Success);
+        (
+            successes,
+            frontier.leaves.len() - successes,
+            frontier.claimants_of(ClaimantClass::Active),
+        )
+    }
+
     fn count(&self, node: &str) -> usize {
         self.admitted
             .iter()
@@ -78,6 +95,16 @@ fn family(decision: &ConsumerDecision) -> RecordKind {
 /// in admission order, so the trace is the `--max-in-flight 1` schedule; a
 /// stopped group's unsettled members settle `cancelled`.
 fn run(text: &str, budgets: &[u32], oracle: impl Fn(&str, u32) -> SettledResult) -> Run {
+    run_until(text, budgets, |node, ordinal| Some(oracle(node, ordinal)))
+}
+
+/// The same, stopping with the first Activation the oracle leaves
+/// unsettled (`None`) still pending, as an interrupted run leaves it.
+fn run_until(
+    text: &str,
+    budgets: &[u32],
+    oracle: impl Fn(&str, u32) -> Option<SettledResult>,
+) -> Run {
     let plan = plan(text);
     let mut facts = AdmissionProjection::default();
     let mut admitted: Vec<Admitted> = Vec::new();
@@ -125,10 +152,11 @@ fn run(text: &str, budgets: &[u32], oracle: impl Fn(&str, u32) -> SettledResult)
         match pending {
             Some(item) => {
                 let result = if stopped_members.contains(&item.id) {
-                    failed(Disposition::Cancelled)
+                    Some(failed(Disposition::Cancelled))
                 } else {
                     oracle(&item.name, item.ordinal)
                 };
+                let Some(result) = result else { break };
                 facts.settle(item.id, result).unwrap();
             }
             None if decisions.is_empty() => break,
@@ -136,6 +164,8 @@ fn run(text: &str, budgets: &[u32], oracle: impl Fn(&str, u32) -> SettledResult)
         }
     }
     Run {
+        plan,
+        budgets: budgets.to_vec(),
         facts,
         admitted,
         stops,
@@ -180,17 +210,17 @@ fn consumers_pull_one_producer_without_routing() {
             guard: None,
         }]
     );
-    assert_eq!(run.facts.leaves(), (2, 0, 0));
+    assert_eq!(run.leaves(), (2, 0, 0));
 }
 
 #[test]
 fn a_producer_without_the_slot_blocks_a_required_reader() {
     let run = run(FAN_OUT, &[], |_, _| resolved(&[], &[]));
     assert_eq!(run.count("first"), 0);
-    assert_eq!(run.facts.leaves(), (1, 0, 0));
+    assert_eq!(run.leaves(), (1, 0, 0));
     let failed_run = self::run(FAN_OUT, &[], |_, _| failed(Disposition::ExecutionFailed));
     assert_eq!(failed_run.count("first"), 0);
-    assert_eq!(failed_run.facts.leaves(), (0, 1, 0));
+    assert_eq!(failed_run.leaves(), (0, 1, 0));
 }
 
 const CLAIMED: &str = r#"
@@ -222,10 +252,10 @@ fn an_outcome_admits_only_its_consumer() {
         }
     });
     assert_eq!(fail.count("diagnose"), 1);
-    assert_eq!(fail.facts.leaves(), (1, 0, 0));
+    assert_eq!(fail.leaves(), (1, 0, 0));
     let pass = run(CLAIMED, &[], |_, _| resolved(&["pass"], &["report"]));
     assert_eq!(pass.count("diagnose"), 0);
-    assert_eq!(pass.facts.leaves(), (1, 0, 0));
+    assert_eq!(pass.leaves(), (1, 0, 0));
 }
 
 const QUORUM: &str = r#"
@@ -284,7 +314,7 @@ fn a_quorum_counts_a_failed_member_and_selects_one_outcome() {
         .unwrap();
     assert_eq!(run.facts.fact(group).unwrap().reads.len(), 3);
     assert_eq!(run.of("accept", 0).admission.anchors, vec![group]);
-    assert_eq!(run.facts.leaves(), (1, 0, 0));
+    assert_eq!(run.leaves(), (1, 0, 0));
 }
 
 const FAIL_FAST: &str = r#"
@@ -397,7 +427,7 @@ fn a_stateless_retry_advances_the_visit_until_it_succeeds() {
             PinnedInput::VisitLimit(3),
         ]
     );
-    assert_eq!(run.facts.leaves(), (1, 0, 0));
+    assert_eq!(run.leaves(), (1, 0, 0));
 }
 
 #[test]
@@ -417,7 +447,7 @@ fn a_held_again_on_the_final_visit_records_one_exhaustion() {
         run.facts.fact(exhaustion).unwrap().anchors,
         vec![run.of("attempt", 2).id]
     );
-    assert_eq!(run.facts.leaves(), (1, 0, 0));
+    assert_eq!(run.leaves(), (1, 0, 0));
 }
 
 const REVENANCE: &str = r#"
@@ -514,7 +544,7 @@ fn a_guarded_join_reads_only_the_current_selected_branch_across_visits() {
         PinnedInput::VisitNumber { number: 2, .. }
     ));
     assert_eq!(run.of("classify", 3).admission.anchors, vec![join.id]);
-    assert_eq!(run.facts.leaves(), (1, 0, 0));
+    assert_eq!(run.leaves(), (1, 0, 0));
 }
 
 #[test]
@@ -524,7 +554,7 @@ fn a_failed_classifier_admits_no_guarded_reader() {
         _ => resolved(&[], &[]),
     });
     assert_eq!(run.count("join"), 0);
-    assert_eq!(run.facts.leaves(), (0, 1, 0));
+    assert_eq!(run.leaves(), (0, 1, 0));
 }
 
 const GUARDED: &str = r#"
@@ -567,7 +597,7 @@ fn an_unselected_guard_is_a_proven_absence_and_a_selected_one_is_required() {
             })
         }
     ));
-    assert_eq!(unselected.facts.leaves(), (1, 0, 0));
+    assert_eq!(unselected.leaves(), (1, 0, 0));
 
     let selected_without_slot = run(GUARDED, &[], |node, _| match node {
         "classify" => resolved(&["pick"], &[]),
@@ -833,11 +863,18 @@ fn refused(text: &str) -> String {
 }
 
 #[test]
-fn a_pending_fact_is_a_pending_leaf() {
+fn a_pending_fact_is_an_active_claimant_and_no_leaf() {
     let plan = plan(FAN_OUT);
     let mut facts = AdmissionProjection::default();
-    put(&mut facts, node_of(&plan, "producer"), &[], &[], None);
-    assert_eq!(facts.leaves(), (0, 0, 1));
+    let producer = put(&mut facts, node_of(&plan, "producer"), &[], &[], None);
+    let frontier = ConsumerScheduler::new(&plan, Vec::new())
+        .unwrap()
+        .frontier(&facts, &HashSet::new())
+        .unwrap();
+    assert_eq!(frontier.leaves, Vec::new());
+    assert_eq!(frontier.claimants_of(ClaimantClass::Active), 1);
+    assert_eq!(frontier.claimants[0].activation, Some(producer));
+    assert!(!frontier.finished());
 }
 
 const HEADER: &str = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n";
@@ -1326,7 +1363,7 @@ fn loop_state_selects_initial_then_previous_and_members_read_the_selection() {
         fact_of(&run, "fold", 1, InputResolution::ExitedLoop),
         "after the loop, the exiting visit's selection"
     );
-    assert_eq!(run.facts.leaves(), (1, 0, 0));
+    assert_eq!(run.leaves(), (1, 0, 0));
 }
 
 #[test]
@@ -1443,3 +1480,5 @@ fn only_a_fact_position_names_a_fact() {
     );
     assert_eq!(PinnedInput::Given.fact(), None);
 }
+
+mod frontier;

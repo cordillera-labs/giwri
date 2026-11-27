@@ -81,7 +81,7 @@ input = [
 ]
 "#;
 
-fn review(rounds: &str, revise: &str, last: &str, verdict: &str) -> String {
+pub(super) fn review(rounds: &str, revise: &str, last: &str, verdict: &str) -> String {
     REVIEW
         .replace("__ROUNDS__", rounds)
         .replace("__REVISE__", revise)

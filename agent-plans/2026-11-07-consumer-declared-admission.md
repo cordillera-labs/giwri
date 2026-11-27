@@ -1406,10 +1406,12 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
   - Remaining (2026-11-25): classification, schema-4 outcome sets and exit selection evidence are implemented; reuse witnesses are not, because 0.6 exact reuse is refused.
   - Done (2026-11-27, PR 157 slice 1b): 0.6 exact reuse runs. The reuse key binds the canonical exit-selector contract; a classified source is eligible only when its recorded exit re-derives its label set and slots under the requesting contract; a hit substitutes the label set and selecting exit (schema-4 resolution) and records a `ReuseDecision` with outcome witnesses (schema 2). Value-selector outcome sets stay refused when a plan is built (row "value gate selection" below). See the decision log's 2026-11-27 entry.
 - [ ] 6.6 Remove `RouteDecision`, `EdgeObligation`, and `JoinDecision`. Re-key the dependent families (§5.5), and implement the derived frontier and leaf classification (§6).
+  - Progress (2026-11-27, PR 157 slice 2): the derived frontier and leaf classification (§6) are implemented (`ConsumerScheduler::frontier`). The removal and re-key remain.
 
 ### Phase 7 — Command line
 
 - [ ] 7.1 Change `why`, `report`, and `resume` to render admissions, anchors, alternatives, visit paths, groups, absences, and leaves.
+  - Progress (2026-11-27, PR 157 slice 2): `report`, `awaken`/`resume` outcomes and `why activation` render admissions, anchors, alternatives, evidence, visit paths, pinned inputs and absences (with resolution kinds and guard proofs), group results, stops and member claims, and §6's derived leaves and claimant classes (`ConsumerScheduler::frontier`; the §6 half of 6.6). Remaining: a `why` question for `Exhaustion`/`GroupResult`/`GroupStop` ids, visit paths in `why graph-instance`, and sibling-lineage coverage through the CLI. See the decision log's 2026-11-27 slice 2 entry.
 - [ ] 7.2 Add `giwri graph`, with text and `--format json` output for both the static document and the runtime overlay (§7.4). Add the `giwri check` coverage reports (§7.3), including their JSON form.
 
 ### Phase 8 — Examples and migration
