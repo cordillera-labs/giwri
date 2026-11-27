@@ -149,8 +149,10 @@ impl CohortOutcome {
     #[must_use]
     pub const fn criterion(&self) -> Option<&Criterion> {
         match self {
-            Self::AtLeast { of, .. } | Self::FewerThan { of, .. } => Some(of),
-            Self::All(of) | Self::Any(of) => Some(of),
+            Self::AtLeast { of, .. }
+            | Self::FewerThan { of, .. }
+            | Self::All(of)
+            | Self::Any(of) => Some(of),
             Self::Vacuous | Self::Stopped => None,
         }
     }
@@ -207,17 +209,17 @@ pub(crate) fn criterion(value: &ValueReader<'_>) -> Result<Criterion> {
         if entry.value().is_table() {
             let mut reader = entry.table()?;
             let named = reader.required(authored::DISPOSITION)?;
-            let names = if named.value().is_array() {
+            let spellings = if named.value().is_array() {
                 named.non_empty_array()?
             } else {
                 vec![ValueReader::new(named.location(), named.value())]
             };
-            for name in names {
-                let disposition = Disposition::from_key(name.string()?)
-                    .ok_or_else(|| invalid(&name, "unknown disposition"))?;
+            for spelling in spellings {
+                let disposition = Disposition::from_key(spelling.string()?)
+                    .ok_or_else(|| invalid(&spelling, "unknown disposition"))?;
                 if disposition == Disposition::Cancelled {
                     return Err(invalid(
-                        &name,
+                        &spelling,
                         "members are cancelled only after a stop, when no count form is evaluated; recover through the group's \"stopped\" outcome",
                     ));
                 }
