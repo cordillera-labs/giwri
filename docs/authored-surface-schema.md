@@ -13,7 +13,7 @@ carries no source locations and no definition digest yet. A 0.5.1 document has
 no topology, and `giwri graph` refuses it with `schema_has_no_topology`. Every
 `giwri awaken` runs a 0.6.0 Ritual, and refuses before writing anything the
 forms its runtime does not execute yet (listed in the consumer-admission
-decision log, 2026-11-25). `inspect`, `why`, and `ritual record` still refuse
+decision log, 2026-11-25, as narrowed on 2026-11-26). `inspect`, `why`, and `ritual record` still refuse
 a 0.6.0 document with `schema_not_executable`. `giwri validate` reports no `normalized_definition` or
 `elaborated_graph` identity for it, because the canonical records they name are
 not defined yet. `giwri.toml` is still a 0.5.1 document.
@@ -140,7 +140,9 @@ fail-fast = { stop-on = ["fail", { disposition = ["execution_failed", "contract_
   outcomes may overlap. After a fail-fast stop the set is `{stopped}`, or
   empty when `"stopped"` is not declared. When no outcome holds the cohort
   still resolves, with an empty set, and consumers of its labels are proven
-  excluded. `<cohort>.disposition` delivers `{ outcomes, n }`.
+  excluded. `<cohort>.disposition` delivers `{ outcomes, n, schema }`, and a
+  Summon's `<p>.disposition` delivers `{ disposition, outcomes, detail, schema }`
+  (`outcomes` is null unless resolved; `schema` is 1).
 - Coverage gaps (distributions with an empty outcome set) and, when a gap
   exists, member results named by no outcome or `stop-on` are reported by
   `giwri check`, not refused.
