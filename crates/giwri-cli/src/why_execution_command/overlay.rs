@@ -107,11 +107,12 @@ fn runtime_overlay(
                 .then_with(|| left.group.cmp(&right.group))
         });
         let mut claimants = derived.outcome.claimants;
+        // A claimant is one Summon in one scope (a loop entry's scope ends
+        // with the visit it would open), so scope and Summon order them.
         claimants.sort_by(|left, right| {
             path_key(&left.scope)
                 .cmp(&path_key(&right.scope))
                 .then_with(|| left.summon.cmp(&right.summon))
-                .then_with(|| left.kind.cmp(&right.kind))
         });
         let mut leaves = derived.outcome.leaves;
         leaves.sort_by(|left, right| {
