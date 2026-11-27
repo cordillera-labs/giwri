@@ -53,10 +53,8 @@ fn definition_document(
     digest: ContentDigest,
 ) -> Result<String, GiwriError> {
     let located = anchored.path().display().to_string();
-    let objects = map_record_storage(
-        LocalObjectStore::create(&anchored.descriptor_path()),
-        &located,
-    )?;
+    let objects = LocalObjectStore::create(&anchored.descriptor_path());
+    let objects = map_record_storage(objects, &located)?;
     let (_, validated) = pinned_definition(&ContentStore::new(objects), digest, anchored.path())?;
     let document = crate::graph_command::static_topology(validated.topology());
     Ok(if json {
@@ -167,9 +165,7 @@ fn runtime_overlay(
         graph_instance: id.to_string(),
         snapshot: snapshot_identity(&records),
         definition_text: instance.definition_text().to_string(),
-        ritual_revision: instance
-            .ritual_revision()
-            .map(|revision| revision.to_string()),
+        ritual_revision: instance.ritual_revision().as_ref().map(ToString::to_string),
         branches: overlays,
     };
     Ok((
