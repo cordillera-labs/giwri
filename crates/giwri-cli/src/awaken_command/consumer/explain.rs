@@ -320,7 +320,10 @@ pub(crate) fn branch_overlay(
                 .then_with(|| left.node.cmp(&right.node))
         });
         Ok(BranchOverlay {
-            topology: crate::graph_command::static_topology(pinned.validated.topology()),
+            topology: crate::graph_command::static_topology(
+                pinned.validated.topology(),
+                pinned.normalized_definition,
+            ),
             outcome,
             visits,
             activations,

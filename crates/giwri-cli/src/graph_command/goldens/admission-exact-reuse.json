@@ -229,6 +229,7 @@
       "scope": "job"
     }
   ],
+  "normalized_definition": "normalized-definition:b3:74050b679b034e63aad38959e1564b8b68046fd2a3cc13306f00811103ccbd36",
   "ritual": "exact-reuse-retry",
   "topology_schema": 1
 }

@@ -119,6 +119,39 @@ fn set(value: &Value) -> BTreeSet<String> {
         .collect()
 }
 
+/// The overlay names the definition and revision the instance recorded,
+/// and the static document that definition's digest identifies; returns it.
+fn agrees_on_definition(root: &Path, payload: &Value, text: &str) -> Value {
+    let recorded = instance(root);
+    assert_eq!(
+        payload["definition_text"],
+        recorded.definition_text().to_string()
+    );
+    assert_eq!(
+        payload.get("ritual_revision").and_then(Value::as_str),
+        recorded
+            .ritual_revision()
+            .map(|id| id.to_string())
+            .as_deref(),
+        "the overlay names exactly the revision the run recorded: {payload:#}"
+    );
+    assert!(
+        payload.get("topology").is_none(),
+        "the overlay names its definition"
+    );
+    let topology = named_document(root, payload);
+    assert_eq!(
+        topology,
+        static_document(text),
+        "the named definition is the one that ran"
+    );
+    assert_eq!(
+        payload["normalized_definition"], topology["normalized_definition"],
+        "the overlay names the digest that identifies its static document"
+    );
+    topology
+}
+
 /// Everything the overlay of a recorded run must agree with, whatever the
 /// run: the instance's own definition text and revision association, the
 /// static document `graph` derives from that digest alone (which is the
@@ -127,30 +160,11 @@ fn set(value: &Value) -> BTreeSet<String> {
 /// statuses that are facts, a quiescence read off the same claimants,
 /// byte-identical output across reads, every node id resolving in the
 /// static document, and a text view that begins with the static one.
-fn agrees(root: &Path, text: &str) -> Value {
+pub(super) fn agrees(root: &Path, text: &str) -> Value {
     let (payload, view) = overlay(root);
     assert_eq!(payload["overlay_schema"], 1);
     assert_eq!(payload["graph_instance"], graph_instance(root));
-    let recorded = instance(root);
-    assert_eq!(
-        payload["definition_text"],
-        recorded.definition_text().to_string()
-    );
-    assert!(
-        recorded.ritual_revision().is_none(),
-        "every run here is unlinked"
-    );
-    assert!(payload.get("ritual_revision").is_none(), "{payload:#}");
-    assert!(
-        payload.get("topology").is_none(),
-        "the overlay names its definition"
-    );
-    let topology = named_document(root, &payload);
-    assert_eq!(
-        topology,
-        static_document(text),
-        "the named definition is the one that ran"
-    );
+    let topology = agrees_on_definition(root, &payload, text);
     let (report, _) = reported(root);
     let branches = payload["branches"].as_array().unwrap();
     assert_eq!(branches.len(), report["branches"].as_array().unwrap().len());
@@ -265,7 +279,7 @@ fn facts_only(branch: &Value) {
     }
 }
 
-fn branch(payload: &Value) -> &Value {
+pub(super) fn branch(payload: &Value) -> &Value {
     let [branch] = payload["branches"].as_array().unwrap().as_slice() else {
         panic!("one branch: {payload:#}");
     };
@@ -621,7 +635,7 @@ fn a_counted_group_overlays_its_result() {
     assert_eq!(branch["stops"], serde_json::json!([]));
 }
 
-const UNFINISHED: &str = r#"
+pub(super) const UNFINISHED: &str = r#"
 giwri_schema = "0.6.0"
 [ritual]
 name = "frontier"

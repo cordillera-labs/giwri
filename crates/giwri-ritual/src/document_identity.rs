@@ -22,6 +22,7 @@
 //! A domain that is absent from the document has no record and therefore no
 //! identity in its domain — absence is not an empty record.
 
+use crate::consumer_normalization::normalized_consumer_ritual_record;
 use crate::document_normalization::{
     NormalizationError, normalized_fault_overlay_record, normalized_ritual_record,
     normalized_run_metadata_record,
@@ -29,8 +30,16 @@ use crate::document_normalization::{
 use giwri_domain::CanonicalJson;
 use giwri_domain::{ContentDigest, DigestDomain};
 use giwri_grammar::{
-    ConsumerRitualDocument, DefinitionError, DomainSchemas, FaultOverlay, RitualDocument,
+    CONSUMER_SCHEMA_VERSION, ConsumerRitualDocument, DefinitionError, DomainSchemas, FaultOverlay,
+    RitualDocument,
 };
+
+/// The version of the producer-routed normalizer ([`normalized_ritual_record`]).
+///
+/// It is the surface the normalizer implements, not the version this build
+/// executes: when the executed version moves, revisions this normalizer
+/// recorded keep verifying under it, because their identities did not change.
+pub const ROUTED_NORMALIZATION_SCHEMA: &str = "0.5.1";
 use std::fmt;
 
 /// Why one authored text has no identity.
@@ -64,6 +73,7 @@ pub struct DocumentIdentity {
     normalized_definition: ContentDigest,
     normalized_fault_overlay: Option<ContentDigest>,
     normalized_run_metadata: Option<ContentDigest>,
+    normalization_schema: &'static str,
 }
 
 impl DocumentIdentity {
@@ -93,8 +103,71 @@ impl DocumentIdentity {
             normalized_definition: normalized.definition,
             normalized_fault_overlay: normalized.unchanged.fault_overlay,
             normalized_run_metadata: normalized.unchanged.run_metadata,
+            normalization_schema: ROUTED_NORMALIZATION_SCHEMA,
         };
         Ok((identity, document))
+    }
+
+    /// Parses `text` as a consumer-declared (0.6) document and computes its
+    /// four identities, returning both, as [`Self::compute`] does for the
+    /// producer-routed surface.
+    ///
+    /// The normalized definition is the consumer surface's own canonical
+    /// record ([`crate::normalized_consumer_ritual_record`]). It carries that
+    /// surface's Ritual-domain version inside the digested bytes, so it never
+    /// equals a producer-routed identity: normalized identities are scoped to
+    /// the schema they were taken under, and a Bloodline spanning a schema
+    /// change records the change rather than matching across it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IdentityError`] when `text` is not a well-formed
+    /// consumer-declared document, or holds a domain value with no canonical
+    /// form.
+    pub fn compute_consumer(text: &str) -> Result<(Self, ConsumerRitualDocument), IdentityError> {
+        let document = ConsumerRitualDocument::parse(text).map_err(IdentityError::Definition)?;
+        let unchanged = unchanged_identities(
+            &document.schemas,
+            document.fault_overlay.as_ref(),
+            document.metadata.as_ref(),
+        )
+        .map_err(IdentityError::Normalization)?;
+        let definition =
+            normalized_consumer_ritual_record(&document).map_err(IdentityError::Normalization)?;
+        let identity = Self {
+            definition_text: ContentDigest::compute(DigestDomain::DefinitionText, text.as_bytes()),
+            normalized_definition: digest_of(DigestDomain::NormalizedDefinition, &definition),
+            normalized_fault_overlay: unchanged.fault_overlay,
+            normalized_run_metadata: unchanged.run_metadata,
+            normalization_schema: CONSUMER_SCHEMA_VERSION,
+        };
+        Ok((identity, document))
+    }
+
+    /// The identities of `text` on whichever authored surface it declares:
+    /// the one door for history, which records and verifies revisions of
+    /// every surface this build can read.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::compute`] or [`Self::compute_consumer`], for the surface
+    /// `text` declares.
+    pub fn of_declared_surface(text: &str) -> Result<Self, IdentityError> {
+        if ConsumerRitualDocument::is_declared_by(text) {
+            Self::compute_consumer(text).map(|(identity, _)| identity)
+        } else {
+            Self::compute(text).map(|(identity, _)| identity)
+        }
+    }
+
+    /// The authored-surface version whose normalization produced these
+    /// identities: the version a `RitualRevision` records as its
+    /// normalization schema. It names the normalizer, not the build: each
+    /// surface keeps its own, so a later surface joins history without
+    /// re-identifying the revisions recorded before it.
+    #[must_use]
+    pub const fn normalization_schema(&self) -> &'static str {
+        self.normalization_schema
     }
 
     /// The exact authored bytes of the whole root document.
@@ -121,60 +194,6 @@ impl DocumentIdentity {
     #[must_use]
     pub const fn normalized_run_metadata(&self) -> Option<ContentDigest> {
         self.normalized_run_metadata
-    }
-}
-
-/// The content identities a consumer-declared document has in this build.
-///
-/// There is no normalized-definition identity: the canonical record of the
-/// consumer-declared surface is not defined yet, and an identity taken before
-/// it is would not name the definition an execution will pin.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConsumerDocumentIdentity {
-    definition_text: ContentDigest,
-    unchanged: UnchangedIdentities,
-}
-
-impl ConsumerDocumentIdentity {
-    /// Parses `text` and computes the identities of the document it spells,
-    /// returning both, as [`DocumentIdentity::compute`] does.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`IdentityError`] when `text` is not a well-formed
-    /// consumer-declared document, or holds metadata or a fault overlay with no
-    /// canonical form.
-    pub fn compute(text: &str) -> Result<(Self, ConsumerRitualDocument), IdentityError> {
-        let document = ConsumerRitualDocument::parse(text).map_err(IdentityError::Definition)?;
-        let unchanged = unchanged_identities(
-            &document.schemas,
-            document.fault_overlay.as_ref(),
-            document.metadata.as_ref(),
-        )
-        .map_err(IdentityError::Normalization)?;
-        let identity = Self {
-            definition_text: ContentDigest::compute(DigestDomain::DefinitionText, text.as_bytes()),
-            unchanged,
-        };
-        Ok((identity, document))
-    }
-
-    /// The exact authored bytes of the whole root document.
-    #[must_use]
-    pub const fn definition_text(&self) -> ContentDigest {
-        self.definition_text
-    }
-
-    /// The content identity of the `[fault_overlay]` domain.
-    #[must_use]
-    pub const fn normalized_fault_overlay(&self) -> Option<ContentDigest> {
-        self.unchanged.fault_overlay
-    }
-
-    /// The content identity of the `[metadata]` domain.
-    #[must_use]
-    pub const fn normalized_run_metadata(&self) -> Option<ContentDigest> {
-        self.unchanged.run_metadata
     }
 }
 
@@ -254,7 +273,7 @@ mod tests {
         let producer = format!(
             "giwri_schema = \"0.5.1\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n{summon}{shared}"
         );
-        let (identity, document) = ConsumerDocumentIdentity::compute(&consumer).unwrap();
+        let (identity, document) = DocumentIdentity::compute_consumer(&consumer).unwrap();
         let (other, _) = DocumentIdentity::compute(&producer).unwrap();
         assert_eq!(document.ritual.summons.len(), 1);
         assert_ne!(identity.definition_text(), other.definition_text());
@@ -268,23 +287,50 @@ mod tests {
             identity.normalized_run_metadata(),
             other.normalized_run_metadata()
         );
+        assert_eq!(
+            identity.normalized_definition().domain(),
+            DigestDomain::NormalizedDefinition
+        );
+        assert_ne!(
+            identity.normalized_definition(),
+            other.normalized_definition(),
+            "normalized identities are scoped to the surface they were taken under"
+        );
+        assert_eq!(identity.normalization_schema(), "0.6.0");
+        assert_eq!(other.normalization_schema(), ROUTED_NORMALIZATION_SCHEMA);
+        assert_eq!(
+            DocumentIdentity::of_declared_surface(&consumer).unwrap(),
+            identity
+        );
+        assert_eq!(
+            DocumentIdentity::of_declared_surface(&producer).unwrap(),
+            other
+        );
+    }
+
+    /// A tripwire for plan item 4.3: when the executed surface moves, the
+    /// routed normalizer's version must not move with it, or every recorded
+    /// revision would stop verifying.
+    #[test]
+    fn the_routed_normalizer_names_the_surface_it_implements() {
+        assert_eq!(ROUTED_NORMALIZATION_SCHEMA, giwri_grammar::SCHEMA_VERSION);
     }
 
     #[test]
     fn a_consumer_document_is_refused_like_any_other() {
         assert!(matches!(
-            ConsumerDocumentIdentity::compute("giwri_schema = "),
+            DocumentIdentity::compute_consumer("giwri_schema = "),
             Err(IdentityError::Definition(_))
         ));
         let dated = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\ncommand = [\"true\"]\n[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n";
         assert!(matches!(
-            ConsumerDocumentIdentity::compute(dated),
+            DocumentIdentity::compute_consumer(dated),
             Err(IdentityError::Normalization(_))
         ));
         let overlay = dated
             .replace("[metadata]\nstarted_at = 2026-08-23T10:00:00Z", "[fault_overlay]\nroot_seed = \"b\"\nderivation = \"d\"\n[[fault_overlay.rule]]\ntarget = \"other\"\nfamily = \"f\"\nprobability = 0.5");
         assert!(matches!(
-            ConsumerDocumentIdentity::compute(&overlay),
+            DocumentIdentity::compute_consumer(&overlay),
             Err(IdentityError::Definition(_))
         ));
     }

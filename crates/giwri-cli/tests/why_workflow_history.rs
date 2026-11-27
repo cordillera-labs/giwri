@@ -4,11 +4,8 @@ use assert_cmd::Command;
 use std::fs;
 use tempfile::TempDir;
 
-// A 0.5.1 Ritual: `ritual track` records only the producer-routed surface
-// until a 0.6 normalized-definition identity exists (`schema_not_executable`
-// otherwise). Move this to 0.6.0 when `ritual record` accepts it.
 const RITUAL: &str = concat!(
-    "giwri_schema = \"0.5.1\"\n\n",
+    "giwri_schema = \"0.6.0\"\n\n",
     "[ritual]\n",
     "name = \"history-query\"\n",
     "entries = [\"work\"]\n",
@@ -111,6 +108,10 @@ fn actual_binary_answers_all_three_workflow_history_questions_without_a_working_
     let revision_report = query(&project, "ritual-revision", revision);
     assert_eq!(revision_report["payload"]["ritual_revision"], revision);
     assert_eq!(revision_report["payload"]["placement"], "tethered");
+    assert_eq!(
+        revision_report["payload"]["normalization_schema"], "0.6.0",
+        "the revision names the schema its identities were taken under"
+    );
 
     let bloodline_report = query(&project, "bloodline", bloodline);
     assert_eq!(bloodline_report["payload"]["selection"]["state"], "scion");

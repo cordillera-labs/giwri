@@ -20,9 +20,7 @@ use tempfile::TempDir;
 /// The identity of one working document, which every divergence comparison is
 /// taken against.
 pub(crate) fn identity(text: &str) -> DocumentIdentity {
-    DocumentIdentity::compute(text)
-        .expect("the probe's fixtures are documents")
-        .0
+    DocumentIdentity::of_declared_surface(text).expect("the probe's fixtures are documents")
 }
 
 /// An ordinary direct-invocation authority context.

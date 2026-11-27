@@ -136,7 +136,7 @@ pub struct NormalizationError {
 }
 
 impl NormalizationError {
-    fn new(location: impl Into<String>, kind: NormalizationErrorKind) -> Self {
+    pub(crate) fn new(location: impl Into<String>, kind: NormalizationErrorKind) -> Self {
         Self {
             location: location.into(),
             kind,
@@ -172,42 +172,15 @@ impl std::error::Error for NormalizationError {}
 #[must_use]
 pub fn normalized_ritual_record(document: &RitualDocument) -> CanonicalJson {
     let ritual = &document.ritual;
-    let mut members = vec![
-        schema_marker(),
-        member(
-            "ritual_schema",
-            CanonicalJson::string(document.schemas.ritual.to_string()),
-        ),
-        member("name", CanonicalJson::string(ritual.name.as_str())),
-        member(
-            "entries",
-            CanonicalJson::array(canonical_set(names(&ritual.entries))),
-        ),
-    ];
-    if let Some(capture) = ritual.diagnostic_capture {
-        members.push(member(
-            "diagnostic_capture",
-            CanonicalJson::string(capture.keyword()),
-        ));
-    }
-    if let Some(default_runtime) = &ritual.default_runtime {
-        members.push(member(
-            "default-runtime",
-            CanonicalJson::string(default_runtime.as_str()),
-        ));
-    }
-    if !ritual.arguments.is_empty() {
-        members.push(member(
-            "argument",
-            normalized_argument_definitions_record(&ritual.arguments),
-        ));
-    }
-    push_keyed_constructs(
-        &mut members,
-        record_members::RUNTIME,
-        &ritual.runtimes,
-        runtime_definition_record,
-    );
+    let mut members = ritual_head_members(&RitualHead {
+        schemas: &document.schemas,
+        name: &ritual.name,
+        entries: &ritual.entries,
+        diagnostic_capture: ritual.diagnostic_capture,
+        default_runtime: ritual.default_runtime.as_ref(),
+        arguments: &ritual.arguments,
+        runtimes: &ritual.runtimes,
+    });
     push_keyed_constructs(
         &mut members,
         record_members::SUMMON,
@@ -219,6 +192,60 @@ pub fn normalized_ritual_record(document: &RitualDocument) -> CanonicalJson {
     });
     push_keyed_constructs(&mut members, "gather", &ritual.gathers, gather_record);
     CanonicalJson::object_of_distinct_members(members)
+}
+
+/// The members every Ritual domain record opens with, on either surface: its
+/// layout and surface versions, its name and entries, and the declarations
+/// both surfaces share (diagnostic capture, default Runtime, arguments, and
+/// Runtime definitions).
+pub(crate) struct RitualHead<'a> {
+    pub(crate) schemas: &'a DomainSchemas,
+    pub(crate) name: &'a Name,
+    pub(crate) entries: &'a [Name],
+    pub(crate) diagnostic_capture: Option<giwri_grammar::DiagnosticCapture>,
+    pub(crate) default_runtime: Option<&'a Name>,
+    pub(crate) arguments: &'a std::collections::BTreeMap<Name, giwri_grammar::ArgumentDefinition>,
+    pub(crate) runtimes: &'a std::collections::BTreeMap<Name, RuntimeDefinition>,
+}
+
+pub(crate) fn ritual_head_members(head: &RitualHead<'_>) -> Vec<(String, CanonicalJson)> {
+    let mut members = vec![
+        schema_marker(),
+        member(
+            "ritual_schema",
+            CanonicalJson::string(head.schemas.ritual.to_string()),
+        ),
+        member("name", CanonicalJson::string(head.name.as_str())),
+        member(
+            "entries",
+            CanonicalJson::array(canonical_set(names(head.entries))),
+        ),
+    ];
+    if let Some(capture) = head.diagnostic_capture {
+        members.push(member(
+            "diagnostic_capture",
+            CanonicalJson::string(capture.keyword()),
+        ));
+    }
+    if let Some(default_runtime) = head.default_runtime {
+        members.push(member(
+            "default-runtime",
+            CanonicalJson::string(default_runtime.as_str()),
+        ));
+    }
+    if !head.arguments.is_empty() {
+        members.push(member(
+            "argument",
+            normalized_argument_definitions_record(head.arguments),
+        ));
+    }
+    push_keyed_constructs(
+        &mut members,
+        record_members::RUNTIME,
+        head.runtimes,
+        runtime_definition_record,
+    );
+    members
 }
 
 /// The canonical record of the `[fault_overlay]` domain, digested under
@@ -382,12 +409,31 @@ pub(crate) fn publish_summon_record(publish: &PublishSummon) -> CanonicalJson {
     ])
 }
 
-fn summon_record(summon: &Summon) -> CanonicalJson {
-    let mut members = match summon.boundary() {
+/// The members a command or boundary Summon's process contract shares across
+/// the producer-routed and consumer-declared surfaces: what runs, under which
+/// Runtime and ceiling, what it may write, and which slots it declares.
+/// Members are sorted by the encoder, so the order they are pushed in carries
+/// nothing.
+pub(crate) struct ProcessContract<'a> {
+    pub(crate) command: &'a [String],
+    pub(crate) boundary: Option<&'a BoundarySummon>,
+    pub(crate) reuse: Option<giwri_grammar::ReusePolicy>,
+    pub(crate) ambiguous_retry: Option<giwri_grammar::AmbiguousRetry>,
+    pub(crate) runtime: Option<&'a Name>,
+    pub(crate) timeout: Option<&'a giwri_grammar::AuthoredDuration>,
+    pub(crate) diagnostic_capture: Option<giwri_grammar::DiagnosticCapture>,
+    pub(crate) bindings: &'a [Binding],
+    pub(crate) slots: &'a std::collections::BTreeMap<Name, SummonSlot>,
+}
+
+pub(crate) fn process_contract_members(
+    contract: &ProcessContract<'_>,
+) -> Vec<(String, CanonicalJson)> {
+    let mut members = match contract.boundary {
         None => vec![member(
             record_members::COMMAND,
             // Argv order is semantic and is never reordered.
-            CanonicalJson::array(summon.command.iter().map(CanonicalJson::string)),
+            CanonicalJson::array(contract.command.iter().map(CanonicalJson::string)),
         )],
         Some(BoundarySummon::Capture(capture)) => {
             vec![member("capture", capture_summon_record(capture))]
@@ -396,23 +442,22 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
             vec![member("publish", publish_summon_record(publish))]
         }
     };
-
-    if let Some(reuse) = summon.reuse {
+    if let Some(reuse) = contract.reuse {
         members.push(member("reuse", CanonicalJson::string(reuse.keyword())));
     }
-    if let Some(ambiguous_retry) = summon.ambiguous_retry {
+    if let Some(ambiguous_retry) = contract.ambiguous_retry {
         members.push(member(
             "ambiguous_retry",
             CanonicalJson::string(ambiguous_retry.keyword()),
         ));
     }
-    if let Some(runtime) = &summon.runtime {
+    if let Some(runtime) = contract.runtime {
         members.push(member(
             record_members::RUNTIME,
             CanonicalJson::string(runtime.as_str()),
         ));
     }
-    if let Some(timeout) = &summon.timeout {
+    if let Some(timeout) = contract.timeout {
         // The rendering is byte-identical to the accepted authored text, so
         // stating the parsed duration digests exactly what was written.
         members.push(member(
@@ -420,6 +465,38 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
             CanonicalJson::string(timeout.to_string()),
         ));
     }
+    if let Some(capture) = contract.diagnostic_capture {
+        members.push(member(
+            "diagnostic_capture",
+            CanonicalJson::string(capture.keyword()),
+        ));
+    }
+    // The normalized record is the authored document's identity, so every path
+    // is stated exactly as the author spelled it.
+    let bindings = contract
+        .bindings
+        .iter()
+        .map(|binding| binding_record(binding, PathSpelling::Authored))
+        .collect();
+    push_unless_empty(&mut members, "binding", canonical_set(bindings));
+    push_keyed_constructs(&mut members, "slots", contract.slots, |slot| {
+        summon_slot_record(slot, PathSpelling::Authored)
+    });
+    members
+}
+
+fn summon_record(summon: &Summon) -> CanonicalJson {
+    let mut members = process_contract_members(&ProcessContract {
+        command: &summon.command,
+        boundary: summon.boundary(),
+        reuse: summon.reuse,
+        ambiguous_retry: summon.ambiguous_retry,
+        runtime: summon.runtime.as_ref(),
+        timeout: summon.timeout.as_ref(),
+        diagnostic_capture: summon.diagnostic_capture,
+        bindings: &summon.bindings,
+        slots: &summon.slots,
+    });
     if let Some(stdin) = &summon.stdin {
         members.push(member("stdin", stdin_record(stdin)));
     }
@@ -431,15 +508,6 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
     {
         members.push(member("typed_stdin", normalized_typed_stdin_record(stdin)));
     }
-    if let Some(capture) = summon.diagnostic_capture {
-        members.push(member(
-            "diagnostic_capture",
-            CanonicalJson::string(capture.keyword()),
-        ));
-    }
-
-    // The normalized record is the authored document's identity, so every path
-    // is stated exactly as the author spelled it.
     let inputs = summon
         .inputs
         .iter()
@@ -458,17 +526,6 @@ fn summon_record(summon: &Summon) -> CanonicalJson {
             normalized_typed_inputs_record(&typed_only_inputs),
         ));
     }
-
-    let bindings = summon
-        .bindings
-        .iter()
-        .map(|binding| binding_record(binding, PathSpelling::Authored))
-        .collect();
-    push_unless_empty(&mut members, "binding", canonical_set(bindings));
-
-    push_keyed_constructs(&mut members, "slots", &summon.slots, |slot| {
-        summon_slot_record(slot, PathSpelling::Authored)
-    });
 
     if let Some(policy) = &summon.policy {
         members.push(member("policy", policy_record(policy)));
@@ -620,7 +677,7 @@ pub(crate) enum PathSpelling {
 }
 
 impl PathSpelling {
-    fn of(self, path: &ViewPath) -> String {
+    pub(crate) fn of(self, path: &ViewPath) -> String {
         match self {
             Self::Authored => path.to_authored(),
             Self::Node => path.as_node().to_owned(),

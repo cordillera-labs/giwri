@@ -842,6 +842,7 @@
       "scope": "review"
     }
   ],
+  "normalized_definition": "normalized-definition:b3:60fa7f352bb3e8ba391e8502942a6d95523848b215dee58955a0fc5889a269a5",
   "ritual": "review-loop",
   "topology_schema": 1
 }

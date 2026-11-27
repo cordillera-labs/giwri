@@ -55,8 +55,12 @@ fn definition_document(
     let located = anchored.path().display().to_string();
     let objects = LocalObjectStore::create(&anchored.descriptor_path());
     let objects = map_record_storage(objects, &located)?;
-    let (_, validated) = pinned_definition(&ContentStore::new(objects), digest, anchored.path())?;
-    let document = crate::graph_command::static_topology(validated.topology());
+    let (identity, validated) =
+        pinned_definition(&ContentStore::new(objects), digest, anchored.path())?;
+    let document = crate::graph_command::static_topology(
+        validated.topology(),
+        identity.normalized_definition(),
+    );
     Ok(if json {
         crate::graph_command::canonical(&MachineEnvelope::new(document))
     } else {
@@ -151,18 +155,17 @@ fn runtime_overlay(
             unclaimed,
         });
     }
+    let topology = topology.expect("a GraphInstance has at least its root branch");
     let overlay = RuntimeOverlay {
         overlay_schema: RUNTIME_OVERLAY_SCHEMA,
         graph_instance: id.to_string(),
         snapshot: snapshot_identity(&records),
         definition_text: instance.definition_text().to_string(),
+        normalized_definition: topology.normalized_definition.clone(),
         ritual_revision: instance.ritual_revision().as_ref().map(ToString::to_string),
         branches: overlays,
     };
-    Ok((
-        overlay,
-        topology.expect("a GraphInstance has at least its root branch"),
-    ))
+    Ok((overlay, topology))
 }
 
 /// Sorts one list of an overlay branch by visit path (numeric ordinals),

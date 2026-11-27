@@ -13,7 +13,7 @@ use giwri_engine::{
     InvocationValuesRecord, SourceRootEvidence, admit_execution_root_with_invocation,
 };
 use giwri_grammar::{Name, ProjectConfig, ReservedPaths};
-use giwri_ritual::{ConsumerDocumentIdentity, ValidatedConsumerRitual};
+use giwri_ritual::{DocumentIdentity, ValidatedConsumerRitual};
 use giwri_store::{
     ContentStore, DurableRecordRegistry, LocalObjectStore, RecordRegistry, RecordTransaction,
 };
@@ -54,7 +54,7 @@ fn pending_root() -> (TempDir, ExecutionContinuationId) {
 
     let config = ProjectConfig::parse(MANIFEST).expect("the manifest parses");
     let (identity, document) =
-        ConsumerDocumentIdentity::compute(RITUAL).expect("the Ritual parses");
+        DocumentIdentity::compute_consumer(RITUAL).expect("the Ritual parses");
     ValidatedConsumerRitual::validate(document.ritual).expect("the Ritual validates");
     let name = Name::new("work").expect("the selected entry is a valid name");
     let values = InvocationValues::from_pinned(&BTreeMap::new(), &BTreeMap::new())

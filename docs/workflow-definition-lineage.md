@@ -126,6 +126,17 @@ Normalized definition identity is the **canonical identity of what was explicitl
 
 Consequently two definitions differing only in the ordering of an order-free collection have the same normalized identity, while two definitions differing by an explicit default versus an omitted field remain distinct normalized identities. Likewise, authored spellings that the surface preserves, such as `/x` versus `/x/`, may remain distinct at normalized identity even when elaboration proves them semantically equivalent. Those later equivalences surface at the elaborated-graph digest, not by erasing authored intent prematurely.
 
+### Lineage spans schema evolution — settled (owner decision 2026-11-27)
+
+Authored schemas will keep changing, and a Ritual's history must stay one history across those changes. The difference is **recorded, not severed**:
+
+- **A revision carries the schema its identities were taken under.** A `RitualRevision`'s normalization schema names the authored-surface normalizer that produced its normalized digests — `0.5.1` for the producer-routed surface, `0.6.0` for the consumer-declared surface — not the version the recording build happens to execute. A later surface adds its own normalizer and version; nothing recorded earlier is re-identified.
+- **Normalized identities are schema-scoped.** Each surface's canonical record carries its own Ritual-domain version inside the digested bytes, so identities from two schemas never collide and never match. Semantic comparison, divergence, and automatic history association therefore only ever match within one schema; across a schema change the divergence is necessarily semantic, and a reader says that the schema changed.
+- **Cross-schema advancement is ordinary history.** A revision on a newer schema may descend from, or be advanced onto from, a revision on an older schema of the same Ritual in the same Grimoire and Bloodline — and the reverse. Ancestry and advancement are unchanged by it: the same intra-Grimoire, ancestry-monotonic rules apply ([bloodline-advancement-semantics.md](bloodline-advancement-semantics.md)).
+- **Nothing old is rewritten.** Keeping a lineage never requires re-recording an older revision or rewriting an older observation. Verification re-derives each revision's identities under the normalizer its recorded schema names.
+- **Older schemas may be less detailed; that is a fidelity distinction, not a lineage break.** Readers (`ritual status`, `why ritual-revision`, `report`, `why`) render an older-schema revision and its runs with what they actually recorded, say plainly which details that schema does not have, and never fabricate them or refuse the whole lineage for them.
+- **The rule is general.** A future schema joins the same way, with no special case for any particular pair of versions.
+
 ### Cross-replica convergence is deliberately not identity-level
 
 Two replicas that independently create revisions from the same parent — or independently author identical content — mint distinct revision observations. That is correct history, not an error, and it converges the same way every observation family does: copied revision records merge idempotently by UUID.

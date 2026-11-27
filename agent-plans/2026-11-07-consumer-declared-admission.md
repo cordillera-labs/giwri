@@ -1392,6 +1392,7 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 - [ ] 5.5 Implement group and Gather validation (§4.7–§4.9), and the template rules.
 - [x] 5.6 Implement the exact-reuse restriction on stateless retry (§4.4).
 - [ ] 5.7 Produce the static topology document (§7.4) from validation's own results, as `giwri-protocol` types with their own version.
+  - Progress (2026-11-27, PR 157 slice 7): the definition digest exists. It is the 0.6 normalized-definition identity (`giwri-ritual` `consumer_normalization.rs`), carried as `normalized_definition` in the static document and the runtime overlay (both schema 1, unreleased, changed in place). Remaining: source locations and the location side table (no span-preserving parse). See the decision log's 2026-11-27 slice 7 entry.
 
 ### Phase 6 — Engine
 
@@ -1410,6 +1411,7 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
   - Done (2026-11-27, PR 157 slice 1b): 0.6 exact reuse runs. The reuse key binds the canonical exit-selector contract; a classified source is eligible only when its recorded exit re-derives its label set and slots under the requesting contract; a hit substitutes the label set and selecting exit (schema-4 resolution) and records a `ReuseDecision` with outcome witnesses (schema 2). Value-selector outcome sets stay refused when a plan is built (row "value gate selection" below). See the decision log's 2026-11-27 entry.
 - [ ] 6.6 Remove `RouteDecision`, `EdgeObligation`, and `JoinDecision`. Re-key the dependent families (§5.5), and implement the derived frontier and leaf classification (§6).
   - Progress (2026-11-27, PR 157 slice 2): the derived frontier and leaf classification (§6) are implemented (`ConsumerScheduler::frontier`). The removal and re-key remain.
+  - Unblocked (2026-11-27, PR 157 slice 7): 0.6 Rituals are tracked and recorded, and 0.6 runs link to revisions. The removal must keep the 0.5.1 normalizer (document parse and `normalized_ritual_record`) for history: recorded 0.5.1 revisions are verified by re-deriving their identities, and the owner decision of 2026-11-27 forbids re-recording them. See the decision log's slice 7 entry for the remaining 0.5.1 dependencies.
 
 ### Phase 7 — Command line
 

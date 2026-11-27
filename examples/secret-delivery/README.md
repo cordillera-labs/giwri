@@ -13,7 +13,7 @@ cd examples/secret-delivery
 giwri awaken ritual.toml --unlinked
 ```
 
-Expected: `ritual failed: 0/1 terminal occurrences succeeded`, with the live
+Expected: `ritual failed: 0/1 leaf succeeded`, with the live
 reason inline — `greet (execution_failed: the required secret 'api' could not
 be delivered: …)`.
 This is a **known** result: the Waking exists, the payload never launched, and
@@ -30,7 +30,7 @@ ambient search:
 EXAMPLE_TOKEN=open-sesame giwri awaken ritual.toml --unlinked --secret api=EXAMPLE_TOKEN
 ```
 
-Expected: `ritual succeeded: 1 successes out of 1 terminal occurrences`, and the harvested `witness.txt` reads
+Expected: `ritual succeeded: 1 successes out of 1 leaf`, and the harvested `witness.txt` reads
 `delivered` — the payload saw `$API_KEY`, and the value itself appears in no
 record, no environment provenance, and no artifact.
 

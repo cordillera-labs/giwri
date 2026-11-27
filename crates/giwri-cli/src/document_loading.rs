@@ -7,10 +7,7 @@
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use giwri_grammar::{ConsumerRitualDocument, ProjectConfig};
-use giwri_ritual::{
-    ConsumerDocumentIdentity, DocumentIdentity, StaticPlan, ValidatedConsumerRitual,
-    ValidatedRitual,
-};
+use giwri_ritual::{DocumentIdentity, StaticPlan, ValidatedConsumerRitual, ValidatedRitual};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -71,7 +68,7 @@ pub enum Validated {
 #[derive(Debug)]
 pub struct ConsumerDeclared {
     pub ritual: ValidatedConsumerRitual,
-    pub identity: ConsumerDocumentIdentity,
+    pub identity: DocumentIdentity,
 }
 
 /// Reads and validates `path` on whichever surface it declares.
@@ -84,7 +81,7 @@ pub fn load_for_validation(path: &Path) -> Result<Validated, GiwriError> {
     if !ConsumerRitualDocument::is_declared_by(&text) {
         return Ok(Validated::Executable(Box::new(load_text(text)?)));
     }
-    let (identity, document) = ConsumerDocumentIdentity::compute(&text)?;
+    let (identity, document) = DocumentIdentity::compute_consumer(&text)?;
     let ritual = ValidatedConsumerRitual::validate(document.ritual)?;
     Ok(Validated::ConsumerDeclared(Box::new(ConsumerDeclared {
         ritual,

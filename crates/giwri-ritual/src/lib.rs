@@ -40,6 +40,7 @@ mod consumer_graph;
 mod consumer_group_admission;
 mod consumer_input_validation;
 mod consumer_loop_validation;
+mod consumer_normalization;
 mod consumer_predicate_validation;
 mod consumer_refusal;
 mod consumer_refusal_sources;
@@ -108,6 +109,7 @@ pub use consumer_group_admission::{
 };
 pub use consumer_input_validation::{ConsumerInputError, validate_consumer_inputs};
 pub use consumer_loop_validation::{ConsumerLoopValidationError, validate_consumer_loops};
+pub use consumer_normalization::normalized_consumer_ritual_record;
 pub use consumer_predicate_validation::{ConsumerPredicateError, validate_consumer_predicates};
 pub use consumer_refusal::{ConsumerRefusal, ConsumerRefusalCode};
 pub use consumer_ritual_validation::ValidatedConsumerRitual;
@@ -130,7 +132,7 @@ pub use declaration_normalization::{
     normalized_max_visits_record, normalized_typed_input_record, normalized_typed_inputs_record,
     normalized_typed_stdin_record,
 };
-pub use document_identity::{ConsumerDocumentIdentity, DocumentIdentity, IdentityError};
+pub use document_identity::{DocumentIdentity, IdentityError, ROUTED_NORMALIZATION_SCHEMA};
 pub use document_normalization::{
     NormalizationError, NormalizationErrorKind, normalized_fault_overlay_record,
     normalized_ritual_record, normalized_run_metadata_record,

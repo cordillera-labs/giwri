@@ -35,8 +35,12 @@ pub struct RuntimeOverlay {
     /// ran, held in the content store. Its static document, which every
     /// node id below names, is `giwri graph <definition_text>`.
     pub definition_text: String,
-    /// The `RitualRevision` the run is associated with; absent for an
-    /// unlinked run, which every 0.6 run is today.
+    /// The definition digest of that text, which identifies its static
+    /// document: a renderer holding a static document with this
+    /// `normalized_definition` holds the right one, whatever its text.
+    pub normalized_definition: String,
+    /// The `RitualRevision` the run is associated with (`ritual record`,
+    /// then `awaken` matching or naming it); absent for an unlinked run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ritual_revision: Option<String>,
     /// One entry per selected leaf continuation, ordered by its identity

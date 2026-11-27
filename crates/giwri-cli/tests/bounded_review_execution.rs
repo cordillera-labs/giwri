@@ -489,8 +489,7 @@ after = ["fork"]
     assert!(human_report_output.status.success());
     let human_report = String::from_utf8_lossy(&human_report_output.stdout);
     assert!(
-        human_report
-            .contains("ritual partially succeeded: 1 successes out of 2 terminal occurrence(s)"),
+        human_report.contains("ritual partially succeeded: 1 successes out of 2 leaves"),
         "human report explains the fractional terminal outcome: {human_report}"
     );
 }

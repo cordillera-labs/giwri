@@ -607,6 +607,20 @@ fn pending_unit(outcome: &OutcomeReport) -> &'static str {
     }
 }
 
+/// What the outcome's counted results are called. A producer-routed branch
+/// counts its `TerminalOccurrence` records, and its wording is kept byte for
+/// byte; a consumer-declared branch counts §6's derived leaves, which no
+/// record family names. `parenthesized` selects the 0.5.1 `occurrence(s)`
+/// spelling over `occurrences`.
+fn counted(outcome: &OutcomeReport, count: usize, parenthesized: bool) -> String {
+    match (outcome.quiescent.is_some(), count, parenthesized) {
+        (true, 1, _) => "1 leaf".to_owned(),
+        (true, _, _) => format!("{count} leaves"),
+        (false, _, true) => format!("{count} terminal occurrence(s)"),
+        (false, _, false) => format!("{count} terminal occurrences"),
+    }
+}
+
 fn outcome_summary(subject: &str, outcome: &OutcomeReport) -> String {
     match outcome.frontier {
         OutcomeFrontier::Open => {
@@ -629,23 +643,37 @@ fn outcome_summary(subject: &str, outcome: &OutcomeReport) -> String {
                 )
             }
         }
+        OutcomeFrontier::Unfinished if outcome.quiescent.is_some() => {
+            "unfinished; no leaves".to_owned()
+        }
         OutcomeFrontier::Unfinished => "unfinished; no terminal occurrences".to_owned(),
         OutcomeFrontier::Closed if outcome.successes == 0 => format!(
-            "{subject} failed: 0 successes out of {} terminal occurrence(s) ({} failures, {} exhausted, {} blocked)",
-            outcome.failures, outcome.failures, outcome.exhausted, outcome.blocked
+            "{subject} failed: 0 successes out of {} ({} failures, {} exhausted, {} blocked)",
+            counted(outcome, outcome.failures, true),
+            outcome.failures,
+            outcome.exhausted,
+            outcome.blocked
         ),
         OutcomeFrontier::Closed if outcome.failures > 0 => format!(
-            "{subject} partially succeeded: {} successes out of {} terminal occurrence(s) ({} failures, {} exhausted, {} blocked)",
+            "{subject} partially succeeded: {} successes out of {} ({} failures, {} exhausted, {} blocked)",
             outcome.successes,
-            outcome.successes + outcome.failures + outcome.ambiguous,
+            counted(
+                outcome,
+                outcome.successes + outcome.failures + outcome.ambiguous,
+                true
+            ),
             outcome.failures,
             outcome.exhausted,
             outcome.blocked
         ),
         OutcomeFrontier::Closed => format!(
-            "{subject} succeeded: {} successes out of {} terminal occurrence(s)",
+            "{subject} succeeded: {} successes out of {}",
             outcome.successes,
-            outcome.successes + outcome.failures + outcome.ambiguous
+            counted(
+                outcome,
+                outcome.successes + outcome.failures + outcome.ambiguous,
+                true
+            )
         ),
     }
 }
@@ -759,11 +787,16 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
                 )
             }
         } else if outcome.frontier == OutcomeFrontier::Unfinished {
-            "ritual unfinished: no terminal occurrence and no pending path recorded".to_owned()
+            if outcome.quiescent.is_some() {
+                "ritual unfinished: no leaf and no live claimant recorded".to_owned()
+            } else {
+                "ritual unfinished: no terminal occurrence and no pending path recorded".to_owned()
+            }
         } else if outcome.successes == 0 {
             let total = outcome.successes + outcome.failures + outcome.ambiguous;
+            let total = counted(outcome, total, false);
             format!(
-                "ritual failed: 0/{total} terminal occurrences succeeded ({} failures; {} exhausted, {} blocked)",
+                "ritual failed: 0/{total} succeeded ({} failures; {} exhausted, {} blocked)",
                 outcome.failures, outcome.exhausted, outcome.blocked
             )
         } else {
@@ -773,8 +806,9 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
             } else {
                 "ritual partially succeeded"
             };
+            let total = counted(outcome, total, false);
             format!(
-                "{state}: {} successes out of {total} terminal occurrences ({} failures; {} exhausted, {} blocked)",
+                "{state}: {} successes out of {total} ({} failures; {} exhausted, {} blocked)",
                 outcome.successes, outcome.failures, outcome.exhausted, outcome.blocked
             )
         };
@@ -1000,6 +1034,65 @@ mod tests {
         assert!(
             outcome_summary("ritual", &succeeded)
                 .contains("ritual succeeded: 2 successes out of 2")
+        );
+    }
+
+    /// A consumer-declared outcome counts §6's leaves, and says so; the
+    /// producer-routed wording above is unchanged byte for byte.
+    #[test]
+    fn consumer_declared_summaries_count_leaves() {
+        let consumer = |frontier, successes, failures| OutcomeReport {
+            quiescent: Some(true),
+            ..outcome(frontier, successes, failures, 0, 0, None, None)
+        };
+        let summarize = |report: OutcomeReport| {
+            summary_line_for_visits(&AwakenPayload {
+                entries: Vec::new(),
+                sandbox: "linux".to_owned(),
+                visits: Vec::new(),
+                outcome: Some(report),
+                resume: None,
+            })
+        };
+        assert_eq!(
+            outcome_summary("ritual", &consumer(OutcomeFrontier::Unfinished, 0, 0)),
+            "unfinished; no leaves"
+        );
+        assert_eq!(
+            outcome_summary("ritual", &consumer(OutcomeFrontier::Closed, 0, 1)),
+            "ritual failed: 0 successes out of 1 leaf (1 failures, 0 exhausted, 0 blocked)"
+        );
+        assert_eq!(
+            outcome_summary("branch", &consumer(OutcomeFrontier::Closed, 1, 1)),
+            "branch partially succeeded: 1 successes out of 2 leaves (1 failures, 0 exhausted, 0 blocked)"
+        );
+        assert_eq!(
+            outcome_summary("ritual", &consumer(OutcomeFrontier::Closed, 3, 0)),
+            "ritual succeeded: 3 successes out of 3 leaves"
+        );
+        assert_eq!(
+            summarize(consumer(OutcomeFrontier::Unfinished, 0, 0)),
+            "ritual unfinished: no leaf and no live claimant recorded"
+        );
+        assert_eq!(
+            summarize(consumer(OutcomeFrontier::Closed, 0, 2)),
+            "ritual failed: 0/2 leaves succeeded (2 failures; 0 exhausted, 0 blocked)"
+        );
+        assert_eq!(
+            summarize(consumer(OutcomeFrontier::Closed, 1, 0)),
+            "ritual succeeded: 1 successes out of 1 leaf (0 failures; 0 exhausted, 0 blocked)"
+        );
+        assert_eq!(
+            summarize(outcome(
+                OutcomeFrontier::Closed,
+                0,
+                2,
+                0,
+                0,
+                Some("0/2"),
+                None
+            )),
+            "ritual failed: 0/2 terminal occurrences succeeded (2 failures; 0 exhausted, 0 blocked)"
         );
     }
 

@@ -48,9 +48,11 @@ version control finds its repository. Each example accumulates its own
 durable history in a local `.giwri/` you can inspect, and delete,
 independently.
 
-No example is a tracked Ritual, and a `0.6.0` Ritual cannot be recorded as a
-revision yet, so each run answers the history-association question with
-`--unlinked`. Run interactively without it, `giwri awaken` asks.
+No example is a tracked Ritual, so each run answers the history-association
+question with `--unlinked`. Run interactively without it, `giwri awaken` asks.
+To link runs to a revision history, `giwri ritual track ritual.toml --name <alias>`
+and declare the binding it prints in `giwri.toml`; later runs of a semantically
+identical file then link automatically.
 
 ## Checking before running
 

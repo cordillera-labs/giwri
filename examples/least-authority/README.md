@@ -12,7 +12,7 @@ MODEL_TOKEN=model-credential PUBLISH_TOKEN=publish-credential \
     --secret publish=PUBLISH_TOKEN
 ```
 
-Expected: `ritual succeeded: 1 successes out of 1 terminal occurrences` — the
+Expected: `ritual succeeded: 1 successes out of 1 leaf` — the
 one leaf is `publish`, at the end of the chain.
 
 ## What the witnesses say

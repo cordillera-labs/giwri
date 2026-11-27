@@ -46,12 +46,14 @@ pub fn summary_line(payload: &ValidatePayload) -> String {
 /// The `--json` payload of a successful `validate` of a consumer-declared
 /// Ritual.
 ///
-/// It carries no normalized-definition or elaborated-graph identity: neither is
-/// defined for this surface yet, and nothing in this build executes it.
+/// It carries the 0.6 normalized-definition identity (schema-scoped: it never
+/// equals a 0.5.1 one) and no elaborated-graph identity, which this surface
+/// does not define.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConsumerValidatePayload {
     pub schema: String,
     pub definition_text: String,
+    pub normalized_definition: String,
     pub normalized_fault_overlay: Option<String>,
     pub normalized_run_metadata: Option<String>,
     pub summon_count: usize,
@@ -67,6 +69,7 @@ pub fn consumer_validate_payload(declared: &ConsumerDeclared) -> ConsumerValidat
     ConsumerValidatePayload {
         schema: CONSUMER_SCHEMA_VERSION.to_owned(),
         definition_text: identity.definition_text().to_string(),
+        normalized_definition: identity.normalized_definition().to_string(),
         normalized_fault_overlay: identity
             .normalized_fault_overlay()
             .map(|digest| digest.to_string()),
@@ -139,7 +142,7 @@ mod tests {
     }
 
     #[test]
-    fn a_consumer_declared_ritual_reports_no_executable_identity() {
+    fn a_consumer_declared_ritual_reports_its_normalized_identity_and_no_elaborated_one() {
         let text = concat!(
             "giwri_schema = \"0.6.0\"\n",
             "[ritual]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
@@ -163,7 +166,12 @@ mod tests {
         assert!(payload.normalized_run_metadata.is_some());
         assert_eq!(payload.entries, vec!["only".to_owned()]);
         let json = serde_json::to_string(&payload).unwrap();
-        assert!(!json.contains("normalized_definition"));
+        assert!(
+            payload
+                .normalized_definition
+                .starts_with("normalized-definition:b3:")
+        );
+        assert!(!json.contains("elaborated_graph"));
         assert_eq!(
             serde_json::from_str::<ConsumerValidatePayload>(&json).unwrap(),
             payload

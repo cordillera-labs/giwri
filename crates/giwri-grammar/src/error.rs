@@ -204,7 +204,7 @@ impl fmt::Display for DefinitionErrorKind {
             ),
             Self::SchemaNotExecutable => write!(
                 f,
-                "this command handles only '{SCHEMA_VERSION}' Rituals; a '{CONSUMER_SCHEMA_VERSION}' Ritual runs with `giwri awaken` and is checked by `giwri validate` and `giwri graph`, but cannot yet be inspected, explained, or recorded"
+                "this command handles only '{SCHEMA_VERSION}' Rituals; a '{CONSUMER_SCHEMA_VERSION}' Ritual runs with `giwri awaken` and is checked by `giwri validate` and `giwri graph`, and recorded by `giwri ritual`, but cannot yet be inspected or explained by this command"
             ),
             Self::EmptyList => f.write_str("list must declare at least one entry"),
             Self::InvalidName(error) => write!(f, "{error}"),
@@ -467,7 +467,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::SchemaNotExecutable,
-                "this command handles only '0.5.1' Rituals; a '0.6.0' Ritual runs with `giwri awaken` and is checked by `giwri validate` and `giwri graph`, but cannot yet be inspected, explained, or recorded",
+                "this command handles only '0.5.1' Rituals; a '0.6.0' Ritual runs with `giwri awaken` and is checked by `giwri validate` and `giwri graph`, and recorded by `giwri ritual`, but cannot yet be inspected or explained by this command",
             ),
             (
                 DefinitionErrorKind::CaptureBindingOutsideGrant {

@@ -2261,6 +2261,7 @@
       "scope": "implement"
     }
   ],
+  "normalized_definition": "normalized-definition:b3:6fb4594aea03a268a408ba3f45f4590078f84e90f39e26e27c0226b5dbbb31ea",
   "ritual": "feature",
   "topology_schema": 1
 }

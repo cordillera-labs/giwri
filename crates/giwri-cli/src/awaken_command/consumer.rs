@@ -41,7 +41,7 @@ use giwri_grammar::{
     SlotKind, TypedInput, ValueSource as SemanticValueSource, VisitValue,
 };
 use giwri_protocol::MachineWarning;
-use giwri_ritual::{ConsumerDocumentIdentity, ConsumerExecutionPlan, ValidatedConsumerRitual};
+use giwri_ritual::{ConsumerExecutionPlan, DocumentIdentity, ValidatedConsumerRitual};
 use giwri_sandbox::Sandbox as _;
 use giwri_store::{ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore};
 use std::borrow::Cow;
@@ -170,7 +170,7 @@ pub(super) fn run(
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     let location = invocation.ritual_path.display().to_string();
     let (identity, document) =
-        ConsumerDocumentIdentity::compute(&invocation.text).admitted_at(invocation.ritual_path)?;
+        DocumentIdentity::compute_consumer(&invocation.text).admitted_at(invocation.ritual_path)?;
     let validated =
         ValidatedConsumerRitual::validate(document.ritual).admitted_at(invocation.ritual_path)?;
     let ritual = validated.ritual();
@@ -186,13 +186,14 @@ pub(super) fn run(
         .refused_at(&location)?
         .without_entries(unselected_entries(plan, ritual, &entries));
     let secrets = secret_source(invocation.secret)?;
-    // Before Capture or any execution state (`history_association`): a 0.6
-    // document has no normalized-definition identity, so no recorded
-    // revision can match it and the request is answered accordingly.
-    let ritual_revision = crate::history_association::resolve_unidentified(
+    // Before Capture or any execution state (`history_association`), with
+    // the 0.6 normalized-definition identity: a revision matches only when
+    // it was recorded from a semantically identical 0.6 document.
+    let ritual_revision = crate::history_association::resolve(
         invocation.anchored.path(),
         invocation.ritual_path,
         invocation.config,
+        &identity,
         invocation.association,
         invocation.choose_association,
     )?;
@@ -2453,17 +2454,25 @@ pub(crate) fn pinned_definition(
     content: &ContentStore<LocalObjectStore>,
     digest: ContentDigest,
     project_root: &Path,
-) -> Result<(ConsumerDocumentIdentity, ValidatedConsumerRitual), GiwriError> {
+) -> Result<(DocumentIdentity, ValidatedConsumerRitual), GiwriError> {
     let refuse = |detail: String| graph_instance_admission_error(project_root, detail);
-    let bytes = content.load(&digest).text().map_err(&refuse)?;
-    let text = String::from_utf8(bytes).text().map_err(&refuse)?;
-    let (identity, document) = ConsumerDocumentIdentity::compute(&text)
-        .text()
-        .map_err(&refuse)?;
+    let (identity, document) = pinned_document(content, digest).map_err(&refuse)?;
     let validated = ValidatedConsumerRitual::validate(document.ritual)
         .text()
         .map_err(&refuse)?;
     Ok((identity, validated))
+}
+
+/// The consumer-declared document whose exact text the store holds under
+/// `digest`, with its identities, before graph validation; the reason as
+/// text when the bytes are missing, damaged, or not such a document.
+pub(crate) fn pinned_document(
+    content: &ContentStore<LocalObjectStore>,
+    digest: ContentDigest,
+) -> Result<(DocumentIdentity, giwri_grammar::ConsumerRitualDocument), String> {
+    let bytes = content.load(&digest).text()?;
+    let text = String::from_utf8(bytes).text()?;
+    DocumentIdentity::compute_consumer(&text).text()
 }
 
 /// What a recorded consumer-declared run pinned: its validated Ritual,
@@ -2472,6 +2481,8 @@ pub(crate) fn pinned_definition(
 /// it and `report` derives the frontier under it.
 pub(crate) struct PinnedRun {
     validated: ValidatedConsumerRitual,
+    /// The definition digest of the pinned text (schema-scoped).
+    normalized_definition: ContentDigest,
     invocation_values: InvocationValues,
     invocation_record: Option<InvocationValuesRecord>,
     selected: BTreeSet<Name>,
@@ -2513,6 +2524,7 @@ impl PinnedRun {
         );
         let (invocation_values, invocation_record) = pinned?;
         Ok(Self {
+            normalized_definition: identity.normalized_definition(),
             validated,
             invocation_values,
             invocation_record,
@@ -2795,5 +2807,7 @@ mod overlay_tests;
 mod resume_tests;
 #[cfg(test)]
 mod reuse_tests;
+#[cfg(test)]
+mod revision_tests;
 #[cfg(test)]
 mod tests;

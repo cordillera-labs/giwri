@@ -83,7 +83,10 @@ pub(crate) fn check(
 /// The validated 0.6.0 Ritual's static topology document.
 fn topology_of(path: &Path) -> Result<StaticTopology, GiwriError> {
     match load_for_validation(path)? {
-        Validated::ConsumerDeclared(declared) => Ok(static_topology(declared.ritual.topology())),
+        Validated::ConsumerDeclared(declared) => Ok(static_topology(
+            declared.ritual.topology(),
+            declared.identity.normalized_definition(),
+        )),
         Validated::Executable(_) => {
             Err(CliError::new("giwri_schema", CliErrorKind::SchemaHasNoTopology).into())
         }
@@ -139,9 +142,13 @@ pub(crate) fn canonical<T: serde::Serialize>(envelope: &MachineEnvelope<T>) -> S
 
 /// The protocol document of one validated Ritual's topology.
 #[must_use]
-pub fn static_topology(topology: &ritual::ConsumerTopology) -> StaticTopology {
+pub fn static_topology(
+    topology: &ritual::ConsumerTopology,
+    normalized_definition: giwri_domain::ContentDigest,
+) -> StaticTopology {
     StaticTopology {
         topology_schema: STATIC_TOPOLOGY_SCHEMA,
+        normalized_definition: normalized_definition.to_string(),
         giwri_schema: CONSUMER_SCHEMA_VERSION.to_owned(),
         ritual: topology.ritual.to_string(),
         nodes: topology.nodes.iter().map(node).collect(),

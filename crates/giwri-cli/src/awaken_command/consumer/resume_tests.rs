@@ -37,6 +37,18 @@ fn bodies(root: &Path, kind: RecordKind) -> Vec<Vec<u8>> {
 /// Run `text` until a payload creates `marker`, then refuse every
 /// registry transaction: the run stops there.
 pub(super) fn interrupted(root: &Path, text: &str, marker: &Path, entry: &[String]) {
+    interrupted_with(root, text, marker, entry, AssociationRequest::Unlinked);
+}
+
+/// [`interrupted`], answering the history-association question with
+/// `association`.
+pub(super) fn interrupted_with(
+    root: &Path,
+    text: &str,
+    marker: &Path,
+    entry: &[String],
+    association: AssociationRequest,
+) {
     let path = write_ritual(root, text);
     let search = crate::local_config::LocalConfigSearch::of_this_process();
     let mut choose = unlinked_association_answer;
@@ -54,7 +66,7 @@ pub(super) fn interrupted(root: &Path, text: &str, marker: &Path, entry: &[Strin
         &default_workspace_root(),
         &mut Vec::new(),
         &search,
-        AssociationRequest::Unlinked,
+        association,
         &mut choose,
         1,
     );
@@ -427,7 +439,7 @@ fn entry_selection_is_required_honoured_and_pinned_across_resume() {
 }
 
 /// `awaken` with an explicit chooser for the association question.
-fn awaken_choosing(
+pub(super) fn awaken_choosing(
     root: &Path,
     text: &str,
     request: AssociationRequest,

@@ -2865,7 +2865,20 @@ fn validate_revision_association(
                 corrupt_provenance(location, "GraphInstance names no admitted RitualRevision")
             })?;
         let normalized = revision.normalized();
-        if Some(normalized.ritual()) != instance.normalized_ritual()
+        // A consumer-declared instance pins no normalized Ritual; its
+        // identity is derived from the exact text it pinned, through the one
+        // identity function, rather than recorded beside it.
+        let pinned_ritual = match instance.normalized_ritual() {
+            Some(recorded_ritual) => recorded_ritual,
+            None => crate::awaken_command::pinned_document(
+                &recorded.content,
+                instance.definition_text(),
+            )
+            .map_err(|detail| corrupt_provenance(location, &detail))?
+            .0
+            .normalized_definition(),
+        };
+        if normalized.ritual() != pinned_ritual
             || normalized.fault_overlay() != instance.normalized_fault_overlay()
             || normalized.run_metadata() != instance.normalized_run_metadata()
         {

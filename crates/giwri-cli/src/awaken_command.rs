@@ -100,7 +100,7 @@ use engine_initialization::new_empty_engine;
 mod consumer;
 
 pub(crate) use consumer::consumer_branch_outcome;
-pub(crate) use consumer::{consumer_branch_overlay, path_key, pinned_definition};
+pub(crate) use consumer::{consumer_branch_overlay, path_key, pinned_definition, pinned_document};
 #[allow(unused_imports)]
 pub use report::AwakenVisit;
 #[cfg(test)]

@@ -17,6 +17,13 @@ pub const STATIC_TOPOLOGY_SCHEMA: u32 = 1;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StaticTopology {
     pub topology_schema: u32,
+    /// The definition digest that identifies this document: the
+    /// `normalized-definition` content identity of the Ritual's `[ritual]`
+    /// domain. Formatting, comments and the order of order-free lists do not
+    /// move it, and every authored change does, so two definitions with one
+    /// digest have one document. It is schema-scoped: a Ritual on another
+    /// authored schema has another digest.
+    pub normalized_definition: String,
     /// The authored-surface version the Ritual declares.
     pub giwri_schema: String,
     /// The Ritual's name.

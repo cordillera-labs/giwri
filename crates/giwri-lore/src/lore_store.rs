@@ -538,6 +538,7 @@ impl LoreStore {
                     bound,
                     scion: Box::new(scion),
                     divergence,
+                    working_schema: identity.normalization_schema(),
                 })
             }
         }
@@ -1035,7 +1036,7 @@ impl LoreStore {
             ancestry,
             preserved.digest(),
             normalized_domains(id, identity),
-            schema_version(),
+            normalization_schema(identity),
             authority.clone(),
             None,
             source,
@@ -1083,11 +1084,11 @@ impl LoreStore {
             )
             .into());
         }
-        if revision.normalization_schema() != schema_version() {
+        if revision.normalization_schema() != normalization_schema(&identity) {
             return Err(HistoryError::new(
                 format!("{location}:normalization_schema"),
                 HistoryErrorKind::MalformedMemberValue(
-                    "the record's normalization schema is not the version this build normalizes under".to_owned(),
+                    "the record's normalization schema is not the version its definition's surface normalizes under".to_owned(),
                 ),
             )
             .into());
@@ -1118,15 +1119,20 @@ fn normalized_domains(id: RitualRevisionId, identity: &DocumentIdentity) -> Norm
     .expect("a document identity's digests are already in the domains this pins")
 }
 
-/// The authored-surface version this build normalizes under.
-fn schema_version() -> SchemaVersion {
-    SchemaVersion::new(giwri_grammar::SCHEMA_VERSION)
-        .expect("the build's own schema constant is well-formed")
+/// The authored-surface version whose normalizer produced `identity`.
+///
+/// It is per surface, not per build: a revision of any schema this build can
+/// read keeps the version its identities were taken under, so lineage spans
+/// a schema change without re-recording anything (owner decision
+/// 2026-11-27).
+fn normalization_schema(identity: &DocumentIdentity) -> SchemaVersion {
+    SchemaVersion::new(identity.normalization_schema())
+        .expect("every normalizer names a well-formed surface version")
 }
 
+/// The identities of `text` on whichever surface it declares.
 fn identity_of(location: &str, text: &str) -> LoreResult<DocumentIdentity> {
-    DocumentIdentity::compute(text)
-        .map(|(identity, _)| identity)
+    DocumentIdentity::of_declared_surface(text)
         .map_err(|error| LoreError::new(location, LoreErrorKind::UnidentifiableDocument(error)))
 }
 
@@ -1751,8 +1757,106 @@ mod tests {
                 bound,
                 scion: outcome.revision.clone(),
                 divergence: Divergence::Clean,
+                working_schema: "0.5.1",
             }
         );
+    }
+
+    /// The same Ritual on the consumer-declared (0.6) surface.
+    const CONSUMER: &str = concat!(
+        "giwri_schema = \"0.6.0\"\n\n",
+        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
+        "[ritual.summon.only]\ncommand = [\"make\"]\n",
+    );
+
+    /// Owner decision 2026-11-27: lineage spans schema evolution. A 0.6
+    /// revision advances from a 0.5.1 one in the same Bloodline; each keeps
+    /// the schema its identities were taken under, nothing is re-recorded,
+    /// and the whole lineage still verifies.
+    #[test]
+    fn a_bloodline_advances_across_a_schema_change_and_records_the_change() {
+        let mut probe = Probe::new();
+        let migrated = probe.record(CONSUMER);
+        assert_eq!(probe.scion(), Selection::Scion(migrated));
+        let root = probe.store.history().revision(probe.root).unwrap().clone();
+        let revision = probe.store.history().revision(migrated).unwrap().clone();
+        assert_eq!(revision.ancestry().intrinsic_parents(), [probe.root]);
+        assert_eq!(root.normalization_schema().to_string(), "0.5.1");
+        assert_eq!(revision.normalization_schema().to_string(), "0.6.0");
+        assert_ne!(
+            revision.normalized().ritual(),
+            root.normalized().ritual(),
+            "normalized identities are schema-scoped and never match across schemas"
+        );
+        let audit = probe.store.verify();
+        assert!(audit.is_clean(), "{:?}", audit.problems);
+        assert_eq!(audit.revisions, 2);
+        let status = |text: &str| {
+            probe
+                .store
+                .status(Some(("ci", &probe.binding())), "ci.toml", text)
+                .unwrap()
+        };
+        let RitualStatus::Tracked { divergence, .. } = status(CONSUMER) else {
+            panic!("the Bloodline selects the 0.6 revision");
+        };
+        assert_eq!(divergence, Divergence::Clean);
+        let RitualStatus::Tracked { divergence, .. } = status(&format!("# moved\n{CONSUMER}"))
+        else {
+            panic!("the Bloodline selects the 0.6 revision");
+        };
+        assert_eq!(divergence, Divergence::TextuallyDiverged);
+        let RitualStatus::Tracked {
+            divergence,
+            working_schema,
+            scion,
+            ..
+        } = status(Probe::BASE)
+        else {
+            panic!("the Bloodline selects the 0.6 revision");
+        };
+        assert_eq!(working_schema, "0.5.1");
+        assert_eq!(scion.normalization_schema().to_string(), "0.6.0");
+        assert_eq!(
+            divergence,
+            Divergence::SemanticallyDiverged(vec![crate::DivergedDomain::Ritual])
+        );
+        // And back again: a 0.5.1 revision may descend from a 0.6 one.
+        let returned = probe.record(&Probe::edited());
+        let returned = probe.store.history().revision(returned).unwrap().clone();
+        assert_eq!(returned.ancestry().intrinsic_parents(), [migrated]);
+        assert!(probe.store.verify().is_clean());
+    }
+
+    /// A 0.6 Ritual is tracked from its own Root, and a revision whose
+    /// recorded normalization schema is not its surface's is not vouched for.
+    #[test]
+    fn a_consumer_declared_ritual_is_tracked_and_its_derived_claims_are_checked() {
+        let (_directory, mut store) = Probe::bare();
+        let registration = store
+            .track(&authority(), &name("ci"), "ci.toml", CONSUMER)
+            .unwrap();
+        let root = registration.root_revision;
+        assert_eq!(root.normalization_schema().to_string(), "0.6.0");
+        assert_eq!(
+            root.normalized().ritual(),
+            identity(CONSUMER).normalized_definition()
+        );
+        assert!(store.check_derived_identity(&root).is_ok());
+        let mislabelled = RitualRevision::new(
+            root.id(),
+            root.grimoire(),
+            root.ancestry().clone(),
+            root.document_snapshot(),
+            root.normalized().clone(),
+            normalization_schema(&identity(Probe::BASE)),
+            authority(),
+            None,
+            None,
+        )
+        .unwrap();
+        let error = store.check_derived_identity(&mislabelled).unwrap_err();
+        assert!(error.location().ends_with(":normalization_schema"));
     }
 
     /// The M1 compare-and-set refused before any record was constructed. That
@@ -2320,7 +2424,7 @@ mod tests {
             Ancestry::Parents(ParentSet::assert("forged", vec![other.root_revision.id()]).unwrap()),
             preserved.digest(),
             normalized_domains(id, &working),
-            schema_version(),
+            normalization_schema(&identity(Probe::BASE)),
             authority(),
             None,
             None,
@@ -2368,7 +2472,7 @@ mod tests {
             // The normalized identities of a *different* document, over these
             // bytes.
             normalized_domains(id, &identity(&Probe::edited())),
-            schema_version(),
+            normalization_schema(&identity(Probe::BASE)),
             authority(),
             None,
             None,
@@ -2753,7 +2857,7 @@ mod tests {
             Ancestry::Unresolved,
             preserved.digest(),
             normalized_domains(id, &identity(Probe::BASE)),
-            schema_version(),
+            normalization_schema(&identity(Probe::BASE)),
             authority(),
             None,
             None,

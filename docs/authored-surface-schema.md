@@ -32,10 +32,20 @@ document from the project's store, whatever the file on disk now says. A
 no topology, and `giwri graph` and `giwri check` refuse it with `schema_has_no_topology`. Every
 `giwri awaken` runs a 0.6.0 Ritual, and refuses before writing anything the
 forms its runtime does not execute yet (listed in the consumer-admission
-decision log, 2026-11-25, as narrowed on 2026-11-26 and 2026-11-27). `inspect`, `why`, and `ritual record` still refuse
-a 0.6.0 document with `schema_not_executable`. `giwri validate` reports no `normalized_definition` or
-`elaborated_graph` identity for it, because the canonical records they name are
-not defined yet. `giwri.toml` is still a 0.5.1 document.
+decision log, 2026-11-25, as narrowed on 2026-11-26 and 2026-11-27). `giwri ritual`
+tracks, records and reports on a 0.6.0 Ritual, and `awaken` links its runs to the
+revision whose normalized definition they match. `inspect` and `why` on a document
+still refuse a 0.6.0 document with `schema_not_executable`. `giwri validate` reports its
+`normalized_definition` — the content identity of the consumer-declared `[ritual]` domain,
+taken over its own canonical record (`giwri-ritual` `consumer_normalization.rs`) and
+scoped to that schema, so it never equals a 0.5.1 identity — and no `elaborated_graph`
+identity, which this surface does not define. The same digest identifies the static
+topology document (`normalized_definition`) and is named by the runtime overlay. A
+Ritual's revision history may span the schema change: a 0.6.0 revision may advance
+from, or descend from, a 0.5.1 one in the same Bloodline, each naming the schema its
+identities were taken under (owner decision 2026-11-27,
+[workflow-definition-lineage.md](workflow-definition-lineage.md)). `giwri.toml` is still
+a 0.5.1 document.
 
 The shipped examples (`examples/`) are written on the 0.6.0 surface, and
 `giwri awaken` runs each of them. `bounded-review` is the plan's §2.2 review
