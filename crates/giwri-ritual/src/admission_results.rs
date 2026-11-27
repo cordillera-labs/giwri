@@ -186,8 +186,9 @@ pub fn derive_cohort_alphabets(
                 });
                 (name, analysis, gather.slots.keys().cloned().collect())
             })
-            .chain(ritual.groups.keys().map(|name| {
-                let analysis = crate::consumer_cohort::analyze_group(ritual, &view, name).ok();
+            .chain(ritual.groups.iter().map(|(name, group)| {
+                let analysis =
+                    crate::consumer_cohort::analyze_group(ritual, &view, name, group).ok();
                 (name, analysis, BTreeSet::new())
             }));
         for (name, analysis, slots) in cohorts {
@@ -561,7 +562,8 @@ fn can_report(summon: &ConsumerSummon, code: DetailCode) -> bool {
             .iter()
             .flat_map(BTreeMap::values)
             .any(|outcome| matches!(outcome.selector, GateSelector::Value { .. })),
-        DetailCode::GroupStop => false,
+        // `group_stop` is spelled only with `cancelled`, which is never a
+        // member's own failure class, so it is never asked about here.
         _ => true,
     }
 }

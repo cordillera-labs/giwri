@@ -590,4 +590,11 @@ mod runtime_tests {
         assert!(fail_fast_fires(&fail_fast, &members[2..], 3));
         assert!(!fail_fast_fires(&fail_fast, &members[..2], 3));
     }
+
+    #[test]
+    fn a_special_outcome_has_no_count_interval() {
+        for special in [CohortOutcome::Vacuous, CohortOutcome::Stopped] {
+            assert_eq!(interval(&special, 3), None);
+        }
+    }
 }

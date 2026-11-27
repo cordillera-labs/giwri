@@ -524,3 +524,35 @@ fn an_alphabet_that_cannot_be_enumerated_is_refused() {
         Err(ResultAlphabetError::TooManyClasses(name("worker")))
     );
 }
+
+#[test]
+fn a_cohort_with_too_many_reachable_outcome_sets_is_refused() {
+    // Thirteen members that may each end with any of thirteen labels, and one
+    // outcome per label: every subset of the labels can hold, past the cap.
+    let labels: Vec<String> = (0..13).map(|i| format!("l{i}")).collect();
+    let gate: String = labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| format!("outcomes.{label}={{exit={i}}}\n"))
+        .collect();
+    let members: Vec<String> = (0..13).map(|i| format!("m{i}")).collect();
+    let mut text = String::from("name='wide'\nentries=['m0']\n");
+    for member in &members {
+        text.push_str(&format!("[summon.{member}]\ncommand=['x']\n{gate}"));
+    }
+    text.push_str(&format!(
+        "[group.g]\nmembers=[{}]\n",
+        members
+            .iter()
+            .map(|member| format!("'{member}'"))
+            .collect::<Vec<_>>()
+            .join(",")
+    ));
+    for label in &labels {
+        text.push_str(&format!("outcomes.{label}={{any='{label}'}}\n"));
+    }
+    assert_eq!(
+        giwri_ritual::derive_result_alphabets(&ritual(&text)).unwrap_err(),
+        giwri_ritual::ResultAlphabetError::TooManyClasses(name("g"))
+    );
+}

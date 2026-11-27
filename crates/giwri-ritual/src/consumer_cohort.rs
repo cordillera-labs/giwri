@@ -2,8 +2,8 @@
 
 use crate::{CohortAnalysis, MemberResult, ResultAlphabets, analyze_cohort_outcomes};
 use giwri_grammar::{
-    AmbiguousRetry, BoundarySummon, CohortOutcome, ConsumerRitual, ConsumerSummon, CriterionAtom,
-    FailFast, GateSelector, InputDelivery, Name, containment,
+    AmbiguousRetry, BoundarySummon, CohortOutcome, ConsumerGroup, ConsumerRitual, ConsumerSummon,
+    CriterionAtom, FailFast, GateSelector, InputDelivery, Name, containment,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -168,16 +168,13 @@ pub(crate) fn member_alphabet(
         .collect())
 }
 
-/// Analyze a group, static or over one expansion site.
+/// Analyze a declared group, static or over one expansion site.
 pub(crate) fn analyze_group(
     ritual: &ConsumerRitual,
     alphabets: &ResultAlphabets,
-    group: &Name,
+    name: &Name,
+    declared: &ConsumerGroup,
 ) -> Result<CohortAnalysis, ConsumerCohortError> {
-    let declared = ritual
-        .groups
-        .get(group)
-        .ok_or_else(|| ConsumerCohortError::UnknownGroup(group.clone()))?;
     match declared
         .members
         .iter()
@@ -189,7 +186,7 @@ pub(crate) fn analyze_group(
             &declared.outcomes,
             declared.fail_fast.as_ref(),
         ),
-        None => analyze_static_cohort(ritual, alphabets, group),
+        None => analyze_static_cohort(ritual, alphabets, name),
     }
 }
 

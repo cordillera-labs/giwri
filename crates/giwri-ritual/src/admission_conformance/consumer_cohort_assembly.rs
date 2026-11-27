@@ -155,6 +155,11 @@ fn group_and_gather_outcomes_are_checked_over_every_population() {
             true,
         ),
         (
+            // A dynamic group is checked for unproducible labels too.
+            "[group.all]\nmembers=['site']\nfail-fast={stop-on=[{disposition='execution_failed'}]}\noutcomes.most={any='ok'}",
+            false,
+        ),
+        (
             // The template declares no outcome, so no member produces `ok`.
             "[gather.all]\nexpansion='site'\nmember-slot='result'\nslots.population={kind='collection'}\noutcomes.most={at-least='50%',of='ok'}",
             false,
