@@ -31,9 +31,13 @@ fn disposition_projection_checks_known_top_level_fields() {
     ] {
         assert!(graph(path, false).is_ok(), "valid Summon field: {path}");
     }
-    for path in ["g.disposition.outcome", "g.disposition.n"] {
+    for path in ["g.disposition.outcomes", "g.disposition.n"] {
         assert!(graph(path, true).is_ok(), "valid cohort field: {path}");
     }
+    assert!(
+        graph("g.disposition.outcome", true).is_err(),
+        "a cohort delivers its outcome set, not one outcome"
+    );
     assert!(
         graph("g.disposition.not_a_field", true).is_err(),
         "an undeclared cohort result field must be refused"

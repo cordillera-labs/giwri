@@ -36,7 +36,10 @@ fn one(e: &Engine<'_>, s: &St, node: &str, visit: &str) -> u32 {
 
 fn settle(e: &mut Engine<'_>, s: &mut St, node: &str, visit: &str, result: u8) -> u32 {
     let f = one(e, s, node, visit);
-    assert!(matches!(s.facts[&f], FS::Pending(_)), "{node} already settled");
+    assert!(
+        matches!(s.facts[&f], FS::Pending(_)),
+        "{node} already settled"
+    );
     s.facts.insert(f, FS::Pending(result));
     *s = e.apply_raw(s, Ev::Settle(f));
     f
@@ -77,7 +80,13 @@ fn three_visits_selected_excluded_selected_failure_never_reuses_stale_current_re
     let sec1 = settle(&mut e, &mut state, "security", "round#1", 0);
     let join1 = one(&e, &state, "join", "round#1");
     assert_eq!(state.acts[&join1].inputs[1], Val::Fact(sec1));
-    assert_eq!(state.acts[&join1].guards[1], Some(GuardProof { classifier: class1, selected: true }));
+    assert_eq!(
+        state.acts[&join1].guards[1],
+        Some(GuardProof {
+            classifier: class1,
+            selected: true
+        })
+    );
     settle(&mut e, &mut state, "join", "round#1", 0);
     let history1 = one(&e, &state, "history", "round#1");
     assert_eq!(state.acts[&history1].inputs[1], Val::Fact(sec1));
@@ -88,25 +97,41 @@ fn three_visits_selected_excluded_selected_failure_never_reuses_stale_current_re
     assert!(facts(&e, &state, "security", "round#2").is_empty());
     let join2 = one(&e, &state, "join", "round#2");
     assert_eq!(state.acts[&join2].inputs[1], Val::Absent);
-    assert_eq!(state.acts[&join2].guards[1], Some(GuardProof { classifier: class2, selected: false }));
+    assert_eq!(
+        state.acts[&join2].guards[1],
+        Some(GuardProof {
+            classifier: class2,
+            selected: false
+        })
+    );
     // This is authoritative negative eligibility, not a skipped Activation.
     assert!(facts(&e, &state, "security", "round#2").is_empty());
     settle(&mut e, &mut state, "join", "round#2", 0);
     let historical = one(&e, &state, "history", "round#2");
-    assert_eq!(state.acts[&historical].inputs[1], Val::Fact(sec1),
-        "a separately declared historical causal-latest read may look back");
+    assert_eq!(
+        state.acts[&historical].inputs[1],
+        Val::Fact(sec1),
+        "a separately declared historical causal-latest read may look back"
+    );
     settle(&mut e, &mut state, "decide", "round#2", 0); // again
 
     settle(&mut e, &mut state, "round", "round#3", 0);
     let class3 = settle(&mut e, &mut state, "classify", "round#3", 0);
     let sec3 = one(&e, &state, "security", "round#3");
-    assert!(facts(&e, &state, "join", "round#3").is_empty(),
-        "selected branch still running, not decided absent");
+    assert!(
+        facts(&e, &state, "join", "round#3").is_empty(),
+        "selected branch still running, not decided absent"
+    );
     settle(&mut e, &mut state, "security", "round#3", 1); // execution_failed
     assert!(matches!(state.facts[&sec3], FS::Settled(1)));
-    assert_eq!(e.spec(sec3, &state.facts[&sec3]).unwrap().disp, Disp::ExecutionFailed);
-    assert!(facts(&e, &state, "join", "round#3").is_empty(),
-        "the current selected failure must never fall back to sec1");
+    assert_eq!(
+        e.spec(sec3, &state.facts[&sec3]).unwrap().disp,
+        Disp::ExecutionFailed
+    );
+    assert!(
+        facts(&e, &state, "join", "round#3").is_empty(),
+        "the current selected failure must never fall back to sec1"
+    );
     assert!(facts(&e, &state, "decide", "round#3").is_empty());
     assert!(state.acts[&join2].guards[1].as_ref().unwrap().classifier != class3);
     // A scheduler fixpoint after recovery must not create spurious work.
@@ -125,7 +150,10 @@ fn all_eight_subsets_have_exact_selected_mandatory_inputs() {
         let nodes = ["security", "api_review", "docs_review"];
         for (i, &node) in nodes.iter().enumerate() {
             let selected = mask & (1 << i) != 0;
-            assert_eq!(facts(&e, &state, node, "round#1").len(), usize::from(selected));
+            assert_eq!(
+                facts(&e, &state, node, "round#1").len(),
+                usize::from(selected)
+            );
             if selected {
                 assert!(facts(&e, &state, "join", "round#1").is_empty());
                 settle(&mut e, &mut state, node, "round#1", 0);
@@ -135,7 +163,9 @@ fn all_eight_subsets_have_exact_selected_mandatory_inputs() {
         assert_eq!(state.acts[&join].inputs.len(), 4);
         for (i, &node) in nodes.iter().enumerate() {
             let selected = mask & (1 << i) != 0;
-            let guard = state.acts[&join].guards[i + 1].as_ref().expect("pinned eligibility proof");
+            let guard = state.acts[&join].guards[i + 1]
+                .as_ref()
+                .expect("pinned eligibility proof");
             assert_eq!(guard.classifier, classifier);
             assert_eq!(guard.selected, selected);
             match &state.acts[&join].inputs[i + 1] {
@@ -183,7 +213,6 @@ fn failure_of_classifier_is_not_authoritative_empty_selection() {
     assert!(state.viol.is_empty(), "{:?}", state.viol);
 }
 
-
 #[test]
 fn inner_loop_eligibility_resets_when_outer_visit_changes() {
     let m = model(&s::conditional_nested_recurrence());
@@ -211,10 +240,13 @@ fn inner_loop_eligibility_resets_when_outer_visit_changes() {
     assert!(facts(&e, &state, "security", "outer#2/inner#1").is_empty());
     let join = one(&e, &state, "join", "outer#2/inner#1");
     assert_eq!(state.acts[&join].inputs[1], Val::Absent);
-    assert_eq!(state.acts[&join].guards[1], Some(GuardProof {
-        classifier,
-        selected: false,
-    }));
+    assert_eq!(
+        state.acts[&join].guards[1],
+        Some(GuardProof {
+            classifier,
+            selected: false,
+        })
+    );
     assert_ne!(state.acts[&join1].guards[1], state.acts[&join].guards[1]);
 }
 
@@ -235,8 +267,11 @@ fn overlapping_same_classifier_outcomes_do_not_double_admit_one_consumer() {
         .input("classify.flags")
         .ok(&["report"]);
     let m = model(&r);
-    assert_eq!(m.alts[m.id("deep_review")].len(), 1,
-        "same-fact outcome OR must be one atomic alternative");
+    assert_eq!(
+        m.alts[m.id("deep_review")].len(),
+        1,
+        "same-fact outcome OR must be one atomic alternative"
+    );
     let (mut e, mut state) = boot(&m);
     let classifier = settle(&mut e, &mut state, "classify", "", 0);
     assert_eq!(facts(&e, &state, "deep_review", "").len(), 1);
@@ -244,7 +279,6 @@ fn overlapping_same_classifier_outcomes_do_not_double_admit_one_consumer() {
     assert_eq!(state.acts[&review].inputs[0], Val::Fact(classifier));
     assert!(state.viol.is_empty(), "{:?}", state.viol);
 }
-
 
 #[test]
 fn static_guardrails_accept_conditional_current_visit_graphs() {
@@ -266,7 +300,6 @@ fn static_guardrails_accept_conditional_current_visit_graphs() {
     }
 }
 
-
 fn independent_join(reverse: bool) -> Vec<(bool, String, String)> {
     let m = model(&s::conditional_independent_classifiers());
     let (mut e, mut state) = boot(&m);
@@ -276,8 +309,10 @@ fn independent_join(reverse: bool) -> Vec<(bool, String, String)> {
         ["auth_classify", "docs_classify"]
     };
     settle(&mut e, &mut state, order[0], "", 0); // selected
-    assert!(facts(&e, &state, "join", "").is_empty(),
-        "join must not run after only the first classifier has settled");
+    assert!(
+        facts(&e, &state, "join", "").is_empty(),
+        "join must not run after only the first classifier has settled"
+    );
     settle(&mut e, &mut state, order[1], "", 0);
     let branch_order = if reverse {
         ["docs", "security"]
@@ -285,8 +320,10 @@ fn independent_join(reverse: bool) -> Vec<(bool, String, String)> {
         ["security", "docs"]
     };
     settle(&mut e, &mut state, branch_order[0], "", 0);
-    assert!(facts(&e, &state, "join", "").is_empty(),
-        "join must not run after only one selected branch completes");
+    assert!(
+        facts(&e, &state, "join", "").is_empty(),
+        "join must not run after only one selected branch completes"
+    );
     settle(&mut e, &mut state, branch_order[1], "", 0);
     let join = one(&e, &state, "join", "");
     assert_eq!(state.acts[&join].inputs.len(), 2);
@@ -312,8 +349,10 @@ fn independent_join(reverse: bool) -> Vec<(bool, String, String)> {
 fn independent_classifier_and_branch_completion_orders_commute() {
     let first = independent_join(false);
     let second = independent_join(true);
-    assert_eq!(first, second,
-        "the same immutable classifier facts and selected outputs must produce the same join");
+    assert_eq!(
+        first, second,
+        "the same immutable classifier facts and selected outputs must produce the same join"
+    );
     assert!(first.iter().all(|(selected, _, _)| *selected));
 }
 
@@ -332,7 +371,6 @@ fn independent_classifier_can_prove_one_branch_excluded() {
     assert!(state.acts[&join].guards[1].as_ref().unwrap().selected);
 }
 
-
 #[test]
 fn conditional_static_and_mapped_gather_form_exact_selected_population() {
     let m = model(&s::conditional_mixed_gather());
@@ -345,7 +383,10 @@ fn conditional_static_and_mapped_gather_form_exact_selected_population() {
         if map_selected {
             settle(&mut e, &mut state, "prepare_collection", "", 0);
             settle(&mut e, &mut state, "tasks", "", mapped_count);
-            assert_eq!(facts(&e, &state, "task", "").len(), usize::from(mapped_count));
+            assert_eq!(
+                facts(&e, &state, "task", "").len(),
+                usize::from(mapped_count)
+            );
             for f in facts(&e, &state, "task", "") {
                 assert!(matches!(state.facts[&f], FS::Pending(_)));
                 state.facts.insert(f, FS::Pending(0));
@@ -356,21 +397,36 @@ fn conditional_static_and_mapped_gather_form_exact_selected_population() {
             assert!(facts(&e, &state, "tasks", "").is_empty());
             assert!(facts(&e, &state, "collected", "").is_empty());
         }
-        let static_result = static_selected.then(|| {
-            settle(&mut e, &mut state, "static_review", "", 0)
-        });
+        let static_result =
+            static_selected.then(|| settle(&mut e, &mut state, "static_review", "", 0));
         let join = one(&e, &state, "join", "");
         let act = &state.acts[&join];
         assert_eq!(act.inputs.len(), 3);
-        assert_eq!(act.guards[1], Some(GuardProof { classifier, selected: map_selected }));
-        assert_eq!(act.guards[2], Some(GuardProof { classifier, selected: static_selected }));
+        assert_eq!(
+            act.guards[1],
+            Some(GuardProof {
+                classifier,
+                selected: map_selected
+            })
+        );
+        assert_eq!(
+            act.guards[2],
+            Some(GuardProof {
+                classifier,
+                selected: static_selected
+            })
+        );
         assert_eq!(
             act.inputs[1],
             gathered.map_or(Val::Absent, Val::Fact),
             "mapping population must be closed before join, including zero-cardinality"
         );
         assert_eq!(act.inputs[2], static_result.map_or(Val::Absent, Val::Fact));
-        assert!(state.viol.is_empty(), "labels {labels}, n {mapped_count}: {:?}", state.viol);
+        assert!(
+            state.viol.is_empty(),
+            "labels {labels}, n {mapped_count}: {:?}",
+            state.viol
+        );
     }
 }
 
@@ -390,9 +446,12 @@ fn selected_gather_cannot_be_replaced_while_members_are_pending() {
 fn mixed_conditional_population_is_statically_valid() {
     let m = model(&s::conditional_mixed_gather());
     let r = check(&m);
-    assert!(r.accepted(), "conditional mixed Gather graph rejected: {:?}", r.refusals);
+    assert!(
+        r.accepted(),
+        "conditional mixed Gather graph rejected: {:?}",
+        r.refusals
+    );
 }
-
 
 #[test]
 fn negative_eligibility_proof_survives_restart_and_rejects_forgery() {
@@ -416,31 +475,46 @@ fn negative_eligibility_proof_survives_restart_and_rejects_forgery() {
     assert!(e.verify_guard_proofs(&recovered).is_empty());
 
     let mut wrong_label = recovered.clone();
-    wrong_label.acts.get_mut(&join2).unwrap().guards[1].as_mut().unwrap().selected = true;
-    assert!(!e.verify_guard_proofs(&wrong_label).is_empty(),
-        "forged positive membership must be refused");
+    wrong_label.acts.get_mut(&join2).unwrap().guards[1]
+        .as_mut()
+        .unwrap()
+        .selected = true;
+    assert!(
+        !e.verify_guard_proofs(&wrong_label).is_empty(),
+        "forged positive membership must be refused"
+    );
 
     let mut wrong_visit = recovered.clone();
-    wrong_visit.acts.get_mut(&join2).unwrap().guards[1].as_mut().unwrap().classifier = class1;
-    assert!(!e.verify_guard_proofs(&wrong_visit).is_empty(),
-        "previous-visit classifier proof cannot authorize current absence");
+    wrong_visit.acts.get_mut(&join2).unwrap().guards[1]
+        .as_mut()
+        .unwrap()
+        .classifier = class1;
+    assert!(
+        !e.verify_guard_proofs(&wrong_visit).is_empty(),
+        "previous-visit classifier proof cannot authorize current absence"
+    );
 
     let mut stale_value = recovered.clone();
     stale_value.acts.get_mut(&join2).unwrap().inputs[1] = Val::Fact(sec1);
-    assert!(!e.verify_guard_proofs(&stale_value).is_empty(),
-        "previous successful security report is not a current selected value");
+    assert!(
+        !e.verify_guard_proofs(&stale_value).is_empty(),
+        "previous successful security report is not a current selected value"
+    );
 
     let mut absent_basis = recovered.clone();
     absent_basis.facts.remove(&class2);
-    assert!(!e.verify_guard_proofs(&absent_basis).is_empty(),
-        "absence of classifier record is not a negative classification");
+    assert!(
+        !e.verify_guard_proofs(&absent_basis).is_empty(),
+        "absence of classifier record is not a negative classification"
+    );
 
     let mut changed_basis = recovered.clone();
     changed_basis.facts.insert(class2, FS::Settled(0)); // now selected
-    assert!(!e.verify_guard_proofs(&changed_basis).is_empty(),
-        "altering authoritative classifier meaning invalidates the pinned proof");
+    assert!(
+        !e.verify_guard_proofs(&changed_basis).is_empty(),
+        "altering authoritative classifier meaning invalidates the pinned proof"
+    );
 }
-
 
 #[test]
 fn mixed_conditional_gather_cannot_leak_from_previous_round() {
@@ -466,9 +540,13 @@ fn mixed_conditional_gather_cannot_leak_from_previous_round() {
     let join2 = one(&e, &state, "join", "round#2");
     assert_eq!(state.acts[&join2].inputs[1], Val::Absent);
     assert_eq!(state.acts[&join2].inputs[2], Val::Absent);
-    assert_eq!(state.acts[&join2].guards[1], Some(GuardProof {
-        classifier: classifier2, selected: false,
-    }));
+    assert_eq!(
+        state.acts[&join2].guards[1],
+        Some(GuardProof {
+            classifier: classifier2,
+            selected: false,
+        })
+    );
     assert!(e.verify_guard_proofs(&state).is_empty());
 }
 
@@ -476,9 +554,12 @@ fn mixed_conditional_gather_cannot_leak_from_previous_round() {
 fn mixed_gather_recurrence_is_statically_admissible() {
     let m = model(&s::conditional_mixed_gather_recurrence());
     let r = check(&m);
-    assert!(r.accepted(), "mixed Gather recurrence rejected: {:?}", r.refusals);
+    assert!(
+        r.accepted(),
+        "mixed Gather recurrence rejected: {:?}",
+        r.refusals
+    );
 }
-
 
 #[test]
 fn mapped_failure_remains_a_member_of_selected_gather_population() {
@@ -497,7 +578,10 @@ fn mapped_failure_remains_a_member_of_selected_gather_population() {
     let population = one(&e, &state, "collected", "");
     let join = one(&e, &state, "join", "");
     assert_eq!(state.acts[&join].inputs[1], Val::Fact(population));
-    assert_eq!(e.spec(members[0], &state.facts[&members[0]]).unwrap().disp, Disp::ExecutionFailed);
+    assert_eq!(
+        e.spec(members[0], &state.facts[&members[0]]).unwrap().disp,
+        Disp::ExecutionFailed
+    );
     // A Gather that declares *no count outcome predicate* records the
     // terminal population, including failures. The consuming Summon can
     // inspect it; it is not a claim that all mapped members succeeded.

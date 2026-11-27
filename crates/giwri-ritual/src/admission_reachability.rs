@@ -14,7 +14,7 @@ use crate::admission_model::{
     carries_evidence,
 };
 use crate::admission_results::disposition_name;
-use crate::cohort_validation::{satisfied_outcomes, stopped_over};
+use crate::cohort_validation::{outcome_set, stopped_over};
 use crate::{
     ConsumerRefusal, ConsumerRefusalCode as Code, FactSettlement, MemberResult, NodeResult,
     is_once_fact_on_continuing_visits, lift_fact_scope,
@@ -709,17 +709,16 @@ impl<'m> Reachability<'m> {
                 })
                 .collect();
             let Some(results) = results else { continue };
-            let outcome = match satisfied_outcomes(
+            let set = outcome_set(
                 &cohort.outcomes,
                 &results.iter().map(|result| (result, 1)).collect::<Vec<_>>(),
                 cohort.fail_fast.as_ref(),
-            )
-            .as_slice()
-            {
-                [one] => *one,
-                _ => cohort.outcomes.len(),
-            };
-            let class = self.results.class_of[node][outcome];
+            );
+            let index = self.results.labels_of[node]
+                .iter()
+                .position(|labels| *labels == set)
+                .expect("a cohort's alphabet holds every outcome set its members reach");
+            let class = self.results.class_of[node][index];
             state.positions[position] = encode(FIRST_RESULT, class);
         }
     }

@@ -3195,7 +3195,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -3294,7 +3294,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -3386,7 +3386,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -3606,7 +3606,7 @@ when = { exhausted = "implement" }
 input = [{ from = "implement.work", target = "/in/0", access = "read" }, { from = "test_shards.disposition", target = "/in/1", access = "read" }, { from = "unit_tests.report", target = "/in/2", access = "read", optional = true }, { from = "integration_tests.report", target = "/in/3", access = "read", optional = true }, { from = "e2e_tests.report", target = "/in/4", access = "read", optional = true }, { from = "code_review_results.disposition", target = "/in/5", access = "read", optional = true }]
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 [ritual.group.code_review_results]
@@ -3831,7 +3831,7 @@ outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -4036,7 +4036,7 @@ outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -4247,7 +4247,7 @@ outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -4463,7 +4463,7 @@ outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -4673,7 +4673,7 @@ outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -4869,7 +4869,7 @@ outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -5099,7 +5099,7 @@ outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -5300,7 +5300,7 @@ outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -5505,7 +5505,7 @@ outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -5700,7 +5700,7 @@ outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -5901,7 +5901,7 @@ when = { exhausted = "implement" }
 input = [{ from = "implement.work", target = "/in/0", access = "read" }, { from = "test_shards.disposition", target = "/in/1", access = "read" }, { from = "unit_tests.report", target = "/in/2", access = "read", optional = true }, { from = "integration_tests.report", target = "/in/3", access = "read", optional = true }, { from = "e2e_tests.report", target = "/in/4", access = "read", optional = true }, { from = "code_review_results.disposition", target = "/in/5", access = "read", optional = true }]
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 [ritual.group.code_review_results]
@@ -6098,7 +6098,7 @@ when = { exhausted = "implement" }
 input = [{ from = "implement.work", target = "/in/0", access = "read" }, { from = "test_shards.disposition", target = "/in/1", access = "read" }, { from = "unit_tests.report", target = "/in/2", access = "read", optional = true }, { from = "integration_tests.report", target = "/in/3", access = "read", optional = true }, { from = "e2e_tests.report", target = "/in/4", access = "read", optional = true }, { from = "code_review_results.disposition", target = "/in/5", access = "read", optional = true }]
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 [ritual.group.code_review_results]
@@ -6327,7 +6327,7 @@ outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -6517,7 +6517,7 @@ outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -6726,7 +6726,7 @@ outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -6996,7 +6996,7 @@ outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -7191,7 +7191,7 @@ outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -10675,6 +10675,707 @@ labels = []
 slots = []
 
 [[case]]
+name = "set-no-vacuous"
+codes = ["OutcomeNamedLikeDisposition"]
+refined = ["OutcomeNamedLikeDisposition"]
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["split"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.summon.split]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.items = { path = "/out/items", kind = "collection" }
+[ritual.summon.voter]
+command = ["run"]
+input = [{ from = "expansion.item", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.unread = { path = "/out/unread", kind = "file" }
+outcomes.no = { exit = [1] }
+outcomes.yes = { exit = [0] }
+[ritual.summon.merge]
+command = ["run"]
+when = { producer = "tally", outcome = "accept" }
+input = []
+[ritual.summon.repair]
+command = ["run"]
+when = { producer = "tally", outcome = "broken" }
+input = []
+[ritual.expansion.fan]
+template = "voter"
+collection = "split.items"
+key = "id"
+[ritual.gather.tally]
+expansion = "fan"
+member-slot = "unread"
+slots.population = { kind = "collection" }
+outcomes.accept = { at-least = "75%", of = ["yes"] }
+outcomes.reject = { fewer-than = "75%", of = ["yes"] }
+outcomes.broken = { at-least = 1, of = [{ disposition = "execution_failed" }, { disposition = "contract_failed" }] }
+outcomes.skipped = { at-least = 1, of = ["no"] }
+'''
+[[case.result]]
+summon = "split"
+disposition = "resolved"
+labels = []
+slots = ["items"]
+[[case.result]]
+summon = "voter"
+disposition = "resolved"
+labels = ["yes"]
+slots = []
+[[case.result]]
+summon = "voter"
+disposition = "resolved"
+labels = ["no"]
+slots = []
+[[case.result]]
+summon = "voter"
+disposition = "execution_failed"
+labels = []
+slots = []
+[[case.result]]
+summon = "merge"
+disposition = "resolved"
+labels = []
+slots = []
+[[case.result]]
+summon = "repair"
+disposition = "resolved"
+labels = []
+slots = []
+
+[[case]]
+name = "set-no-vacuous"
+codes = ["OutcomeNamedLikeDisposition"]
+refined = ["OutcomeNamedLikeDisposition"]
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["split"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.summon.split]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.items = { path = "/out/items", kind = "collection" }
+[ritual.summon.voter]
+command = ["run"]
+input = [{ from = "expansion.item", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.unread = { path = "/out/unread", kind = "file" }
+outcomes.cancelled = { exit = [2] }
+outcomes.no = { exit = [1] }
+outcomes.yes = { exit = [0] }
+[ritual.summon.merge]
+command = ["run"]
+when = { producer = "tally", outcome = "accept" }
+input = []
+[ritual.summon.repair]
+command = ["run"]
+when = { producer = "tally", outcome = "broken" }
+input = []
+[ritual.expansion.fan]
+template = "voter"
+collection = "split.items"
+key = "id"
+[ritual.gather.tally]
+expansion = "fan"
+member-slot = "unread"
+slots.population = { kind = "collection" }
+outcomes.accept = { at-least = "75%", of = ["yes"] }
+outcomes.reject = { fewer-than = "75%", of = ["yes"] }
+outcomes.broken = { at-least = 1, of = [{ disposition = "execution_failed" }, { disposition = "contract_failed" }] }
+'''
+[[case.result]]
+summon = "split"
+disposition = "resolved"
+labels = []
+slots = ["items"]
+[[case.result]]
+summon = "voter"
+disposition = "resolved"
+labels = ["yes"]
+slots = []
+[[case.result]]
+summon = "voter"
+disposition = "resolved"
+labels = ["no"]
+slots = []
+[[case.result]]
+summon = "voter"
+disposition = "execution_failed"
+labels = []
+slots = []
+[[case.result]]
+summon = "voter"
+disposition = "resolved"
+labels = ["cancelled"]
+slots = []
+[[case.result]]
+summon = "merge"
+disposition = "resolved"
+labels = []
+slots = []
+[[case.result]]
+summon = "repair"
+disposition = "resolved"
+labels = []
+slots = []
+
+[[case]]
+name = "set-no-vacuous"
+codes = []
+refined = []
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["split"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.summon.split]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.items = { path = "/out/items", kind = "collection" }
+[ritual.summon.voter]
+command = ["run"]
+input = [{ from = "expansion.item", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.unread = { path = "/out/unread", kind = "file" }
+outcomes.no = { exit = [1] }
+outcomes.yes = { exit = [0] }
+[ritual.summon.merge]
+command = ["run"]
+when = { producer = "tally", outcome = "accept" }
+input = []
+[ritual.summon.repair]
+command = ["run"]
+when = { producer = "tally", outcome = "broken" }
+input = []
+[ritual.expansion.fan]
+template = "voter"
+collection = "split.items"
+key = "id"
+[ritual.gather.tally]
+expansion = "fan"
+member-slot = "unread"
+slots.population = { kind = "collection" }
+outcomes.accept = { at-least = "75%", of = ["yes"] }
+outcomes.reject = { fewer-than = "75%", of = ["yes"] }
+outcomes.broken = { at-least = 1, of = [{ disposition = "execution_failed" }, { disposition = "contract_failed" }] }
+'''
+[[case.result]]
+summon = "split"
+disposition = "resolved"
+labels = []
+slots = ["items"]
+[[case.result]]
+summon = "voter"
+disposition = "resolved"
+labels = ["yes"]
+slots = []
+[[case.result]]
+summon = "voter"
+disposition = "resolved"
+labels = ["no"]
+slots = []
+[[case.result]]
+summon = "voter"
+disposition = "execution_failed"
+labels = []
+slots = []
+[[case.result]]
+summon = "merge"
+disposition = "resolved"
+labels = []
+slots = []
+[[case.result]]
+summon = "repair"
+disposition = "resolved"
+labels = []
+slots = []
+
+[[case]]
+name = "set-no-vacuous"
+codes = ["TrivialCohortThreshold"]
+refined = ["TrivialCohortThreshold"]
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["split"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.summon.split]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.items = { path = "/out/items", kind = "collection" }
+[ritual.summon.voter]
+command = ["run"]
+input = [{ from = "expansion.item", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.unread = { path = "/out/unread", kind = "file" }
+outcomes.no = { exit = [1] }
+outcomes.yes = { exit = [0] }
+[ritual.summon.merge]
+command = ["run"]
+when = { producer = "tally", outcome = "accept" }
+input = []
+[ritual.summon.repair]
+command = ["run"]
+when = { producer = "tally", outcome = "broken" }
+input = []
+[ritual.expansion.fan]
+template = "voter"
+collection = "split.items"
+key = "id"
+[ritual.gather.tally]
+expansion = "fan"
+member-slot = "unread"
+slots.population = { kind = "collection" }
+outcomes.accept = { at-least = "75%", of = ["yes"] }
+outcomes.reject = { fewer-than = "75%", of = ["yes"] }
+outcomes.broken = { at-least = 1, of = [{ disposition = "execution_failed" }, { disposition = "contract_failed" }] }
+outcomes.always = { at-least = "0%", of = ["yes"] }
+'''
+[[case.result]]
+summon = "split"
+disposition = "resolved"
+labels = []
+slots = ["items"]
+[[case.result]]
+summon = "voter"
+disposition = "resolved"
+labels = ["yes"]
+slots = []
+[[case.result]]
+summon = "voter"
+disposition = "resolved"
+labels = ["no"]
+slots = []
+[[case.result]]
+summon = "voter"
+disposition = "execution_failed"
+labels = []
+slots = []
+[[case.result]]
+summon = "merge"
+disposition = "resolved"
+labels = []
+slots = []
+[[case.result]]
+summon = "repair"
+disposition = "resolved"
+labels = []
+slots = []
+
+[[case]]
+name = "set-no-vacuous"
+codes = ["CancelledInCohortCriterion"]
+refined = ["CancelledInCohortCriterion"]
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["split"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.summon.split]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.items = { path = "/out/items", kind = "collection" }
+[ritual.summon.voter]
+command = ["run"]
+input = [{ from = "expansion.item", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.unread = { path = "/out/unread", kind = "file" }
+outcomes.no = { exit = [1] }
+outcomes.yes = { exit = [0] }
+[ritual.summon.merge]
+command = ["run"]
+when = { producer = "tally", outcome = "accept" }
+input = []
+[ritual.summon.repair]
+command = ["run"]
+when = { producer = "tally", outcome = "broken" }
+input = []
+[ritual.expansion.fan]
+template = "voter"
+collection = "split.items"
+key = "id"
+[ritual.gather.tally]
+expansion = "fan"
+member-slot = "unread"
+slots.population = { kind = "collection" }
+outcomes.accept = { at-least = "75%", of = ["yes"] }
+outcomes.reject = { fewer-than = "75%", of = ["yes"] }
+outcomes.broken = { at-least = 1, of = [{ disposition = "execution_failed" }, { disposition = "contract_failed" }] }
+outcomes.gone = { at-least = 1, of = [{ disposition = "cancelled" }] }
+'''
+[[case.result]]
+summon = "split"
+disposition = "resolved"
+labels = []
+slots = ["items"]
+[[case.result]]
+summon = "voter"
+disposition = "resolved"
+labels = ["yes"]
+slots = []
+[[case.result]]
+summon = "voter"
+disposition = "resolved"
+labels = ["no"]
+slots = []
+[[case.result]]
+summon = "voter"
+disposition = "execution_failed"
+labels = []
+slots = []
+[[case.result]]
+summon = "merge"
+disposition = "resolved"
+labels = []
+slots = []
+[[case.result]]
+summon = "repair"
+disposition = "resolved"
+labels = []
+slots = []
+
+[[case]]
+name = "set-retry-on-broken"
+codes = []
+refined = []
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["plan"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.argument.budget_plan]
+kind = "json"
+shape = { type = "integer", min = 1, max = 2 }
+[ritual.summon.plan]
+command = ["run"]
+max_visits = { from = "invocation.budget_plan" }
+again = { producer = "tally", outcome = "broken" }
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.items = { path = "/out/items", kind = "collection" }
+[ritual.summon.voter]
+command = ["run"]
+input = [{ from = "expansion.item", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.unread = { path = "/out/unread", kind = "file" }
+outcomes.yes = { exit = [0] }
+[ritual.summon.ship]
+command = ["run"]
+when = { all = [{ producer = "tally", outcome = "sound" }, { producer = "tally", outcome = "accept" }] }
+input = []
+[ritual.summon.escalate]
+command = ["run"]
+when = { exhausted = "plan" }
+input = []
+[ritual.expansion.fan]
+template = "voter"
+collection = "plan.items"
+key = "id"
+[ritual.gather.tally]
+expansion = "fan"
+member-slot = "unread"
+slots.population = { kind = "collection" }
+outcomes.accept = { at-least = "75%", of = ["yes"] }
+outcomes.broken = { at-least = 1, of = [{ disposition = "execution_failed" }] }
+outcomes.sound = { fewer-than = 1, of = [{ disposition = "execution_failed" }] }
+'''
+[[case.result]]
+summon = "plan"
+disposition = "resolved"
+labels = []
+slots = ["items"]
+[[case.result]]
+summon = "voter"
+disposition = "resolved"
+labels = ["yes"]
+slots = []
+[[case.result]]
+summon = "voter"
+disposition = "execution_failed"
+labels = []
+slots = []
+[[case.result]]
+summon = "ship"
+disposition = "resolved"
+labels = []
+slots = []
+[[case.result]]
+summon = "escalate"
+disposition = "resolved"
+labels = []
+slots = []
+
+[[case]]
+name = "set-stop-undeclared"
+codes = []
+refined = []
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["s1", "s2"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.summon.s1]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+outcomes.fail = { exit = [1] }
+outcomes.pass = { exit = [0] }
+[ritual.summon.s2]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+outcomes.fail = { exit = [1] }
+outcomes.pass = { exit = [0] }
+[ritual.summon.ship]
+command = ["run"]
+when = { producer = "suites", outcome = "passed" }
+input = []
+[ritual.group.suites]
+members = ["s1", "s2"]
+fail-fast = { stop-on = ["fail"] }
+outcomes.passed = { at-least = "100%", of = ["pass"] }
+'''
+[[case.result]]
+summon = "s1"
+disposition = "resolved"
+labels = ["pass"]
+slots = []
+[[case.result]]
+summon = "s1"
+disposition = "resolved"
+labels = ["fail"]
+slots = []
+[[case.result]]
+summon = "s2"
+disposition = "resolved"
+labels = ["pass"]
+slots = []
+[[case.result]]
+summon = "s2"
+disposition = "resolved"
+labels = ["fail"]
+slots = []
+[[case.result]]
+summon = "ship"
+disposition = "resolved"
+labels = []
+slots = []
+
+[[case]]
+name = "set-stopped"
+codes = []
+refined = []
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["s1", "s2"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.summon.s1]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+outcomes.fail = { exit = [1] }
+outcomes.pass = { exit = [0] }
+[ritual.summon.s2]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+outcomes.fail = { exit = [1] }
+outcomes.pass = { exit = [0] }
+[ritual.summon.recover]
+command = ["run"]
+when = { producer = "suites", outcome = "halted" }
+input = []
+[ritual.summon.ship]
+command = ["run"]
+when = { producer = "suites", outcome = "passed" }
+input = []
+[ritual.group.suites]
+members = ["s1", "s2"]
+fail-fast = { stop-on = ["fail"] }
+outcomes.passed = { at-least = "100%", of = ["pass"] }
+outcomes.halted = "stopped"
+'''
+[[case.result]]
+summon = "s1"
+disposition = "resolved"
+labels = ["pass"]
+slots = []
+[[case.result]]
+summon = "s1"
+disposition = "resolved"
+labels = ["fail"]
+slots = []
+[[case.result]]
+summon = "s2"
+disposition = "resolved"
+labels = ["pass"]
+slots = []
+[[case.result]]
+summon = "s2"
+disposition = "resolved"
+labels = ["fail"]
+slots = []
+[[case.result]]
+summon = "recover"
+disposition = "resolved"
+labels = []
+slots = []
+[[case.result]]
+summon = "ship"
+disposition = "resolved"
+labels = []
+slots = []
+
+[[case]]
+name = "set-unproducible"
+codes = ["UnproducibleCohortLabel"]
+refined = ["UnproducibleCohortLabel"]
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["s1", "s2"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.summon.s1]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+[ritual.summon.s2]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+[ritual.group.g]
+members = ["s1", "s2"]
+outcomes.passed = { at-least = "100%", of = ["pass"] }
+'''
+[[case.result]]
+summon = "s1"
+disposition = "resolved"
+labels = []
+slots = []
+[[case.result]]
+summon = "s2"
+disposition = "resolved"
+labels = []
+slots = []
+
+[[case]]
+name = "set-vacuous"
+codes = []
+refined = []
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["split"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.summon.split]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.items = { path = "/out/items", kind = "collection" }
+[ritual.summon.voter]
+command = ["run"]
+input = [{ from = "expansion.item", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.unread = { path = "/out/unread", kind = "file" }
+outcomes.no = { exit = [1] }
+outcomes.yes = { exit = [0] }
+[ritual.summon.merge]
+command = ["run"]
+when = { producer = "tally", outcome = "accept" }
+input = []
+[ritual.summon.repair]
+command = ["run"]
+when = { producer = "tally", outcome = "broken" }
+input = []
+[ritual.expansion.fan]
+template = "voter"
+collection = "split.items"
+key = "id"
+[ritual.gather.tally]
+expansion = "fan"
+member-slot = "unread"
+slots.population = { kind = "collection" }
+outcomes.accept = { at-least = "75%", of = ["yes"] }
+outcomes.reject = { fewer-than = "75%", of = ["yes"] }
+outcomes.broken = { at-least = 1, of = [{ disposition = "execution_failed" }, { disposition = "contract_failed" }] }
+outcomes.none = "vacuous"
+'''
+[[case.result]]
+summon = "split"
+disposition = "resolved"
+labels = []
+slots = ["items"]
+[[case.result]]
+summon = "voter"
+disposition = "resolved"
+labels = ["yes"]
+slots = []
+[[case.result]]
+summon = "voter"
+disposition = "resolved"
+labels = ["no"]
+slots = []
+[[case.result]]
+summon = "voter"
+disposition = "execution_failed"
+labels = []
+slots = []
+[[case.result]]
+summon = "merge"
+disposition = "resolved"
+labels = []
+slots = []
+[[case.result]]
+summon = "repair"
+disposition = "resolved"
+labels = []
+slots = []
+
+[[case]]
 name = "shards"
 codes = []
 refined = []
@@ -10709,7 +11410,7 @@ collection = "build.shards"
 key = "id"
 [ritual.group.shards]
 members = ["shard_runs"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"], tolerate = "2%" }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }], tolerate = "2%" }
 outcomes.pass = { at-least = "98%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -12786,7 +13487,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -18326,6 +19027,73 @@ labels = []
 slots = []
 
 [[case]]
+name = "votes~gather0-trivial"
+codes = ["TrivialCohortThreshold"]
+refined = ["TrivialCohortThreshold"]
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["ballot_box"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.summon.ballot_box]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.voters = { path = "/out/voters", kind = "collection" }
+[ritual.summon.voter]
+command = ["run"]
+input = [{ from = "expansion.item", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.ballot = { path = "/out/ballot", kind = "file" }
+outcomes.no = { exit = [1] }
+outcomes.yes = { exit = [0] }
+[ritual.summon.enact]
+command = ["run"]
+when = { producer = "votes", outcome = "accept" }
+input = [{ from = "votes.population", target = "/in/0", access = "read" }]
+[ritual.expansion.voters]
+template = "voter"
+collection = "ballot_box.voters"
+key = "id"
+[ritual.gather.votes]
+expansion = "voters"
+member-slot = "ballot"
+slots.population = { kind = "collection" }
+outcomes.accept = { at-least = "75%", of = ["yes"] }
+outcomes.reject = { fewer-than = "75%", of = ["yes"] }
+outcomes.always = { at-least = 0, of = [{ disposition = "resolved" }] }
+'''
+[[case.result]]
+summon = "ballot_box"
+disposition = "resolved"
+labels = []
+slots = ["voters"]
+[[case.result]]
+summon = "voter"
+disposition = "resolved"
+labels = ["yes"]
+slots = ["ballot"]
+[[case.result]]
+summon = "voter"
+disposition = "resolved"
+labels = ["no"]
+slots = ["ballot"]
+[[case.result]]
+summon = "voter"
+disposition = "execution_failed"
+labels = []
+slots = []
+[[case.result]]
+summon = "enact"
+disposition = "resolved"
+labels = []
+slots = []
+
+[[case]]
 name = "nested-expansion-true~split-no-input0"
 codes = ["TemplateInputNotAncestor"]
 refined = ["TemplateInputNotAncestor"]
@@ -19508,7 +20276,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -19601,7 +20369,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -19683,7 +20451,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -19759,7 +20527,7 @@ collection = "build.shards"
 key = "id"
 [ritual.group.shards]
 members = ["shard_runs"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"], tolerate = "2%" }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }], tolerate = "2%" }
 outcomes.pass = { at-least = "98%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -19844,7 +20612,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -19936,7 +20704,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -20025,7 +20793,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -20128,7 +20896,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -20227,7 +20995,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -20319,7 +21087,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -20408,7 +21176,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -20507,7 +21275,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -20599,7 +21367,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -20675,7 +21443,7 @@ collection = "build.shards"
 key = "id"
 [ritual.group.shards]
 members = ["shard_runs"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"], tolerate = "2%" }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }], tolerate = "2%" }
 outcomes.pass = { at-least = "98%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -20760,7 +21528,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -20851,7 +21619,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -20877,173 +21645,6 @@ labels = ["pass"]
 slots = ["report"]
 [[case.result]]
 summon = "integ"
-disposition = "resolved"
-labels = ["fail"]
-slots = ["report"]
-[[case.result]]
-summon = "next"
-disposition = "resolved"
-labels = []
-slots = []
-[[case.result]]
-summon = "fixit"
-disposition = "resolved"
-labels = []
-slots = []
-
-[[case]]
-name = "votes~gather0-overlap"
-codes = ["CohortOutcomesOverlap"]
-refined = ["CohortOutcomesOverlap"]
-ritual = '''
-giwri_schema = "0.6.0"
-[ritual]
-name = "case"
-entries = ["ballot_box"]
-default-runtime = "local"
-[ritual.runtime.local]
-[ritual.runtime.networked]
-capabilities = ["network"]
-[ritual.summon.ballot_box]
-command = ["run"]
-input = [{ from = "project.capture", target = "/in/0", access = "read" }]
-binding = [{ kind = "create", path = "/out/" }]
-slots.voters = { path = "/out/voters", kind = "collection" }
-[ritual.summon.voter]
-command = ["run"]
-input = [{ from = "expansion.item", target = "/in/0", access = "read" }]
-binding = [{ kind = "create", path = "/out/" }]
-slots.ballot = { path = "/out/ballot", kind = "file" }
-outcomes.no = { exit = [1] }
-outcomes.yes = { exit = [0] }
-[ritual.summon.enact]
-command = ["run"]
-when = { producer = "votes", outcome = "accept" }
-input = [{ from = "votes.population", target = "/in/0", access = "read" }]
-[ritual.expansion.voters]
-template = "voter"
-collection = "ballot_box.voters"
-key = "id"
-[ritual.gather.votes]
-expansion = "voters"
-member-slot = "ballot"
-slots.population = { kind = "collection" }
-outcomes.accept = { at-least = "75%", of = ["yes"] }
-outcomes.reject = { fewer-than = "75%", of = ["yes"] }
-outcomes.always = { at-least = 0, of = ["resolved"] }
-'''
-[[case.result]]
-summon = "ballot_box"
-disposition = "resolved"
-labels = []
-slots = ["voters"]
-[[case.result]]
-summon = "voter"
-disposition = "resolved"
-labels = ["yes"]
-slots = ["ballot"]
-[[case.result]]
-summon = "voter"
-disposition = "resolved"
-labels = ["no"]
-slots = ["ballot"]
-[[case.result]]
-summon = "voter"
-disposition = "execution_failed"
-labels = []
-slots = []
-[[case.result]]
-summon = "enact"
-disposition = "resolved"
-labels = []
-slots = []
-
-[[case]]
-name = "fail-fast-group~group0-overlap"
-codes = ["CohortOutcomesOverlap", "MemberReadNotUnderAll", "PredicateNamesCohortMember"]
-refined = ["CohortOutcomesOverlap", "MemberReadNotUnderAll", "PredicateNamesCohortMember"]
-ritual = '''
-giwri_schema = "0.6.0"
-[ritual]
-name = "case"
-entries = ["work"]
-default-runtime = "local"
-[ritual.runtime.local]
-[ritual.runtime.networked]
-capabilities = ["network"]
-[ritual.summon.work]
-command = ["run"]
-input = [{ from = "project.capture", target = "/in/0", access = "read" }]
-binding = [{ kind = "create", path = "/out/" }]
-slots.tree = { path = "/out/tree", kind = "file" }
-[ritual.summon.unit]
-command = ["run"]
-input = [{ from = "work.tree", target = "/in/0", access = "read" }]
-binding = [{ kind = "create", path = "/out/" }]
-slots.report = { path = "/out/report", kind = "file" }
-outcomes.fail = { exit = [1] }
-outcomes.pass = { exit = [0] }
-[ritual.summon.integ]
-command = ["run"]
-input = [{ from = "work.tree", target = "/in/0", access = "read" }]
-binding = [{ kind = "create", path = "/out/" }]
-slots.report = { path = "/out/report", kind = "file" }
-outcomes.fail = { exit = [1] }
-outcomes.pass = { exit = [0] }
-[ritual.summon.e2e]
-command = ["run"]
-input = [{ from = "work.tree", target = "/in/0", access = "read" }]
-binding = [{ kind = "create", path = "/out/" }]
-slots.report = { path = "/out/report", kind = "file" }
-outcomes.fail = { exit = [1] }
-outcomes.pass = { exit = [0] }
-[ritual.summon.next]
-command = ["run"]
-when = { producer = "unit", outcome = "pass" }
-input = [{ from = "unit.report", target = "/in/0", access = "read" }, { from = "work.tree", target = "/in/1", access = "read" }]
-[ritual.summon.fixit]
-command = ["run"]
-when = { producer = "suites", outcome = "fail" }
-input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
-[ritual.group.suites]
-members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
-outcomes.pass = { at-least = "100%", of = ["pass"] }
-outcomes.fail = "stopped"
-outcomes.always = { at-least = 0, of = ["resolved"] }
-'''
-[[case.result]]
-summon = "work"
-disposition = "resolved"
-labels = []
-slots = ["tree"]
-[[case.result]]
-summon = "unit"
-disposition = "resolved"
-labels = ["pass"]
-slots = ["report"]
-[[case.result]]
-summon = "unit"
-disposition = "resolved"
-labels = ["fail"]
-slots = ["report"]
-[[case.result]]
-summon = "integ"
-disposition = "resolved"
-labels = ["pass"]
-slots = ["report"]
-[[case.result]]
-summon = "integ"
-disposition = "resolved"
-labels = ["fail"]
-slots = ["report"]
-[[case.result]]
-summon = "e2e"
-disposition = "resolved"
-labels = ["pass"]
-slots = ["report"]
-[[case.result]]
-summon = "e2e"
 disposition = "resolved"
 labels = ["fail"]
 slots = ["report"]
@@ -21107,9 +21708,109 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
+'''
+[[case.result]]
+summon = "work"
+disposition = "resolved"
+labels = []
+slots = ["tree"]
+[[case.result]]
+summon = "unit"
+disposition = "resolved"
+labels = ["pass"]
+slots = ["report"]
+[[case.result]]
+summon = "unit"
+disposition = "resolved"
+labels = ["fail"]
+slots = ["report"]
+[[case.result]]
+summon = "integ"
+disposition = "resolved"
+labels = ["pass"]
+slots = ["report"]
+[[case.result]]
+summon = "integ"
+disposition = "resolved"
+labels = ["fail"]
+slots = ["report"]
+[[case.result]]
+summon = "e2e"
+disposition = "resolved"
+labels = ["pass"]
+slots = ["report"]
+[[case.result]]
+summon = "e2e"
+disposition = "resolved"
+labels = ["fail"]
+slots = ["report"]
+[[case.result]]
+summon = "next"
+disposition = "resolved"
+labels = []
+slots = []
+[[case.result]]
+summon = "fixit"
+disposition = "resolved"
+labels = []
+slots = []
+
+[[case]]
+name = "fail-fast-group~group0-trivial"
+codes = ["MemberReadNotUnderAll", "PredicateNamesCohortMember", "TrivialCohortThreshold"]
+refined = ["MemberReadNotUnderAll", "PredicateNamesCohortMember", "TrivialCohortThreshold"]
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["work"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.summon.work]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.tree = { path = "/out/tree", kind = "file" }
+[ritual.summon.unit]
+command = ["run"]
+input = [{ from = "work.tree", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+outcomes.fail = { exit = [1] }
+outcomes.pass = { exit = [0] }
+[ritual.summon.integ]
+command = ["run"]
+input = [{ from = "work.tree", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+outcomes.fail = { exit = [1] }
+outcomes.pass = { exit = [0] }
+[ritual.summon.e2e]
+command = ["run"]
+input = [{ from = "work.tree", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+outcomes.fail = { exit = [1] }
+outcomes.pass = { exit = [0] }
+[ritual.summon.next]
+command = ["run"]
+when = { producer = "unit", outcome = "pass" }
+input = [{ from = "unit.report", target = "/in/0", access = "read" }, { from = "work.tree", target = "/in/1", access = "read" }]
+[ritual.summon.fixit]
+command = ["run"]
+when = { producer = "suites", outcome = "fail" }
+input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
+[ritual.group.suites]
+members = ["unit", "integ", "e2e"]
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
+outcomes.pass = { at-least = "100%", of = ["pass"] }
+outcomes.fail = "stopped"
+outcomes.always = { at-least = 0, of = [{ disposition = "resolved" }] }
 '''
 [[case.result]]
 summon = "work"
@@ -21514,8 +22215,8 @@ outcomes.accept = { at-least = "75%", of = ["yes"] }
 outcomes.reject = { fewer-than = "75%", of = ["yes"] }
 [ritual.group.grouped]
 members = ["voters"]
-fail-fast = { stop-on = ["execution_failed"] }
-outcomes.done = { at-least = "100%", of = ["resolved"] }
+fail-fast = { stop-on = [{ disposition = "execution_failed" }] }
+outcomes.done = { at-least = "100%", of = [{ disposition = "resolved" }] }
 '''
 [[case.result]]
 summon = "ballot_box"
@@ -27190,8 +27891,8 @@ slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 [ritual.group.grouped]
 members = ["fan"]
-fail-fast = { stop-on = ["execution_failed"] }
-outcomes.done = { at-least = "100%", of = ["resolved"] }
+fail-fast = { stop-on = [{ disposition = "execution_failed" }] }
+outcomes.done = { at-least = "100%", of = [{ disposition = "resolved" }] }
 '''
 [[case.result]]
 summon = "prepare"
@@ -27333,7 +28034,7 @@ slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 [ritual.group.grouped]
 members = ["fan"]
-outcomes.done = { at-least = "100%", of = ["resolved"] }
+outcomes.done = { at-least = "100%", of = [{ disposition = "resolved" }] }
 '''
 [[case.result]]
 summon = "prepare"
@@ -27392,9 +28093,9 @@ labels = []
 slots = []
 
 [[case]]
-name = "template-cross-visit~gather0-overlap"
-codes = ["CohortOutcomesOverlap", "TemplateInputNotAncestor"]
-refined = ["CohortOutcomesOverlap", "TemplateInputNotAncestor"]
+name = "template-cross-visit~gather0-trivial"
+codes = ["TemplateInputNotAncestor", "TrivialCohortThreshold"]
+refined = ["TemplateInputNotAncestor", "TrivialCohortThreshold"]
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -27473,7 +28174,7 @@ expansion = "fan"
 member-slot = "v"
 slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
-outcomes.always = { at-least = 0, of = ["resolved"] }
+outcomes.always = { at-least = 0, of = [{ disposition = "resolved" }] }
 '''
 [[case.result]]
 summon = "prepare"
@@ -28277,7 +28978,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -28378,7 +29079,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -28478,7 +29179,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -28582,7 +29283,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -28682,7 +29383,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -28782,7 +29483,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -28882,7 +29583,7 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -28982,7 +29683,7 @@ when = { producer = "e2e", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
 '''
@@ -29081,110 +29782,9 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
-'''
-[[case.result]]
-summon = "work"
-disposition = "resolved"
-labels = []
-slots = ["tree"]
-[[case.result]]
-summon = "unit"
-disposition = "resolved"
-labels = ["pass"]
-slots = ["report"]
-[[case.result]]
-summon = "unit"
-disposition = "resolved"
-labels = ["fail"]
-slots = ["report"]
-[[case.result]]
-summon = "integ"
-disposition = "resolved"
-labels = ["pass"]
-slots = ["report"]
-[[case.result]]
-summon = "integ"
-disposition = "resolved"
-labels = ["fail"]
-slots = ["report"]
-[[case.result]]
-summon = "e2e"
-disposition = "resolved"
-labels = ["pass"]
-slots = ["report"]
-[[case.result]]
-summon = "e2e"
-disposition = "resolved"
-labels = ["fail"]
-slots = ["report"]
-[[case.result]]
-summon = "next"
-disposition = "resolved"
-labels = []
-slots = []
-[[case.result]]
-summon = "fixit"
-disposition = "resolved"
-labels = []
-slots = []
-
-[[case]]
-name = "unsafe-fail-fast-member~group0-overlap"
-codes = ["CohortOutcomesOverlap", "UnsafeFailFastMember"]
-refined = ["CohortOutcomesOverlap", "UnsafeFailFastMember"]
-ritual = '''
-giwri_schema = "0.6.0"
-[ritual]
-name = "case"
-entries = ["work"]
-default-runtime = "local"
-[ritual.runtime.local]
-[ritual.runtime.networked]
-capabilities = ["network"]
-[ritual.summon.work]
-command = ["run"]
-input = [{ from = "project.capture", target = "/in/0", access = "read" }]
-binding = [{ kind = "create", path = "/out/" }]
-slots.tree = { path = "/out/tree", kind = "file" }
-[ritual.summon.unit]
-command = ["run"]
-input = [{ from = "work.tree", target = "/in/0", access = "read" }]
-binding = [{ kind = "create", path = "/out/" }]
-slots.report = { path = "/out/report", kind = "file" }
-outcomes.fail = { exit = [1] }
-outcomes.pass = { exit = [0] }
-[ritual.summon.integ]
-command = ["run"]
-ambiguous_retry = "unsafe"
-input = [{ from = "work.tree", target = "/in/0", access = "read" }]
-binding = [{ kind = "create", path = "/out/" }]
-slots.report = { path = "/out/report", kind = "file" }
-outcomes.fail = { exit = [1] }
-outcomes.pass = { exit = [0] }
-[ritual.summon.e2e]
-command = ["run"]
-input = [{ from = "work.tree", target = "/in/0", access = "read" }]
-binding = [{ kind = "create", path = "/out/" }]
-slots.report = { path = "/out/report", kind = "file" }
-outcomes.fail = { exit = [1] }
-outcomes.pass = { exit = [0] }
-[ritual.summon.next]
-command = ["run"]
-when = { producer = "suites", outcome = "pass" }
-input = [{ from = "unit.report", target = "/in/0", access = "read" }, { from = "work.tree", target = "/in/1", access = "read" }]
-[ritual.summon.fixit]
-command = ["run"]
-when = { producer = "suites", outcome = "fail" }
-input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
-[ritual.group.suites]
-members = ["unit", "integ", "e2e"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
-outcomes.pass = { at-least = "100%", of = ["pass"] }
-outcomes.fail = "stopped"
-outcomes.always = { at-least = 0, of = ["resolved"] }
 '''
 [[case.result]]
 summon = "work"
@@ -29282,9 +29882,110 @@ when = { producer = "suites", outcome = "fail" }
 input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
 [ritual.group.suites]
 members = ["unit", "integ"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
 outcomes.pass = { at-least = "100%", of = ["pass"] }
 outcomes.fail = "stopped"
+'''
+[[case.result]]
+summon = "work"
+disposition = "resolved"
+labels = []
+slots = ["tree"]
+[[case.result]]
+summon = "unit"
+disposition = "resolved"
+labels = ["pass"]
+slots = ["report"]
+[[case.result]]
+summon = "unit"
+disposition = "resolved"
+labels = ["fail"]
+slots = ["report"]
+[[case.result]]
+summon = "integ"
+disposition = "resolved"
+labels = ["pass"]
+slots = ["report"]
+[[case.result]]
+summon = "integ"
+disposition = "resolved"
+labels = ["fail"]
+slots = ["report"]
+[[case.result]]
+summon = "e2e"
+disposition = "resolved"
+labels = ["pass"]
+slots = ["report"]
+[[case.result]]
+summon = "e2e"
+disposition = "resolved"
+labels = ["fail"]
+slots = ["report"]
+[[case.result]]
+summon = "next"
+disposition = "resolved"
+labels = []
+slots = []
+[[case.result]]
+summon = "fixit"
+disposition = "resolved"
+labels = []
+slots = []
+
+[[case]]
+name = "unsafe-fail-fast-member~group0-trivial"
+codes = ["TrivialCohortThreshold", "UnsafeFailFastMember"]
+refined = ["TrivialCohortThreshold", "UnsafeFailFastMember"]
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["work"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.summon.work]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.tree = { path = "/out/tree", kind = "file" }
+[ritual.summon.unit]
+command = ["run"]
+input = [{ from = "work.tree", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+outcomes.fail = { exit = [1] }
+outcomes.pass = { exit = [0] }
+[ritual.summon.integ]
+command = ["run"]
+ambiguous_retry = "unsafe"
+input = [{ from = "work.tree", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+outcomes.fail = { exit = [1] }
+outcomes.pass = { exit = [0] }
+[ritual.summon.e2e]
+command = ["run"]
+input = [{ from = "work.tree", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+outcomes.fail = { exit = [1] }
+outcomes.pass = { exit = [0] }
+[ritual.summon.next]
+command = ["run"]
+when = { producer = "suites", outcome = "pass" }
+input = [{ from = "unit.report", target = "/in/0", access = "read" }, { from = "work.tree", target = "/in/1", access = "read" }]
+[ritual.summon.fixit]
+command = ["run"]
+when = { producer = "suites", outcome = "fail" }
+input = [{ from = "suites.disposition", target = "/in/0", access = "read" }, { from = "unit.report", target = "/in/1", access = "read", optional = true }, { from = "integ.report", target = "/in/2", access = "read", optional = true }, { from = "e2e.report", target = "/in/3", access = "read", optional = true }]
+[ritual.group.suites]
+members = ["unit", "integ", "e2e"]
+fail-fast = { stop-on = ["fail", { disposition = "execution_failed" }, { disposition = "contract_failed" }] }
+outcomes.pass = { at-least = "100%", of = ["pass"] }
+outcomes.fail = "stopped"
+outcomes.always = { at-least = 0, of = [{ disposition = "resolved" }] }
 '''
 [[case.result]]
 summon = "work"

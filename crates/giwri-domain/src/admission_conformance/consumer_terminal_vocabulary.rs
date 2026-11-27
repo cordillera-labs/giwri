@@ -7,14 +7,13 @@ fn new_terminal_codes_have_closed_typed_ownership() {
         Disposition::from_key("cancelled"),
         Some(Disposition::Cancelled)
     );
-    for code in [
-        DetailCode::OutcomeUnmatched,
-        DetailCode::GroupOutcomeUnmatched,
-        DetailCode::GatherOutcomeUnmatched,
-    ] {
-        assert_eq!(code.disposition(), Disposition::ContractFailed);
-        assert_eq!(code.evidence_shape(), EvidenceShape::Absent);
-        assert_eq!(DetailCode::of_keyword(code.keyword()), Some(code));
+    let code = DetailCode::OutcomeUnmatched;
+    assert_eq!(code.disposition(), Disposition::ContractFailed);
+    assert_eq!(code.evidence_shape(), EvidenceShape::Absent);
+    assert_eq!(DetailCode::of_keyword(code.keyword()), Some(code));
+    // A cohort always resolves, with an empty outcome set when none holds.
+    for retired in ["group_outcome_unmatched", "gather_outcome_unmatched"] {
+        assert_eq!(DetailCode::of_keyword(retired), None);
     }
     assert_eq!(DetailCode::GroupStop.disposition(), Disposition::Cancelled);
     assert_eq!(

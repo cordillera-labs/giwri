@@ -267,9 +267,12 @@ fn requirement_scan_derives_ordinary_context_from_the_complete_ritual() {
     assert_eq!(derived(&grouped, "worker"), expected);
     let cohort = derived(&grouped, "cohort");
     assert_eq!(labelled(&cohort, "ok").disposition, Disposition::Resolved);
-    assert_eq!(
-        failures(&cohort),
-        BTreeSet::from([Disposition::ContractFailed])
+    // A cohort always resolves: with no label when its one outcome fails.
+    assert_eq!(failures(&cohort), BTreeSet::new());
+    assert!(
+        cohort
+            .iter()
+            .any(|result| result.disposition == Disposition::Resolved && result.labels.is_empty())
     );
 
     let template = ritual(
@@ -320,7 +323,6 @@ fn alphabet_independent_overapprox_includes_reference_model_failures() {
     for test in [
         "producer='worker',disposition='cancelled',detail={code='group_stop'}",
         "producer='worker',disposition='contract_failed',detail={code='outcome_unmatched'}",
-        "producer='worker',disposition='contract_failed',detail={code='gather_outcome_unmatched'}",
     ] {
         assert_eq!(
             refused(&slotted, test),

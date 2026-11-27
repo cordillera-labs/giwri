@@ -1,28 +1,14 @@
-//! The unmatched outcome details remain typed and round-trip through records.
+//! The unmatched outcome detail remains typed and round-trips through records.
 use giwri_domain::{CanonicalJson, Disposition};
 use giwri_engine::{DetailCode, DispositionDetail};
 
 #[test]
-fn unmatched_outcome_details_round_trip() {
-    for (detail, code) in [
-        (
-            DispositionDetail::outcome_unmatched(),
-            DetailCode::OutcomeUnmatched,
-        ),
-        (
-            DispositionDetail::group_outcome_unmatched(),
-            DetailCode::GroupOutcomeUnmatched,
-        ),
-        (
-            DispositionDetail::gather_outcome_unmatched(),
-            DetailCode::GatherOutcomeUnmatched,
-        ),
-    ] {
-        assert_eq!(detail.code(), code);
-        assert_eq!(code.disposition(), Disposition::ContractFailed);
-        let value: CanonicalJson = detail.to_canonical_value();
-        assert_eq!(DispositionDetail::decode("detail", &value).unwrap(), detail);
-    }
+fn the_unmatched_outcome_detail_round_trips() {
+    let detail = DispositionDetail::outcome_unmatched();
+    assert_eq!(detail.code(), DetailCode::OutcomeUnmatched);
+    assert_eq!(detail.code().disposition(), Disposition::ContractFailed);
+    let value: CanonicalJson = detail.to_canonical_value();
+    assert_eq!(DispositionDetail::decode("detail", &value).unwrap(), detail);
 }
 
 #[test]

@@ -52,7 +52,7 @@ pub enum ConsumerRefusalCode {
     // Cohorts.
     MemberReadNotUnderAll,
     TemplateSlotReadOutside,
-    CohortOutcomesOverlap,
+    UnproducibleCohortLabel,
     GroupOverExpansionWithoutFailFast,
     GatherOutcomesUnderFailFast,
     EffectfulFailFastMember,

@@ -13,66 +13,54 @@ pub enum CohortForm<'a> {
         threshold: CountThreshold,
         of: &'a [&'a str],
     },
-    Empty,
+    /// The cohort has no members.
+    Vacuous,
     Stopped,
 }
 
-/// Selection refers to the index in the supplied outcome list.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CohortSelection {
-    Matched(usize),
-    Unmatched,
-    /// Invalid definitions can have multiple count forms matching the same results.
-    Overlapping(Vec<usize>),
-}
-
-/// Selects an outcome from the complete final member results.
+/// Every outcome that holds over the complete final member results, by
+/// index in the supplied list, ascending.
 ///
-/// The caller must wait for every member's final record before calling this,
-/// including after a stop. The member list therefore defines full membership.
-/// `stopped` takes precedence over every other form; `Empty` takes precedence
-/// over count forms when membership is zero. The validator must reject
-/// overlapping declarations before runtime.
+/// Each member result lists the names a criterion can match: a resolved
+/// member's labels and `resolved`, or another member's one disposition. A
+/// member counts at most once per form. The caller must wait for every
+/// member's final record before calling this, including after a stop, so the
+/// slice defines full membership. After a stop only [`CohortForm::Stopped`]
+/// holds: cancelled members have no result to count. Otherwise every count
+/// form that holds does, with [`CohortForm::Vacuous`] beside them at n = 0.
+/// An empty selection is a valid result.
 ///
 /// # Panics
 ///
 /// Panics if a cohort has more than `u64::MAX` members on a target whose
 /// address space permits such a slice.
 #[must_use]
-pub fn select_cohort_outcome(
+pub fn select_cohort_outcomes(
     outcomes: &[CohortForm<'_>],
-    results: &[&str],
+    results: &[&[&str]],
     stopped: bool,
-) -> CohortSelection {
-    if stopped {
-        return outcomes
-            .iter()
-            .position(|form| *form == CohortForm::Stopped)
-            .map_or(CohortSelection::Unmatched, CohortSelection::Matched);
-    }
-    if results.is_empty()
-        && let Some(index) = outcomes.iter().position(|form| *form == CohortForm::Empty)
-    {
-        return CohortSelection::Matched(index);
-    }
+) -> Vec<usize> {
     let membership = u64::try_from(results.len()).expect("cohort membership fits in u64");
-    let matches: Vec<_> = outcomes
+    outcomes
         .iter()
         .enumerate()
-        .filter_map(|(index, form)| {
+        .filter(|(_, form)| {
             let (threshold, of, at_least) = match form {
+                CohortForm::Stopped => return stopped,
+                _ if stopped => return false,
+                CohortForm::Vacuous => return membership == 0,
                 CohortForm::AtLeast { threshold, of } => (threshold, *of, true),
                 CohortForm::FewerThan { threshold, of } => (threshold, *of, false),
-                CohortForm::Empty | CohortForm::Stopped => return None,
             };
-            let count = u64::try_from(results.iter().filter(|result| of.contains(result)).count())
-                .expect("member count fits in u64");
-            (threshold.at_least(count, membership) == at_least).then_some(index)
+            let count = u64::try_from(
+                results
+                    .iter()
+                    .filter(|result| result.iter().any(|name| of.contains(name)))
+                    .count(),
+            )
+            .expect("member count fits in u64");
+            threshold.at_least(count, membership) == at_least
         })
-        .collect();
-    match matches.as_slice() {
-        [] => CohortSelection::Unmatched,
-        [index] => CohortSelection::Matched(*index),
-        _ => CohortSelection::Overlapping(matches),
-    }
+        .map(|(index, _)| index)
+        .collect()
 }

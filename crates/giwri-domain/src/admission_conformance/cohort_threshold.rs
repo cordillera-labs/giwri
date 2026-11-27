@@ -57,3 +57,40 @@ fn decimal_percent_handles_large_membership_and_zero_exactly() {
     assert!(tiny.at_least(1, u64::MAX));
     assert!(CountThreshold::percentage("1.2.3%").is_none());
 }
+
+#[test]
+fn a_share_of_an_empty_cohort_never_holds_and_its_complement_always_does() {
+    for share in [
+        CountThreshold::fraction(1, 1).unwrap(),
+        CountThreshold::fraction(1, 3).unwrap(),
+        CountThreshold::percentage("75%").unwrap(),
+        CountThreshold::percentage("0.5%").unwrap(),
+    ] {
+        assert!(!share.at_least(0, 0));
+        assert!(share.fewer_than(0, 0));
+    }
+    assert!(!CountThreshold::count(1).at_least(0, 0));
+    assert!(
+        CountThreshold::count(0).at_least(0, 0),
+        "a count does not imply a member"
+    );
+}
+
+#[test]
+fn zero_thresholds_are_recognised_in_every_spelling() {
+    for zero in [
+        CountThreshold::count(0),
+        CountThreshold::fraction(0, 7).unwrap(),
+        CountThreshold::percentage("0%").unwrap(),
+        CountThreshold::percentage("0.000%").unwrap(),
+    ] {
+        assert!(zero.is_zero());
+    }
+    for nonzero in [
+        CountThreshold::count(1),
+        CountThreshold::fraction(1, 7).unwrap(),
+        CountThreshold::percentage("0.001%").unwrap(),
+    ] {
+        assert!(!nonzero.is_zero());
+    }
+}

@@ -124,10 +124,10 @@ The timing-dependent-read rule of §4.8 is unchanged: member artifacts may be re
 - [x] 1.1 Reference model: specimens for the votes Gather (every row of §3.3), a fail-fast group whose stop yields `{stopped}` and one with `"stopped"` undeclared yielding the empty set, n = 0 with and without `"vacuous"`, a loop whose `again` keys on `broken` to retry the fan-out, and a consumer of a label absent from the set being proven excluded.
 - [x] 1.2 Reference model: arithmetic tests that `at-least "P%"` is false and `fewer-than "P%"` true at n = 0, and that they stay exact complements for n in 0..=200 and assorted P.
 - [x] 1.3 Grammar: typed atoms in `of`, `all`, `any`, `stop-on` (single, list, mixed); refusal of unknown disposition names inside `{ disposition = … }`; refusal of trivial thresholds with their location; refusal of every disposition spelling as a declared outcome name (Summon and cohort) and as a bare criterion name; refusal of `{ disposition = "cancelled" }` in count criteria and `stop-on`; `"vacuous"` parsed, and the old `"empty"` spelling refused with a hint naming `"vacuous"` (0.6 is unfrozen, so no alias is kept).
-- [ ] 1.4 Ritual validation: overlapping cohort outcomes accepted; a consumer of an overlapping pair admitted once; the reworded coverage diagnostics (gap present / absent); `cohort_uncounted_result` suppressed when no gap.
-- [ ] 1.5 Engine/CLI: a real run of a static group producing a two-label set, a run producing the empty set and excluding its consumer, `GroupResult` schema-2 round trip and refusal of an unsorted or duplicated set, and resume of a settled cohort with a multi-label result.
+- [x] 1.4 Ritual validation: overlapping cohort outcomes accepted; a consumer of an overlapping pair admitted once; the reworded coverage diagnostics (gap present / absent); `cohort_uncounted_result` suppressed when no gap.
+- [x] 1.5 Engine/CLI: a real run of a static group producing a two-label set, a run producing the empty set and excluding its consumer, `GroupResult` schema-2 round trip and refusal of an unsorted or duplicated set, and resume of a settled cohort with a multi-label result.
 
-- [ ] 1.6 Existing tests this plan deliberately changes, each to be rewritten to the new rule rather than deleted: `graph_rejects_overlapping_static_group_outcomes` (overlap becomes legal; its `at-least=0` becomes a trivial-threshold refusal) and `a_member_outcome_spelled_like_a_disposition_is_refused` (generalized from cohort members to every Summon). A census against the base must list every other changed test.
+- [x] 1.6 Existing tests this plan deliberately changes, each to be rewritten to the new rule rather than deleted: `graph_rejects_overlapping_static_group_outcomes` (overlap becomes legal; its `at-least=0` becomes a trivial-threshold refusal) and `a_member_outcome_spelled_like_a_disposition_is_refused` (generalized from cohort members to every Summon). A census against the base must list every other changed test.
 
 ### Phase 2 — Reference model
 
@@ -140,15 +140,15 @@ The timing-dependent-read rule of §4.8 is unchanged: member artifacts may be re
 ### Phase 4 — Grammar, domain, validation
 
 - [x] 4.1 Typed criterion atoms in `giwri-grammar`; `CountThreshold` n = 0 rule in `giwri-domain`.
-- [ ] 4.2 `cohort_validation` and reachability: outcome-set alphabets, overlap accepted, trivial thresholds refused, diagnostics reworded.
+- [x] 4.2 `cohort_validation` and reachability: outcome-set alphabets, overlap accepted, trivial thresholds refused, diagnostics reworded.
 
 ### Phase 5 — Engine and records
 
-- [ ] 5.1 Runtime cohort selection returns the set; `GroupResult` schema 2; retire the two unmatched detail codes; `why`/recovery read the set.
+- [x] 5.1 Runtime cohort selection returns the set; `GroupResult` schema 2; retire the two unmatched detail codes; `why`/recovery read the set.
 
 ### Phase 6 — Topology
 
-- [ ] 6.1 Topology documents and goldens: cohort claims per label, reworded diagnostics.
+- [x] 6.1 Topology documents and goldens: cohort claims per label, reworded diagnostics.
 
 ### Phase 7 — Validation
 

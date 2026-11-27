@@ -102,8 +102,7 @@ fn n2_recovery_cancel_without_group_stop() {
             .copied()
             .find(|f| e.describe(*f) == "root:cohort:suites")
             .unwrap();
-        e.result(t, suites) == "{}"
-            && !t.facts.keys().any(|f| e.describe(*f).contains(":stop:"))
+        e.result(t, suites) == "{}" && !t.facts.keys().any(|f| e.describe(*f).contains(":stop:"))
     }));
     let (_c, _e, p) = run(&model(&fail_fast_group(), Config::rev4()), &[]);
     assert_holds(&p);

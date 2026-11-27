@@ -1,5 +1,6 @@
-//! Cohort results are chosen over complete, order-independent member results.
-use giwri_domain::{CohortForm, CohortSelection, CountThreshold, select_cohort_outcome};
+//! Cohort results are every outcome that holds over complete,
+//! order-independent member results.
+use giwri_domain::{CohortForm, CountThreshold, select_cohort_outcomes};
 
 #[test]
 fn quorum_ignores_failures_and_is_independent_of_completion_order() {
@@ -13,56 +14,54 @@ fn quorum_ignores_failures_and_is_independent_of_completion_order() {
             of: &["approve"],
         },
     ];
+    let approve: &[&str] = &["approve", "resolved"];
+    let crash: &[&str] = &["execution_failed"];
     for results in [
-        ["approve", "execution_failed", "approve"],
-        ["execution_failed", "approve", "approve"],
-        ["approve", "approve", "execution_failed"],
+        [approve, crash, approve],
+        [crash, approve, approve],
+        [approve, approve, crash],
     ] {
-        assert_eq!(
-            select_cohort_outcome(&choices, &results, false),
-            CohortSelection::Matched(0)
-        );
+        assert_eq!(select_cohort_outcomes(&choices, &results, false), [0]);
     }
     assert_eq!(
-        select_cohort_outcome(
-            &choices,
-            &["approve", "execution_failed", "contract_failed"],
-            false
-        ),
-        CohortSelection::Matched(1)
+        select_cohort_outcomes(&choices, &[approve, crash, &["contract_failed"]], false),
+        [1]
     );
 }
 
 #[test]
-fn stop_and_empty_take_precedence_over_count_forms() {
+fn a_stop_selects_only_stopped_and_vacuous_co_holds() {
     let choices = [
         CohortForm::AtLeast {
             threshold: CountThreshold::fraction(1, 1).unwrap(),
             of: &["pass"],
         },
-        CohortForm::Empty,
+        CohortForm::FewerThan {
+            threshold: CountThreshold::fraction(1, 1).unwrap(),
+            of: &["pass"],
+        },
+        CohortForm::Vacuous,
         CohortForm::Stopped,
     ];
+    let pass: &[&str] = &["pass", "resolved"];
     assert_eq!(
-        select_cohort_outcome(&choices, &[], false),
-        CohortSelection::Matched(1)
+        select_cohort_outcomes(&choices, &[], false),
+        [1, 2],
+        "a fraction is false at n = 0, so the rejection path holds beside vacuous"
     );
     assert_eq!(
-        select_cohort_outcome(&choices, &["pass", "cancelled"], true),
-        CohortSelection::Matched(2)
+        select_cohort_outcomes(&choices, &[pass, &["cancelled"]], true),
+        [3]
     );
     assert_eq!(
-        select_cohort_outcome(&choices[..2], &["pass"], true),
-        CohortSelection::Unmatched
-    );
-    assert_eq!(
-        select_cohort_outcome(&choices[..1], &[], false),
-        CohortSelection::Matched(0)
+        select_cohort_outcomes(&choices[..2], &[pass], true),
+        [] as [usize; 0],
+        "a stop with stopped undeclared selects nothing"
     );
 }
 
 #[test]
-fn unmatched_and_overlapping_outcomes_remain_distinct() {
+fn overlapping_outcomes_all_hold_and_none_holding_is_empty() {
     let choices = [
         CohortForm::AtLeast {
             threshold: CountThreshold::count(2),
@@ -70,43 +69,37 @@ fn unmatched_and_overlapping_outcomes_remain_distinct() {
         },
         CohortForm::AtLeast {
             threshold: CountThreshold::count(1),
-            of: &["pass"],
+            of: &["pass", "execution_failed"],
         },
     ];
+    let pass: &[&str] = &["pass", "resolved"];
     assert_eq!(
-        select_cohort_outcome(&choices, &["fail"], false),
-        CohortSelection::Unmatched
+        select_cohort_outcomes(&choices, &[&["fail", "resolved"]], false),
+        [] as [usize; 0]
     );
     assert_eq!(
-        select_cohort_outcome(&choices, &["pass", "pass"], false),
-        CohortSelection::Overlapping(vec![0, 1])
+        select_cohort_outcomes(&choices, &[pass, pass], false),
+        [0, 1]
+    );
+    assert_eq!(
+        select_cohort_outcomes(&choices, &[&["execution_failed"]], false),
+        [1]
     );
 }
 
 #[test]
-fn special_forms_hold_only_on_their_own_condition() {
-    let forms = [
-        CohortForm::Empty,
-        CohortForm::Stopped,
-        CohortForm::AtLeast {
-            threshold: CountThreshold::count(1),
-            of: &["approve"],
-        },
-    ];
+fn a_member_with_several_matching_names_counts_once() {
+    let two = [CohortForm::AtLeast {
+        threshold: CountThreshold::count(2),
+        of: &["auth", "api"],
+    }];
+    let both: &[&str] = &["api", "auth", "resolved"];
     assert_eq!(
-        select_cohort_outcome(&forms, &["approve"], false),
-        CohortSelection::Matched(2)
+        select_cohort_outcomes(&two, &[both], false),
+        [] as [usize; 0]
     );
     assert_eq!(
-        select_cohort_outcome(&forms, &["reject"], false),
-        CohortSelection::Unmatched
-    );
-    assert_eq!(
-        select_cohort_outcome(&forms, &[], false),
-        CohortSelection::Matched(0)
-    );
-    assert_eq!(
-        select_cohort_outcome(&forms, &["approve"], true),
-        CohortSelection::Matched(1)
+        select_cohort_outcomes(&two, &[both, &["api", "resolved"]], false),
+        [0]
     );
 }

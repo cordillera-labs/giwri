@@ -58,10 +58,23 @@ impl CountThreshold {
         }))
     }
 
-    /// Whether the count meets or exceeds the threshold.
+    /// Whether the count meets or exceeds the threshold. A fraction or
+    /// percentage of membership also implies at least one member, so it never
+    /// holds for an empty cohort.
     #[must_use]
     pub fn at_least(&self, count: u64, membership: u64) -> bool {
-        self.compare(count, membership) != Ordering::Less
+        (membership > 0 || matches!(self.0, Threshold::Count(_)))
+            && self.compare(count, membership) != Ordering::Less
+    }
+
+    /// Whether the threshold is zero: `0`, `0/d`, or `"0%"`.
+    #[must_use]
+    pub fn is_zero(&self) -> bool {
+        match &self.0 {
+            Threshold::Count(value) => *value == 0,
+            Threshold::Fraction { numerator, .. } => *numerator == 0,
+            Threshold::Percent { digits, .. } => digits.bytes().all(|digit| digit == b'0'),
+        }
     }
 
     /// The exact complement of [`Self::at_least`], including empty cohorts.

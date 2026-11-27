@@ -417,8 +417,12 @@ pub mod cohort_outcome {
     pub const ALL: &str = super::admission_predicate::ALL;
     pub const ANY: &str = super::admission_predicate::ANY;
     pub const OF: &str = "of";
-    pub const EMPTY: &str = "empty";
+    pub const VACUOUS: &str = "vacuous";
+    /// The pre-2026-11-26 spelling of `VACUOUS`, refused with a hint.
+    pub const RETIRED_EMPTY: &str = "empty";
     pub const STOPPED: &str = "stopped";
+    /// A criterion's typed disposition atom, `{ disposition = … }`.
+    pub const DISPOSITION: &str = super::route_when::DISPOSITION;
     pub const KEYS: &[&str] = &[AT_LEAST, FEWER_THAN, ALL, ANY, OF];
 }
 

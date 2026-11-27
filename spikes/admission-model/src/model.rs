@@ -309,7 +309,8 @@ pub fn dnf(p: &Pred) -> Vec<Vec<Atom>> {
                 .and_then(|terms| {
                     let (producer, _) = terms.first()?;
                     terms.iter().all(|(p, _)| p == producer).then(|| {
-                        let mut labels: Vec<String> = terms.iter().map(|(_, l)| l.clone()).collect();
+                        let mut labels: Vec<String> =
+                            terms.iter().map(|(_, l)| l.clone()).collect();
                         labels.sort();
                         labels.dedup();
                         (producer.clone(), labels)
@@ -320,7 +321,7 @@ pub fn dnf(p: &Pred) -> Vec<Vec<Atom>> {
             } else {
                 v.iter().flat_map(dnf).collect()
             }
-        },
+        }
         Pred::All(v) => v.iter().fold(vec![vec![]], |acc, q| {
             let d = dnf(q);
             let mut out = vec![];
@@ -518,9 +519,7 @@ impl Model {
                 let k = s.states.len() + j;
                 let first = m.src(&pr.first, x);
                 let previous = pr.previous.as_ref().map(|p| m.src(p, x));
-                if pr.previous.is_some()
-                    && !matches!(previous.as_ref(), Some(SrcC::Slot(..)))
-                {
+                if pr.previous.is_some() && !matches!(previous.as_ref(), Some(SrcC::Slot(..))) {
                     m.refuse(
                         "ProjectionPreviousNotOutput",
                         format!(
@@ -1836,7 +1835,7 @@ impl Model {
                     Some(k) => SrcC::State(owner, k),
                     None => SrcC::Slot(owner, slot.clone()),
                 }
-            },
+            }
             S::Disposition(p) => SrcC::Disp(self.lookup(p, &at_name)),
             S::Evidence(p, slot) => SrcC::Evidence(self.lookup(p, &at_name), slot.clone()),
             S::State(e, name) => {
@@ -1857,9 +1856,7 @@ impl Model {
     fn atom(&mut self, a: &Atom, at: &str) -> AtomC {
         match a {
             Atom::Outcome(p, o) => AtomC::Outcome(self.lookup(p, at), o.clone()),
-            Atom::OutcomeAny(p, labels) => {
-                AtomC::OutcomeAny(self.lookup(p, at), labels.clone())
-            }
+            Atom::OutcomeAny(p, labels) => AtomC::OutcomeAny(self.lookup(p, at), labels.clone()),
             Atom::Disp(p, d, det) => AtomC::Disp(self.lookup(p, at), *d, det.clone()),
             Atom::Resolved(p) => AtomC::Resolved(self.lookup(p, at)),
             Atom::Exhausted(l) => AtomC::Exhausted(self.lookup(&format!("exhausted:{l}"), at)),
@@ -1932,9 +1929,11 @@ impl Model {
         }
         // The consumer's own projected source must be resolved from an
         // authoritative producer result, not a speculative pending Waking.
-        if self.nodes[x].states.iter().any(|st| {
-            st.initial.producer() == Some(p) || st.previous.producer() == Some(p)
-        }) {
+        if self.nodes[x]
+            .states
+            .iter()
+            .any(|st| st.initial.producer() == Some(p) || st.previous.producer() == Some(p))
+        {
             return false;
         }
         let mut required_projection = false;

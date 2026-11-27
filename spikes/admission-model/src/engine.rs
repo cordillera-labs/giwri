@@ -1223,69 +1223,114 @@ impl<'m> Engine<'m> {
                 continue;
             }
             if a.inputs.len() != inputs.len() || a.guards.len() != inputs.len() {
-                errors.push(format!("{}: malformed pinned input/guard lengths", self.describe(reader)));
+                errors.push(format!(
+                    "{}: malformed pinned input/guard lengths",
+                    self.describe(reader)
+                ));
                 continue;
             }
             for (i, inp) in inputs.iter().enumerate() {
                 let Some(AtomC::Outcome(classifier, label)) = &inp.selected_by else {
                     if a.guards[i].is_some() {
-                        errors.push(format!("{}: unexpected proof at input {i}", self.describe(reader)));
+                        errors.push(format!(
+                            "{}: unexpected proof at input {i}",
+                            self.describe(reader)
+                        ));
                     }
                     continue;
                 };
                 let Some(proof) = &a.guards[i] else {
-                    errors.push(format!("{}: missing proof at input {i}", self.describe(reader)));
+                    errors.push(format!(
+                        "{}: missing proof at input {i}",
+                        self.describe(reader)
+                    ));
                     continue;
                 };
                 let Some(fact_key) = self.it.facts.get(proof.classifier as usize).cloned() else {
-                    errors.push(format!("{}: proof references unknown fact at input {i}", self.describe(reader)));
+                    errors.push(format!(
+                        "{}: proof references unknown fact at input {i}",
+                        self.describe(reader)
+                    ));
                     continue;
                 };
                 let scope = self.prefix_for(self.m.scope[*classifier], reader_key.scope);
                 if fact_key.node != *classifier || scope != Some(fact_key.scope) {
-                    errors.push(format!("{}: wrong classifier/visit at input {i}", self.describe(reader)));
+                    errors.push(format!(
+                        "{}: wrong classifier/visit at input {i}",
+                        self.describe(reader)
+                    ));
                     continue;
                 }
                 let Some(classifier_fs) = st.facts.get(&proof.classifier) else {
-                    errors.push(format!("{}: classifier proof missing from record closure at input {i}", self.describe(reader)));
+                    errors.push(format!(
+                        "{}: classifier proof missing from record closure at input {i}",
+                        self.describe(reader)
+                    ));
                     continue;
                 };
                 let Some(classified) = self.spec(proof.classifier, classifier_fs) else {
-                    errors.push(format!("{}: classifier not settled at input {i}", self.describe(reader)));
+                    errors.push(format!(
+                        "{}: classifier not settled at input {i}",
+                        self.describe(reader)
+                    ));
                     continue;
                 };
                 if classified.disp != Disp::Resolved {
-                    errors.push(format!("{}: classifier not resolved at input {i}", self.describe(reader)));
+                    errors.push(format!(
+                        "{}: classifier not resolved at input {i}",
+                        self.describe(reader)
+                    ));
                     continue;
                 }
                 let is_selected = classified.has_outcome(label);
                 if is_selected != proof.selected {
-                    errors.push(format!("{}: incorrect membership proof at input {i}", self.describe(reader)));
+                    errors.push(format!(
+                        "{}: incorrect membership proof at input {i}",
+                        self.describe(reader)
+                    ));
                 }
                 match (&a.inputs[i], is_selected) {
                     (Val::Absent, false) => {}
                     (Val::Fact(source), true) => {
                         let Some(src_key) = self.it.facts.get(*source as usize).cloned() else {
-                            errors.push(format!("{}: selected source fact invalid at input {i}", self.describe(reader)));
+                            errors.push(format!(
+                                "{}: selected source fact invalid at input {i}",
+                                self.describe(reader)
+                            ));
                             continue;
                         };
                         let producer = inp.src.producer();
-                        let source_scope = producer.and_then(|p| self.prefix_for(self.m.scope[p], reader_key.scope));
+                        let source_scope = producer
+                            .and_then(|p| self.prefix_for(self.m.scope[p], reader_key.scope));
                         if producer != Some(src_key.node) || source_scope != Some(src_key.scope) {
-                            errors.push(format!("{}: selected source from wrong occurrence at input {i}", self.describe(reader)));
+                            errors.push(format!(
+                                "{}: selected source from wrong occurrence at input {i}",
+                                self.describe(reader)
+                            ));
                             continue;
                         }
-                        let valid = st.facts.get(source).and_then(|fs| self.spec(*source, fs))
+                        let valid = st
+                            .facts
+                            .get(source)
+                            .and_then(|fs| self.spec(*source, fs))
                             .is_some_and(|sp| match &inp.src {
-                                SrcC::Slot(_, slot) => sp.disp == Disp::Resolved && sp.slots.contains(slot),
+                                SrcC::Slot(_, slot) => {
+                                    sp.disp == Disp::Resolved && sp.slots.contains(slot)
+                                }
                                 SrcC::Disp(_) => true,
                                 _ => false,
                             });
                         if !valid {
-                            errors.push(format!("{}: selected source lacks authoritative value at input {i}", self.describe(reader)));
+                            errors.push(format!(
+                                "{}: selected source lacks authoritative value at input {i}",
+                                self.describe(reader)
+                            ));
                         }
                     }
-                    _ => errors.push(format!("{}: selected/absent input disagrees with proof at input {i}", self.describe(reader))),
+                    _ => errors.push(format!(
+                        "{}: selected/absent input disagrees with proof at input {i}",
+                        self.describe(reader)
+                    )),
                 }
             }
         }
@@ -1384,7 +1429,11 @@ impl<'m> Engine<'m> {
         }
         let e = self.m.loops[l].entry;
         for alt in self.m.again_alts[e].clone() {
-            let cands: Vec<Vec<u32>> = alt.dp.iter().map(|&p| self.candidates(st, p, s, false)).collect();
+            let cands: Vec<Vec<u32>> = alt
+                .dp
+                .iter()
+                .map(|&p| self.candidates(st, p, s, false))
+                .collect();
             if cands.iter().any(Vec::is_empty) {
                 continue;
             }
@@ -1657,7 +1706,11 @@ impl<'m> Engine<'m> {
         }
         // §4.9 item 2: a site requires its collection slot. A producer that
         // resolved without it admits no Expansion, member, or Gather.
-        if let Some(collection) = self.m.nodes[x].site.as_ref().map(|sc| sc.collection.clone()) {
+        if let Some(collection) = self.m.nodes[x]
+            .site
+            .as_ref()
+            .map(|sc| sc.collection.clone())
+        {
             let v = self.resolve_src(st, x, &collection, None, s_new, &anchors, &[], 0);
             if !matches!(v, V::Present(_)) {
                 return None;
@@ -2270,9 +2323,9 @@ impl<'m> Engine<'m> {
                         .copied()
                         .filter(|&f| {
                             matches!(st.facts.get(&f), Some(FS::Cancelled { .. }))
-                                || self
-                                    .member_labels(st, f)
-                                    .is_some_and(|labels| labels.iter().any(|label| stop_on.contains(label)))
+                                || self.member_labels(st, f).is_some_and(|labels| {
+                                    labels.iter().any(|label| stop_on.contains(label))
+                                })
                         })
                         .collect();
                     st.bodies.insert(cid, body);
@@ -2341,8 +2394,11 @@ impl<'m> Engine<'m> {
                     continue;
                 }
                 for alt in self.m.again_alts[e].clone() {
-                    let cands: Vec<Vec<u32>> =
-                        alt.dp.iter().map(|&p| self.candidates(st, p, s, false)).collect();
+                    let cands: Vec<Vec<u32>> = alt
+                        .dp
+                        .iter()
+                        .map(|&p| self.candidates(st, p, s, false))
+                        .collect();
                     if cands.iter().any(Vec::is_empty) {
                         continue;
                     }

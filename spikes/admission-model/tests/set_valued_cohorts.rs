@@ -45,14 +45,24 @@ fn the_votes_gather_reports_every_outcome_that_holds() {
             &[("yes", 2), ("no", 1), ("execution_failed", 1)],
             &["broken", "reject"],
         ),
-        (&[("yes", 3), ("execution_failed", 1)], &["accept", "broken"]),
+        (
+            &[("yes", 3), ("execution_failed", 1)],
+            &["accept", "broken"],
+        ),
     ];
     for (members, want) in rows {
-        assert_eq!(evaluate(&votes(), &scalars(members), false), set(want), "{members:?}");
+        assert_eq!(
+            evaluate(&votes(), &scalars(members), false),
+            set(want),
+            "{members:?}"
+        );
     }
     let mut with_vacuous = votes();
     with_vacuous.push(("none".into(), CohortForm::Vacuous));
-    assert_eq!(evaluate(&with_vacuous, &[], false), set(&["none", "reject"]));
+    assert_eq!(
+        evaluate(&with_vacuous, &[], false),
+        set(&["none", "reject"])
+    );
     assert_eq!(evaluate(&votes(), &[], false), set(&["reject"]));
 }
 
@@ -73,13 +83,15 @@ fn cohort_results(e: &Exploration, cohort: &str) -> BTreeSet<String> {
 
 fn has_fact(e: &Exploration, t: &admission_model::engine::St, name: &str) -> bool {
     let suffix = format!(":{name}");
-    t.facts
-        .keys()
-        .any(|f| e.describe(*f).ends_with(&suffix))
+    t.facts.keys().any(|f| e.describe(*f).ends_with(&suffix))
 }
 
 fn suites(stopped: bool) -> Ritual {
-    let mut r = Ritual::new(if stopped { "set-stopped" } else { "set-stop-undeclared" });
+    let mut r = Ritual::new(if stopped {
+        "set-stopped"
+    } else {
+        "set-stop-undeclared"
+    });
     for s in ["s1", "s2"] {
         r.summon(s)
             .input("project.capture")
@@ -89,7 +101,9 @@ fn suites(stopped: bool) -> Ritual {
     let mut outcomes = vec![("passed", admission_model::cohort::all("pass"))];
     if stopped {
         outcomes.push(("halted", CohortForm::Stopped));
-        r.summon("recover").when(outcome("suites", "halted")).ok(&[]);
+        r.summon("recover")
+            .when(outcome("suites", "halted"))
+            .ok(&[]);
     }
     r.group(
         "suites",
@@ -128,7 +142,11 @@ fn a_fail_fast_stop_yields_stopped_or_the_empty_set() {
 }
 
 fn ballot(vacuous: bool) -> Ritual {
-    let mut r = Ritual::new(if vacuous { "set-vacuous" } else { "set-no-vacuous" });
+    let mut r = Ritual::new(if vacuous {
+        "set-vacuous"
+    } else {
+        "set-no-vacuous"
+    });
     r.summon("split").input("project.capture").ok(&["items"]);
     r.site("fan", "voter", "split.items", &[0, 2]);
     r.summon("voter")
@@ -138,11 +156,16 @@ fn ballot(vacuous: bool) -> Ritual {
         .crash();
     let mut outcomes: Vec<(&str, CohortForm)> = votes()
         .into_iter()
-        .map(|(name, form)| (match name.as_str() {
-            "accept" => "accept",
-            "reject" => "reject",
-            _ => "broken",
-        }, form))
+        .map(|(name, form)| {
+            (
+                match name.as_str() {
+                    "accept" => "accept",
+                    "reject" => "reject",
+                    _ => "broken",
+                },
+                form,
+            )
+        })
         .collect();
     if vacuous {
         outcomes.push(("none", CohortForm::Vacuous));
@@ -166,7 +189,10 @@ fn overlapping_gather_outcomes_and_vacuous_membership() {
         let results = cohort_results(&e, "tally");
         let zero = if vacuous { "reject+none" } else { "reject" };
         assert!(results.contains(zero), "{results:?}");
-        assert!(results.contains("accept+broken") || results.contains("reject+broken"), "{results:?}");
+        assert!(
+            results.contains("accept+broken") || results.contains("reject+broken"),
+            "{results:?}"
+        );
         for t in &e.terminals {
             let result = t
                 .facts
@@ -175,8 +201,16 @@ fn overlapping_gather_outcomes_and_vacuous_membership() {
                 .map(|f| e.result(t, *f))
                 .unwrap();
             let labels: BTreeSet<&str> = result.split('+').collect();
-            assert_eq!(has_fact(&e, t, "repair"), labels.contains("broken"), "{result}");
-            assert_eq!(has_fact(&e, t, "merge"), labels.contains("accept"), "{result}");
+            assert_eq!(
+                has_fact(&e, t, "repair"),
+                labels.contains("broken"),
+                "{result}"
+            );
+            assert_eq!(
+                has_fact(&e, t, "merge"),
+                labels.contains("accept"),
+                "{result}"
+            );
         }
     }
 }
@@ -205,7 +239,10 @@ fn retried_fan_out() -> Ritual {
         ],
     );
     r.summon("ship")
-        .when(all(vec![outcome("tally", "sound"), outcome("tally", "accept")]))
+        .when(all(vec![
+            outcome("tally", "sound"),
+            outcome("tally", "accept"),
+        ]))
         .ok(&[]);
     r.summon("escalate").when(exhausted("plan")).ok(&[]);
     r
@@ -259,6 +296,11 @@ fn trivial_thresholds_reserved_names_and_bad_criteria_are_refused() {
     for s in ["s1", "s2"] {
         r.summon(s).input("project.capture").ok(&[]);
     }
-    r.group("g", &["s1", "s2"], None, vec![("passed", admission_model::cohort::all("pass"))]);
+    r.group(
+        "g",
+        &["s1", "s2"],
+        None,
+        vec![("passed", admission_model::cohort::all("pass"))],
+    );
     refused(&r, "UnproducibleCohortLabel");
 }

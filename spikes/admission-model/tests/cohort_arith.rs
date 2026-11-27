@@ -87,7 +87,10 @@ fn a_stop_forces_stopped_and_vacuous_co_holds_with_counts() {
         set(&["fail"]),
         "after a stop only stopped holds; count forms are not evaluated"
     );
-    assert_eq!(evaluate(&o, &results(&[("pass", 2)]), false), set(&["pass"]));
+    assert_eq!(
+        evaluate(&o, &results(&[("pass", 2)]), false),
+        set(&["pass"])
+    );
     let no_stopped = vec![
         ("pass".to_string(), all("pass")),
         ("none".to_string(), CohortForm::Vacuous),
@@ -106,7 +109,10 @@ fn a_stop_forces_stopped_and_vacuous_co_holds_with_counts() {
 
 #[test]
 fn all_and_any_at_zero() {
-    assert!(!all("x").holds(&[], false), "all implies at least one member");
+    assert!(
+        !all("x").holds(&[], false),
+        "all implies at least one member"
+    );
     assert!(!any_of("x").holds(&[], false));
     assert!(
         fewer_than("100%", &["x"]).holds(&[], false),
@@ -130,7 +136,10 @@ fn specimen_cohorts_are_exclusive_for_every_feasible_n() {
         false,
     );
     assert!(v.gaps.is_empty(), "{v:?}");
-    assert_eq!(v.sets, BTreeSet::from([set(&["approve"]), set(&["changes"])]));
+    assert_eq!(
+        v.sets,
+        BTreeSet::from([set(&["approve"]), set(&["changes"])])
+    );
     // §2.4 votes, n = 0..=100.
     let ns: Vec<u64> = (0..=100).collect();
     let votes = vec![
@@ -337,7 +346,9 @@ fn symmetric_fail_fast_at_100_is_order_free() {
 /// least one member, and `fewer-than` takes the rejection path at n = 0.
 #[test]
 fn percentages_at_zero_members_reject_and_stay_complements() {
-    for p in ["1%", "33.333%", "50%", "66.5%", "75%", "98%", "100%", "150%"] {
+    for p in [
+        "1%", "33.333%", "50%", "66.5%", "75%", "98%", "100%", "150%",
+    ] {
         let t = Threshold::parse(p);
         assert!(!t.at_least(0, 0), "{p}: at-least is false at n = 0");
         assert!(!at_least(p, &["yes"]).holds(&[], false), "{p}");
@@ -347,7 +358,10 @@ fn percentages_at_zero_members_reject_and_stay_complements() {
                 let r = results(&[("yes", count), ("no", n - count)]);
                 let a = at_least(p, &["yes"]).holds(&r, false);
                 let f = fewer_than(p, &["yes"]).holds(&r, false);
-                assert!(a ^ f, "{p} n={n} count={count}: at-least {a} fewer-than {f}");
+                assert!(
+                    a ^ f,
+                    "{p} n={n} count={count}: at-least {a} fewer-than {f}"
+                );
             }
         }
     }
@@ -393,7 +407,13 @@ fn typed_atoms_count_dispositions_apart_from_labels() {
         ("y".into(), any_of("maybe")),
     ];
     let ff = fail_fast(&["cancelled"], Threshold::Count(0)).unwrap();
-    let v = validate(&bad, &[2], &s(&["yes", "execution_failed"]), Some(&ff), false);
+    let v = validate(
+        &bad,
+        &[2],
+        &s(&["yes", "execution_failed"]),
+        Some(&ff),
+        false,
+    );
     assert_eq!(v.cancelled, s(&["x", "stop-on"]));
     assert_eq!(v.unproducible, s(&["maybe"]));
 }

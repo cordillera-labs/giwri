@@ -6,7 +6,7 @@ use crate::admission_model::{
 use crate::admission_scopes::ScopeFacts;
 use crate::{ConsumerRefusal, ConsumerRefusalCode as Code};
 use giwri_domain::Disposition;
-use giwri_grammar::{CohortOutcome, CohortThreshold, Name};
+use giwri_grammar::{CohortOutcome, CohortThreshold, CriterionAtom, Name};
 use std::collections::BTreeSet;
 
 /// Every structural refusal of one model under its computed scopes.
@@ -300,8 +300,8 @@ fn may_follow_ambiguity(model: &AdmissionModel, atom: &ModelAtom) -> bool {
         let excludes = |label: &Name| {
             matches!(
                 cohort.outcomes.get(label),
-                Some(CohortOutcome::All(result))
-                    if result.as_str() != Disposition::PublishAmbiguous.key()
+                Some(CohortOutcome::All(criterion))
+                    if !criterion.contains(&CriterionAtom::Disposition(Disposition::PublishAmbiguous))
             )
         };
         return !matches!(&atom.test, AtomTest::Labels(labels) if labels.iter().all(excludes));

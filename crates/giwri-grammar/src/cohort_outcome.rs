@@ -4,7 +4,7 @@ use crate::Name;
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::{Result, ValueReader};
 use crate::vocabulary::ritual_document::cohort_outcome as authored;
-use giwri_domain::{CohortForm, CohortSelection, CountThreshold, select_cohort_outcome};
+use giwri_domain::{CohortForm, CountThreshold, Disposition, select_cohort_outcomes};
 use std::collections::BTreeSet;
 
 /// One cohort outcome; syntactic sugar is preserved for definition identity.
@@ -12,17 +12,42 @@ use std::collections::BTreeSet;
 pub enum CohortOutcome {
     AtLeast {
         threshold: CohortThreshold,
-        of: BTreeSet<Name>,
+        of: Criterion,
     },
     FewerThan {
         threshold: CohortThreshold,
-        of: BTreeSet<Name>,
+        of: Criterion,
     },
-    All(Name),
-    Any(Name),
-    Empty,
+    All(Criterion),
+    Any(Criterion),
+    /// `"vacuous"`: the cohort has no members.
+    Vacuous,
     Stopped,
 }
+
+/// One typed member-result atom of a criterion.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CriterionAtom {
+    /// A bare name: a resolved member carrying this authored label.
+    Label(Name),
+    /// `{ disposition = "…" }`: a member that ended with this disposition.
+    Disposition(Disposition),
+}
+
+impl CriterionAtom {
+    /// The member-result name this atom matches. Disposition spellings are
+    /// reserved as outcome names, so a label never shares one.
+    #[must_use]
+    pub fn spelling(&self) -> &str {
+        match self {
+            Self::Label(name) => name.as_str(),
+            Self::Disposition(disposition) => disposition.key(),
+        }
+    }
+}
+
+/// The member results a count form or `stop-on` counts: any atom matching.
+pub type Criterion = BTreeSet<CriterionAtom>;
 
 /// An authored count or exact decimal percentage.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +83,19 @@ impl CohortThreshold {
             value,
         })
     }
+
+    /// A count outcome's threshold: `0` and `"0%"` say nothing a plain
+    /// dependency on the cohort does not, so they are refused.
+    fn parse_count_outcome(entry: &ValueReader<'_>) -> Result<Self> {
+        let threshold = Self::parse(entry)?;
+        if threshold.effective().is_zero() {
+            return Err(invalid(
+                entry,
+                "a zero threshold always holds or never does; depend on the cohort with no outcome condition instead",
+            ));
+        }
+        Ok(threshold)
+    }
 }
 
 impl CohortOutcome {
@@ -76,8 +114,11 @@ impl CohortOutcome {
     pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
         if let Some(special) = value.value().as_str() {
             return match special {
-                authored::EMPTY => Ok(Self::Empty),
+                authored::VACUOUS => Ok(Self::Vacuous),
                 authored::STOPPED => Ok(Self::Stopped),
+                authored::RETIRED_EMPTY => {
+                    Err(invalid(value, "\"empty\" is now spelled \"vacuous\""))
+                }
                 _ => Err(invalid(value, "unknown special outcome")),
             };
         }
@@ -89,78 +130,126 @@ impl CohortOutcome {
         let of = reader.optional(authored::OF);
         let outcome = match (at_least, fewer_than, all, any, of) {
             (Some(threshold), None, None, None, Some(of)) => Self::AtLeast {
-                threshold: CohortThreshold::parse(&threshold)?,
-                of: names(&of)?,
+                threshold: CohortThreshold::parse_count_outcome(&threshold)?,
+                of: criterion(&of)?,
             },
             (None, Some(threshold), None, None, Some(of)) => Self::FewerThan {
-                threshold: CohortThreshold::parse(&threshold)?,
-                of: names(&of)?,
+                threshold: CohortThreshold::parse_count_outcome(&threshold)?,
+                of: criterion(&of)?,
             },
-            (None, None, Some(result), None, None) => Self::All(result.name()?),
-            (None, None, None, Some(result), None) => Self::Any(result.name()?),
+            (None, None, Some(result), None, None) => Self::All(criterion(&result)?),
+            (None, None, None, Some(result), None) => Self::Any(criterion(&result)?),
             _ => return Err(invalid(value, "choose exactly one count outcome form")),
         };
         reader.finish()?;
         Ok(outcome)
     }
 
-    /// Evaluate the raw form on a complete set of final member results.
-    /// Precedence between outcomes belongs to cohort selection.
+    /// The criterion a count form counts members by.
+    #[must_use]
+    pub const fn criterion(&self) -> Option<&Criterion> {
+        match self {
+            Self::AtLeast { of, .. } | Self::FewerThan { of, .. } => Some(of),
+            Self::All(of) | Self::Any(of) => Some(of),
+            Self::Vacuous | Self::Stopped => None,
+        }
+    }
+
+    /// Evaluate the raw form on a complete set of final member results, each
+    /// the names its criterion atoms can match: a resolved member's labels
+    /// and `resolved`, or another member's one disposition.
     ///
     /// # Panics
     ///
     /// Panics if the result slice exceeds `u64::MAX` members on a target
     /// whose address space permits it.
     #[must_use]
-    pub fn matches(&self, results: &[&str], stopped: bool) -> bool {
-        let (threshold, names, at_least) = match self {
-            Self::AtLeast { threshold, of } => (
-                threshold.effective(),
-                of.iter().map(Name::as_str).collect::<Vec<_>>(),
-                true,
-            ),
-            Self::FewerThan { threshold, of } => (
-                threshold.effective(),
-                of.iter().map(Name::as_str).collect::<Vec<_>>(),
-                false,
-            ),
-            Self::All(name) => (
-                CountThreshold::fraction(1, 1).expect("one is nonzero"),
-                vec![name.as_str()],
-                true,
-            ),
-            Self::Any(name) => (CountThreshold::count(1), vec![name.as_str()], true),
-            Self::Empty => return results.is_empty(),
-            Self::Stopped => return stopped,
+    pub fn matches(&self, results: &[&[&str]], stopped: bool) -> bool {
+        let spellings: Vec<&str> = self
+            .criterion()
+            .into_iter()
+            .flatten()
+            .map(CriterionAtom::spelling)
+            .collect();
+        let form = match self {
+            Self::AtLeast { threshold, .. } => CohortForm::AtLeast {
+                threshold: threshold.effective(),
+                of: &spellings,
+            },
+            Self::FewerThan { threshold, .. } => CohortForm::FewerThan {
+                threshold: threshold.effective(),
+                of: &spellings,
+            },
+            Self::All(_) => CohortForm::AtLeast {
+                threshold: CountThreshold::fraction(1, 1).expect("one is nonzero"),
+                of: &spellings,
+            },
+            Self::Any(_) => CohortForm::AtLeast {
+                threshold: CountThreshold::count(1),
+                of: &spellings,
+            },
+            Self::Vacuous => CohortForm::Vacuous,
+            Self::Stopped => CohortForm::Stopped,
         };
-        let form = if at_least {
-            CohortForm::AtLeast {
-                threshold,
-                of: &names,
-            }
-        } else {
-            CohortForm::FewerThan {
-                threshold,
-                of: &names,
-            }
-        };
-        matches!(
-            select_cohort_outcome(&[form], results, false),
-            CohortSelection::Matched(0)
-        )
+        select_cohort_outcomes(&[form], results, stopped) == [0]
     }
 }
 
-fn names(value: &ValueReader<'_>) -> Result<BTreeSet<Name>> {
-    if value.value().is_array() {
-        value
-            .non_empty_array()?
-            .iter()
-            .map(ValueReader::name)
-            .collect()
+/// One atom or a list mixing bare labels and `{ disposition = … }` tables.
+pub(crate) fn criterion(value: &ValueReader<'_>) -> Result<Criterion> {
+    let mut atoms = Criterion::new();
+    let entries = if value.value().is_array() {
+        value.non_empty_array()?
     } else {
-        Ok(BTreeSet::from([value.name()?]))
+        vec![ValueReader::new(value.location(), value.value())]
+    };
+    for entry in entries {
+        if entry.value().is_table() {
+            let mut reader = entry.table()?;
+            let named = reader.required(authored::DISPOSITION)?;
+            let names = if named.value().is_array() {
+                named.non_empty_array()?
+            } else {
+                vec![ValueReader::new(named.location(), named.value())]
+            };
+            for name in names {
+                let disposition = Disposition::from_key(name.string()?)
+                    .ok_or_else(|| invalid(&name, "unknown disposition"))?;
+                if disposition == Disposition::Cancelled {
+                    return Err(invalid(
+                        &name,
+                        "members are cancelled only after a stop, when no count form is evaluated; recover through the group's \"stopped\" outcome",
+                    ));
+                }
+                atoms.insert(CriterionAtom::Disposition(disposition));
+            }
+            reader.finish()?;
+        } else {
+            let label = entry.name()?;
+            if Disposition::from_key(label.as_str()).is_some() {
+                return Err(invalid(
+                    &entry,
+                    &format!("'{label}' is a disposition; write {{ disposition = \"{label}\" }}"),
+                ));
+            }
+            atoms.insert(CriterionAtom::Label(label));
+        }
     }
+    Ok(atoms)
+}
+
+/// Refuse an outcome name spelled like a disposition: on every Summon and
+/// cohort, a bare name always means an authored label.
+pub(crate) fn outcome_name(entry: &ValueReader<'_>, name: &str) -> Result<Name> {
+    let name =
+        Name::new(name).map_err(|error| entry.error(DefinitionErrorKind::InvalidName(error)))?;
+    if Disposition::from_key(name.as_str()).is_some() {
+        return Err(invalid(
+            entry,
+            &format!("'{name}' is a disposition name, reserved; choose another outcome name"),
+        ));
+    }
+    Ok(name)
 }
 
 fn invalid(value: &ValueReader<'_>, message: &str) -> DefinitionError {

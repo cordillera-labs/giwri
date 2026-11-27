@@ -42,21 +42,21 @@ fn template_requires_exactly_one_item_input() {
 
 #[test]
 fn dynamic_group_requires_fail_fast_and_forbids_gather_outcomes() {
-    let no_stop = "[group.g]\nmembers=['site']\noutcomes.ok={all='resolved'}";
+    let no_stop = "[group.g]\nmembers=['site']\noutcomes.ok={all={disposition='resolved'}}";
     assert!(graph(no_stop, INPUT).is_err());
-    let stopped = "[group.g]\nmembers=['site']\nfail-fast={stop-on=['execution_failed']}\noutcomes.stop='stopped'";
+    let stopped = "[group.g]\nmembers=['site']\nfail-fast={stop-on=[{disposition='execution_failed'}]}\noutcomes.stop='stopped'";
     assert!(graph(stopped, INPUT).is_ok());
     assert!(graph(stopped, &format!("{INPUT}\nambiguous_retry='unsafe'")).is_err());
-    let mixed = "[group.g]\nmembers=['site','source']\nfail-fast={stop-on=['execution_failed']}\noutcomes.stop='stopped'";
+    let mixed = "[group.g]\nmembers=['site','source']\nfail-fast={stop-on=[{disposition='execution_failed'}]}\noutcomes.stop='stopped'";
     assert!(graph(mixed, INPUT).is_err());
     let gather = format!(
-        "{stopped}\n[gather.gathered]\nexpansion='site'\nmember-slot='value'\nslots.population={{kind='collection'}}\noutcomes.ok={{all='resolved'}}"
+        "{stopped}\n[gather.gathered]\nexpansion='site'\nmember-slot='value'\nslots.population={{kind='collection'}}\noutcomes.ok={{all={{disposition='resolved'}}}}"
     );
     assert!(graph(&gather, INPUT).is_err());
 }
 
 #[test]
 fn expansion_template_cannot_be_a_static_group_member() {
-    let group = "[group.g]\nmembers=['worker']\noutcomes.ok={all='resolved'}";
+    let group = "[group.g]\nmembers=['worker']\noutcomes.ok={all={disposition='resolved'}}";
     assert!(graph(group, INPUT).is_err());
 }

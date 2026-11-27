@@ -190,8 +190,10 @@ pub(crate) struct ModelLoop {
 pub(crate) struct ModelResults {
     pub(crate) classes: Vec<Vec<NodeResult>>,
     /// The class of each result in the node's alphabet. A cohort's alphabet
-    /// lists each declared outcome and then the unmatched result.
+    /// lists each of its reachable outcome sets.
     pub(crate) class_of: Vec<Vec<usize>>,
+    /// The labels of each result in the node's alphabet, before reduction.
+    pub(crate) labels_of: Vec<Vec<BTreeSet<Name>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -266,6 +268,7 @@ impl AdmissionModel {
         let empty = ModelResults {
             classes: Vec::new(),
             class_of: Vec::new(),
+            labels_of: Vec::new(),
         };
         let mut model = Self {
             precedes: reachability(&skeleton, &index),
@@ -454,6 +457,7 @@ impl AdmissionModel {
         let mut reduced = ModelResults {
             classes: Vec::with_capacity(self.nodes.len()),
             class_of: Vec::with_capacity(self.nodes.len()),
+            labels_of: Vec::with_capacity(self.nodes.len()),
         };
         let settled = [NodeResult {
             disposition: Disposition::Resolved,
@@ -483,6 +487,9 @@ impl AdmissionModel {
             }
             reduced.classes.push(classes);
             reduced.class_of.push(class_of);
+            reduced
+                .labels_of
+                .push(results.iter().map(|result| result.labels.clone()).collect());
         }
         reduced
     }
@@ -530,20 +537,14 @@ impl AdmissionModel {
             if let Some(cohort) = &reader.cohort
                 && cohort.members.contains(&node)
             {
-                for outcome in cohort.outcomes.values() {
-                    match outcome {
-                        CohortOutcome::AtLeast { of, .. } | CohortOutcome::FewerThan { of, .. } => {
-                            observers.criteria.push(of.clone());
-                        }
-                        CohortOutcome::All(label) | CohortOutcome::Any(label) => {
-                            observers.criteria.push(BTreeSet::from([label.clone()]));
-                        }
-                        CohortOutcome::Empty | CohortOutcome::Stopped => {}
-                    }
-                }
-                if let Some(fail_fast) = &cohort.fail_fast {
-                    observers.criteria.push(fail_fast.stop_on.clone());
-                }
+                observers.criteria.extend(
+                    cohort
+                        .outcomes
+                        .values()
+                        .filter_map(CohortOutcome::criterion)
+                        .chain(cohort.fail_fast.as_ref().map(|rule| &rule.stop_on))
+                        .map(crate::cohort_validation::criterion_names),
+                );
             }
         }
         observers

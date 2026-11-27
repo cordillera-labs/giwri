@@ -27,7 +27,7 @@ fn review_and_feature_specimens_pass_combined_loop_checks() {
 
 #[test]
 fn combined_analysis_refuses_group_with_different_anchors() {
-    let text = "[ritual]\nname='test'\nentries=['start']\n[ritual.summon.start]\ncommand=['true']\nslots.x={kind='file',path='/out'}\n[ritual.summon.a]\ncommand=['true']\ninput=[{from='start.x',target='/in/x',access='read'}]\n[ritual.summon.b]\ncommand=['true']\n[ritual.group.g]\nmembers=['a','b']\noutcomes.done={all='resolved'}";
+    let text = "[ritual]\nname='test'\nentries=['start']\n[ritual.summon.start]\ncommand=['true']\nslots.x={kind='file',path='/out'}\n[ritual.summon.a]\ncommand=['true']\ninput=[{from='start.x',target='/in/x',access='read'}]\n[ritual.summon.b]\ncommand=['true']\n[ritual.group.g]\nmembers=['a','b']\noutcomes.done={all={disposition='resolved'}}";
     let ritual = parse(text);
     let graph = ConsumerGraph::from_ritual(&ritual).unwrap();
     assert!(

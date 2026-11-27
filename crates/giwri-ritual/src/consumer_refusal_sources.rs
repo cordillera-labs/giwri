@@ -84,18 +84,11 @@ impl From<ConsumerGraphError> for ConsumerRefusal {
                 let code = match error {
                     ConsumerCohortError::UnsafeMember(_) => Code::UnsafeFailFastMember,
                     ConsumerCohortError::EffectfulMember(_) => Code::EffectfulFailFastMember,
+                    ConsumerCohortError::UnproducibleLabel(_) => Code::UnproducibleCohortLabel,
                     _ => Code::InvalidCohort,
                 };
                 Self::new(code, format!("ritual.group.{group}"), error.to_string())
             }
-            Graph::OverlappingCohort { group, overlap } => Self::new(
-                Code::CohortOutcomesOverlap,
-                format!("ritual.group.{group}.outcomes"),
-                format!(
-                    "outcomes '{}' and '{}' can both hold with {} members",
-                    overlap.first, overlap.second, overlap.members
-                ),
-            ),
             Graph::InvalidGate { summon, error } => Self::new(
                 Code::InvalidGate,
                 format!("ritual.summon.{summon}.outcomes"),
@@ -399,7 +392,7 @@ impl From<ConsumerWorkError> for ConsumerRefusal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CohortOverlap, ConsumerGateError, LoopBudgetError, StateSourceSide};
+    use crate::{ConsumerGateError, LoopBudgetError, StateSourceSide};
     use giwri_grammar::{Name, SlotKind, ValueContractCompatibilityError};
 
     fn name(text: &str) -> Name {
@@ -521,16 +514,12 @@ mod tests {
                     "ritual.gather.a.outcomes",
                 ),
                 (
-                    Graph::OverlappingCohort {
+                    Graph::InvalidCohort {
                         group: a(),
-                        overlap: CohortOverlap {
-                            members: 2,
-                            first: name("x"),
-                            second: name("y"),
-                        },
+                        error: ConsumerCohortError::UnproducibleLabel(name("x")),
                     },
-                    Code::CohortOutcomesOverlap,
-                    "ritual.group.a.outcomes",
+                    Code::UnproducibleCohortLabel,
+                    "ritual.group.a",
                 ),
                 (
                     Graph::InvalidGate {

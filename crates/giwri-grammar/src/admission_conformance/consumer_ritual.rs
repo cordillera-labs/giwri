@@ -17,7 +17,7 @@ fn parses_whole_rituals_from_the_plan() {
 fn rejects_old_expansion_item_and_duplicate_producer_names() {
     for text in [
         "name='test'\nentries=['a']\n[expansion.a]\ntemplate='t'\ncollection='s.c'\nkey='id'\nitem={target='/x',access='read'}",
-        "name='test'\nentries=['a']\n[summon.a]\ncommand=['true']\n[group.a]\nmembers=['a']\noutcomes.ok={all='resolved'}",
+        "name='test'\nentries=['a']\n[summon.a]\ncommand=['true']\n[group.a]\nmembers=['a']\noutcomes.ok={all={disposition='resolved'}}",
     ] {
         let value: toml::Value = toml::from_str(text).unwrap();
         assert!(ConsumerRitual::from_authored(&value, "ritual").is_err());

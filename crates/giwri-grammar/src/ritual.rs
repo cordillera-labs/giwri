@@ -1754,7 +1754,9 @@ impl ConsumerGather {
         }
         let outcomes = reader
             .optional(consumer_keys::OUTCOMES)
-            .map(|entry| crate::consumer_control::named_table(&entry, crate::CohortOutcome::parse))
+            .map(|entry| {
+                crate::consumer_control::outcome_table(&entry, crate::CohortOutcome::parse)
+            })
             .transpose()?;
         reader.finish()?;
         Ok(Self {

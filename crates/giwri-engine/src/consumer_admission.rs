@@ -45,25 +45,21 @@ impl SettledResult {
             .is_some_and(|labels| labels.contains(label))
     }
 
-    /// A member's result as a cohort counts it: its labels, `resolved` for a
-    /// resolution without labels, otherwise its disposition keyword.
+    /// A member's result as a cohort criterion matches it: its disposition
+    /// keyword, and a resolution's labels besides.
     ///
     /// # Panics
     ///
     /// Never: every disposition keyword is a valid name.
     #[must_use]
     pub fn member_result(&self) -> MemberResult {
-        let keyword = || {
-            BTreeSet::from([
-                Name::new(self.disposition.key()).expect("a disposition keyword is a name")
-            ])
-        };
-        match &self.labels {
-            Some(labels) if self.disposition == Disposition::Resolved && !labels.is_empty() => {
-                labels.clone()
-            }
-            _ => keyword(),
+        let mut names = BTreeSet::from([
+            Name::new(self.disposition.key()).expect("a disposition keyword is a name")
+        ]);
+        if self.disposition == Disposition::Resolved {
+            names.extend(self.labels.iter().flatten().cloned());
         }
+        names
     }
 }
 
@@ -108,8 +104,6 @@ pub enum AdmissionFault {
     UnknownFact(RecordId),
     /// One identity was offered with two different bodies or results.
     Divergent(RecordId),
-    /// A validated cohort satisfied more than one declared outcome.
-    OverlappingCohort(Name),
     /// The run would exceed the activation ceiling.
     ActivationCeiling,
 }
@@ -121,9 +115,6 @@ impl fmt::Display for AdmissionFault {
             Self::Ambiguous(node) => write!(f, "'{node}' does not resolve to one occurrence"),
             Self::UnknownFact(id) => write!(f, "fact {id} names a fact that is not recorded"),
             Self::Divergent(id) => write!(f, "fact {id} was recorded with two different bodies"),
-            Self::OverlappingCohort(node) => {
-                write!(f, "group '{node}' satisfied more than one outcome")
-            }
             Self::ActivationCeiling => write!(
                 f,
                 "the run would exceed {MAX_CONSUMER_ACTIVATIONS} Activations"
@@ -371,7 +362,7 @@ pub enum ConsumerDecision {
         scope: VisitPath,
         anchors: Vec<RecordId>,
         members: Vec<RecordId>,
-        outcome: Option<Name>,
+        outcomes: BTreeSet<Name>,
     },
 }
 
@@ -756,24 +747,12 @@ impl<'plan> ConsumerScheduler<'plan> {
                     if settled.len() != members.len() || !batch.keys.insert(key) {
                         continue;
                     }
-                    let outcome = match settle_cohort(
-                        &cohort.outcomes,
-                        &settled,
-                        cohort.fail_fast.as_ref(),
-                        stopped,
-                    )
-                    .as_slice()
-                    {
-                        [] => None,
-                        [outcome] => Some(outcome.clone()),
-                        _ => return Err(AdmissionFault::OverlappingCohort(node.name.clone())),
-                    };
                     batch.decisions.push(ConsumerDecision::Cohort {
                         node: group,
                         scope: scope.clone(),
                         anchors,
                         members,
-                        outcome,
+                        outcomes: settle_cohort(&cohort.outcomes, &settled, stopped),
                     });
                 }
             }
@@ -1111,30 +1090,26 @@ impl ConsumerDecision {
                 scope,
                 anchors,
                 members,
-                outcome,
+                outcomes,
             } => Some(ConsumerFact {
                 family: FactFamily::Group,
                 node: *node,
                 scope: scope.clone(),
                 anchors: anchors.clone(),
                 reads: members.clone(),
-                result: Some(cohort_result(outcome.as_ref())),
+                result: Some(cohort_result(outcomes.iter().cloned())),
             }),
         }
     }
 }
 
-/// A `GroupResult`'s settled result: its outcome as its one label, or the
-/// unmatched `contract_failed`.
+/// A `GroupResult`'s settled result: resolved, with its outcome set as its
+/// labels; an empty set is a resolution with no label.
 #[must_use]
-pub fn cohort_result(outcome: Option<&Name>) -> SettledResult {
+pub fn cohort_result(outcomes: impl IntoIterator<Item = Name>) -> SettledResult {
     SettledResult {
-        disposition: if outcome.is_some() {
-            Disposition::Resolved
-        } else {
-            Disposition::ContractFailed
-        },
-        labels: outcome.map(|outcome| BTreeSet::from([outcome.clone()])),
+        disposition: Disposition::Resolved,
+        labels: Some(outcomes.into_iter().collect()),
         slots: BTreeSet::new(),
     }
 }

@@ -180,6 +180,14 @@ const DECLARATIONS: &[(&str, &str)] = &[
         "ritual.summon.a.outcomes.x: expected a table, found integer",
     ),
     (
+        "[summon.a]\ncommand=['true']\noutcomes.execution_failed={exit=1}",
+        "ritual.summon.a.outcomes.execution_failed: invalid gate outcome: 'execution_failed' is a disposition name, reserved; choose another outcome name",
+    ),
+    (
+        "[gather.g]\nexpansion='e'\nmember-slot='m'\nslots.population={kind='collection'}\noutcomes.skipped='vacuous'",
+        "ritual.gather.g.outcomes.skipped: invalid gate outcome: 'skipped' is a disposition name, reserved; choose another outcome name",
+    ),
+    (
         "[summon.a]\ncommand=['true']\ninput=[{from='x', target='/i', access='read'}]",
         "ritual.summon.a.input[0].from: invalid typed input: reference requires a source and value",
     ),
@@ -284,7 +292,7 @@ const DECLARATIONS: &[(&str, &str)] = &[
         "ritual.group.g.outcomes: invalid gate outcome: group outcomes must not be empty",
     ),
     (
-        "[group.g]\nmembers=['a']\noutcomes.'Bad Name'='empty'",
+        "[group.g]\nmembers=['a']\noutcomes.'Bad Name'='vacuous'",
         "ritual.group.g.outcomes.Bad Name: name must not contain whitespace",
     ),
     (
@@ -316,31 +324,31 @@ const DECLARATIONS: &[(&str, &str)] = &[
         "ritual.group.g.outcomes.x.extra: unknown key 'extra'; the authored surface is closed and does not ignore extras",
     ),
     (
-        "[group.g]\nmembers=[1]\noutcomes.x='empty'",
+        "[group.g]\nmembers=[1]\noutcomes.x='vacuous'",
         "ritual.group.g.members[0]: expected a string, found integer",
     ),
     (
-        "[group.g]\nmembers=['a']\nfail-fast=1\noutcomes.x='empty'",
+        "[group.g]\nmembers=['a']\nfail-fast=1\noutcomes.x='vacuous'",
         "ritual.group.g.fail-fast: expected a table, found integer",
     ),
     (
-        "[group.g]\nmembers=['a']\nfail-fast={stop-on=[1]}\noutcomes.x='empty'",
+        "[group.g]\nmembers=['a']\nfail-fast={stop-on=[1]}\noutcomes.x='vacuous'",
         "ritual.group.g.fail-fast.stop-on[0]: expected a string, found integer",
     ),
     (
-        "[group.g]\nmembers=['a']\nfail-fast={stop-on=['x'], tolerate='q'}\noutcomes.x='empty'",
+        "[group.g]\nmembers=['a']\nfail-fast={stop-on=['x'], tolerate='q'}\noutcomes.x='vacuous'",
         "ritual.group.g.fail-fast.tolerate: invalid gate outcome: percentage must be a decimal followed by %",
     ),
     (
-        "[group.g]\nmembers=['a']\nfail-fast={stop-on=['x'], extra=1}\noutcomes.x='empty'",
+        "[group.g]\nmembers=['a']\nfail-fast={stop-on=['x'], extra=1}\noutcomes.x='vacuous'",
         "ritual.group.g.fail-fast.extra: unknown key 'extra'; the authored surface is closed and does not ignore extras",
     ),
     (
-        "[group.g]\nmembers=['a']\nfail_fast={stop_on=['x'], extra=1}\noutcomes.x='empty'",
+        "[group.g]\nmembers=['a']\nfail_fast={stop_on=['x'], extra=1}\noutcomes.x='vacuous'",
         "ritual.group.g.fail_fast: unknown key 'fail_fast'; the authored surface is closed and does not ignore extras",
     ),
     (
-        "[group.g]\nmembers=1\noutcomes.x='empty'",
+        "[group.g]\nmembers=1\noutcomes.x='vacuous'",
         "ritual.group.g.members: expected an array, found integer",
     ),
     (
@@ -348,7 +356,7 @@ const DECLARATIONS: &[(&str, &str)] = &[
         "ritual.group.g.outcomes: expected a table, found integer",
     ),
     (
-        "[group.g]\nmembers=['a']\noutcomes.x='empty'\nextra=1",
+        "[group.g]\nmembers=['a']\noutcomes.x='vacuous'\nextra=1",
         "ritual.group.g.extra: unknown key 'extra'; the authored surface is closed and does not ignore extras",
     ),
     (

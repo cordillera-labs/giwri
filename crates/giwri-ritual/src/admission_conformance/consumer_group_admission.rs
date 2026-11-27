@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 fn setup(body: &str) -> (ConsumerRitual, ConsumerGraph) {
     let text = format!(
-        "name='test'\nentries=['start']\n[summon.start]\ncommand=['true']\nslots.x={{kind='file',path='/out'}}\n{body}\n[group.g]\nmembers=['a','b']\noutcomes.done={{all='resolved'}}"
+        "name='test'\nentries=['start']\n[summon.start]\ncommand=['true']\nslots.x={{kind='file',path='/out'}}\n{body}\n[group.g]\nmembers=['a','b']\noutcomes.done={{all={{disposition='resolved'}}}}"
     );
     let value: toml::Value = toml::from_str(&text).unwrap();
     let ritual = ConsumerRitual::from_authored(&value, "ritual").unwrap();

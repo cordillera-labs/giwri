@@ -46,14 +46,17 @@ impl NodeResult {
         }
     }
 
-    /// The labels a cohort counts this result under: a resolved member's
-    /// authored labels, and otherwise its one engine disposition.
+    /// The names a cohort criterion can match on this result: its one
+    /// disposition, and a resolved member's authored labels besides.
+    /// Disposition spellings are reserved as outcome names, so the two never
+    /// collide.
     #[must_use]
     pub fn member_labels(&self) -> BTreeSet<Name> {
-        if self.disposition == Disposition::Resolved && !self.labels.is_empty() {
-            return self.labels.clone();
+        let mut names = BTreeSet::from([disposition_name(self.disposition)]);
+        if self.disposition == Disposition::Resolved {
+            names.extend(self.labels.iter().cloned());
         }
-        BTreeSet::from([disposition_name(self.disposition)])
+        names
     }
 }
 
@@ -153,25 +156,51 @@ pub fn derive_result_alphabets(
     for name in ritual.expansions.keys() {
         alphabets.add_fixed(name, vec![plain_resolution(BTreeSet::new())]);
     }
-    for (name, gather) in &ritual.gathers {
-        let results = cohort_results(
-            gather.outcomes.iter().flatten().map(|(label, _)| label),
-            &gather.slots.keys().cloned().collect(),
-            DetailCode::GatherOutcomeUnmatched,
-            alphabets.tests.get(name),
-        );
-        alphabets.add_fixed(name, results);
-    }
-    for (name, group) in &ritual.groups {
-        let results = cohort_results(
-            group.outcomes.keys(),
-            &BTreeSet::new(),
-            DetailCode::GroupOutcomeUnmatched,
-            alphabets.tests.get(name),
-        );
-        alphabets.add_fixed(name, results);
-    }
+    derive_cohort_alphabets(ritual, &mut alphabets)?;
     Ok(alphabets)
+}
+
+/// Derive every group's and Gather's alphabet from its members' current
+/// alphabets: its reachable outcome sets over their derived results, and
+/// separately over their results with every failure.
+///
+/// # Errors
+///
+/// Refuses a cohort with more than [`MAX_RESULT_CLASSES`] outcome sets.
+pub fn derive_cohort_alphabets(
+    ritual: &ConsumerRitual,
+    alphabets: &mut ResultAlphabets,
+) -> Result<(), ResultAlphabetError> {
+    let every = ResultAlphabets {
+        derived: alphabets.all_failures.clone(),
+        ..ResultAlphabets::default()
+    };
+    for (view, all) in [(alphabets.clone(), false), (every, true)] {
+        let cohorts = ritual
+            .gathers
+            .iter()
+            .map(|(name, gather)| {
+                let analysis = gather.outcomes.as_ref().and_then(|outcomes| {
+                    let template = &ritual.expansions.get(&gather.expansion)?.template;
+                    crate::analyze_dynamic_cohort(&view, template, outcomes, None).ok()
+                });
+                (name, analysis, gather.slots.keys().cloned().collect())
+            })
+            .chain(ritual.groups.keys().map(|name| {
+                let analysis = crate::consumer_cohort::analyze_group(ritual, &view, name).ok();
+                (name, analysis, BTreeSet::new())
+            }));
+        for (name, analysis, slots) in cohorts {
+            let results = cohort_results(name, analysis, &slots)?;
+            let target = if all {
+                &mut alphabets.all_failures
+            } else {
+                &mut alphabets.derived
+            };
+            target.insert(name.clone(), results);
+        }
+    }
+    Ok(())
 }
 
 impl ResultAlphabets {
@@ -190,33 +219,27 @@ fn plain_resolution(slots: BTreeSet<Name>) -> NodeResult {
     }
 }
 
-/// A cohort settles with exactly one declared outcome, in declaration order,
-/// or as the one unmatched contract failure.
-fn cohort_results<'a>(
-    labels: impl Iterator<Item = &'a Name>,
+/// A cohort resolves with one of its reachable outcome sets; a cohort with no
+/// outcomes, or one validation will refuse, resolves plainly.
+fn cohort_results(
+    name: &Name,
+    analysis: Option<crate::CohortAnalysis>,
     slots: &BTreeSet<Name>,
-    unmatched: DetailCode,
-    tests: Option<&Vec<AdmissionCondition>>,
-) -> Vec<NodeResult> {
-    let mut results: Vec<_> = labels
-        .map(|label| NodeResult {
-            labels: BTreeSet::from([label.clone()]),
+) -> Result<Vec<NodeResult>, ResultAlphabetError> {
+    let Some(analysis) = analysis else {
+        return Ok(vec![plain_resolution(slots.clone())]);
+    };
+    if analysis.outcome_sets.len() > MAX_RESULT_CLASSES {
+        return Err(ResultAlphabetError::TooManyClasses(name.clone()));
+    }
+    Ok(analysis
+        .outcome_sets
+        .into_iter()
+        .map(|labels| NodeResult {
+            labels,
             ..plain_resolution(slots.clone())
         })
-        .collect();
-    if results.is_empty() {
-        return vec![plain_resolution(slots.clone())];
-    }
-    let unmatched = FailureClass {
-        disposition: Disposition::ContractFailed,
-        detail: Some((unmatched, None)),
-        attempt: AttemptClass::Unnamed,
-    };
-    results.push(NodeResult::failed(
-        Disposition::ContractFailed,
-        unmatched.satisfied(tests.map_or(&[][..], Vec::as_slice)),
-    ));
-    results
+        .collect())
 }
 
 /// The failure dispositions a Summon of this kind can settle with.
@@ -538,9 +561,7 @@ fn can_report(summon: &ConsumerSummon, code: DetailCode) -> bool {
             .iter()
             .flat_map(BTreeMap::values)
             .any(|outcome| matches!(outcome.selector, GateSelector::Value { .. })),
-        DetailCode::GroupOutcomeUnmatched
-        | DetailCode::GatherOutcomeUnmatched
-        | DetailCode::GroupStop => false,
+        DetailCode::GroupStop => false,
         _ => true,
     }
 }

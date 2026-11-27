@@ -135,7 +135,7 @@ fn an_expansion_names_a_template_and_a_collection() {
 fn a_group_names_distinct_declared_members() {
     let group = |name: &str, members: &str| {
         format!(
-            "[ritual.group.{name}]\nmembers = [{members}]\noutcomes.ok = {{ all = \"resolved\" }}\n"
+            "[ritual.group.{name}]\nmembers = [{members}]\noutcomes.ok = {{ all = {{disposition=\"resolved\"}} }}\n"
         )
     };
     let (a, b) = (summon("a", FILE), summon("b", "after = [\"a\"]\n"));
@@ -188,7 +188,7 @@ fn a_group_names_distinct_declared_members() {
 
 #[test]
 fn a_member_is_read_only_under_unanimity() {
-    let group = "[ritual.group.g]\nmembers = [\"b\", \"c\"]\noutcomes.ok = { all = \"resolved\" }\noutcomes.mixed = { fewer-than = \"100%\", of = \"resolved\" }\n";
+    let group = "[ritual.group.g]\nmembers = [\"b\", \"c\"]\noutcomes.ok = { all = {disposition=\"resolved\"} }\noutcomes.mixed = { fewer-than = \"100%\", of = {disposition=\"resolved\"} }\n";
     let b = summon("b", &format!("after = [\"a\"]\n{FILE}"));
     let c = summon("c", "after = [\"a\"]\n");
     let read = "input = [{ from = \"b.f\", target = \"/in/f\", access = \"read\" }]\n";
@@ -369,7 +369,7 @@ fn an_ambiguous_publication_is_never_repeated_automatically() {
     );
     let group = |outcome: &str| {
         format!(
-            "[ritual.group.g]\nmembers = [\"p\"]\noutcomes.ok = {{ all = \"resolved\" }}\noutcomes.other = {{ fewer-than = \"100%\", of = \"resolved\" }}\n[ritual.summon.q]\npublish = {{ from = \"a.f\", destination = \"other.txt\" }}\nwhen = {{ producer = \"g\", outcome = \"{outcome}\" }}\n"
+            "[ritual.group.g]\nmembers = [\"p\"]\noutcomes.ok = {{ all = {{disposition=\"resolved\"}} }}\noutcomes.other = {{ fewer-than = \"100%\", of = {{disposition=\"resolved\"}} }}\n[ritual.summon.q]\npublish = {{ from = \"a.f\", destination = \"other.txt\" }}\nwhen = {{ producer = \"g\", outcome = \"{outcome}\" }}\n"
         )
     };
     assert_accepted(&[&a, publish, &group("ok")]);
@@ -824,4 +824,33 @@ slots.hint = { path = \"/out/hint\", kind = \"file\" }
     let optional_hint =
         ", { from = \"fallback.hint\", target = \"/in/1\", access = \"read\", optional = true }";
     assert_accepted(&[&a, &template(optional_hint), fan, &fallback]);
+}
+
+/// Overlapping cohort outcomes are accepted, and one consumer of either
+/// label is one atomic alternative, admitted once; consumers of labels that
+/// can co-hold are not required to be exclusive with each other.
+#[test]
+fn a_consumer_of_an_overlapping_cohort_pair_is_accepted() {
+    let member = "outcomes.yes = { exit = 0 }\noutcomes.no = { exit = 1 }\n";
+    let group = "[ritual.group.g]\nmembers = [\"b\", \"c\"]\noutcomes.most = { at-least = 1, of = \"yes\" }\noutcomes.all = { all = \"yes\" }\noutcomes.broken = { any = { disposition = \"execution_failed\" } }\n";
+    let either = "when = { any = [{ producer = \"g\", outcome = \"most\" }, { producer = \"g\", outcome = \"all\" }] }\n";
+    let crash = "when = { producer = \"g\", outcome = \"broken\" }\n";
+    assert_accepted(&[
+        &summon("a", FILE),
+        &summon(
+            "b",
+            &format!(
+                "input = [{{ from = \"a.f\", target = \"/in/f\", access = \"read\" }}]\n{member}"
+            ),
+        ),
+        &summon(
+            "c",
+            &format!(
+                "input = [{{ from = \"a.f\", target = \"/in/f\", access = \"read\" }}]\n{member}"
+            ),
+        ),
+        group,
+        &summon("d", either),
+        &summon("e", crash),
+    ]);
 }

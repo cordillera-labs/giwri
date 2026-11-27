@@ -1,5 +1,6 @@
 //! Consumer-declared static or expansion-backed concurrency groups.
 
+use crate::cohort_outcome::{Criterion, criterion};
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::{Result, ValueReader};
 use crate::vocabulary::ritual_document::consumer_group as authored;
@@ -17,7 +18,7 @@ pub struct ConsumerGroup {
 /// Optional execution control for the group's members.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailFast {
-    pub stop_on: BTreeSet<Name>,
+    pub stop_on: Criterion,
     /// An omitted tolerance defaults to zero.
     pub tolerate: Option<CohortThreshold>,
 }
@@ -50,16 +51,8 @@ impl ConsumerGroup {
             .map(|entry| FailFast::parse(&entry))
             .transpose()?;
         let outcomes_entry = reader.required(authored::OUTCOMES)?;
-        let outcomes = outcomes_entry
-            .table()?
-            .entries()
-            .into_iter()
-            .map(|(name, entry)| {
-                let name = Name::new(name)
-                    .map_err(|error| entry.error(DefinitionErrorKind::InvalidName(error)))?;
-                Ok((name, CohortOutcome::parse(&entry)?))
-            })
-            .collect::<Result<BTreeMap<_, _>>>()?;
+        let outcomes =
+            crate::consumer_control::outcome_table(&outcomes_entry, CohortOutcome::parse)?;
         if outcomes.is_empty() {
             return Err(invalid(&outcomes_entry, "group outcomes must not be empty"));
         }
@@ -75,12 +68,8 @@ impl ConsumerGroup {
 impl FailFast {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
-        let stop_on = reader
-            .required(crate::vocabulary::ritual_document::fail_fast::STOP_ON)?
-            .non_empty_array()?
-            .iter()
-            .map(ValueReader::name)
-            .collect::<Result<BTreeSet<_>>>()?;
+        let stop_on =
+            criterion(&reader.required(crate::vocabulary::ritual_document::fail_fast::STOP_ON)?)?;
         let tolerate = reader
             .optional(crate::vocabulary::ritual_document::fail_fast::TOLERATE)
             .map(|entry| CohortThreshold::parse(&entry))

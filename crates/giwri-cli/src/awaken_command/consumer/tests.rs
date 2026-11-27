@@ -311,6 +311,72 @@ fn a_cohort_result_admits_its_consumer_and_survives_a_cold_resume() {
     assert_eq!(leaves(&resumed), leaves(&payload));
 }
 
+/// The quorum with an overlapping outcome and a crash outcome: `two` asks for
+/// changes, so the group settles `{approve, dissent}`.
+fn votes() -> String {
+    QUORUM.replace(
+        "[ritual.summon.accept]",
+        "outcomes.dissent = { any = \"changes\" }\n\
+         outcomes.broken = { any = { disposition = \"execution_failed\" } }\n\
+         [ritual.summon.discuss]\ncommand = [\"true\"]\nwhen = { producer = \"reviewers\", outcome = \"dissent\" }\n\
+         [ritual.summon.repair]\ncommand = [\"true\"]\nwhen = { producer = \"reviewers\", outcome = \"broken\" }\n\
+         [ritual.summon.accept]",
+    )
+}
+
+#[test]
+fn a_cohort_settles_every_outcome_that_holds_and_resumes_the_set() {
+    let project = project();
+    let (payload, _) = awaken(project.path(), &votes()).expect("the overlapping quorum runs");
+    assert_eq!(attempted(&payload, "accept"), ["resolved"]);
+    assert_eq!(attempted(&payload, "discuss"), ["resolved"]);
+    assert_eq!(attempted(&payload, "revise"), Vec::<String>::new());
+    assert_eq!(
+        attempted(&payload, "repair"),
+        Vec::<String>::new(),
+        "no member crashed, so the set lacks broken"
+    );
+    let (resumed, _) = resume(project.path()).expect("the two-label result is settled");
+    assert_eq!(leaves(&resumed), leaves(&payload));
+}
+
+const UNLABELLED: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "unlabelled"
+entries = ["seed"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.seed]
+command = ["sh", "-c", "printf seed > out/value"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.value = { path = "/out/value", kind = "file" }
+[ritual.summon.a]
+command = ["true"]
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+[ritual.group.suites]
+members = ["a"]
+outcomes.failed = { all = "fail" }
+[ritual.summon.fix]
+command = ["true"]
+when = { producer = "suites", outcome = "failed" }
+[ritual.summon.report]
+command = ["true"]
+after = ["suites"]
+"#;
+
+#[test]
+fn a_cohort_with_no_outcome_holding_resolves_and_excludes_its_consumers() {
+    let project = project();
+    let (payload, _) = awaken(project.path(), UNLABELLED).expect("the group resolves unlabelled");
+    assert_eq!(attempted(&payload, "report"), ["resolved"]);
+    assert_eq!(attempted(&payload, "fix"), Vec::<String>::new());
+    let (resumed, _) = resume(project.path()).expect("the empty set is settled");
+    assert_eq!(leaves(&resumed), leaves(&payload));
+}
+
 #[test]
 fn unsupported_surfaces_are_refused_before_anything_runs() {
     let base = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"refused\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n";

@@ -16,23 +16,23 @@ use crate::record_encoding::{
 use giwri_domain::{CanonicalJson, ContentDigest, DigestDomain, RecordId, RecordKind, WakingId};
 use giwri_grammar::Name;
 
-/// One group occurrence's cohort result: the selected outcome, or none when
-/// the members' results matched no declared outcome (`contract_failed`,
-/// `group_outcome_unmatched`). The members counted are provenance and causal
-/// predecessors; nothing in the result depends on their completion order.
+/// One group occurrence's cohort result: every declared outcome that holds,
+/// sorted and distinct, and empty when none does (the group still resolves).
+/// The members counted are provenance and causal predecessors; nothing in the
+/// result depends on their completion order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupResultRecord {
     id: RecordId,
     owner: RecordId,
     key: GroupStopKey,
     members: Vec<RecordId>,
-    outcome: Option<Name>,
+    outcomes: Vec<Name>,
     stop: Option<RecordId>,
 }
 
 impl GroupResultRecord {
-    /// This family's body schema.
-    pub const SCHEMA: i32 = 1;
+    /// This family's body schema: 2 since the outcome became a set.
+    pub const SCHEMA: i32 = 2;
     /// Content identity domain of the family.
     pub const DOMAIN: DigestDomain = DigestDomain::GroupResult;
 
@@ -40,13 +40,14 @@ impl GroupResultRecord {
     ///
     /// # Errors
     ///
-    /// Refuses references of the wrong families or a repeated member.
+    /// Refuses references of the wrong families, a repeated member, and
+    /// outcomes that are not sorted and distinct.
     pub fn new(
         id: RecordId,
         owner: RecordId,
         key: GroupStopKey,
         members: Vec<RecordId>,
-        outcome: Option<Name>,
+        outcomes: Vec<Name>,
         stop: Option<RecordId>,
     ) -> Result<Self, RecordDecodeError> {
         validate_record_kind(id, RecordKind::GroupResult, "id")?;
@@ -60,6 +61,12 @@ impl GroupResultRecord {
                 ));
             }
         }
+        if outcomes.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(BodyReader::wrong_shape(
+                "outcomes",
+                "sorted distinct outcome names",
+            ));
+        }
         if let Some(stop) = stop {
             validate_record_kind(stop, RecordKind::GroupStop, "stop")?;
         }
@@ -68,7 +75,7 @@ impl GroupResultRecord {
             owner,
             key,
             members,
-            outcome,
+            outcomes,
             stop,
         })
     }
@@ -97,10 +104,10 @@ impl GroupResultRecord {
         &self.members
     }
 
-    /// The selected declared outcome; `None` is an unmatched result.
+    /// Every declared outcome that holds, sorted; empty when none does.
     #[must_use]
-    pub const fn outcome(&self) -> Option<&Name> {
-        self.outcome.as_ref()
+    pub fn outcomes(&self) -> &[Name] {
+        &self.outcomes
     }
 
     /// The occurrence's `GroupStop`, when the fail-fast stop fired.
@@ -123,11 +130,16 @@ impl GroupResultRecord {
                         .map(|member| CanonicalJson::string(member.to_string())),
                 ),
             ),
+            member(
+                "outcomes",
+                CanonicalJson::array(
+                    self.outcomes
+                        .iter()
+                        .map(|outcome| CanonicalJson::string(outcome.as_str())),
+                ),
+            ),
             member("owner", CanonicalJson::string(self.owner.to_string())),
         ];
-        if let Some(outcome) = &self.outcome {
-            members.push(member("outcome", CanonicalJson::string(outcome.as_str())));
-        }
         if let Some(stop) = self.stop {
             members.push(member("stop", CanonicalJson::string(stop.to_string())));
         }
@@ -153,15 +165,16 @@ impl GroupResultRecord {
                         .ok_or_else(|| BodyReader::wrong_shape("members", "record identities"))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let outcome = reader
-                .optional_text("outcome")?
-                .map(|text| {
-                    Name::new(text).map_err(|_| RecordDecodeError::UnreadableValue {
-                        member: "outcome".to_owned(),
-                        value: text.to_owned(),
-                    })
+            let outcomes = reader
+                .array("outcomes")?
+                .iter()
+                .map(|value| {
+                    value
+                        .text()
+                        .and_then(|text| Name::new(text).ok())
+                        .ok_or_else(|| BodyReader::wrong_shape("outcomes", "outcome names"))
                 })
-                .transpose()?;
+                .collect::<Result<Vec<_>, _>>()?;
             let stop = reader
                 .optional_member("stop")
                 .map(|_| typed_reference(reader, "stop", RecordKind::GroupStop))
@@ -171,7 +184,7 @@ impl GroupResultRecord {
                 typed_reference(reader, "owner", RecordKind::ExecutionContinuation)?,
                 reader.object("key", decode_occurrence_key)?,
                 members,
-                outcome,
+                outcomes,
                 stop,
             )
         })?;
@@ -616,29 +629,36 @@ mod tests {
         .unwrap()
     }
 
+    fn names(labels: &[&str]) -> Vec<Name> {
+        labels
+            .iter()
+            .map(|label| Name::new(*label).unwrap())
+            .collect()
+    }
+
     #[test]
-    fn a_group_result_round_trips_matched_unmatched_and_stopped() {
+    fn a_group_result_round_trips_several_none_and_stopped_outcomes() {
         let members = vec![id(RecordKind::Activation), id(RecordKind::Activation)];
-        for (outcome, stop) in [
-            (Some(Name::new("ok").unwrap()), None),
-            (None, None),
-            (
-                Some(Name::new("stopped").unwrap()),
-                Some(id(RecordKind::GroupStop)),
-            ),
+        for (outcomes, stop) in [
+            (names(&["accept", "broken"]), None),
+            (names(&["ok"]), None),
+            (Vec::new(), None),
+            (names(&["stopped"]), Some(id(RecordKind::GroupStop))),
         ] {
             let record = GroupResultRecord::new(
                 id(RecordKind::GroupResult),
                 id(RecordKind::ExecutionContinuation),
                 key(),
                 members.clone(),
-                outcome.clone(),
+                outcomes.clone(),
                 stop,
             )
             .unwrap();
-            let decoded = GroupResultRecord::decode(&record.to_canonical_bytes()).unwrap();
+            let bytes = record.to_canonical_bytes();
+            assert!(String::from_utf8_lossy(&bytes).contains("\"schema\":2"));
+            let decoded = GroupResultRecord::decode(&bytes).unwrap();
             assert_eq!(decoded, record);
-            assert_eq!(decoded.outcome(), outcome.as_ref());
+            assert_eq!(decoded.outcomes(), outcomes.as_slice());
             assert_eq!(decoded.stop(), stop);
             assert_eq!(decoded.members(), members.as_slice());
             assert_eq!(decoded.key().group().as_str(), "suites");
@@ -652,32 +672,51 @@ mod tests {
         let member = id(RecordKind::Activation);
         let owner = id(RecordKind::ExecutionContinuation);
         let result = id(RecordKind::GroupResult);
+        let none = Vec::new;
         assert!(
-            GroupResultRecord::new(id(RecordKind::Activation), owner, key(), vec![], None, None)
+            GroupResultRecord::new(
+                id(RecordKind::Activation),
+                owner,
+                key(),
+                vec![],
+                none(),
+                None
+            )
+            .is_err()
+        );
+        assert!(GroupResultRecord::new(result, member, key(), vec![], none(), None).is_err());
+        assert!(GroupResultRecord::new(result, owner, key(), vec![owner], none(), None).is_err());
+        assert!(
+            GroupResultRecord::new(result, owner, key(), vec![member, member], none(), None)
                 .is_err()
         );
-        assert!(GroupResultRecord::new(result, member, key(), vec![], None, None).is_err());
-        assert!(GroupResultRecord::new(result, owner, key(), vec![owner], None, None).is_err());
         assert!(
-            GroupResultRecord::new(result, owner, key(), vec![member, member], None, None).is_err()
+            GroupResultRecord::new(result, owner, key(), vec![member], none(), Some(member))
+                .is_err()
         );
-        assert!(
-            GroupResultRecord::new(result, owner, key(), vec![member], None, Some(member)).is_err()
-        );
+        for unsorted in [names(&["ok", "broken"]), names(&["ok", "ok"])] {
+            assert!(
+                GroupResultRecord::new(result, owner, key(), vec![member], unsorted, None).is_err()
+            );
+        }
         let record = GroupResultRecord::new(
             result,
             owner,
             key(),
             vec![member],
-            Some(Name::new("ok").unwrap()),
+            names(&["broken", "ok"]),
             Some(id(RecordKind::GroupStop)),
         )
         .unwrap();
         let text = String::from_utf8(record.to_canonical_bytes()).unwrap();
         for (from, to) in [
-            ("\"outcome\":\"ok\"", "\"outcome\":\"not a name\""),
+            ("[\"broken\",\"ok\"]", "[\"not a name\"]"),
+            ("[\"broken\",\"ok\"]", "[\"ok\",\"broken\"]"),
+            ("[\"broken\",\"ok\"]", "[\"ok\",\"ok\"]"),
+            ("[\"broken\",\"ok\"]", "[1]"),
+            ("\"outcomes\":[\"broken\",\"ok\"],", ""),
             (&format!("[\"{member}\"]") as &str, "[1]"),
-            ("\"schema\":1", "\"schema\":2"),
+            ("\"schema\":2", "\"schema\":1"),
         ] {
             let changed = text.replace(from, to);
             assert_ne!(changed, text);

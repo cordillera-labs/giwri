@@ -229,7 +229,7 @@ fn admission_code(code: ConsumerRefusalCode) -> &'static str {
         ConsumerRefusalCode::WorkCeilingExceeded => "work_ceiling_exceeded",
         ConsumerRefusalCode::MemberReadNotUnderAll => "member_read_not_under_all",
         ConsumerRefusalCode::TemplateSlotReadOutside => "template_slot_read_outside",
-        ConsumerRefusalCode::CohortOutcomesOverlap => "cohort_outcomes_overlap",
+        ConsumerRefusalCode::UnproducibleCohortLabel => "unproducible_cohort_label",
         ConsumerRefusalCode::GroupOverExpansionWithoutFailFast => {
             "group_over_expansion_without_fail_fast"
         }
@@ -306,7 +306,6 @@ pub(crate) const fn topology_report_code(report: TopologyReport) -> &'static str
         TopologyReport::CohortCoverageGap => "cohort_coverage_gap",
         TopologyReport::CohortCoverageUnexamined => "cohort_coverage_unexamined",
         TopologyReport::CohortUncountedResult => "cohort_uncounted_result",
-        TopologyReport::CohortVacuousOutcome => "cohort_vacuous_outcome",
         TopologyReport::ContinuationOnlyOnFinalVisit => "continuation_only_on_final_visit",
         TopologyReport::SideBranchPerVisit => "side_branch_per_visit",
         TopologyReport::TimingDependentInput => "timing_dependent_input",
@@ -1165,8 +1164,8 @@ mod tests {
                 "template_slot_read_outside",
             ),
             (
-                ConsumerRefusalCode::CohortOutcomesOverlap,
-                "cohort_outcomes_overlap",
+                ConsumerRefusalCode::UnproducibleCohortLabel,
+                "unproducible_cohort_label",
             ),
             (
                 ConsumerRefusalCode::GroupOverExpansionWithoutFailFast,
@@ -1799,10 +1798,6 @@ mod tests {
             (
                 TopologyReport::CohortUncountedResult,
                 "cohort_uncounted_result",
-            ),
-            (
-                TopologyReport::CohortVacuousOutcome,
-                "cohort_vacuous_outcome",
             ),
             (
                 TopologyReport::ContinuationOnlyOnFinalVisit,

@@ -70,7 +70,7 @@ pub use authored_duration::{AuthoredDuration, AuthoredDurationError, DurationUni
 pub use byte_limit::{ByteLimit, ByteLimitError, ByteUnit};
 pub use capture_disposition::{ExcludeIndex, NodeDisposition, disposition};
 pub use capture_refinement::{RefinementError, validate_refinement};
-pub use cohort_outcome::{CohortOutcome, CohortThreshold};
+pub use cohort_outcome::{CohortOutcome, CohortThreshold, Criterion, CriterionAtom};
 pub use consumer_control::ConsumerControl;
 pub use consumer_group::{ConsumerGroup, FailFast};
 pub use document::{

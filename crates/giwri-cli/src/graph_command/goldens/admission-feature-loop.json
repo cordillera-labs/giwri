@@ -898,42 +898,6 @@
   ],
   "diagnostics": [
     {
-      "code": "cohort_uncounted_result",
-      "edges": [],
-      "location": "ritual.gather.code_review_results.outcomes",
-      "message": "'code_review_results' counts a member that ends changes in no outcome and no stop-on",
-      "nodes": [
-        "code_review_results"
-      ]
-    },
-    {
-      "code": "cohort_uncounted_result",
-      "edges": [],
-      "location": "ritual.gather.code_review_results.outcomes",
-      "message": "'code_review_results' counts a member that ends contract_failed in no outcome and no stop-on",
-      "nodes": [
-        "code_review_results"
-      ]
-    },
-    {
-      "code": "cohort_uncounted_result",
-      "edges": [],
-      "location": "ritual.gather.code_review_results.outcomes",
-      "message": "'code_review_results' counts a member that ends execution_failed in no outcome and no stop-on",
-      "nodes": [
-        "code_review_results"
-      ]
-    },
-    {
-      "code": "cohort_vacuous_outcome",
-      "edges": [],
-      "location": "ritual.gather.code_review_results.outcomes.approved",
-      "message": "'code_review_results' answers 'approved' when it has no members",
-      "nodes": [
-        "code_review_results"
-      ]
-    },
-    {
       "code": "timing_dependent_input",
       "edges": [
         9

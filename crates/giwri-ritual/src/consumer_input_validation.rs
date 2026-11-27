@@ -172,7 +172,7 @@ pub(crate) fn input_contract(
                 // producer is a Summon when it is neither cohort nor site.
                 let exists = expansion
                     || if cohort {
-                        matches!(field.as_str(), "outcome" | "n")
+                        matches!(field.as_str(), "outcomes" | "n")
                     } else {
                         matches!(field.as_str(), "disposition" | "outcome" | "detail")
                     };

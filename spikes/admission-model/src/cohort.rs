@@ -90,7 +90,10 @@ impl Threshold {
     /// dependency does not (decision 6).
     #[must_use]
     pub fn is_trivial(&self) -> bool {
-        matches!(self, Threshold::Count(0) | Threshold::Percent { num: 0, .. })
+        matches!(
+            self,
+            Threshold::Count(0) | Threshold::Percent { num: 0, .. }
+        )
     }
 }
 
@@ -159,9 +162,9 @@ impl CohortForm {
     #[must_use]
     pub fn criterion(&self) -> Option<&[String]> {
         match self {
-            CohortForm::AtLeast(_, of) | CohortForm::FewerThan(_, of) | CohortForm::AtMost(_, of) => {
-                Some(of)
-            }
+            CohortForm::AtLeast(_, of)
+            | CohortForm::FewerThan(_, of)
+            | CohortForm::AtMost(_, of) => Some(of),
             _ => None,
         }
     }
@@ -170,7 +173,12 @@ impl CohortForm {
     #[must_use]
     pub fn holds_members(&self, results: &[Vec<String>], stopped: bool) -> bool {
         let n = results.len() as u64;
-        let count = |of: &[String]| results.iter().filter(|r| r.iter().any(|label| of.contains(label))).count() as u64;
+        let count = |of: &[String]| {
+            results
+                .iter()
+                .filter(|r| r.iter().any(|label| of.contains(label)))
+                .count() as u64
+        };
         match self {
             CohortForm::AtLeast(t, of) => t.at_least(count(of), n),
             CohortForm::FewerThan(t, of) => !t.at_least(count(of), n),
@@ -181,7 +189,9 @@ impl CohortForm {
                         <= u128::from(*num) * u128::from(n)
                 }
             },
-            CohortForm::Completed => results.iter().all(|r| !r.iter().any(|label| label == "cancelled")),
+            CohortForm::Completed => results
+                .iter()
+                .all(|r| !r.iter().any(|label| label == "cancelled")),
             CohortForm::Vacuous => n == 0,
             CohortForm::Stopped => stopped,
         }
@@ -205,7 +215,11 @@ pub type Eval = BTreeSet<String>;
 /// holds, and count forms are not evaluated: cancelled members have no
 /// result. Otherwise every count form that holds, plus `"vacuous"` at n = 0.
 #[must_use]
-pub fn evaluate_members(outcomes: &[(String, CohortForm)], results: &[Vec<String>], stopped: bool) -> Eval {
+pub fn evaluate_members(
+    outcomes: &[(String, CohortForm)],
+    results: &[Vec<String>],
+    stopped: bool,
+) -> Eval {
     outcomes
         .iter()
         .filter(|(_, f)| {
@@ -228,7 +242,10 @@ pub fn evaluate(outcomes: &[(String, CohortForm)], results: &[String], stopped: 
 /// Whether a stop fires over completed member sets. Each member votes once.
 #[must_use]
 pub fn stop_fires_members(ff: &FailFast, results: &[Vec<String>], n: u64) -> bool {
-    let c = results.iter().filter(|r| r.iter().any(|label| ff.stop_on.contains(label))).count() as u64;
+    let c = results
+        .iter()
+        .filter(|r| r.iter().any(|label| ff.stop_on.contains(label)))
+        .count() as u64;
     ff.tolerate.exceeded(c, n)
 }
 
@@ -300,7 +317,11 @@ pub fn validate_members(
     let mut classes: BTreeMap<Vec<bool>, Vec<Vec<String>>> = BTreeMap::new();
     for r in alphabet {
         classes
-            .entry(sets.iter().map(|s| r.iter().any(|label| s.contains(label))).collect())
+            .entry(
+                sets.iter()
+                    .map(|s| r.iter().any(|label| s.contains(label)))
+                    .collect(),
+            )
             .or_default()
             .push(r.clone());
     }
@@ -438,7 +459,6 @@ pub fn symmetric_outcomes_members(
     (out, seen.len())
 }
 
-
 /// Compatibility wrapper: the historical explorer supplies scalar result
 /// names, which are singleton member label sets in the new semantics.
 #[must_use]
@@ -447,7 +467,9 @@ pub fn symmetric_outcomes(
     ff: Option<&FailFast>,
     oracle: &BTreeMap<String, u64>,
 ) -> (BTreeSet<Eval>, usize) {
-    let members: BTreeMap<Vec<String>, u64> =
-        oracle.iter().map(|(key, n)| (scalar_member(key), *n)).collect();
+    let members: BTreeMap<Vec<String>, u64> = oracle
+        .iter()
+        .map(|(key, n)| (scalar_member(key), *n))
+        .collect();
     symmetric_outcomes_members(outcomes, ff, &members)
 }

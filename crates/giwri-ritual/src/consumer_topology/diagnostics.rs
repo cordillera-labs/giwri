@@ -156,7 +156,7 @@ fn cohort_coverage(validation: &Validation<'_>, found: &mut Vec<TopologyDiagnost
                 Report::CohortCoverageGap,
                 location.clone(),
                 format!(
-                    "{named} matches no outcome when {}, so it settles contract_failed",
+                    "no declared outcome of {named} holds when {}, so the cohort resolves with no label",
                     gap_text(gap)
                 ),
                 vec![id.clone()],
@@ -166,7 +166,7 @@ fn cohort_coverage(validation: &Validation<'_>, found: &mut Vec<TopologyDiagnost
                 Report::CohortCoverageUnexamined,
                 location.clone(),
                 format!(
-                    "{named} was not examined at every population, so a result may match no outcome"
+                    "{named} was not examined at every population, so it may resolve with no label"
                 ),
                 vec![id.clone()],
             ));
@@ -176,26 +176,22 @@ fn cohort_coverage(validation: &Validation<'_>, found: &mut Vec<TopologyDiagnost
                 Report::CohortUncountedResult,
                 location.clone(),
                 format!(
-                    "{named} counts a member that ends {} in no outcome and no stop-on",
+                    "a member of {named} ending {} is named by no outcome or stop-on, so it only ever counts as a non-match",
                     result_text(result)
                 ),
-                vec![id.clone()],
-            ));
-        }
-        for outcome in &analysis.vacuous_at_zero {
-            found.push(report(
-                Report::CohortVacuousOutcome,
-                format!("{location}.{outcome}"),
-                format!("{named} answers '{outcome}' when it has no members"),
                 vec![id.clone()],
             ));
         }
     }
 }
 
+/// A member result as authored: its labels, or its one disposition.
 fn result_text(result: &MemberResult) -> String {
+    let resolved = giwri_domain::Disposition::Resolved.key();
+    let labelled = result.iter().any(|name| name.as_str() != resolved);
     result
         .iter()
+        .filter(|name| !labelled || name.as_str() != resolved)
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("+")

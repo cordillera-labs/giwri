@@ -368,7 +368,7 @@ mod tests {
             continuation,
             key.clone(),
             vec![member],
-            None,
+            Vec::new(),
             Some(stop.id()),
         )
         .unwrap();

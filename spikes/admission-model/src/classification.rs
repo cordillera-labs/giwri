@@ -80,7 +80,10 @@ pub fn classify(c: &Contract, observed: &Observed) -> Result<Answer, &'static st
         detail: Some(code.into()),
         exposed: vec![],
     };
-    let is_exit = c.rules.iter().any(|r| matches!(r.selector, Selector::ExitCodes(_)));
+    let is_exit = c
+        .rules
+        .iter()
+        .any(|r| matches!(r.selector, Selector::ExitCodes(_)));
     if observed.exit != 0 && !is_exit {
         return Ok(fail(Disp::ExecutionFailed, "nonzero_exit"));
     }
@@ -109,7 +112,10 @@ pub fn classify(c: &Contract, observed: &Observed) -> Result<Answer, &'static st
         required.extend(rule.slots.iter().cloned());
     }
     if let Some(missing) = required.iter().find(|s| !observed.slots.contains_key(*s)) {
-        return Ok(fail(Disp::ContractFailed, &format!("slot_missing:{missing}")));
+        return Ok(fail(
+            Disp::ContractFailed,
+            &format!("slot_missing:{missing}"),
+        ));
     }
     let mut outcomes: Vec<String> = matched.iter().map(|rule| rule.label.clone()).collect();
     outcomes.sort();
@@ -148,8 +154,10 @@ pub fn compatible_reuse(
     source_observation: &Observed,
     source_answer: &Answer,
 ) -> bool {
-    if validate(source_contract).is_err() || validate(requested_contract).is_err()
-        || canonical_contract(source_contract) != canonical_contract(requested_contract) {
+    if validate(source_contract).is_err()
+        || validate(requested_contract).is_err()
+        || canonical_contract(source_contract) != canonical_contract(requested_contract)
+    {
         return false;
     }
     classify(requested_contract, source_observation)

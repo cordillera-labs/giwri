@@ -491,7 +491,7 @@ fn the_root_scope_is_limited_like_a_loop() {
 #[test]
 fn a_stop_cancels_a_running_member() {
     let ritual = ritual(
-        "name='stopped'\nentries=['start']\n[summon.start]\ncommand=['start']\n[summon.one]\ncommand=['one']\nafter=['start']\noutcomes.pass={exit=0}\noutcomes.fail={exit=1}\n[summon.two]\ncommand=['two']\nafter=['start']\noutcomes.pass={exit=0}\noutcomes.fail={exit=1}\n[group.both]\nmembers=['one','two']\nfail-fast={stop-on=['fail','execution_failed','contract_failed']}\noutcomes.pass={all='pass'}\noutcomes.fail='stopped'",
+        "name='stopped'\nentries=['start']\n[summon.start]\ncommand=['start']\n[summon.one]\ncommand=['one']\nafter=['start']\noutcomes.pass={exit=0}\noutcomes.fail={exit=1}\n[summon.two]\ncommand=['two']\nafter=['start']\noutcomes.pass={exit=0}\noutcomes.fail={exit=1}\n[group.both]\nmembers=['one','two']\nfail-fast={stop-on=['fail',{disposition='execution_failed'},{disposition='contract_failed'}]}\noutcomes.pass={all='pass'}\noutcomes.fail='stopped'",
     );
     assert_eq!(refusal(&ritual), None);
     let (analysis, alphabets) = analysis_of(&ritual);

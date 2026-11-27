@@ -1,21 +1,13 @@
 //! Cohort outcome analysis over member-result classes.
 
 use giwri_domain::CountThreshold;
-use giwri_grammar::{CohortOutcome, FailFast, Name};
+use giwri_grammar::{CohortOutcome, Criterion, FailFast, Name};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
 /// The labels one member can contribute to a cohort: several authored outcomes
 /// at once, or the one engine disposition it ended with.
 pub type MemberResult = BTreeSet<Name>;
-
-/// A pair of outcomes simultaneously true for a feasible membership.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct CohortOverlap {
-    pub members: u64,
-    pub first: Name,
-    pub second: Name,
-}
 
 /// One representative distribution that no outcome handles.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,28 +17,51 @@ pub struct CohortGap {
     pub stopped: bool,
 }
 
-/// Exclusivity failures and coverage information for a cohort gate.
+/// The outcome sets and coverage information of a cohort gate.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CohortAnalysis {
-    pub overlaps: BTreeSet<CohortOverlap>,
+    /// Every outcome set some feasible membership settles with: the cohort's
+    /// result alphabet. Exact when every distribution fits the enumeration
+    /// budget; otherwise a sound over-approximation (see
+    /// [`analyze_cohort_outcomes`]).
+    pub outcome_sets: BTreeSet<BTreeSet<Name>>,
+    /// Distributions for which no declared outcome holds, so the cohort
+    /// resolves with no label. A coverage report, never a refusal.
     pub gaps: Vec<CohortGap>,
-    /// The gap report is incomplete. It is a coverage report, never a refusal;
-    /// `overlaps` is always exact.
+    /// The gap report is incomplete.
     pub gaps_truncated: bool,
     /// Every feasible membership satisfies some outcome.
     pub exhaustive: bool,
+    /// Member results named by no outcome or `stop-on`, reported only while
+    /// a gap can exist: they then only ever count as a non-match.
     pub uncounted: BTreeSet<MemberResult>,
-    pub vacuous_at_zero: BTreeSet<Name>,
 }
 
 const MAX_GAPS: usize = 10_000;
 const MAX_GAP_DISTRIBUTIONS: usize = 100_000;
+/// Over-approximated outcome sets beyond this are not generated: the result
+/// alphabet refuses them as too large anyway.
+const MAX_OUTCOME_SETS: usize = crate::MAX_RESULT_CLASSES;
+
+/// The member-result names a criterion matches: each authored label, and
+/// each disposition by its reserved spelling.
+pub(crate) fn criterion_names(criterion: &Criterion) -> BTreeSet<Name> {
+    criterion
+        .iter()
+        .map(|atom| Name::new(atom.spelling()).expect("a criterion atom spells a name"))
+        .collect()
+}
 
 /// Analyze each feasible membership against the member-result alphabet.
 ///
 /// Each member is counted once by a form that names any of its labels, however
-/// many it names. Stopped and empty outcomes have the same precedence as
-/// runtime selection, so neither can overlap a count form.
+/// many it names. Every distribution of members over the alphabet's classes
+/// is enumerated for every feasible size while that fits
+/// `MAX_GAP_DISTRIBUTIONS`, giving the exact outcome sets. Beyond it the sets
+/// are over-approximated soundly: every set of count-form labels each pair of
+/// which can hold together, the empty set unless the outcomes are provably
+/// exhaustive, and the stopped set whenever a stop can fire. That can only
+/// make the reachable-state analysis refuse more.
 #[must_use]
 pub fn analyze_cohort_outcomes(
     outcomes: &BTreeMap<Name, CohortOutcome>,
@@ -64,44 +79,90 @@ pub fn analyze_cohort_outcomes(
         }
         classes.entry(signature).or_insert_with(|| result.clone());
     }
-    if members.contains(&0) {
-        for (name, rule) in outcomes {
-            if count_holds(rule, 0, 0) == Some(true) {
-                report.vacuous_at_zero.insert(name.clone());
-            }
-        }
-    }
-    let rules: Vec<_> = outcomes.iter().collect();
-    let empty_declared = outcomes
-        .values()
-        .any(|rule| matches!(rule, CohortOutcome::Empty));
-    for (index, (first, first_rule)) in rules.iter().enumerate() {
-        for (second, second_rule) in &rules[index + 1..] {
-            let pair = PairClasses::new(first_rule, second_rule, alphabet, fail_fast);
-            let overlapping = members
-                .clone()
-                .filter(|&n| !(n == 0 && empty_declared) && pair.can_both_hold(n, fail_fast));
-            report
-                .overlaps
-                .extend(overlapping.map(|members| CohortOverlap {
-                    members,
-                    first: (*first).clone(),
-                    second: (*second).clone(),
-                }));
-        }
-    }
-    collect_gaps(
+    let complete = collect_distributions(
         outcomes,
-        members,
+        members.clone(),
         &classes.into_iter().collect::<Vec<_>>(),
         fail_fast,
         &mut report,
     );
-    report.exhaustive = (report.gaps.is_empty() && !report.gaps_truncated)
+    report.exhaustive = (report.gaps.is_empty() && complete)
         || (complementary(outcomes) && (fail_fast.is_none() || declares_stopped(outcomes)));
+    if !complete {
+        over_approximate(outcomes, members, alphabet, fail_fast, &mut report);
+    }
+    if report.exhaustive {
+        report.uncounted.clear();
+    }
     report
 }
 
+/// Every set of count-form labels whose members can pairwise hold together,
+/// the empty set unless provably exhaustive, and the stop's set.
+fn over_approximate(
+    outcomes: &BTreeMap<Name, CohortOutcome>,
+    members: RangeInclusive<u64>,
+    alphabet: &BTreeSet<MemberResult>,
+    fail_fast: Option<&FailFast>,
+    report: &mut CohortAnalysis,
+) {
+    let counted: Vec<(&Name, &CohortOutcome)> = outcomes
+        .iter()
+        .filter(|(_, rule)| rule.criterion().is_some())
+        .collect();
+    let together = |a: usize, b: usize| {
+        let pair = PairClasses::new(counted[a].1, counted[b].1, alphabet, fail_fast);
+        members.clone().any(|n| pair.can_both_hold(n, fail_fast))
+    };
+    let compatible: Vec<Vec<bool>> = (0..counted.len())
+        .map(|a| (0..counted.len()).map(|b| together(a, b)).collect())
+        .collect();
+    let labels: Vec<&Name> = counted.iter().map(|(name, _)| *name).collect();
+    extend_cliques(
+        &labels,
+        &compatible,
+        0,
+        &mut Vec::new(),
+        &mut report.outcome_sets,
+    );
+    if !report.exhaustive {
+        report.outcome_sets.insert(BTreeSet::new());
+    }
+    if alphabet.iter().any(|result| stops(fail_fast, result)) {
+        report.outcome_sets.insert(stopped_set(outcomes));
+    }
+}
+
+/// Insert every non-empty set of pairwise compatible labels from `from` on
+/// that extends `chosen`, until the cap.
+fn extend_cliques(
+    labels: &[&Name],
+    compatible: &[Vec<bool>],
+    from: usize,
+    chosen: &mut Vec<usize>,
+    sets: &mut BTreeSet<BTreeSet<Name>>,
+) {
+    for next in from..labels.len() {
+        if sets.len() > MAX_OUTCOME_SETS {
+            return;
+        }
+        if !compatible[next][next] || chosen.iter().any(|&seen| !compatible[seen][next]) {
+            continue;
+        }
+        chosen.push(next);
+        sets.insert(chosen.iter().map(|&index| labels[index].clone()).collect());
+        extend_cliques(labels, compatible, next + 1, chosen, sets);
+        chosen.pop();
+    }
+}
+
+fn stopped_set(outcomes: &BTreeMap<Name, CohortOutcome>) -> BTreeSet<Name> {
+    outcomes
+        .iter()
+        .filter(|(_, rule)| matches!(rule, CohortOutcome::Stopped))
+        .map(|(name, _)| name.clone())
+        .collect()
+}
 fn declares_stopped(outcomes: &BTreeMap<Name, CohortOutcome>) -> bool {
     outcomes
         .values()
@@ -113,12 +174,8 @@ fn declares_stopped(outcomes: &BTreeMap<Name, CohortOutcome>) -> bool {
 fn complementary(outcomes: &BTreeMap<Name, CohortOutcome>) -> bool {
     let least = |rule: &CohortOutcome| match rule {
         CohortOutcome::AtLeast { threshold, of } => Some((threshold.effective(), of.clone())),
-        CohortOutcome::All(name) => {
-            CountThreshold::percentage("100%").map(|all| (all, BTreeSet::from([name.clone()])))
-        }
-        CohortOutcome::Any(name) => {
-            Some((CountThreshold::count(1), BTreeSet::from([name.clone()])))
-        }
+        CohortOutcome::All(of) => CountThreshold::percentage("100%").map(|all| (all, of.clone())),
+        CohortOutcome::Any(of) => Some((CountThreshold::count(1), of.clone())),
         _ => None,
     };
     let below: Vec<_> = outcomes
@@ -135,7 +192,14 @@ fn complementary(outcomes: &BTreeMap<Name, CohortOutcome>) -> bool {
 }
 
 fn stops(fail_fast: Option<&FailFast>, result: &MemberResult) -> bool {
-    fail_fast.is_some_and(|rule| !rule.stop_on.is_disjoint(result))
+    fail_fast.is_some_and(|rule| matched(&rule.stop_on, result))
+}
+
+/// Whether a member result satisfies a criterion: any atom matches.
+fn matched(criterion: &Criterion, result: &MemberResult) -> bool {
+    criterion
+        .iter()
+        .any(|atom| result.iter().any(|name| name.as_str() == atom.spelling()))
 }
 
 fn stop_fires(fail_fast: Option<&FailFast>, count: u64, n: u64) -> bool {
@@ -278,13 +342,8 @@ fn interval(rule: &CohortOutcome, n: u64) -> Option<(u64, u64)> {
 }
 
 fn counts(rule: &CohortOutcome, result: &MemberResult) -> bool {
-    match rule {
-        CohortOutcome::AtLeast { of, .. } | CohortOutcome::FewerThan { of, .. } => {
-            !of.is_disjoint(result)
-        }
-        CohortOutcome::All(name) | CohortOutcome::Any(name) => result.contains(name),
-        CohortOutcome::Empty | CohortOutcome::Stopped => false,
-    }
+    rule.criterion()
+        .is_some_and(|criterion| matched(criterion, result))
 }
 
 fn count_holds(rule: &CohortOutcome, count: u64, n: u64) -> Option<bool> {
@@ -293,9 +352,10 @@ fn count_holds(rule: &CohortOutcome, count: u64, n: u64) -> Option<bool> {
         CohortOutcome::FewerThan { threshold, .. } => {
             Some(threshold.effective().fewer_than(count, n))
         }
-        CohortOutcome::All(_) => Some(count == n),
+        // `all` is `at-least "100%"`, which implies at least one member.
+        CohortOutcome::All(_) => Some(n > 0 && count == n),
         CohortOutcome::Any(_) => Some(count > 0),
-        CohortOutcome::Empty | CohortOutcome::Stopped => None,
+        CohortOutcome::Vacuous | CohortOutcome::Stopped => None,
     }
 }
 
@@ -311,38 +371,43 @@ fn tally(results: &MemberTally<'_>, matches: impl Fn(&MemberResult) -> bool) -> 
 }
 
 /// The outcomes a complete set of member results satisfies, by position in
-/// `outcomes`. Validated cohorts satisfy at most one; none is unmatched.
+/// `outcomes`. After a stop only `"stopped"` holds: count forms are evaluated
+/// only over complete results, and cancelled members have none. Otherwise
+/// every count form that holds, and `"vacuous"` when there are no members.
 pub(crate) fn satisfied_outcomes(
     outcomes: &BTreeMap<Name, CohortOutcome>,
     results: &MemberTally<'_>,
     fail_fast: Option<&FailFast>,
 ) -> Vec<usize> {
     let n = tally(results, |_| true);
-    let position = |wanted: &CohortOutcome| {
-        outcomes
-            .values()
-            .position(|outcome| outcome == wanted)
-            .into_iter()
-            .collect::<Vec<_>>()
-    };
-    if stop_fires(
+    let stopped = stop_fires(
         fail_fast,
         tally(results, |result| stops(fail_fast, result)),
         n,
-    ) {
-        return position(&CohortOutcome::Stopped);
-    }
-    let empty = position(&CohortOutcome::Empty);
-    if n == 0 && !empty.is_empty() {
-        return empty;
-    }
+    );
     outcomes
         .values()
         .enumerate()
-        .filter(|(_, rule)| {
-            count_holds(rule, tally(results, |result| counts(rule, result)), n) == Some(true)
+        .filter(|(_, rule)| match rule {
+            CohortOutcome::Stopped => stopped,
+            _ if stopped => false,
+            CohortOutcome::Vacuous => n == 0,
+            _ => count_holds(rule, tally(results, |result| counts(rule, result)), n) == Some(true),
         })
         .map(|(index, _)| index)
+        .collect()
+}
+
+/// The names of the outcomes `satisfied_outcomes` selects.
+pub(crate) fn outcome_set(
+    outcomes: &BTreeMap<Name, CohortOutcome>,
+    results: &MemberTally<'_>,
+    fail_fast: Option<&FailFast>,
+) -> BTreeSet<Name> {
+    let names: Vec<&Name> = outcomes.keys().collect();
+    satisfied_outcomes(outcomes, results, fail_fast)
+        .into_iter()
+        .map(|index| names[index].clone())
         .collect()
 }
 
@@ -352,24 +417,21 @@ pub(crate) fn stopped_over(fail_fast: &FailFast, settled: &MemberTally<'_>, memb
     stop_fires(Some(fail_fast), count, members)
 }
 
-/// The declared outcomes one complete group occurrence satisfies, as the
-/// runtime reads them: the `stopped` outcome when its `GroupStop` was
-/// recorded, otherwise the count forms over the members' final results. This
-/// is the validator's own evaluation, so a validated cohort yields at most one
-/// name and none is the unmatched result.
+/// The outcome set one complete group occurrence settles with, as the
+/// runtime reads it: the `stopped` outcome alone when its `GroupStop` was
+/// recorded (none when undeclared), otherwise every count form that holds over
+/// the members' final results. This is the validator's own evaluation; an
+/// empty set is a valid, resolved result.
 #[must_use]
 pub fn settle_cohort(
     outcomes: &BTreeMap<Name, CohortOutcome>,
     results: &[MemberResult],
-    fail_fast: Option<&FailFast>,
     stopped: bool,
-) -> Vec<Name> {
-    let names: Vec<&Name> = outcomes.keys().collect();
-    let tallied = member_tally(results);
-    satisfied_outcomes(outcomes, &tallied, fail_fast.filter(|_| stopped))
-        .into_iter()
-        .map(|index| names[index].clone())
-        .collect()
+) -> BTreeSet<Name> {
+    if stopped {
+        return stopped_set(outcomes);
+    }
+    outcome_set(outcomes, &member_tally(results), None)
 }
 
 /// Whether the members settled so far fire the fail-fast stop of a group
@@ -390,13 +452,15 @@ fn member_tally(results: &[MemberResult]) -> Vec<(&MemberResult, u64)> {
     tallied
 }
 
-fn collect_gaps(
+/// Enumerate distributions within the budget, recording each outcome set and
+/// each gap. Returns whether every distribution was visited.
+fn collect_distributions(
     outcomes: &BTreeMap<Name, CohortOutcome>,
     members: RangeInclusive<u64>,
     classes: &[(Vec<bool>, MemberResult)],
     fail_fast: Option<&FailFast>,
     report: &mut CohortAnalysis,
-) {
+) -> bool {
     let mut budget = MAX_GAP_DISTRIBUTIONS;
     for n in members {
         let mut distribution = vec![0; classes.len()];
@@ -407,7 +471,10 @@ fn collect_gaps(
                 .filter(|(_, count)| **count > 0)
                 .map(|((_, result), count)| (result, *count))
                 .collect();
-            if !satisfied_outcomes(outcomes, &results, fail_fast).is_empty() {
+            let set = outcome_set(outcomes, &results, fail_fast);
+            let gap = set.is_empty();
+            report.outcome_sets.insert(set);
+            if !gap {
                 return;
             }
             if report.gaps.len() == MAX_GAPS {
@@ -426,9 +493,10 @@ fn collect_gaps(
         });
         if !complete {
             report.gaps_truncated = true;
-            return;
+            return false;
         }
     }
+    true
 }
 
 /// Visit every way to distribute `remaining` members over the classes, until
@@ -465,6 +533,7 @@ fn compositions(
 #[cfg(test)]
 mod runtime_tests {
     use super::*;
+    use giwri_grammar::CriterionAtom;
 
     #[test]
     fn the_runtime_settles_a_cohort_through_the_validator_evaluation() {
@@ -475,7 +544,10 @@ mod runtime_tests {
                 .map(|label| name(label))
                 .collect::<MemberResult>()
         };
-        let approve = BTreeSet::from([name("approve")]);
+        let approve = BTreeSet::from([CriterionAtom::Label(name("approve"))]);
+        let crash = BTreeSet::from([CriterionAtom::Disposition(
+            giwri_domain::Disposition::ExecutionFailed,
+        )]);
         let outcomes = BTreeMap::from([
             (
                 name("approve"),
@@ -491,25 +563,30 @@ mod runtime_tests {
                     of: approve,
                 },
             ),
+            (name("broken"), CohortOutcome::Any(crash.clone())),
             (name("stopped"), CohortOutcome::Stopped),
         ]);
         let members = [
-            result(&["approve"]),
-            result(&["approve"]),
+            result(&["approve", "resolved"]),
+            result(&["approve", "resolved"]),
             result(&["execution_failed"]),
         ];
         assert_eq!(
-            settle_cohort(&outcomes, &members, None, false),
-            vec![name("approve")]
+            settle_cohort(&outcomes, &members, false),
+            BTreeSet::from([name("approve"), name("broken")])
+        );
+        assert_eq!(
+            settle_cohort(&outcomes, &members, true),
+            BTreeSet::from([name("stopped")])
+        );
+        assert_eq!(
+            settle_cohort(&outcomes, &members[..1], false),
+            BTreeSet::from([name("changes")])
         );
         let fail_fast = FailFast {
-            stop_on: BTreeSet::from([name("execution_failed")]),
+            stop_on: crash,
             tolerate: None,
         };
-        assert_eq!(
-            settle_cohort(&outcomes, &members, Some(&fail_fast), true),
-            vec![name("stopped")]
-        );
         assert!(fail_fast_fires(&fail_fast, &members[2..], 3));
         assert!(!fail_fast_fires(&fail_fast, &members[..2], 3));
     }

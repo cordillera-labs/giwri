@@ -867,7 +867,7 @@ fn a_settlement_claim_keeps_what_it_published_and_refuses_while_still_staged() {
         owner,
         key,
         vec![member],
-        None,
+        Vec::new(),
         None,
     )
     .unwrap();

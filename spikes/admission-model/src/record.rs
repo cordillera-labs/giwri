@@ -131,7 +131,10 @@ fn surface(r: &Ritual) -> Result<Surface, String> {
             let slots = f.slots.entry(s.name.clone()).or_default();
             slots.extend(a.slots.iter().cloned());
             slots.extend(a.evidence.iter().cloned());
-            f.labels.entry(s.name.clone()).or_default().extend(labels(a));
+            f.labels
+                .entry(s.name.clone())
+                .or_default()
+                .extend(labels(a));
         }
         for i in &s.inputs {
             sources.push(i.source.clone());
@@ -170,7 +173,11 @@ fn surface(r: &Ritual) -> Result<Surface, String> {
         .groups
         .iter()
         .map(|g| (g.fail_fast.as_ref(), &g.outcomes, g.members.clone()))
-        .chain(r.gathers.iter().map(|g| (None, &g.outcomes, vec![g.site.clone()])));
+        .chain(
+            r.gathers
+                .iter()
+                .map(|g| (None, &g.outcomes, vec![g.site.clone()])),
+        );
     for (fail_fast, outcomes, members) in cohorts {
         let mut named: BTreeSet<String> = fail_fast
             .iter()
@@ -188,10 +195,12 @@ fn surface(r: &Ritual) -> Result<Surface, String> {
                 .find(|s| &s.name == m)
                 .map_or(m, |s| &s.template);
             if f.labels.get(m).is_some_and(|l| !l.is_empty()) {
-                f.labels
-                    .get_mut(m)
-                    .unwrap()
-                    .extend(named.iter().filter(|n| !crate::cohort::is_disposition(n)).cloned());
+                f.labels.get_mut(m).unwrap().extend(
+                    named
+                        .iter()
+                        .filter(|n| !crate::cohort::is_disposition(n))
+                        .cloned(),
+                );
             }
         }
     }
@@ -210,7 +219,8 @@ fn surface(r: &Ritual) -> Result<Surface, String> {
         f.kinds.insert(source_text(&s.collection), "collection");
     }
     for g in &r.gathers {
-        f.kinds.insert(format!("{}.population", g.name), "collection");
+        f.kinds
+            .insert(format!("{}.population", g.name), "collection");
     }
     for s in &r.summons {
         for i in &s.inputs {
@@ -321,7 +331,11 @@ fn document(r: &Ritual) -> Result<String, String> {
             } else {
                 format!(", tolerate = {}", threshold(&x.tolerate))
             };
-            let _ = writeln!(out, "fail-fast = {{ stop-on = {}{tolerate} }}", criterion(&x.stop_on));
+            let _ = writeln!(
+                out,
+                "fail-fast = {{ stop-on = {}{tolerate} }}",
+                criterion(&x.stop_on)
+            );
         }
         cohort(&g.outcomes, &mut out)?;
     }
@@ -340,10 +354,7 @@ fn entries(r: &Ritual) -> Vec<String> {
         .filter(|s| {
             s.when.is_none()
                 && r.sites.iter().all(|x| x.template != s.name)
-                && !s
-                    .inputs
-                    .iter()
-                    .any(|i| !i.optional && waits(s, &i.source))
+                && !s.inputs.iter().any(|i| !i.optional && waits(s, &i.source))
                 && !s.states.iter().any(|st| waits(s, &st.initial))
         })
         .map(|s| s.name.clone())
@@ -384,7 +395,11 @@ fn cohort(outcomes: &[(String, CohortForm)], out: &mut String) -> Result<(), Str
                 format!("{{ at-least = {}, of = {} }}", threshold(t), criterion(of))
             }
             CohortForm::FewerThan(t, of) => {
-                format!("{{ fewer-than = {}, of = {} }}", threshold(t), criterion(of))
+                format!(
+                    "{{ fewer-than = {}, of = {} }}",
+                    threshold(t),
+                    criterion(of)
+                )
             }
             CohortForm::Vacuous => "\"vacuous\"".into(),
             CohortForm::Stopped => "\"stopped\"".into(),
@@ -467,7 +482,8 @@ fn summon(r: &Ritual, f: &Surface, s: &SummonDecl, out: &mut String) -> Result<(
     let mut inputs = Vec::new();
     let template = r.sites.iter().any(|x| x.template == s.name);
     if template && !s.inputs.iter().any(|i| i.source == Source::Item) {
-        inputs.push("{ from = \"expansion.item\", target = \"/in/item\", access = \"read\" }".into());
+        inputs
+            .push("{ from = \"expansion.item\", target = \"/in/item\", access = \"read\" }".into());
     }
     for (n, i) in s.inputs.iter().enumerate() {
         let key = if matches!(i.source, Source::Evidence(..)) {
@@ -492,10 +508,11 @@ fn summon(r: &Ritual, f: &Surface, s: &SummonDecl, out: &mut String) -> Result<(
     let _ = writeln!(out, "input = [{}]", inputs.join(", "));
     let empty = BTreeSet::new();
     let slots = f.slots.get(&s.name).unwrap_or(&empty);
-    let gathered = r
-        .gathers
-        .iter()
-        .any(|g| r.sites.iter().any(|x| x.name == g.site && x.template == s.name));
+    let gathered = r.gathers.iter().any(|g| {
+        r.sites
+            .iter()
+            .any(|x| x.name == g.site && x.template == s.name)
+    });
     if !slots.is_empty() || gathered {
         out.push_str("binding = [{ kind = \"create\", path = \"/out/\" }]\n");
     }

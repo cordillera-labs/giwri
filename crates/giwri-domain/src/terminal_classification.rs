@@ -81,14 +81,12 @@ pub enum DetailCode {
     CaptureUnenforceable,
     GroupStop,
     OutcomeUnmatched,
-    GroupOutcomeUnmatched,
-    GatherOutcomeUnmatched,
     UnclaimedExit,
 }
 
 impl DetailCode {
     /// All registered codes in stable vocabulary order.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 17] = [
         Self::NonzeroExit,
         Self::Signalled,
         Self::Timeout,
@@ -105,8 +103,6 @@ impl DetailCode {
         Self::CaptureUnenforceable,
         Self::GroupStop,
         Self::OutcomeUnmatched,
-        Self::GroupOutcomeUnmatched,
-        Self::GatherOutcomeUnmatched,
         Self::UnclaimedExit,
     ];
 
@@ -129,8 +125,6 @@ impl DetailCode {
             Self::CaptureUnenforceable => "capture_unenforceable",
             Self::GroupStop => "group_stop",
             Self::OutcomeUnmatched => "outcome_unmatched",
-            Self::GroupOutcomeUnmatched => "group_outcome_unmatched",
-            Self::GatherOutcomeUnmatched => "gather_outcome_unmatched",
             Self::UnclaimedExit => "unclaimed_exit",
         }
     }
@@ -154,9 +148,7 @@ impl DetailCode {
             Self::SlotMissing
             | Self::SlotKindMismatch
             | Self::SlotAdapterFailed
-            | Self::OutcomeUnmatched
-            | Self::GroupOutcomeUnmatched
-            | Self::GatherOutcomeUnmatched => Disposition::ContractFailed,
+            | Self::OutcomeUnmatched => Disposition::ContractFailed,
             Self::GroupStop => Disposition::Cancelled,
             Self::InputConflicted => Disposition::InputConflicted,
             Self::AmbiguousRetryUnsafe | Self::RetryLimitExhausted => Disposition::Abandoned,
@@ -182,9 +174,7 @@ impl DetailCode {
             | Self::AmbiguousRetryUnsafe
             | Self::RetryLimitExhausted
             | Self::UpstreamNotActivated
-            | Self::OutcomeUnmatched
-            | Self::GroupOutcomeUnmatched
-            | Self::GatherOutcomeUnmatched => EvidenceShape::Absent,
+            | Self::OutcomeUnmatched => EvidenceShape::Absent,
         }
     }
 }

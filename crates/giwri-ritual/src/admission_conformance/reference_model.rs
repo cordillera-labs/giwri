@@ -11,7 +11,8 @@ use crate::consumer_ritual_validation::analyzed;
 use giwri_domain::Disposition;
 use giwri_grammar::{ConsumerRitual, Name};
 use giwri_ritual::{
-    AdmissionCondition, NodeResult, ResultAlphabetError, ResultAlphabets, derive_result_alphabets,
+    AdmissionCondition, NodeResult, ResultAlphabetError, ResultAlphabets, derive_cohort_alphabets,
+    derive_result_alphabets,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
@@ -103,6 +104,8 @@ fn model_alphabets(
         alphabets.derived.insert(summon.clone(), results);
         alphabets.all_failures.insert(summon, every);
     }
+    // A cohort's outcome sets follow from its members' results.
+    derive_cohort_alphabets(ritual, &mut alphabets)?;
     Ok(alphabets)
 }
 
@@ -210,7 +213,7 @@ fn the_fixture_holds_every_specimen_and_the_default_verdicts() {
         .iter()
         .filter(|case| case["name"].as_str().unwrap().contains('~'))
         .count();
-    assert_eq!((cases.len(), mutations), (299, 179));
+    assert_eq!((cases.len(), mutations), (309, 179));
     let unauthorable: BTreeSet<&str> = cases
         .iter()
         .filter_map(|case| case.get("not_authorable")?.as_str())

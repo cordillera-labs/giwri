@@ -91,11 +91,6 @@ fn cases(validation: &Validation<'_>, node: usize) -> Vec<Case> {
             classes: BTreeSet::from([0]),
         }];
     }
-    let exhaustive = validation
-        .graph
-        .cohort_analyses()
-        .get(&described.name)
-        .is_some_and(|analysis| analysis.exhaustive);
     let results = &validation.alphabets.derived[&described.name];
     let classes = |keep: &dyn Fn(&NodeResult) -> bool| -> BTreeSet<usize> {
         results
@@ -118,11 +113,8 @@ fn cases(validation: &Validation<'_>, node: usize) -> Vec<Case> {
             label: Some(label),
         })
         .collect();
+    // A cohort always resolves; with no label, it is its `resolved` case.
     for disposition in Disposition::ALL {
-        // An exhaustive cohort never settles unmatched.
-        if exhaustive && disposition == Disposition::ContractFailed {
-            continue;
-        }
         let found = classes(&|result| {
             result.disposition == disposition
                 && (disposition != Disposition::Resolved || result.labels.is_empty())

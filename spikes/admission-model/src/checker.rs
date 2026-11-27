@@ -10,7 +10,9 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::cohort::{evaluate_members, is_disposition, stop_fires_members, validate_members, CohortForm, Validation};
+use crate::cohort::{
+    evaluate_members, is_disposition, stop_fires_members, validate_members, CohortForm, Validation,
+};
 use crate::config::{
     AgainRule, AlternativeScopes, BackEdgeDecided, BypassQuantifier, CheckerMode, CoConjunct,
     DecidedCurrent, PerScopeRule, SingleAttachment, TemplateInputs, TimingFlag,
@@ -428,9 +430,8 @@ fn structural(m: &Model, rep: &mut CheckReport) {
                 // therefore lifts to root. That must not make a correctly
                 // local, named gate invalid. Its 'again' still produces the
                 // ordinary Exhaustion fact at the budget boundary.
-                let one_visit_gate = m.nodes[x].max_visits == Some(1)
-                    && a.gate
-                    && m.ctx[p] == Some(l);
+                let one_visit_gate =
+                    m.nodes[x].max_visits == Some(1) && a.gate && m.ctx[p] == Some(l);
                 if one_visit_gate {
                     continue;
                 }
@@ -458,8 +459,9 @@ fn structural(m: &Model, rep: &mut CheckReport) {
                         || m.nodes[p].alphabet.iter().any(|r| r.is_gate());
                     if m.cfg.again_rule == AgainRule::OwnLevel {
                         // §7.2 rule 1, revision 5: the loop's own level only.
-                        let own_gate =
-                            matches!(a, AtomC::Outcome(..) | AtomC::OutcomeAny(..)) && m.ctx[p] == Some(l) && is_gate;
+                        let own_gate = matches!(a, AtomC::Outcome(..) | AtomC::OutcomeAny(..))
+                            && m.ctx[p] == Some(l)
+                            && is_gate;
                         let nested_exh = matches!(a, AtomC::Exhausted(_))
                             && m.nodes[p]
                                 .exh_of
@@ -481,7 +483,9 @@ fn structural(m: &Model, rep: &mut CheckReport) {
                         );
                         continue;
                     }
-                    let gated = matches!(a, AtomC::Outcome(..) | AtomC::OutcomeAny(..)) && is_member_of(m, p, l) && is_gate;
+                    let gated = matches!(a, AtomC::Outcome(..) | AtomC::OutcomeAny(..))
+                        && is_member_of(m, p, l)
+                        && is_gate;
                     if !gated {
                         rep.refuse(
                             "UngatedAgain",
@@ -506,7 +510,10 @@ fn structural(m: &Model, rep: &mut CheckReport) {
         for label in reserved {
             rep.refuse(
                 "OutcomeNamedLikeDisposition",
-                format!("{}: outcome {label} is spelled like a disposition", node.name),
+                format!(
+                    "{}: outcome {label} is spelled like a disposition",
+                    node.name
+                ),
             );
         }
         // Cohorts (§4.7–§4.9).
@@ -522,13 +529,19 @@ fn structural(m: &Model, rep: &mut CheckReport) {
             for r in &v.trivial {
                 rep.refuse(
                     "TrivialCohortThreshold",
-                    format!("{}: outcome {r} has a trivial threshold; depend on the cohort instead", node.name),
+                    format!(
+                        "{}: outcome {r} has a trivial threshold; depend on the cohort instead",
+                        node.name
+                    ),
                 );
             }
             for r in &v.cancelled {
                 rep.refuse(
                     "CancelledInCohortCriterion",
-                    format!("{}: {r} names cancelled, which can never be counted", node.name),
+                    format!(
+                        "{}: {r} names cancelled, which can never be counted",
+                        node.name
+                    ),
                 );
             }
             // The model's member alphabets are exploration oracles, not the
@@ -665,11 +678,10 @@ fn structural(m: &Model, rep: &mut CheckReport) {
                     if !reaches_continuation(m, x, l) {
                         continue;
                     }
-                    let gated_atom = alt
-                        .atoms
-                        .iter()
-                        .any(|a| matches!(a,
-                    AtomC::Outcome(p, _) | AtomC::OutcomeAny(p, _) if *p == f));
+                    let gated_atom = alt.atoms.iter().any(|a| {
+                        matches!(a,
+                    AtomC::Outcome(p, _) | AtomC::OutcomeAny(p, _) if *p == f)
+                    });
                     let is_exh = m.nodes[f].exh_of == Some(l);
                     let specific = reads.get(&f).is_some_and(|slots| {
                         slots.iter().any(|s| {
@@ -1691,15 +1703,15 @@ impl<'m> Analyzer<'m> {
                     .filter(|r| !r.contains(&"cancelled".to_string()))
                     .cloned()
                     .collect();
-                let stopped = c
-                    .fail_fast
-                    .as_ref()
-                    .is_some_and(|ff| stop_fires_members(ff, &settled_names, c.members.len() as u64));
+                let stopped = c.fail_fast.as_ref().is_some_and(|ff| {
+                    stop_fires_members(ff, &settled_names, c.members.len() as u64)
+                });
                 let r = if c.outcomes.is_empty() {
                     0
                 } else {
-                    let set: Vec<String> =
-                        evaluate_members(&c.outcomes, &names, stopped).into_iter().collect();
+                    let set: Vec<String> = evaluate_members(&c.outcomes, &names, stopped)
+                        .into_iter()
+                        .collect();
                     let i = self.res[g]
                         .iter()
                         .position(|sp| sp.outcomes == set)

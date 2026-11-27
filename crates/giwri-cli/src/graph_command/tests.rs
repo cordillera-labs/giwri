@@ -526,8 +526,6 @@ fn the_feature_loop_is_described_as_authored() {
     assert_eq!(
         codes,
         lines(&[
-            "cohort_uncounted_result",
-            "cohort_vacuous_outcome",
             "timing_dependent_input",
             "unhandled_exhaustion",
             "unhandled_failure",

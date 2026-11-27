@@ -460,24 +460,6 @@ impl DispositionDetail {
         }
     }
 
-    /// A group settled without matching any declared count outcome.
-    #[must_use]
-    pub const fn group_outcome_unmatched() -> Self {
-        Self {
-            code: DetailCode::GroupOutcomeUnmatched,
-            evidence: TerminalEvidence::Absent,
-        }
-    }
-
-    /// A Gather settled without matching any declared count outcome.
-    #[must_use]
-    pub const fn gather_outcome_unmatched() -> Self {
-        Self {
-            code: DetailCode::GatherOutcomeUnmatched,
-            evidence: TerminalEvidence::Absent,
-        }
-    }
-
     /// A Summon-produced incoming edge was decided as not activated.
     #[must_use]
     pub const fn upstream_not_activated() -> Self {
@@ -1415,18 +1397,6 @@ mod tests {
                 EvidenceShape::Absent,
             ),
             (
-                DetailCode::GroupOutcomeUnmatched,
-                "group_outcome_unmatched",
-                Disposition::ContractFailed,
-                EvidenceShape::Absent,
-            ),
-            (
-                DetailCode::GatherOutcomeUnmatched,
-                "gather_outcome_unmatched",
-                Disposition::ContractFailed,
-                EvidenceShape::Absent,
-            ),
-            (
                 DetailCode::UnclaimedExit,
                 "unclaimed_exit",
                 Disposition::ExecutionFailed,
@@ -1544,8 +1514,6 @@ mod tests {
             DispositionDetail::stdio_capture_limit_exceeded(),
             DispositionDetail::capture_unenforceable(),
             DispositionDetail::outcome_unmatched(),
-            DispositionDetail::group_outcome_unmatched(),
-            DispositionDetail::gather_outcome_unmatched(),
             DispositionDetail::unclaimed_exit(0),
         ];
 

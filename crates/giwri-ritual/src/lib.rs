@@ -73,12 +73,12 @@ pub use admission_loops::{
 pub use admission_model::MAX_ADMISSION_ALTERNATIVES;
 pub use admission_reachability::{MAX_SCOPE_STATES, MAX_SCOPE_TRANSITIONS};
 pub use admission_results::{
-    MAX_RESULT_CLASSES, NodeResult, ResultAlphabetError, ResultAlphabets, derive_result_alphabets,
-    result_tests,
+    MAX_RESULT_CLASSES, NodeResult, ResultAlphabetError, ResultAlphabets, derive_cohort_alphabets,
+    derive_result_alphabets, result_tests,
 };
 pub use cohort_validation::{
-    CohortAnalysis, CohortGap, CohortOverlap, MemberResult, analyze_cohort_outcomes,
-    fail_fast_fires, settle_cohort,
+    CohortAnalysis, CohortGap, MemberResult, analyze_cohort_outcomes, fail_fast_fires,
+    settle_cohort,
 };
 pub use consumer_budget::{
     ConsumerWorkCeiling, ConsumerWorkError, LoopBudgetError, MAX_CONSUMER_ACTIVATIONS,

@@ -44,7 +44,9 @@ fn signatures(e: &Exploration<'_>) -> Vec<Vec<String>> {
             let sources: Vec<_> = a.states.iter().map(&render).collect();
             rows.push(format!(
                 "admission {} alt={} again={} inputs={inputs:?} sources={sources:?}",
-                e.describe(f), a.alt, a.again
+                e.describe(f),
+                a.alt,
+                a.again
             ));
         }
         rows.sort();
@@ -64,7 +66,11 @@ fn review_loop_projection_matches_legacy_traces_for_success_exhaustion_and_failu
         let old = model(&legacy, current());
         let new = model(&projected, current());
         assert!(check(&old).accepted(), "legacy: {:?}", check(&old).refusals);
-        assert!(check(&new).accepted(), "projection: {:?}", check(&new).refusals);
+        assert!(
+            check(&new).accepted(),
+            "projection: {:?}",
+            check(&new).refusals
+        );
         for budget in 1..=2 {
             let budgets = [("review", budget)];
             let (_, old_e, old_props) = run(&old, &budgets);
@@ -112,7 +118,11 @@ fn nested_feature_projection_matches_original_parent_qualified_traces() {
     let old = model(&original, current());
     let new = model(&projected, current());
     assert!(check(&old).accepted(), "legacy: {:?}", check(&old).refusals);
-    assert!(check(&new).accepted(), "projection: {:?}", check(&new).refusals);
+    assert!(
+        check(&new).accepted(),
+        "projection: {:?}",
+        check(&new).refusals
+    );
     let budgets = [("prep", 2), ("plan", 1), ("implement", 1)];
     let (_, a, pa) = run(&old, &budgets);
     let (_, b, pb) = run(&new, &budgets);
@@ -205,7 +215,9 @@ fn rejected_projection_shapes_fail_closed() {
         .ok(&["result"]);
     let m = model(&outside, current());
     assert!(
-        m.refusals.iter().any(|r| r.code == "ProjectionVisitsWithoutLoop"),
+        m.refusals
+            .iter()
+            .any(|r| r.code == "ProjectionVisitsWithoutLoop"),
         "first/previous requires a declared bounded recurrence"
     );
 
@@ -215,7 +227,10 @@ fn rejected_projection_shapes_fail_closed() {
         .project("out", "project.capture")
         .ok(&["out"]);
     let m = model(&collision, current());
-    assert!(m.refusals.iter().any(|r| r.code == "ProjectionSlotCollision"));
+    assert!(m
+        .refusals
+        .iter()
+        .any(|r| r.code == "ProjectionSlotCollision"));
 
     let mut invalid_previous = Ritual::new("bad-previous");
     invalid_previous
@@ -225,11 +240,10 @@ fn rejected_projection_shapes_fail_closed() {
         .project_visits("alias", "project.capture", "invocation.missing")
         .out("retry", &[]);
     let m = model(&invalid_previous, current());
-    assert!(
-        m.refusals
-            .iter()
-            .any(|r| r.code == "ProjectionPreviousNotOutput")
-    );
+    assert!(m
+        .refusals
+        .iter()
+        .any(|r| r.code == "ProjectionPreviousNotOutput"));
 }
 
 /// A successful fold in visit 1 cannot substitute for a failed fold in visit
@@ -252,12 +266,12 @@ fn failed_immediate_previous_never_falls_back_to_an_older_cas_fact() {
     let mut observed = false;
     for t in &e.terminals {
         let folds = e.acts(t, "fold");
-        let had_first_success = folds.iter().any(|&f| {
-            e.describe(f).contains("review#1:") && e.result(t, f) == "resolved"
-        });
-        let had_second_failure = folds.iter().any(|&f| {
-            e.describe(f).contains("review#2:") && e.result(t, f) == "execution_failed"
-        });
+        let had_first_success = folds
+            .iter()
+            .any(|&f| e.describe(f).contains("review#1:") && e.result(t, f) == "resolved");
+        let had_second_failure = folds
+            .iter()
+            .any(|&f| e.describe(f).contains("review#2:") && e.result(t, f) == "execution_failed");
         if had_first_success && had_second_failure {
             observed = true;
             assert!(
@@ -284,7 +298,9 @@ fn constant_direct_projection_does_not_satisfy_exact_reuse_variation_guard() {
     let m = model(&r, current());
     let c = check(&m);
     assert!(
-        c.refusals.iter().any(|r| r.code == "ExactReuseWithoutVaryingInput"),
+        c.refusals
+            .iter()
+            .any(|r| r.code == "ExactReuseWithoutVaryingInput"),
         "an admission-phase alias to a constant CAS fact does not vary by visit"
     );
 }

@@ -121,7 +121,7 @@ outcomes.fail = { exit = 1 }
 # so cancellation timing never changes what is admitted next (§4.8).
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = ["execution_failed", "contract_failed"] }] }
 outcomes.pass = { all = "pass" }
 outcomes.fail = "stopped"
 
@@ -158,8 +158,8 @@ outcomes.changes = { value = "notes.approve", eq = false }
 expansion = "code_reviews"
 member-slot = "notes"
 slots.population = { kind = "collection" }
-outcomes.approved = { all = "approve" }                         # also holds when `split` emits no groups
-outcomes.changes = { fewer-than = "100%", of = "approve" }      # a crashed review counts as not approving
+outcomes.approved = { all = "approve" }                         # false when `split` emits no groups
+outcomes.changes = { fewer-than = "100%", of = "approve" }      # a crashed review, or none, counts as not approving
 
 # ── Outer gate ───────────────────────────────────────────────────────
 [ritual.summon.review]                 # agent gate: "is the feature acceptable?"

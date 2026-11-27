@@ -75,7 +75,7 @@ impl ConsumerControl {
             .unwrap_or_default();
         let outcomes = reader
             .optional(authored::OUTCOMES)
-            .map(|entry| named_table(&entry, GateOutcome::parse))
+            .map(|entry| outcome_table(&entry, GateOutcome::parse))
             .transpose()?;
         Ok(Self {
             inputs,
@@ -107,6 +107,24 @@ impl ConsumerControl {
             _ => Some(AdmissionPredicate::All(terms)),
         }
     }
+}
+
+/// A table of outcomes, whose names may not be disposition spellings.
+pub(crate) fn outcome_table<T>(
+    entry: &ValueReader<'_>,
+    parse: impl Fn(&ValueReader<'_>) -> Result<T>,
+) -> Result<BTreeMap<Name, T>> {
+    entry
+        .table()?
+        .entries()
+        .into_iter()
+        .map(|(name, value)| {
+            Ok((
+                crate::cohort_outcome::outcome_name(&value, name)?,
+                parse(&value)?,
+            ))
+        })
+        .collect()
 }
 
 pub(crate) fn named_table<T>(

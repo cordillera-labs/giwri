@@ -40,10 +40,6 @@ pub enum ConsumerGraphError {
         group: Name,
         error: crate::ConsumerCohortError,
     },
-    OverlappingCohort {
-        group: Name,
-        overlap: crate::CohortOverlap,
-    },
     InvalidGate {
         summon: Name,
         error: crate::ConsumerGateError,
@@ -101,19 +97,25 @@ pub struct ConsumerGraph {
     cohorts: BTreeMap<Name, crate::CohortAnalysis>,
 }
 
-fn refuse_overlap(
+/// A cohort's analysis, refusing an invalid cohort or a criterion label no
+/// member declares.
+fn checked_cohort<'a>(
+    ritual: &giwri_grammar::ConsumerRitual,
     cohort: &Name,
+    members: impl IntoIterator<Item = &'a Name>,
+    outcomes: &BTreeMap<Name, giwri_grammar::CohortOutcome>,
+    fail_fast: Option<&giwri_grammar::FailFast>,
     analysis: Result<crate::CohortAnalysis, crate::ConsumerCohortError>,
 ) -> Result<crate::CohortAnalysis, ConsumerGraphError> {
-    let analysis = analysis.map_err(|error| ConsumerGraphError::InvalidCohort {
+    let invalid = |error| ConsumerGraphError::InvalidCohort {
         group: cohort.clone(),
         error,
-    })?;
-    match analysis.overlaps.first() {
-        Some(overlap) => Err(ConsumerGraphError::OverlappingCohort {
-            group: cohort.clone(),
-            overlap: overlap.clone(),
-        }),
+    };
+    let analysis = analysis.map_err(invalid)?;
+    match crate::consumer_cohort::unproducible_label(ritual, members, outcomes, fail_fast) {
+        Some(label) => Err(invalid(crate::ConsumerCohortError::UnproducibleLabel(
+            label,
+        ))),
         None => Ok(analysis),
     }
 }
@@ -142,8 +144,12 @@ fn validate_authored_cohorts(
                     error,
                 },
             )?;
-            let analysis = refuse_overlap(
+            let analysis = checked_cohort(
+                ritual,
                 name,
+                [&site.template],
+                &group.outcomes,
+                group.fail_fast.as_ref(),
                 crate::analyze_dynamic_cohort(
                     alphabets,
                     &site.template,
@@ -154,7 +160,14 @@ fn validate_authored_cohorts(
             found.insert(name.clone(), analysis);
             continue;
         }
-        let analysis = refuse_overlap(name, crate::analyze_static_cohort(ritual, alphabets, name))?;
+        let analysis = checked_cohort(
+            ritual,
+            name,
+            &group.members,
+            &group.outcomes,
+            group.fail_fast.as_ref(),
+            crate::analyze_static_cohort(ritual, alphabets, name),
+        )?;
         found.insert(name.clone(), analysis);
     }
     for (name, gather) in &ritual.gathers {
@@ -177,8 +190,12 @@ fn validate_authored_cohorts(
             let site = ritual.expansions.get(&gather.expansion).ok_or_else(|| {
                 ConsumerGraphError::UnknownNode(ConsumerGraphNode::Named(gather.expansion.clone()))
             })?;
-            let analysis = refuse_overlap(
+            let analysis = checked_cohort(
+                ritual,
                 name,
+                [&site.template],
+                outcomes,
+                None,
                 crate::analyze_dynamic_cohort(alphabets, &site.template, outcomes, None),
             )?;
             found.insert(name.clone(), analysis);

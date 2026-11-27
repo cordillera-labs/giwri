@@ -778,7 +778,7 @@ fn input_resolutions_and_member_results_are_named_by_their_relation() {
     }
     assert_eq!(
         resolved(&["a", "b"], &[]).member_result(),
-        BTreeSet::from([name("a"), name("b")])
+        BTreeSet::from([name("a"), name("b"), name("resolved")])
     );
     assert_eq!(
         resolved(&[], &[]).member_result(),
@@ -788,13 +788,14 @@ fn input_resolutions_and_member_results_are_named_by_their_relation() {
         failed(Disposition::Cancelled).member_result(),
         BTreeSet::from([name("cancelled")])
     );
-    assert_eq!(cohort_result(None).disposition, Disposition::ContractFailed);
+    let unlabelled = cohort_result([]);
+    assert_eq!(unlabelled.disposition, Disposition::Resolved);
+    assert_eq!(unlabelled.labels, Some(BTreeSet::new()));
     assert_eq!(canonical(&[]), Vec::<RecordId>::new());
     for fault in [
         AdmissionFault::Unsupported("x".to_owned()),
         AdmissionFault::UnknownFact(RecordId::generate(RecordKind::Activation)),
         AdmissionFault::Divergent(RecordId::generate(RecordKind::Activation)),
-        AdmissionFault::OverlappingCohort(name("g")),
     ] {
         assert_ne!(fault.to_string(), String::new());
     }
@@ -1107,14 +1108,13 @@ fn a_continuation_only_member_comes_only_with_refused_loop_state() {
 }
 
 #[test]
-fn a_cohort_whose_settled_results_satisfy_two_outcomes_is_refused() {
+fn a_cohort_whose_settled_results_satisfy_two_outcomes_records_both() {
     let plan = plan(&format!(
         "{HEADER}[ritual.summon.a]\ncommand = [\"true\"]\noutcomes.pass = {{ exit = 0 }}\noutcomes.fail = {{ exit = 1 }}\n\
          [ritual.group.g]\nmembers = [\"a\"]\noutcomes.ok = {{ all = \"pass\" }}\noutcomes.bad = {{ at-least = 1, of = \"fail\" }}\n"
     ));
-    // The validator proved the outcomes exclusive over the results `a` can
-    // settle with; a projection carrying a result outside that alphabet is
-    // refused rather than resolved by choosing one outcome.
+    // Overlapping outcomes are legal: a member carrying both labels makes
+    // both hold, and the group records the set rather than choosing one.
     let mut facts = AdmissionProjection::default();
     put(
         &mut facts,
@@ -1123,11 +1123,17 @@ fn a_cohort_whose_settled_results_satisfy_two_outcomes_is_refused() {
         &[],
         Some(resolved(&["fail", "pass"], &[])),
     );
-    assert_eq!(
-        ConsumerScheduler::new(&plan, Vec::new())
-            .unwrap()
-            .decide(&facts),
-        Err(AdmissionFault::OverlappingCohort(name("g")))
+    let decisions = ConsumerScheduler::new(&plan, Vec::new())
+        .unwrap()
+        .decide(&facts)
+        .unwrap();
+    assert!(
+        decisions.iter().any(|decision| matches!(
+            decision,
+            ConsumerDecision::Cohort { outcomes, .. }
+                if *outcomes == BTreeSet::from([name("bad"), name("ok")])
+        )),
+        "{decisions:?}"
     );
 }
 

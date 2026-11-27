@@ -2,8 +2,8 @@
 
 use crate::{CohortAnalysis, MemberResult, ResultAlphabets, analyze_cohort_outcomes};
 use giwri_grammar::{
-    AmbiguousRetry, BoundarySummon, CohortOutcome, ConsumerRitual, ConsumerSummon, FailFast,
-    GateSelector, InputDelivery, Name, containment,
+    AmbiguousRetry, BoundarySummon, CohortOutcome, ConsumerRitual, ConsumerSummon, CriterionAtom,
+    FailFast, GateSelector, InputDelivery, Name, containment,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -19,7 +19,8 @@ pub enum ConsumerCohortError {
     UnsafeMember(Name),
     EffectfulMember(Name),
     MissingRuntime(Name),
-    OutcomeNamedLikeDisposition { member: Name, outcome: Name },
+    /// A criterion names a label no member declares as an outcome.
+    UnproducibleLabel(Name),
 }
 
 impl fmt::Display for ConsumerCohortError {
@@ -46,9 +47,9 @@ impl fmt::Display for ConsumerCohortError {
             Self::MissingRuntime(name) => {
                 write!(f, "fail-fast member '{name}' has no resolved Runtime")
             }
-            Self::OutcomeNamedLikeDisposition { member, outcome } => write!(
+            Self::UnproducibleLabel(label) => write!(
                 f,
-                "cohort member '{member}' names an outcome '{outcome}', which count forms could not tell from the engine disposition"
+                "no member declares the outcome '{label}' a criterion counts"
             ),
         }
     }
@@ -76,9 +77,8 @@ pub(crate) fn static_population(members: usize) -> std::ops::RangeInclusive<u64>
 ///
 /// # Errors
 ///
-/// Refuses unknown members, dynamic populations, invalid stopped outcomes,
-/// fail-fast members that cannot be fenced safely, and member outcomes that a
-/// count form could not tell from an engine disposition.
+/// Refuses unknown members, dynamic populations, invalid stopped outcomes, and
+/// fail-fast members that cannot be fenced safely.
 ///
 /// # Panics
 ///
@@ -135,8 +135,7 @@ pub fn analyze_static_cohort(
 ///
 /// # Errors
 ///
-/// Refuses a template outcome a count form could not tell from an engine
-/// disposition.
+/// Refuses a template with no derived results.
 pub fn analyze_dynamic_cohort(
     alphabets: &ResultAlphabets,
     template: &Name,
@@ -163,24 +162,58 @@ pub(crate) fn member_alphabet(
         .derived
         .get(member)
         .ok_or_else(|| ConsumerCohortError::UnknownMember(member.clone()))?;
-    if let Some(outcome) = results
-        .iter()
-        .flat_map(|result| &result.labels)
-        .find(|label| {
-            giwri_domain::Disposition::ALL
-                .iter()
-                .any(|disposition| disposition.key() == label.as_str())
-        })
-    {
-        return Err(ConsumerCohortError::OutcomeNamedLikeDisposition {
-            member: member.clone(),
-            outcome: outcome.clone(),
-        });
-    }
     Ok(results
         .iter()
         .map(crate::NodeResult::member_labels)
         .collect())
+}
+
+/// Analyze a group, static or over one expansion site.
+pub(crate) fn analyze_group(
+    ritual: &ConsumerRitual,
+    alphabets: &ResultAlphabets,
+    group: &Name,
+) -> Result<CohortAnalysis, ConsumerCohortError> {
+    let declared = ritual
+        .groups
+        .get(group)
+        .ok_or_else(|| ConsumerCohortError::UnknownGroup(group.clone()))?;
+    match declared
+        .members
+        .iter()
+        .find_map(|member| ritual.expansions.get(member))
+    {
+        Some(site) => analyze_dynamic_cohort(
+            alphabets,
+            &site.template,
+            &declared.outcomes,
+            declared.fail_fast.as_ref(),
+        ),
+        None => analyze_static_cohort(ritual, alphabets, group),
+    }
+}
+
+/// The first label a criterion counts that none of `members` declares.
+pub(crate) fn unproducible_label<'a>(
+    ritual: &ConsumerRitual,
+    members: impl IntoIterator<Item = &'a Name>,
+    outcomes: &BTreeMap<Name, CohortOutcome>,
+    fail_fast: Option<&FailFast>,
+) -> Option<Name> {
+    let declared: BTreeSet<&Name> = members
+        .into_iter()
+        .filter_map(|member| ritual.summons.get(member))
+        .flat_map(|summon| summon.control.outcomes.iter().flat_map(BTreeMap::keys))
+        .collect();
+    outcomes
+        .values()
+        .filter_map(CohortOutcome::criterion)
+        .chain(fail_fast.map(|rule| &rule.stop_on))
+        .flatten()
+        .find_map(|atom| match atom {
+            CriterionAtom::Label(label) if !declared.contains(label) => Some(label.clone()),
+            _ => None,
+        })
 }
 
 pub(crate) fn validate_fenceable(

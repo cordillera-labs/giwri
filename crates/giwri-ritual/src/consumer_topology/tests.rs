@@ -142,20 +142,32 @@ fn every_count_outcome_form_is_spelled_as_authored() {
         topology.cohorts[1].outcomes[0].threshold,
         Some(TopologyThreshold::Count(2))
     );
-    // A member that fails leaves `h` matching nothing, so it can settle
-    // `contract_failed`.
+    // A member that fails leaves `h` matching nothing, so it resolves with
+    // no label: its plain `resolved` case.
     assert!(codes(&topology).contains(&TopologyReport::CohortCoverageGap));
     let gate = topology
         .producers
         .iter()
         .find(|producer| producer.producer == "h")
         .unwrap();
-    assert!(gate.cases.iter().any(|case| case.name == "contract_failed"));
+    assert!(gate.cases.iter().any(|case| case.name == "resolved"));
+    assert!(gate.cases.iter().all(|case| case.name != "contract_failed"));
+    let gap = topology
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == TopologyReport::CohortCoverageGap)
+        .unwrap();
+    assert!(
+        gap.message
+            .ends_with("so the cohort resolves with no label"),
+        "{}",
+        gap.message
+    );
     assert!(codes(&topology).contains(&TopologyReport::UnhandledOutcome));
 }
 
 #[test]
-fn an_empty_outcome_and_a_fewer_than_count_are_spelled() {
+fn a_vacuous_outcome_and_a_fewer_than_count_are_spelled() {
     let topology = topology(&[
         &summon(
             "a",
@@ -168,12 +180,12 @@ fn an_empty_outcome_and_a_fewer_than_count_are_spelled() {
                 "input = [{{ from = \"expansion.item\", target = \"/in/item.json\", access = \"read\" }}]\n{JSON}outcomes.ok = {{ exit = 0 }}\n"
             ),
         ),
-        "[ritual.gather.all]\nexpansion = \"each\"\nmember-slot = \"v\"\nslots.population = { kind = \"collection\" }\noutcomes.none = \"empty\"\noutcomes.few = { fewer-than = 2, of = [\"ok\"] }\noutcomes.many = { at-least = 2, of = [\"ok\"] }\n",
+        "[ritual.gather.all]\nexpansion = \"each\"\nmember-slot = \"v\"\nslots.population = { kind = \"collection\" }\noutcomes.none = \"vacuous\"\noutcomes.few = { fewer-than = 2, of = [\"ok\"] }\noutcomes.many = { at-least = 2, of = [\"ok\"] }\n",
     ]);
     let cohort = &topology.cohorts[0];
     assert_eq!(cohort.kind, TopologyNodeKind::Gather);
     let forms: BTreeSet<_> = cohort.outcomes.iter().map(|outcome| outcome.form).collect();
-    assert_eq!(forms, BTreeSet::from(["empty", "fewer_than", "at_least"]));
+    assert_eq!(forms, BTreeSet::from(["vacuous", "fewer_than", "at_least"]));
     let roles = &topology
         .nodes
         .iter()
@@ -281,7 +293,7 @@ fn coverage_too_large_to_examine_is_reported_unless_it_is_exhaustive() {
         ])
     };
     let covering = gather(
-        "outcomes.fine = { all = \"ok\" }\noutcomes.not = { at-least = 1, of = [\"bad\", \"execution_failed\", \"contract_failed\"] }\n",
+        "outcomes.none = \"vacuous\"\noutcomes.fine = { all = \"ok\" }\noutcomes.not = { at-least = 1, of = [\"bad\", { disposition = [\"execution_failed\", \"contract_failed\"] }] }\n",
     );
     assert!(
         codes(&covering).contains(&TopologyReport::CohortCoverageUnexamined),

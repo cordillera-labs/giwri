@@ -273,9 +273,11 @@ pub enum TopologyThreshold {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TopologyCohortOutcome {
     pub label: Name,
-    /// One of `at_least`, `fewer_than`, `all`, `any`, `empty`, `stopped`.
+    /// One of `at_least`, `fewer_than`, `all`, `any`, `vacuous`, `stopped`.
     pub form: &'static str,
     pub threshold: Option<TopologyThreshold>,
+    /// The criterion's atoms: authored labels, and dispositions by their
+    /// reserved spellings.
     pub of: Vec<Name>,
 }
 
@@ -361,7 +363,6 @@ pub enum TopologyReport {
     CohortCoverageGap,
     CohortCoverageUnexamined,
     CohortUncountedResult,
-    CohortVacuousOutcome,
     ContinuationOnlyOnFinalVisit,
     SideBranchPerVisit,
     TimingDependentInput,

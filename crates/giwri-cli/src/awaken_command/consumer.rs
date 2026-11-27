@@ -482,7 +482,7 @@ impl Driver<'_, '_> {
                 scope,
                 anchors,
                 members,
-                outcome,
+                outcomes,
             } => {
                 let key = self.occurrence_key(*node, scope, anchors)?;
                 let stop = self
@@ -494,7 +494,7 @@ impl Driver<'_, '_> {
                     self.continuation_record.id(),
                     key,
                     members.clone(),
-                    outcome.clone(),
+                    outcomes.iter().cloned().collect(),
                     stop,
                 )
                 .at("Ritual")?;
@@ -506,7 +506,7 @@ impl Driver<'_, '_> {
                 .at("Ritual")?;
                 debug_assert_eq!(
                     fact.as_ref().and_then(|fact| fact.result.clone()),
-                    Some(cohort_result(outcome.as_ref()))
+                    Some(cohort_result(outcomes.iter().cloned()))
                 );
                 record.id()
             }
@@ -1377,7 +1377,7 @@ fn recovered_projection(
                 scope: scope_of(record.key().scope_path())?,
                 anchors: record.key().anchors().to_vec(),
                 reads: record.members().to_vec(),
-                result: Some(cohort_result(record.outcome())),
+                result: Some(cohort_result(record.outcomes().iter().cloned())),
             },
         ));
     }

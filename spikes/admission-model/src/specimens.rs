@@ -1510,7 +1510,7 @@ pub fn conditional_previous_nested() -> Ritual {
     e.inputs[0] = crate::ritual::Input {
         source: crate::ritual::src("oe.ctx"),
         optional: false,
-            selected_by: None,
+        selected_by: None,
     };
     r.remove("done");
     r.summon("og")
@@ -1749,7 +1749,6 @@ pub fn side_reads_gate() -> Ritual {
     r
 }
 
-
 // ── State-free CAS-backed slot-projection alternatives (2026-11-09) ──────
 
 /// Rewrites only the §2.2 state declaration and its consumers. This leaves
@@ -1870,12 +1869,9 @@ pub fn early_cas_projection() -> Ritual {
         .input("audit.source_plan")
         .ok(&[])
         .crash();
-    r.summon("preview")
-        .input("audit.source_plan")
-        .ok(&[]);
+    r.summon("preview").input("audit.source_plan").ok(&[]);
     r
 }
-
 
 // ── 2026-11-10 conditional eligibility + recurrence stress graphs ────
 
@@ -1993,7 +1989,6 @@ pub fn conditional_failed_classifier() -> Ritual {
     r
 }
 
-
 /// Graph C4: an inner loop's classification is completely scoped to the
 /// current parent visit. Outer#2 / Inner#1 must not read any branch output
 /// of Outer#1, whether that inner visit selected the branch or not.
@@ -2034,7 +2029,6 @@ pub fn conditional_nested_recurrence() -> Ritual {
     r
 }
 
-
 /// Graph C11: independent classifiers settle in any order. The join's
 /// frontier consists of both classifier facts; each selected branch
 /// produces an occurrence-local required input. No first-writer-wins.
@@ -2063,7 +2057,6 @@ pub fn conditional_independent_classifiers() -> Ritual {
         .ok(&["combined"]);
     r
 }
-
 
 /// C12: one completed classifier may select an ordinary Summon, a mapped
 /// Expansion/Gather branch, both, or neither. The join is conditional on
@@ -2098,7 +2091,6 @@ pub fn conditional_mixed_gather() -> Ritual {
         .ok(&["joined"]);
     r
 }
-
 
 /// C13: the mixed conditional static/mapped join repeats. A Gather from the
 /// previous round cannot satisfy a selected requirement or a proven absence

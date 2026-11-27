@@ -24,21 +24,21 @@ fn static_group_uses_member_results_and_exact_fixed_population() {
         "[summon.a]\ncommand=['true']\noutcomes.pass={exit=0}\noutcomes.fail={exit=1}\n[summon.b]\ncommand=['true']\noutcomes.pass={exit=0}\noutcomes.fail={exit=1}\n[group.g]\nmembers=['a','b']\noutcomes.pass={all='pass'}\noutcomes.fail={fewer-than='100%',of='pass'}",
     );
     let report = analyze(&ritual, "g").unwrap();
-    assert!(report.overlaps.is_empty());
     assert_eq!(report.gaps, [] as [giwri_ritual::CohortGap; 0]);
-    assert!(
-        report
-            .uncounted
-            .contains(&BTreeSet::from([n("execution_failed")]))
+    assert_eq!(
+        report.outcome_sets,
+        BTreeSet::from([BTreeSet::from([n("pass")]), BTreeSet::from([n("fail")])])
     );
-    assert!(report.uncounted.contains(&BTreeSet::from([n("fail")])));
+    // Complementary outcomes leave no gap, so no result is reported as
+    // uncounted even though `fail` and `execution_failed` are named nowhere.
+    assert!(report.uncounted.is_empty());
 }
 
 #[test]
 fn rejects_invalid_members_and_fail_fast_declarations() {
     for (body, expected) in [
         (
-            "[summon.a]\ncommand=['true']\n[group.g]\nmembers=['missing']\noutcomes.ok={all='resolved'}",
+            "[summon.a]\ncommand=['true']\n[group.g]\nmembers=['missing']\noutcomes.ok={all={disposition='resolved'}}",
             "missing",
         ),
         (
@@ -46,7 +46,7 @@ fn rejects_invalid_members_and_fail_fast_declarations() {
             "stopped",
         ),
         (
-            "[summon.a]\ncommand=['true']\nambiguous_retry='unsafe'\n[group.g]\nmembers=['a']\nfail-fast={stop-on=['execution_failed']}\noutcomes.stop='stopped'",
+            "[summon.a]\ncommand=['true']\nambiguous_retry='unsafe'\n[group.g]\nmembers=['a']\nfail-fast={stop-on=[{disposition='execution_failed'}]}\noutcomes.stop='stopped'",
             "unsafe",
         ),
     ] {
@@ -59,21 +59,68 @@ fn rejects_invalid_members_and_fail_fast_declarations() {
     );
 }
 
-#[test]
-fn graph_rejects_overlapping_static_group_outcomes() {
-    let ritual = ritual(
-        "[summon.a]\ncommand=['true']\n[group.g]\nmembers=['a']\noutcomes.one={at-least=0,of='resolved'}\noutcomes.two={at-least=0,of='execution_failed'}",
-    );
-    assert!(giwri_ritual::ConsumerGraph::from_ritual(&ritual).is_err());
+fn parsed(body: &str) -> Result<ConsumerRitual, giwri_grammar::DefinitionError> {
+    let value: toml::Value =
+        toml::from_str(&format!("name='test'\nentries=['a']\n{body}")).unwrap();
+    ConsumerRitual::from_authored(&value, "ritual")
 }
 
 #[test]
-fn a_member_outcome_spelled_like_a_disposition_is_refused() {
-    let named = ritual(
-        "[summon.a]\ncommand=['true']\noutcomes.execution_failed={exit=1}\noutcomes.ok={exit=0}\n[group.g]\nmembers=['a']\noutcomes.done={all='ok'}",
+fn graph_accepts_overlapping_static_group_outcomes_and_refuses_trivial_thresholds() {
+    // Overlap is legal: both outcomes hold when the member resolves.
+    let overlapping = ritual(
+        "[summon.a]\ncommand=['true']\n[group.g]\nmembers=['a']\noutcomes.one={at-least=1,of={disposition='resolved'}}\noutcomes.two={all={disposition='resolved'}}",
     );
-    let error = analyze(&named, "g").unwrap_err();
-    assert!(error.to_string().contains("execution_failed"), "{error}");
+    let report = analyze(&overlapping, "g").unwrap();
+    assert!(
+        report
+            .outcome_sets
+            .contains(&BTreeSet::from([n("one"), n("two")]))
+    );
+    assert!(giwri_ritual::ConsumerGraph::from_ritual(&overlapping).is_ok());
+    // A zero threshold says nothing a plain dependency does not.
+    let error = parsed(
+        "[summon.a]\ncommand=['true']\n[group.g]\nmembers=['a']\noutcomes.one={at-least=0,of={disposition='resolved'}}\noutcomes.two={at-least=0,of={disposition='execution_failed'}}",
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "ritual.group.g.outcomes.one.at-least: invalid gate outcome: a zero threshold always holds or never does; depend on the cohort with no outcome condition instead"
+    );
+}
+
+#[test]
+fn an_outcome_spelled_like_a_disposition_is_refused_on_every_summon() {
+    // No group is needed: a bare name is always an authored label.
+    for body in [
+        "[summon.a]\ncommand=['true']\noutcomes.execution_failed={exit=1}\noutcomes.ok={exit=0}",
+        "[summon.a]\ncommand=['true']\noutcomes.execution_failed={exit=1}\noutcomes.ok={exit=0}\n[group.g]\nmembers=['a']\noutcomes.done={all='ok'}",
+    ] {
+        let error = parsed(body).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "ritual.summon.a.outcomes.execution_failed: invalid gate outcome: 'execution_failed' is a disposition name, reserved; choose another outcome name",
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_criterion_label_no_member_declares_is_refused() {
+    let unproducible = ritual(
+        "[summon.a]\ncommand=['true']\noutcomes.ok={exit=0}\n[group.g]\nmembers=['a']\noutcomes.done={all='okay'}",
+    );
+    assert_eq!(
+        giwri_ritual::ConsumerGraph::from_ritual(&unproducible).unwrap_err(),
+        ConsumerGraphError::InvalidCohort {
+            group: n("g"),
+            error: ConsumerCohortError::UnproducibleLabel(n("okay")),
+        }
+    );
+    assert_eq!(
+        ConsumerCohortError::UnproducibleLabel(n("okay")).to_string(),
+        "no member declares the outcome 'okay' a criterion counts"
+    );
 }
 
 #[test]
@@ -95,15 +142,21 @@ fn group_and_gather_outcomes_are_checked_over_every_population() {
     };
     for (body, accepted) in [
         (
-            "[gather.all]\nexpansion='site'\nmember-slot='result'\nslots.population={kind='collection'}\noutcomes.most={at-least='50%',of='resolved'}\noutcomes.few={fewer-than='50%',of='resolved'}",
+            "[gather.all]\nexpansion='site'\nmember-slot='result'\nslots.population={kind='collection'}\noutcomes.most={at-least='50%',of={disposition='resolved'}}\noutcomes.few={fewer-than='50%',of={disposition='resolved'}}",
             true,
         ),
         (
-            "[gather.all]\nexpansion='site'\nmember-slot='result'\nslots.population={kind='collection'}\noutcomes.most={at-least='50%',of='resolved'}\noutcomes.few={at-least='50%',of='execution_failed'}",
-            false,
+            // Overlapping outcomes are accepted.
+            "[gather.all]\nexpansion='site'\nmember-slot='result'\nslots.population={kind='collection'}\noutcomes.most={at-least='50%',of={disposition='resolved'}}\noutcomes.few={at-least='50%',of={disposition='execution_failed'}}",
+            true,
         ),
         (
-            "[group.all]\nmembers=['site']\nfail-fast={stop-on=['execution_failed']}\noutcomes.most={at-least=0,of='resolved'}\noutcomes.few={at-least=1,of='resolved'}",
+            "[group.all]\nmembers=['site']\nfail-fast={stop-on=[{disposition='execution_failed'}]}\noutcomes.most={at-least=1,of={disposition='resolved'}}\noutcomes.few={all={disposition='resolved'}}",
+            true,
+        ),
+        (
+            // The template declares no outcome, so no member produces `ok`.
+            "[gather.all]\nexpansion='site'\nmember-slot='result'\nslots.population={kind='collection'}\noutcomes.most={at-least='50%',of='ok'}",
             false,
         ),
     ] {
@@ -130,7 +183,7 @@ fn a_cohort_names_a_declared_expansion_and_template() {
     let gather = "[gather.all]\nexpansion='site'\nmember-slot='result'\nslots.population={kind='collection'}\n";
     let start = "[summon.a]\ncommand=['true']\nslots.items={kind='collection',path='/out'}\n";
     let worker = "[summon.worker]\ncommand=['true']\ninput=[{from='expansion.item',target='/item',access='read'}]\nslots.result={kind='file',path='/out'}\n";
-    let group = "[group.g]\nmembers=['site']\nfail-fast={stop-on=['execution_failed']}\noutcomes.ok={all='resolved'}\n";
+    let group = "[group.g]\nmembers=['site']\nfail-fast={stop-on=[{disposition='execution_failed'}]}\noutcomes.ok={all={disposition='resolved'}}\n";
     assert_eq!(
         refused(&format!("{start}{site}{group}")),
         variant(&ConsumerGraphError::UnknownNode(ConsumerGraphNode::Named(
@@ -138,7 +191,9 @@ fn a_cohort_names_a_declared_expansion_and_template() {
         )))
     );
     assert_eq!(
-        refused(&format!("{start}{gather}outcomes.ok={{all='resolved'}}")),
+        refused(&format!(
+            "{start}{gather}outcomes.ok={{all={{disposition='resolved'}}}}"
+        )),
         variant(&ConsumerGraphError::UnknownNode(ConsumerGraphNode::Named(
             n("x")
         )))
@@ -150,7 +205,7 @@ fn a_cohort_names_a_declared_expansion_and_template() {
     );
     assert_eq!(
         refused(
-            &format!("{populated}{group}{gather}outcomes.ok={{all='resolved'}}\n[runtime.r]")
+            &format!("{populated}{group}{gather}outcomes.ok={{all={{disposition='resolved'}}}}\n[runtime.r]")
                 .replace("[summon.worker]", "[summon.worker]\nruntime='r'")
         ),
         variant(&ConsumerGraphError::GatherOutcomesUnderFailFast(n("x")))
@@ -160,15 +215,19 @@ fn a_cohort_names_a_declared_expansion_and_template() {
 #[test]
 fn each_unanalyzable_member_is_refused_by_name() {
     let site = "[summon.source]\ncommand=['true']\nslots.items={kind='collection',path='/out'}\n[summon.worker]\ncommand=['true']\ninput=[{from='expansion.item',target='/item',access='read'}]\n[expansion.site]\ntemplate='worker'\ncollection='source.items'\nkey='id'\n";
-    let fenced = "fail-fast={stop-on=['execution_failed']}\noutcomes.stop='stopped'";
+    let fenced = "fail-fast={stop-on=[{disposition='execution_failed'}]}\noutcomes.stop='stopped'";
     for (body, expected, message) in [
         (
-            format!("{site}[group.g]\nmembers=['worker']\noutcomes.ok={{all='resolved'}}"),
+            format!(
+                "{site}[group.g]\nmembers=['worker']\noutcomes.ok={{all={{disposition='resolved'}}}}"
+            ),
             ConsumerCohortError::TemplateMember(n("worker")),
             "template 'worker' must be grouped through its expansion site",
         ),
         (
-            format!("{site}[group.g]\nmembers=['site']\noutcomes.ok={{all='resolved'}}"),
+            format!(
+                "{site}[group.g]\nmembers=['site']\noutcomes.ok={{all={{disposition='resolved'}}}}"
+            ),
             ConsumerCohortError::ExpansionMember(n("site")),
             "expansion 'site' requires a population range",
         ),
@@ -207,7 +266,7 @@ fn each_unanalyzable_member_is_refused_by_name() {
 #[test]
 fn a_capture_member_needs_no_runtime_to_be_fenced() {
     let ritual = ritual(
-        "[summon.a]\ncapture={source='external/'}\nslots.snapshot={kind='tree'}\n[group.g]\nmembers=['a']\nfail-fast={stop-on=['execution_failed']}\noutcomes.stop='stopped'\noutcomes.ok={all='resolved'}",
+        "[summon.a]\ncapture={source='external/'}\nslots.snapshot={kind='tree'}\n[group.g]\nmembers=['a']\nfail-fast={stop-on=[{disposition='execution_failed'}]}\noutcomes.stop='stopped'\noutcomes.ok={all={disposition='resolved'}}",
     );
     assert!(analyze(&ritual, "g").is_ok());
 }
@@ -216,18 +275,22 @@ fn a_capture_member_needs_no_runtime_to_be_fenced() {
 fn cohort_compilation_refuses_each_unmodelled_membership() {
     use giwri_ritual::{ConsumerCohortModelError, compile_consumer_cohorts};
     let site = "[summon.source]\ncommand=['true']\nslots.items={kind='collection',path='/out'}\n[summon.worker]\ncommand=['true']\ninput=[{from='expansion.item',target='/item',access='read'}]\n[expansion.site]\ntemplate='worker'\ncollection='source.items'\nkey='id'\n";
-    let fenced = "fail-fast={stop-on=['execution_failed']}\noutcomes.stop='stopped'";
+    let fenced = "fail-fast={stop-on=[{disposition='execution_failed'}]}\noutcomes.stop='stopped'";
     for (body, expected) in [
         (
             format!("{site}[group.g]\nmembers=['site','source']\n{fenced}"),
             ConsumerCohortModelError::InvalidExpansionGroup(n("g")),
         ),
         (
-            format!("{site}[group.g]\nmembers=['site']\noutcomes.ok={{all='resolved'}}"),
+            format!(
+                "{site}[group.g]\nmembers=['site']\noutcomes.ok={{all={{disposition='resolved'}}}}"
+            ),
             ConsumerCohortModelError::InvalidExpansionGroup(n("g")),
         ),
         (
-            format!("{site}[group.g]\nmembers=['worker']\noutcomes.ok={{all='resolved'}}"),
+            format!(
+                "{site}[group.g]\nmembers=['worker']\noutcomes.ok={{all={{disposition='resolved'}}}}"
+            ),
             ConsumerCohortModelError::TemplateMember(n("worker")),
         ),
         (
