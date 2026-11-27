@@ -122,7 +122,7 @@ pub use consumer_topology::{
     TopologyCondition, TopologyCoverage, TopologyDiagnostic, TopologyEdge, TopologyEdgeKind,
     TopologyExit, TopologyFailFast, TopologyLeaf, TopologyLoop, TopologyNode, TopologyNodeKind,
     TopologyOutcomes, TopologyProducer, TopologyReport, TopologyRole, TopologyTest,
-    TopologyThreshold,
+    TopologyThreshold, condition_record,
 };
 pub use declaration_normalization::{
     normalized_argument_definition_record, normalized_argument_definitions_record,

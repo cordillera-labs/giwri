@@ -36,9 +36,40 @@ pub struct SettledResult {
     pub labels: Option<BTreeSet<Name>>,
     /// The slots it resolved.
     pub slots: BTreeSet<Name>,
+    /// Which of its node's value, detail and attempt tests
+    /// ([`giwri_ritual::PlanNode::tests`]) it satisfies.
+    pub tests: BTreeSet<usize>,
+    /// The slots whose candidates a failed attempt retained as evidence.
+    pub evidence: BTreeSet<Name>,
 }
 
 impl SettledResult {
+    /// A fact that is resolved by being recorded: an `Exhaustion`, or a
+    /// cohort result with its outcome set.
+    #[must_use]
+    pub const fn recorded(labels: Option<BTreeSet<Name>>) -> Self {
+        Self {
+            disposition: Disposition::Resolved,
+            labels,
+            slots: BTreeSet::new(),
+            tests: BTreeSet::new(),
+            evidence: BTreeSet::new(),
+        }
+    }
+
+    /// A failure, or a cancellation, with nothing to offer its readers but
+    /// what the caller adds.
+    #[must_use]
+    pub const fn failed(disposition: Disposition) -> Self {
+        Self {
+            disposition,
+            labels: None,
+            slots: BTreeSet::new(),
+            tests: BTreeSet::new(),
+            evidence: BTreeSet::new(),
+        }
+    }
+
     fn has_label(&self, label: &Name) -> bool {
         self.labels
             .as_ref()
@@ -91,6 +122,9 @@ pub struct ConsumerFact {
     /// Its result, once settled. An `Exhaustion` or `GroupResult` is settled
     /// when recorded.
     pub result: Option<SettledResult>,
+    /// A loop entry's state selections, in declared order: the source fact,
+    /// or `None` for a value fixed before any producer ran.
+    pub states: Vec<Option<RecordId>>,
 }
 
 /// Why the scheduler cannot continue soundly.
@@ -334,8 +368,11 @@ pub struct PlannedAdmission {
     pub anchors: Vec<RecordId>,
     /// The fact each atom of the alternative was evaluated on.
     pub evidence: Vec<RecordId>,
-    /// Every input, pinned.
+    /// Every input, pinned: the authored inputs, then stdin.
     pub inputs: Vec<PinnedInput>,
+    /// A loop entry's state selections, in declared order, as
+    /// [`PinnedInput::Fact`] or [`PinnedInput::Given`].
+    pub states: Vec<PinnedInput>,
 }
 
 /// One fact the step decided to record.
@@ -391,8 +428,7 @@ impl<'plan> ConsumerScheduler<'plan> {
     /// # Errors
     ///
     /// Refuses what this runtime cannot execute soundly: expansion sites and
-    /// Gathers, loop state, evidence inputs, observed-value atoms, and a
-    /// budget list that does not match the loops.
+    /// Gathers, and a budget list that does not match the loops.
     pub fn new(
         plan: &'plan ConsumerExecutionPlan,
         budgets: Vec<u32>,
@@ -402,41 +438,15 @@ impl<'plan> ConsumerScheduler<'plan> {
                 "a loop without a positive visit budget".to_owned(),
             ));
         }
-        for node in plan.nodes() {
-            let refusal = |what: &str| {
-                Err(AdmissionFault::Unsupported(format!(
-                    "{what} ('{}')",
-                    node.name
-                )))
-            };
-            if matches!(node.kind, PlanNodeKind::Site | PlanNodeKind::Gather) {
-                return refusal("expansions");
-            }
-            // A continuation-only member is consumed only by back edges, so
-            // it exists only where loop state reads it (`previous`): every
-            // other loop member reaches a back producer by a forward edge,
-            // and an `again` producer also anchors the loop's exhaustion.
-            // Refusing state therefore refuses every continuation-only
-            // member, and this scheduler never has to defer one.
-            if !node.states.is_empty() || node.runs_only_when_continuing {
-                return refusal("loop state");
-            }
-            if node
-                .inputs
-                .iter()
-                .any(|input| matches!(input.source, PlanSource::Evidence(_) | PlanSource::State(_)))
-            {
-                return refusal("evidence or state inputs");
-            }
-            if node
-                .first
-                .iter()
-                .chain(&node.again)
-                .flat_map(|alternative| &alternative.atoms)
-                .any(|atom| atom.test == PlanTest::Observed)
-            {
-                return refusal("value, detail or attempt conditions");
-            }
+        if let Some(node) = plan
+            .nodes()
+            .iter()
+            .find(|node| matches!(node.kind, PlanNodeKind::Site | PlanNodeKind::Gather))
+        {
+            return Err(AdmissionFault::Unsupported(format!(
+                "expansions ('{}')",
+                node.name
+            )));
         }
         Ok(Self { plan, budgets })
     }
@@ -654,7 +664,8 @@ impl<'plan> ConsumerScheduler<'plan> {
             let holds = match &atom.test {
                 PlanTest::Labels(labels) => labels.iter().any(|label| result.has_label(label)),
                 PlanTest::Disposition(disposition) => result.disposition == *disposition,
-                PlanTest::Settled | PlanTest::Observed => true,
+                PlanTest::Observed(test) => result.tests.contains(test),
+                PlanTest::Settled => true,
             };
             if !holds {
                 return Ok(None);
@@ -893,7 +904,16 @@ impl<'plan> ConsumerScheduler<'plan> {
             else {
                 continue;
             };
-            let Some(inputs) = self.pin_inputs(facts, consumer, scope, &anchors)? else {
+            // §4.4: a continuation-only member runs only when its visit
+            // continues — an `again` alternative held at the decision point
+            // and the visit is not final.
+            if node.runs_only_when_continuing && !self.continues(facts, scope)? {
+                continue;
+            }
+            let Some(states) = self.select_states(facts, consumer, kind, scope, &anchors)? else {
+                continue;
+            };
+            let Some(inputs) = self.pin_inputs(facts, consumer, scope, &anchors, &states)? else {
                 continue;
             };
             batch.keys.insert(key);
@@ -910,17 +930,79 @@ impl<'plan> ConsumerScheduler<'plan> {
                     anchors,
                     evidence,
                     inputs,
+                    states,
                 }));
         }
         Ok(())
     }
 
+    /// Whether the visit `scope` ends with continues: its loop's `again`
+    /// held at the decision point, and the visit is not its last.
+    fn continues(
+        &self,
+        facts: &AdmissionProjection,
+        scope: &[(usize, u32)],
+    ) -> Result<bool, AdmissionFault> {
+        let (loop_index, ordinal) = *scope
+            .last()
+            .expect("a continuation-only member lives in a visit of its loop");
+        Ok(ordinal < self.budgets[loop_index]
+            && self.again_holds(facts, loop_index, scope)?.is_some())
+    }
+
+    /// A loop entry's state for the visit being admitted (§4.4): `initial`
+    /// on visit 1, `previous` from the visit before on every later one,
+    /// each the latest fact on the walk. `None` while a selected slot is
+    /// not resolved, which leaves the visit unadmitted.
+    fn select_states(
+        &self,
+        facts: &AdmissionProjection,
+        consumer: usize,
+        kind: AdmissionKind,
+        scope: &[(usize, u32)],
+        anchors: &[RecordId],
+    ) -> Result<Option<Vec<PinnedInput>>, AdmissionFault> {
+        let mut selected = Vec::new();
+        for state in &self.node(consumer).states {
+            let source = if kind == AdmissionKind::Again {
+                &state.previous
+            } else {
+                &state.initial
+            };
+            let PlanSource::Slot(producer, slot) = source else {
+                // Validation allows only an invocation value or the project
+                // Capture besides a slot, and only as `initial`.
+                selected.push(PinnedInput::Given);
+                continue;
+            };
+            let found = self.walk(facts, *producer, scope, anchors)?.filter(|fact| {
+                facts
+                    .settled_result(*fact)
+                    .is_some_and(|result| result.slots.contains(slot))
+            });
+            let Some(fact) = found else {
+                return Ok(None);
+            };
+            selected.push(PinnedInput::Fact {
+                fact,
+                resolution: InputResolution::between(&facts.facts[&fact].scope, scope),
+                guard: None,
+            });
+        }
+        Ok(Some(selected))
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "every source kind's pinning rule is read side by side, as the reference model states them"
+    )]
     fn pin_inputs(
         &self,
         facts: &AdmissionProjection,
         consumer: usize,
         scope: &[(usize, u32)],
         anchors: &[RecordId],
+        states: &[PinnedInput],
     ) -> Result<Option<Vec<PinnedInput>>, AdmissionFault> {
         let node = self.node(consumer);
         let mut pinned = Vec::with_capacity(node.inputs.len());
@@ -992,8 +1074,37 @@ impl<'plan> ConsumerScheduler<'plan> {
                         })
                     })
                 }
-                // Evidence and state sources are refused when the scheduler is
-                // built, so only slot and disposition reads reach this arm.
+                PlanSource::State(entry, name) if *entry == consumer => {
+                    let index = node
+                        .states
+                        .iter()
+                        .position(|state| &state.name == name)
+                        .expect("validation resolves a state read to a declared state");
+                    Resolved::Present(states[index].clone())
+                }
+                PlanSource::State(entry, name) => {
+                    let index = self
+                        .node(*entry)
+                        .states
+                        .iter()
+                        .position(|state| &state.name == name)
+                        .expect("validation resolves a state read to a declared state");
+                    self.walk(facts, *entry, scope, anchors)?
+                        .map_or(Resolved::Absent, |visit| {
+                            Resolved::Present(facts.facts[&visit].states[index].map_or(
+                                PinnedInput::Given,
+                                |fact| PinnedInput::Fact {
+                                    fact,
+                                    resolution: InputResolution::between(
+                                        &facts.facts[&fact].scope,
+                                        scope,
+                                    ),
+                                    guard: None,
+                                },
+                            ))
+                        })
+                }
+                // Only slot, disposition and evidence reads reach this arm.
                 source => {
                     let producer = source
                         .producer()
@@ -1004,6 +1115,11 @@ impl<'plan> ConsumerScheduler<'plan> {
                             (_, None) => Resolved::Pending,
                             (PlanSource::Slot(_, slot), Some(result))
                                 if !result.slots.contains(slot) =>
+                            {
+                                Resolved::Absent
+                            }
+                            (PlanSource::Evidence(_, slot), Some(result))
+                                if !result.evidence.contains(slot) =>
                             {
                                 Resolved::Absent
                             }
@@ -1046,7 +1162,7 @@ impl ConsumerDecision {
         match self {
             Self::Admit(admission) => {
                 let mut reads = Vec::new();
-                for input in &admission.inputs {
+                for input in admission.inputs.iter().chain(&admission.states) {
                     let (fact, guard) = match input {
                         PinnedInput::Fact { fact, guard, .. } => (Some(*fact), guard.as_ref()),
                         PinnedInput::Absent { guard } => (None, guard.as_ref()),
@@ -1065,6 +1181,14 @@ impl ConsumerDecision {
                     anchors: admission.anchors.clone(),
                     reads,
                     result: None,
+                    states: admission
+                        .states
+                        .iter()
+                        .map(|state| match state {
+                            PinnedInput::Fact { fact, .. } => Some(*fact),
+                            _ => None,
+                        })
+                        .collect(),
                 })
             }
             Self::Exhaust {
@@ -1078,11 +1202,8 @@ impl ConsumerDecision {
                 scope: scope.clone(),
                 anchors: anchors.clone(),
                 reads: Vec::new(),
-                result: Some(SettledResult {
-                    disposition: Disposition::Resolved,
-                    labels: None,
-                    slots: BTreeSet::new(),
-                }),
+                result: Some(SettledResult::recorded(None)),
+                states: Vec::new(),
             }),
             Self::Stop { .. } => None,
             Self::Cohort {
@@ -1098,6 +1219,7 @@ impl ConsumerDecision {
                 anchors: anchors.clone(),
                 reads: members.clone(),
                 result: Some(cohort_result(outcomes.iter().cloned())),
+                states: Vec::new(),
             }),
         }
     }
@@ -1107,11 +1229,7 @@ impl ConsumerDecision {
 /// labels; an empty set is a resolution with no label.
 #[must_use]
 pub fn cohort_result(outcomes: impl IntoIterator<Item = Name>) -> SettledResult {
-    SettledResult {
-        disposition: Disposition::Resolved,
-        labels: Some(outcomes.into_iter().collect()),
-        slots: BTreeSet::new(),
-    }
+    SettledResult::recorded(Some(outcomes.into_iter().collect()))
 }
 
 /// Distinct anchors in canonical (rendered) order.

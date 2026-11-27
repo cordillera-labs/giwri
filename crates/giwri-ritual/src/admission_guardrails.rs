@@ -30,7 +30,7 @@ pub(crate) fn check_guardrails(
 /// for certain only when the whole group resolved alike.
 fn check_member_reads(model: &AdmissionModel, node: usize, refusals: &mut Vec<ConsumerRefusal>) {
     for input in &model.nodes[node].inputs {
-        let (ModelSource::Slot(producer, _) | ModelSource::Evidence(producer)) = input.source
+        let (ModelSource::Slot(producer, _) | ModelSource::Evidence(producer, _)) = input.source
         else {
             continue;
         };

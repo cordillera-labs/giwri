@@ -172,9 +172,12 @@ pub(crate) fn input_contract(
                 // producer is a Summon when it is neither cohort nor site.
                 let exists = expansion
                     || if cohort {
-                        matches!(field.as_str(), "outcomes" | "n")
+                        matches!(field.as_str(), "outcomes" | "n" | "schema")
                     } else {
-                        matches!(field.as_str(), "disposition" | "outcome" | "detail")
+                        matches!(
+                            field.as_str(),
+                            "disposition" | "outcomes" | "detail" | "schema"
+                        )
                     };
                 if !exists {
                     return Err("unknown disposition field");

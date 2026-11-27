@@ -116,7 +116,7 @@ fn delivered_sources_that_carry_a_contract_are_accepted() {
     for body in [
         "input=[{evidence-from='source.flag',env='FLAG'}]",
         "input=[{from='site.disposition.anything',target='/in',access='read'}]",
-        "input=[{from='source.disposition.outcome',target='/in',access='read'}]",
+        "input=[{from='source.disposition.outcomes',target='/in',access='read'}]",
     ] {
         assert_eq!(inputs(body), Ok(()), "{body}");
     }

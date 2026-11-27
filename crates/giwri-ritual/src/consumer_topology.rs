@@ -27,6 +27,14 @@ use std::collections::BTreeMap;
 /// What a node is in the dependency graph.
 pub use crate::admission_model::NodeKind as TopologyNodeKind;
 
+/// The canonical record of one normalized admission condition, as the
+/// topology spells it: its producer and its test. A condition on a value
+/// fixed before any node runs has none; validation refuses those.
+#[must_use]
+pub fn condition_record(condition: &crate::AdmissionCondition) -> Option<CanonicalJson> {
+    conditions::condition(condition).map(|condition| conditions::record(&condition))
+}
+
 /// The static topology of one validated Ritual. Every list is in a canonical
 /// order: by id, or by the canonical bytes of what it holds.
 #[derive(Debug, Clone, PartialEq)]

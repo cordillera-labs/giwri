@@ -18,12 +18,12 @@ use crate::cli_error::GiwriError;
 use crate::content_substrate::open_content_substrate_anchored;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use giwri_domain::{
-    ActivationId, CanonicalJson, ClockQuality, DigestDomain, Disposition, ExecutionContinuationId,
+    ActivationId, CanonicalJson, ClockQuality, ContentDigest, Disposition, ExecutionContinuationId,
     ExecutorInstanceId, ObservationTimestamp, RecordId, RecordKind,
 };
 use giwri_engine::consumer_admission::{
-    AdmissionProjection, ConsumerDecision, ConsumerScheduler, PinnedInput, PlannedAdmission,
-    SettledResult, VisitPath, cohort_result,
+    AdmissionProjection, ConsumerDecision, ConsumerScheduler, FactFamily, PinnedInput,
+    PlannedAdmission, SettledResult, VisitPath, cohort_result,
 };
 use giwri_engine::{
     ActivationOutcome, ActivationPlan, ActivationRecord, AdmissionKind, AdmissionParts,
@@ -44,6 +44,7 @@ use giwri_protocol::MachineWarning;
 use giwri_ritual::{ConsumerDocumentIdentity, ConsumerExecutionPlan, ValidatedConsumerRitual};
 use giwri_sandbox::Sandbox as _;
 use giwri_store::{ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore};
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 
@@ -136,14 +137,29 @@ fn refuse_unsupported(
                 "Capture and Publish Summons on the 0.6 surface",
             ));
         }
+        if summon
+            .control
+            .inputs
+            .iter()
+            .any(|input| match &input.source {
+                ConsumerInputSource::Evidence(reference) => {
+                    input.delivery.materialized().is_none()
+                        || ritual.summons[&reference.producer].slots[&reference.slot].kind
+                            == SlotKind::Collection
+                }
+                ConsumerInputSource::Semantic(_) => false,
+            })
+        {
+            return Err(unsupported(
+                &location,
+                "retained evidence delivered by environment, or of a collection slot",
+            ));
+        }
         if summon.reuse == Some(giwri_grammar::ReusePolicy::Exact) {
             return Err(unsupported(
                 &location,
                 "exact reuse on the 0.6 surface, whose key does not yet bind the outcome contract",
             ));
-        }
-        if summon.control.stdin.is_some() {
-            return Err(unsupported(&location, "stdin delivery on the 0.6 surface"));
         }
     }
     Ok(())
@@ -288,6 +304,10 @@ pub(super) fn run(
         queue: VecDeque::new(),
         visits_report: Vec::new(),
         stops: HashMap::new(),
+        attempts: HashMap::new(),
+        invocation: &invocation_values,
+        invocation_record: invocation_record.id(),
+        capture: (admission.observation, admission.tree),
     };
     driver.run(&executor, invocation.max_in_flight)?;
     let (successes, failures, pending) = driver.facts.leaves();
@@ -377,6 +397,13 @@ struct Driver<'r, 'e> {
     visits_report: Vec<AwakenVisit>,
     /// Each stopped group occurrence's `GroupStop`.
     stops: HashMap<(usize, VisitPath, Vec<RecordId>), RecordId>,
+    /// The governing `WakingResult` of each attempted Activation.
+    attempts: HashMap<RecordId, Governing>,
+    /// The invocation values the root pinned, and their record.
+    invocation: &'e InvocationValues,
+    invocation_record: RecordId,
+    /// The admission Capture's observation and tree: `project.capture`.
+    capture: (RecordId, ContentDigest),
 }
 
 impl Driver<'_, '_> {
@@ -606,14 +633,7 @@ impl Driver<'_, '_> {
             created: None,
         });
         self.facts
-            .settle(
-                member,
-                SettledResult {
-                    disposition: Disposition::Cancelled,
-                    labels: None,
-                    slots: std::collections::BTreeSet::new(),
-                },
-            )
+            .settle(member, SettledResult::failed(Disposition::Cancelled))
             .at("Ritual")
     }
 
@@ -720,9 +740,26 @@ impl Driver<'_, '_> {
         self.settle_cancelled(member, fate, attempted)
     }
 
-    fn evidence(&self, fact: RecordId) -> Result<AdmittedEvidence, GiwriError> {
-        let made = match fact.kind() {
-            RecordKind::Activation => AdmittedEvidence::settled(fact, self.fates[&fact].0),
+    /// The evidence one condition was evaluated on: the fact, its settling
+    /// fate, and for a detail or attempt test the governing `WakingResult`
+    /// it read (which such a test needs in order to hold).
+    fn evidence(
+        &self,
+        condition: &giwri_ritual::AdmissionCondition,
+        fact: RecordId,
+    ) -> Result<AdmittedEvidence, GiwriError> {
+        let observed = matches!(
+            condition,
+            giwri_ritual::AdmissionCondition::Disposition { detail, attempt, .. }
+                if detail.is_some() || attempt.is_some()
+        );
+        let made = match (fact.kind(), observed) {
+            (RecordKind::Activation, true) => AdmittedEvidence::observed(
+                fact,
+                self.fates[&fact].0,
+                self.attempts[&fact].routing.id(),
+            ),
+            (RecordKind::Activation, false) => AdmittedEvidence::settled(fact, self.fates[&fact].0),
             _ => AdmittedEvidence::recorded(fact),
         };
         made.at("Ritual")
@@ -796,10 +833,11 @@ impl Driver<'_, '_> {
         let conditions = conditions
             .filter(|conditions| conditions.len() == admission.evidence.len())
             .expect("the scheduler admits only on the outcome, disposition and exhaustion atoms it holds evidence for");
-        let evidence = admission
-            .evidence
+        let evidence = alternative
+            .conditions
             .iter()
-            .map(|fact| self.evidence(*fact))
+            .zip(&admission.evidence)
+            .map(|(condition, fact)| self.evidence(condition, *fact))
             .collect::<Result<Vec<_>, _>>()?;
         let record_key = AdmissionRecordKey::new(
             self.continuation_record.id(),
@@ -870,6 +908,9 @@ impl Driver<'_, '_> {
             view,
         )
         .with_environment_additions(plan_values.typed.environment());
+        if let Some(stdin) = set.stdin() {
+            plan = plan.reading(stdin.value().content());
+        }
         if let Some(outcomes) = &summon.control.outcomes {
             plan = plan.classified_by(
                 OutcomeContract::new(&summon.slots, outcomes.clone()).refused_at(&location)?,
@@ -883,12 +924,13 @@ impl Driver<'_, '_> {
         Ok(activation_id)
     }
 
-    /// Build the input set one admission pinned: ordinary values from
-    /// producers' resolutions, typed deliveries for visit and invocation
-    /// values, and the positional admission member.
+    /// Build the input set one admission pinned: whole slot and Capture
+    /// values as ordinary inputs, every other value as its own typed
+    /// delivery, stdin, and the positional admission member (the inputs in
+    /// authored order, then stdin).
     #[expect(
         clippy::too_many_lines,
-        reason = "every pinned position kind becomes its input value and its durable pin together"
+        reason = "each input position's pin, value and delivery route is read in one pass"
     )]
     fn inputs(
         &self,
@@ -898,199 +940,491 @@ impl Driver<'_, '_> {
         minted: Option<&LoopVisitRecord>,
     ) -> Result<(giwri_engine::ResolvedInputSet, PlanValues), GiwriError> {
         let location = self.location(admission.node);
-        let mut routed = Vec::new();
-        let mut pins = Vec::new();
-        let mut typed_declarations = Vec::new();
-        let mut supplied = Vec::new();
-        let mut read: Vec<(SemanticValueSource, u32, RecordId)> = Vec::new();
-        let mut targets = Vec::new();
-        for (input, pinned) in summon.control.inputs.iter().zip(&admission.inputs) {
-            let guard = |proof: &giwri_engine::consumer_admission::GuardProof| InputGuardProof {
-                classifier: proof.classifier,
-                classification: self.fates[&proof.classifier].0,
-                label: proof.label.clone(),
-                selected: proof.selected,
-            };
-            match pinned {
-                PinnedInput::Fact {
-                    fact,
-                    resolution,
-                    guard: proof,
-                } => {
-                    // Evidence inputs never get here: the scheduler refuses
-                    // them when it is built.
-                    let (
-                        ConsumerInputSource::Semantic(giwri_grammar::AdmissionValuePath {
-                            source: AdmissionValueSource::Slot(reference),
-                            ..
-                        }),
-                        InputDelivery::Materialized { target, access },
-                    ) = (&input.source, &input.delivery)
-                    else {
-                        return Err(unsupported(
-                            &location,
-                            "a disposition read or an environment-delivered slot",
-                        ));
-                    };
-                    targets.push(target.clone());
-                    routed.push(self.routed(&location, *fact, reference, target, *access)?);
-                    pins.push(AdmittedInput::Value {
-                        fact: *fact,
-                        resolution: *resolution,
-                        guard: proof.as_ref().map(guard),
-                    });
-                }
-                PinnedInput::Absent { guard: proof } => pins.push(AdmittedInput::Absent {
-                    guard: proof.as_ref().map(guard),
-                }),
-                PinnedInput::Given
-                | PinnedInput::VisitNumber { .. }
-                | PinnedInput::VisitLimit(_) => {
-                    let (source, value, record) = match pinned {
-                        PinnedInput::VisitNumber { number, visit } => {
-                            let record = minted
-                                .filter(|_| *visit == admission.scope)
-                                .map_or_else(|| self.visits[visit].id(), LoopVisitRecord::id);
-                            pins.push(AdmittedInput::VisitNumber {
-                                number: *number,
-                                visit: record,
-                            });
-                            (
-                                SemanticValueSource::Visit(VisitValue::Number),
-                                *number,
-                                record,
-                            )
-                        }
-                        PinnedInput::VisitLimit(limit) => {
-                            pins.push(AdmittedInput::VisitLimit(*limit));
-                            let record = minted.map_or_else(
-                                || {
-                                    *self
-                                        .visit_ids(&admission.scope)
-                                        .last()
-                                        .expect("a visit limit is read inside its loop")
-                                },
-                                LoopVisitRecord::id,
-                            );
-                            (
-                                SemanticValueSource::Visit(VisitValue::MaxVisits),
-                                *limit,
-                                record,
-                            )
-                        }
-                        _ => {
-                            return Err(unsupported(
-                                &location,
-                                "invocation and project values as 0.6 inputs",
-                            ));
-                        }
-                    };
-                    typed_declarations.push(TypedInput {
-                        source: InputValueSource::Semantic(source.clone()),
-                        delivery: input.delivery.clone(),
-                    });
-                    // The typed-delivery layer names a visit value without
-                    // its loop, so one Summon reads each value once.
-                    if let Some(seen) = read.iter().find(|seen| seen.0 == source) {
-                        if *seen != (source, value, record) {
-                            return Err(unsupported(
-                                &location,
-                                "visit values of two different loops in one Summon",
-                            ));
-                        }
-                        continue;
-                    }
-                    read.push((source.clone(), value, record));
-                    let value = CanonicalJson::saturating_integer(i128::from(value));
-                    self.content
-                        .preserve(DigestDomain::JsonValue, &value.to_canonical_bytes())
-                        .at(&location)?;
-                    supplied.push(
-                        giwri_engine::VerifiedTypedValue::json(
-                            source.clone(),
-                            record,
-                            value,
-                            giwri_grammar::JsonShape::Integer {
-                                min: 1,
-                                max: i64::from(giwri_engine::MAX_LOOP_VISITS),
-                            },
-                        )
-                        .at(&location)?,
-                    );
-                }
-            }
-        }
         let runtime = giwri_ritual::consumer_effective_runtime(
             self.ritual,
             &self.plan.nodes()[admission.node].name,
         )
         .expect("consumer validation resolves every Summon's Runtime");
-        let typed = giwri_engine::prepare_typed_inputs(
-            self.content,
-            &typed_declarations,
-            None,
-            &supplied,
-            &runtime.definition().env,
-            &[],
-            &targets,
-        )
-        .at(&location)?;
-        let set = resolve_inputs(self.content, activation, &routed, None)
+        let positions = summon
+            .control
+            .inputs
+            .iter()
+            .map(|input| (Cow::Borrowed(&input.source), Some(&input.delivery)))
+            .chain(summon.control.stdin.iter().map(|stdin| {
+                (
+                    Cow::Owned(ConsumerInputSource::Semantic(stdin.source.clone())),
+                    None,
+                )
+            }));
+        let mut routed = Vec::new();
+        let mut stdin = None;
+        let mut pins = Vec::with_capacity(admission.inputs.len());
+        let mut typed = Vec::new();
+        let mut targets = Vec::new();
+        for ((source, delivery), pinned) in positions.zip(&admission.inputs) {
+            pins.push(self.pin(pinned, admission, minted));
+            let Some(value) =
+                self.supplied(&location, &source, pinned, delivery, admission, minted)?
+            else {
+                continue;
+            };
+            match (value, delivery) {
+                (Supplied::Routed(supply), None) => {
+                    stdin = Some(
+                        giwri_engine::ResolvedStdin::new(supply.slot().clone(), &supply)
+                            .expect("the declaration and its supply name one slot"),
+                    );
+                }
+                (Supplied::Routed(supply), Some(delivery)) => {
+                    let (target, access) = delivery.materialized().expect(
+                        "validation delivers only a constrained JSON scalar by environment, which is typed",
+                    );
+                    targets.push(target.clone());
+                    routed.push(
+                        RoutedInput::new(
+                            giwri_ritual::EdgeBinding {
+                                slot: supply.slot().clone(),
+                                source: supply.source(),
+                                target: target.clone(),
+                                access,
+                            },
+                            supply,
+                        )
+                        .expect("the binding and its supply name one source and slot"),
+                    );
+                }
+                (Supplied::Typed(value), delivery) => typed.push((
+                    TypedInput {
+                        source: InputValueSource::Semantic(value.source().clone()),
+                        delivery: delivery
+                            .expect("validation lets stdin read only a file, an ordinary input")
+                            .clone(),
+                    },
+                    value,
+                )),
+            }
+        }
+        // Each typed value is prepared on its own: one source may supply two
+        // values here (the visit ordinals of two loops, two fields of one
+        // slot), and validation has already refused colliding destinations.
+        let mut prepared = giwri_engine::PreparedTypedInputs::default();
+        let mut typed_declarations = Vec::with_capacity(typed.len());
+        for (declaration, value) in typed {
+            prepared.absorb(
+                giwri_engine::prepare_typed_inputs(
+                    self.content,
+                    std::slice::from_ref(&declaration),
+                    None,
+                    &[value],
+                    &runtime.definition().env,
+                    &[],
+                    &targets,
+                )
+                .at(&location)?,
+            );
+            typed_declarations.push(declaration);
+        }
+        let set = resolve_inputs(self.content, activation, &routed, stdin)
             .at(&location)?
             .coherent()
             .expect("validation refuses inputs whose targets overlap, so none can contradict");
+        pins.extend(
+            admission
+                .states
+                .iter()
+                .map(|state| self.pin(state, admission, minted)),
+        );
         let set = set
-            .with_typed_deliveries(typed.provenance().to_vec())
+            .with_typed_deliveries(prepared.provenance().to_vec())
             .in_continuation(self.continuation)
             .with_admission(pins)
             .at(&location)?;
         Ok((
             set,
             PlanValues {
-                typed,
+                typed: prepared,
                 typed_declarations,
             },
         ))
     }
 
-    fn routed(
+    /// The durable pin of one position.
+    fn pin(
+        &self,
+        pinned: &PinnedInput,
+        admission: &PlannedAdmission,
+        minted: Option<&LoopVisitRecord>,
+    ) -> AdmittedInput {
+        let guard = |proof: &giwri_engine::consumer_admission::GuardProof| InputGuardProof {
+            classifier: proof.classifier,
+            classification: self.fates[&proof.classifier].0,
+            label: proof.label.clone(),
+            selected: proof.selected,
+        };
+        match pinned {
+            PinnedInput::Fact {
+                fact,
+                resolution,
+                guard: proof,
+            } => AdmittedInput::Value {
+                fact: *fact,
+                resolution: *resolution,
+                guard: proof.as_ref().map(guard),
+            },
+            PinnedInput::Absent { guard: proof } => AdmittedInput::Absent {
+                guard: proof.as_ref().map(guard),
+            },
+            PinnedInput::Given => AdmittedInput::Given,
+            PinnedInput::VisitNumber { number, visit } => AdmittedInput::VisitNumber {
+                number: *number,
+                visit: self.visit_record(visit, admission, minted),
+            },
+            PinnedInput::VisitLimit(limit) => AdmittedInput::VisitLimit(*limit),
+        }
+    }
+
+    /// The `LoopVisit` a visit path names: the one this admission mints, or
+    /// one already recorded.
+    fn visit_record(
+        &self,
+        visit: &[(usize, u32)],
+        admission: &PlannedAdmission,
+        minted: Option<&LoopVisitRecord>,
+    ) -> RecordId {
+        minted
+            .filter(|_| visit == admission.scope.as_slice())
+            .map_or_else(|| self.visits[visit].id(), LoopVisitRecord::id)
+    }
+
+    /// The value one pinned position delivers, or `None` when it is absent.
+    fn supplied(
+        &self,
+        location: &str,
+        source: &ConsumerInputSource,
+        pinned: &PinnedInput,
+        delivery: Option<&InputDelivery>,
+        admission: &PlannedAdmission,
+        minted: Option<&LoopVisitRecord>,
+    ) -> Result<Option<Supplied>, GiwriError> {
+        let path = match (source, pinned) {
+            (ConsumerInputSource::Semantic(path), _) => path,
+            (ConsumerInputSource::Evidence(reference), PinnedInput::Fact { fact, .. }) => {
+                return Ok(Some(self.evidence_value(location, *fact, reference)?));
+            }
+            (ConsumerInputSource::Evidence(_), _) => return Ok(None),
+        };
+        if let AdmissionValueSource::State { entry, slot } = &path.source {
+            // A state read delivers the source fact its entry selected
+            // (plan §4.5: provenance names it, never the entry), so it is
+            // read exactly as that source would be.
+            let declared = &self.ritual.summons[entry].control.state[slot];
+            let side = match pinned {
+                PinnedInput::Fact { fact, .. } => {
+                    let producer = &self.plan.nodes()[self
+                        .facts
+                        .fact(*fact)
+                        .expect("a pinned fact is projected")
+                        .node]
+                        .name;
+                    [&declared.initial, &declared.previous]
+                        .into_iter()
+                        .find(|side| matches!(&side.source, AdmissionValueSource::Slot(reference) if &reference.producer == producer))
+                        .expect("a selected state fact is its initial or previous producer's")
+                }
+                _ => &declared.initial,
+            };
+            let substitute = ConsumerInputSource::Semantic(giwri_grammar::AdmissionValuePath {
+                source: side.source.clone(),
+                fields: side.fields.iter().chain(&path.fields).cloned().collect(),
+            });
+            return self.supplied(location, &substitute, pinned, delivery, admission, minted);
+        }
+        let whole = path.fields.is_empty()
+            && matches!(delivery, None | Some(InputDelivery::Materialized { .. }));
+        let supplied = match (pinned, &path.source) {
+            (PinnedInput::Absent { .. }, _) => return Ok(None),
+            (PinnedInput::Fact { fact, .. }, AdmissionValueSource::Slot(reference)) => {
+                self.slot_value(location, *fact, reference, &path.fields, whole)?
+            }
+            // A fact pinned for any other source is a disposition read.
+            (PinnedInput::Fact { fact, .. }, _) => {
+                Supplied::Typed(self.disposition_value(*fact, &path.fields))
+            }
+            (PinnedInput::Given, AdmissionValueSource::Invocation(argument)) => {
+                Supplied::Typed(self.invocation_value(argument, &path.fields))
+            }
+            // The scheduler refuses expansions, so the other given value is
+            // the project Capture.
+            (PinnedInput::Given, _) => Supplied::Routed(
+                PredecessorValue::new(
+                    giwri_ritual::ValueSource::Capture,
+                    self.capture.0,
+                    Name::new("capture").expect("a reserved slot name is a name"),
+                    ImmutableValue::tree(self.capture.1)
+                        .expect("an admission Capture always preserves a tree"),
+                )
+                .expect("a Capture value is authoritative by its Capture record"),
+            ),
+            (PinnedInput::VisitNumber { number, visit }, _) => Supplied::Typed(Self::visit_value(
+                VisitValue::Number,
+                *number,
+                self.visit_record(visit, admission, minted),
+            )),
+            (PinnedInput::VisitLimit(limit), _) => {
+                let record = minted.map_or_else(
+                    || {
+                        *self
+                            .visit_ids(&admission.scope)
+                            .last()
+                            .expect("a visit limit is read inside its loop")
+                    },
+                    LoopVisitRecord::id,
+                );
+                Supplied::Typed(Self::visit_value(VisitValue::MaxVisits, *limit, record))
+            }
+        };
+        Ok(Some(supplied))
+    }
+
+    /// `evidence-from`: the candidate the failed attempt retained for the
+    /// slot, authoritative by its `WakingResult` (plan §4.1).
+    fn evidence_value(
         &self,
         location: &str,
         fact: RecordId,
         reference: &giwri_grammar::SlotRef,
-        target: &giwri_grammar::ViewPath,
-        access: giwri_grammar::AccessMode,
-    ) -> Result<RoutedInput, GiwriError> {
-        let (_, resolution) = &self.fates[&fact];
-        let digest = resolution
-            .as_ref()
-            .and_then(|resolution| resolution.value(&reference.slot))
-            .expect("the scheduler pins a slot only of a resolution that has it");
-        let resolution = resolution.as_ref().expect("checked above");
-        let producer = &self.ritual.summons[&reference.producer];
-        let value = match producer.slots[&reference.slot].kind {
+    ) -> Result<Supplied, GiwriError> {
+        let governing = &self.attempts[&fact];
+        let (kind, digest) = governing
+            .candidate(&reference.slot)
+            .expect("the scheduler pins evidence only of a retained candidate");
+        let value = match kind {
             SlotKind::Tree => ImmutableValue::tree(digest).at(location)?,
             SlotKind::File => ImmutableValue::file(digest).at(location)?,
-            SlotKind::Json => json_file_projection(self.content, digest).at(location)?,
-            SlotKind::Collection => return Err(unsupported(location, "collection inputs")),
+            // Validation refuses collection evidence before the run.
+            _ => json_file_projection(self.content, digest).at(location)?,
         };
-        let supply = PredecessorValue::new(
-            giwri_ritual::ValueSource::Resolution,
-            resolution.id(),
-            reference.slot.clone(),
-            value,
-        )
-        .expect("a resolution supplies a Resolution-class value");
-        RoutedInput::new(
-            giwri_ritual::EdgeBinding {
-                slot: reference.slot.clone(),
-                source: giwri_ritual::ValueSource::Resolution,
-                target: target.clone(),
-                access,
+        Ok(Supplied::Routed(
+            PredecessorValue::new(
+                giwri_ritual::ValueSource::Evidence,
+                governing.routing.id(),
+                reference.slot.clone(),
+                value,
+            )
+            .expect("retained evidence is authoritative by its WakingResult"),
+        ))
+    }
+
+    fn visit_value(
+        value: VisitValue,
+        number: u32,
+        record: RecordId,
+    ) -> giwri_engine::VerifiedTypedValue {
+        // A visit number and a loop's budget both lie in 1..=MAX_LOOP_VISITS.
+        giwri_engine::VerifiedTypedValue::json(
+            SemanticValueSource::Visit(value),
+            record,
+            CanonicalJson::saturating_integer(i128::from(number)),
+            giwri_grammar::JsonShape::Integer {
+                min: 1,
+                max: i64::from(giwri_engine::MAX_LOOP_VISITS),
             },
-            supply,
         )
-        .at(location)
+        .expect("a visit value satisfies the visit shape")
+    }
+
+    /// One resolved slot: an ordinary input when it is delivered whole as a
+    /// tree, file or JSON file, otherwise a typed value of the resolution.
+    fn slot_value(
+        &self,
+        location: &str,
+        fact: RecordId,
+        reference: &giwri_grammar::SlotRef,
+        fields: &[Name],
+        whole: bool,
+    ) -> Result<Supplied, GiwriError> {
+        let resolution = self.fates[&fact]
+            .1
+            .as_ref()
+            .expect("the scheduler pins a slot only of a resolution");
+        let digest = resolution
+            .value(&reference.slot)
+            .expect("the scheduler pins a slot only of a resolution that has it");
+        let declared = &self.ritual.summons[&reference.producer].slots[&reference.slot];
+        let routed = |value| {
+            Supplied::Routed(
+                PredecessorValue::new(
+                    giwri_ritual::ValueSource::Resolution,
+                    resolution.id(),
+                    reference.slot.clone(),
+                    value,
+                )
+                .expect("a resolution supplies a Resolution-class value"),
+            )
+        };
+        let source = SemanticValueSource::Resolution(reference.clone());
+        Ok(match (declared.kind, whole) {
+            // Classification preserves each slot in its declared kind's domain.
+            (SlotKind::Tree, _) => {
+                routed(ImmutableValue::tree(digest).expect("a tree slot records a tree"))
+            }
+            (SlotKind::File, _) => {
+                routed(ImmutableValue::file(digest).expect("a file slot records file content"))
+            }
+            (SlotKind::Json, true) => {
+                routed(json_file_projection(self.content, digest).at(location)?)
+            }
+            (SlotKind::Json, false) => {
+                // Validation projects a field, or delivers by environment,
+                // only from a JSON slot whose shape declares it.
+                let shape = declared
+                    .shape
+                    .as_ref()
+                    .and_then(|shape| shape.field(fields))
+                    .expect("a projected or environment-delivered JSON slot has a shape");
+                Supplied::Typed(
+                    giwri_engine::VerifiedTypedValue::json(
+                        source,
+                        resolution.id(),
+                        project(&self.json(location, digest)?, fields),
+                        shape.clone(),
+                    )
+                    .expect("classification verified the slot against its declared shape"),
+                )
+            }
+            (SlotKind::Collection, _) => Supplied::Typed(
+                giwri_engine::VerifiedTypedValue::collection(
+                    source,
+                    resolution.id(),
+                    self.json(location, digest)?,
+                )
+                .expect("classification verified the collection slot is an array"),
+            ),
+        })
+    }
+
+    fn json(&self, location: &str, digest: ContentDigest) -> Result<CanonicalJson, GiwriError> {
+        let bytes = self.content.load(&digest).at(location)?;
+        CanonicalJson::parse(&bytes).at(location)
+    }
+
+    /// One invocation argument, or a field of it, as its declared shape.
+    ///
+    /// Infallible: the invocation was validated against the same shape when
+    /// it was admitted, and its record is the value's authority.
+    fn invocation_value(
+        &self,
+        argument: &Name,
+        fields: &[Name],
+    ) -> giwri_engine::VerifiedTypedValue {
+        let effective = self
+            .invocation
+            .get(argument)
+            .expect("validation proves an invocation source names a declared argument");
+        let value = CanonicalJson::parse(effective.canonical_bytes())
+            .expect("InvocationValues retains canonical JSON bytes");
+        let value = project(&value, fields);
+        let source = SemanticValueSource::Invocation(argument.clone());
+        match self.ritual.arguments[argument]
+            .shape
+            .as_ref()
+            .and_then(|shape| shape.field(fields))
+        {
+            Some(shape) => giwri_engine::VerifiedTypedValue::json(
+                source,
+                self.invocation_record,
+                value,
+                shape.clone(),
+            ),
+            None => {
+                giwri_engine::VerifiedTypedValue::opaque_json(source, self.invocation_record, value)
+            }
+        }
+        .expect("an admitted invocation value satisfies its declared shape")
+    }
+
+    /// `<producer>.disposition` (decision log, 2026-11-26): a Summon's
+    /// `{ detail, disposition, outcomes, schema }`, with `detail` null when it
+    /// has none and `outcomes` null unless it resolved; a cohort's
+    /// `{ n, outcomes, schema }`. It is authoritative by the record that
+    /// settled the fact.
+    fn disposition_value(
+        &self,
+        fact: RecordId,
+        fields: &[Name],
+    ) -> giwri_engine::VerifiedTypedValue {
+        let member = |name: &str, value| (name.to_owned(), value);
+        let schema = member("schema", CanonicalJson::integer(1));
+        let labels = |labels: &std::collections::BTreeSet<Name>| {
+            CanonicalJson::array(
+                labels
+                    .iter()
+                    .map(|label| CanonicalJson::string(label.as_str())),
+            )
+        };
+        let recorded = self
+            .facts
+            .fact(fact)
+            .expect("a pinned fact is in the projection");
+        let producer = &self.plan.nodes()[recorded.node].name;
+        let result = recorded
+            .result
+            .as_ref()
+            .expect("a disposition read pins a settled fact");
+        let (value, provenance) = if recorded.family == FactFamily::Group {
+            (
+                CanonicalJson::object_of_distinct_members(vec![
+                    member(
+                        "n",
+                        CanonicalJson::saturating_integer(
+                            i128::try_from(recorded.reads.len()).expect("a cohort size fits"),
+                        ),
+                    ),
+                    member(
+                        "outcomes",
+                        labels(result.labels.as_ref().expect("a cohort result has a set")),
+                    ),
+                    schema,
+                ]),
+                fact,
+            )
+        } else {
+            let (fate, resolution) = &self.fates[&fact];
+            let outcomes = resolution
+                .as_ref()
+                .map_or_else(CanonicalJson::null, |resolution| {
+                    labels(&resolution.outcomes().cloned().unwrap_or_default())
+                });
+            let detail = self
+                .attempts
+                .get(&fact)
+                .and_then(|governing| governing.routing.classification().detail())
+                .map_or_else(
+                    CanonicalJson::null,
+                    giwri_engine::DispositionDetail::to_canonical_value,
+                );
+            (
+                CanonicalJson::object_of_distinct_members(vec![
+                    member("detail", detail),
+                    member(
+                        "disposition",
+                        CanonicalJson::string(result.disposition.key()),
+                    ),
+                    member("outcomes", outcomes),
+                    schema,
+                ]),
+                *fate,
+            )
+        };
+        giwri_engine::VerifiedTypedValue::opaque_json(
+            SemanticValueSource::Resolution(giwri_grammar::SlotRef {
+                producer: producer.clone(),
+                slot: Name::new("disposition").expect("a reserved slot name is a name"),
+            }),
+            provenance,
+            project(&value, fields),
+        )
+        .expect("a disposition is authoritative by the record that settled it")
     }
 
     fn complete(
@@ -1124,30 +1458,29 @@ impl Driver<'_, '_> {
         let disposition = attempt.disposition();
         self.fates
             .insert(fact, (fate.id(), fate.resolution().cloned()));
-        let result = match fate.resolution() {
-            Some(resolution) => SettledResult {
-                disposition: Disposition::Resolved,
-                labels: if self.ritual.summons[&self.plan.nodes()[node].name]
-                    .control
-                    .outcomes
-                    .is_some()
-                {
-                    Some(resolution.outcomes().cloned().unwrap_or_default())
-                } else {
-                    None
-                },
-                slots: resolution
+        let governing = Governing::decode(&attempt.result().to_canonical_bytes())
+            .expect("a WakingResult's own canonical bytes decode");
+        let slots: Vec<(Name, ContentDigest)> = fate
+            .resolution()
+            .map(|resolution| {
+                resolution
                     .slots()
                     .iter()
-                    .map(|slot| slot.slot().clone())
-                    .collect(),
-            },
-            None => SettledResult {
-                disposition,
-                labels: None,
-                slots: std::collections::BTreeSet::new(),
-            },
-        };
+                    .map(|slot| (slot.slot().clone(), slot.value()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let result = settled_result(
+            self.content,
+            self.ritual,
+            &self.plan.nodes()[node],
+            disposition,
+            fate.resolution()
+                .map(|resolution| (resolution.outcomes(), slots.as_slice())),
+            Some(&governing),
+        )
+        .at(&location)?;
+        self.attempts.insert(fact, governing);
         self.visits_report.push(AwakenVisit {
             summon: self.plan.nodes()[node].name.to_string(),
             disposition: disposition_keyword(disposition).to_owned(),
@@ -1162,6 +1495,134 @@ impl Driver<'_, '_> {
 struct PlanValues {
     typed: giwri_engine::PreparedTypedInputs,
     typed_declarations: Vec<TypedInput>,
+}
+
+/// What one settled Activation's governing `WakingResult` states, read from
+/// its recorded body the same way live and on recovery.
+struct Governing {
+    routing: giwri_engine::WakingResultRoutingFacts,
+    evidence: giwri_engine::WakingResultEvidence,
+}
+
+impl Governing {
+    fn decode(bytes: &[u8]) -> Result<Self, String> {
+        Ok(Self {
+            routing: giwri_engine::WakingResultRoutingFacts::decode(bytes).text()?,
+            evidence: giwri_engine::WakingResultEvidence::decode(bytes).text()?,
+        })
+    }
+
+    /// The candidate the attempt retained for `slot`.
+    fn candidate(&self, slot: &Name) -> Option<(SlotKind, ContentDigest)> {
+        self.evidence
+            .candidates()
+            .iter()
+            .find_map(|candidate| match candidate {
+                giwri_engine::RecordedSlot::Satisfied {
+                    slot: retained,
+                    kind,
+                    value,
+                } if retained == slot => Some((*kind, *value)),
+                _ => None,
+            })
+    }
+}
+
+/// A resolution's recorded outcome set (when under an outcome contract)
+/// and its slot values.
+type Resolved<'r> = (
+    Option<&'r std::collections::BTreeSet<Name>>,
+    &'r [(Name, ContentDigest)],
+);
+
+/// A recorded resolution's outcome set and slot values, owned.
+type RecordedResolution = (
+    Option<std::collections::BTreeSet<Name>>,
+    Vec<(Name, ContentDigest)>,
+);
+
+/// What a settled Activation offers the scheduler (plan §3): its
+/// disposition, its outcome set when it resolved under an outcome
+/// contract, its resolved slots, the value, detail and attempt tests of its
+/// node it satisfies, and the slots whose candidates a failure retained.
+/// One function, so a recovered projection is the live one.
+fn settled_result(
+    content: &ContentStore<LocalObjectStore>,
+    ritual: &ConsumerRitual,
+    node: &giwri_ritual::PlanNode,
+    disposition: Disposition,
+    resolution: Option<Resolved<'_>>,
+    governing: Option<&Governing>,
+) -> Result<SettledResult, String> {
+    let summon = &ritual.summons[&node.name];
+    let mut result = SettledResult::failed(disposition);
+    let mut outputs = std::collections::BTreeMap::new();
+    if let Some((outcomes, slots)) = resolution {
+        result.labels = summon
+            .control
+            .outcomes
+            .is_some()
+            .then(|| outcomes.cloned().unwrap_or_default());
+        result.slots = slots.iter().map(|(slot, _)| slot.clone()).collect();
+        for (slot, digest) in slots {
+            if !node.tests.is_empty() && summon.slots[slot].kind == SlotKind::Json {
+                let bytes = content.load(digest).text()?;
+                outputs.insert(slot.clone(), CanonicalJson::parse(&bytes).text()?);
+            }
+        }
+    }
+    let output = giwri_engine::SuccessfulJsonOutput::new(outputs);
+    let output = resolution.is_some().then_some(&output);
+    let routing = governing.map(|governing| &governing.routing);
+    result.tests = (0..node.tests.len())
+        .filter(|test| {
+            giwri_engine::observed_condition_holds(&node.tests[*test], disposition, output, routing)
+        })
+        .collect();
+    if matches!(
+        disposition,
+        Disposition::ExecutionFailed | Disposition::ContractFailed
+    ) {
+        result.evidence = governing
+            .map(|governing| {
+                governing
+                    .evidence
+                    .candidates()
+                    .iter()
+                    .filter_map(|candidate| match candidate {
+                        giwri_engine::RecordedSlot::Satisfied { slot, .. } => Some(slot.clone()),
+                        giwri_engine::RecordedSlot::Unsatisfied { .. } => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+    Ok(result)
+}
+
+/// How one present input reaches the Waking.
+enum Supplied {
+    /// A whole tree, file or JSON file, or the project Capture: an ordinary
+    /// input (or stdin) of the set, materialized at its target.
+    Routed(PredecessorValue),
+    /// Anything else: a typed delivery, by view or environment.
+    Typed(giwri_engine::VerifiedTypedValue),
+}
+
+/// The value at `fields` of a value its declared shape (or the engine's own
+/// disposition layout) proves has every one of them.
+fn project(value: &CanonicalJson, fields: &[Name]) -> CanonicalJson {
+    fields.iter().fold(value.clone(), |value, field| {
+        value
+            .members()
+            .and_then(|members| {
+                members
+                    .iter()
+                    .find(|(name, _)| name == field.as_str())
+                    .map(|(_, value)| value.clone())
+            })
+            .expect("validation projects only fields the value's contract requires")
+    })
 }
 
 /// The producer-routed `Summon` the executor plans from: the same command,
@@ -1259,39 +1720,62 @@ fn recovered_projection(
         budgets[path.last().expect("a visit path ends with its own visit").0] = visit.budget();
     }
 
-    let mut results: HashMap<RecordId, SettledResult> = HashMap::new();
+    let mut decisions: HashMap<RecordId, AdmissionRecord> = HashMap::new();
+    for bytes in load(RecordKind::AdmissionDecision)? {
+        let decision = AdmissionRecord::decode(&bytes).text()?;
+        decisions.insert(decision.activation(), decision);
+    }
+    let mut governing: HashMap<RecordId, Governing> = HashMap::new();
+    for bytes in load(RecordKind::WakingResult)? {
+        let read = Governing::decode(&bytes)?;
+        let activation = RecordId::new(RecordKind::Activation, read.routing.activation().as_uuid())
+            .expect("an ActivationId is a UUIDv7");
+        governing.insert(activation, read);
+    }
+    // Each settled Activation's fate, read beside its admission below.
+    let mut resolutions: HashMap<RecordId, RecordedResolution> = HashMap::new();
     for bytes in load(RecordKind::ActivationResolution)? {
         let facts = giwri_engine::ActivationResolutionFacts::decode(&bytes).text()?;
         let slots = giwri_engine::recorded_slot_values(&bytes).text()?;
         let activation = RecordId::new(RecordKind::Activation, facts.activation().as_uuid())
             .expect("an ActivationId is a UUIDv7");
-        results.insert(
-            activation,
-            SettledResult {
-                disposition: Disposition::Resolved,
-                labels: facts.outcomes().cloned(),
-                slots: slots.into_iter().map(|(slot, _)| slot).collect(),
-            },
-        );
+        resolutions.insert(activation, (facts.outcomes().cloned(), slots));
     }
+    let mut terminals: HashMap<RecordId, Disposition> = HashMap::new();
     for bytes in load(RecordKind::TerminalDisposition)? {
         let terminal = giwri_engine::TerminalDisposition::decode(&bytes).text()?;
         let activation = RecordId::new(RecordKind::Activation, terminal.activation().as_uuid())
             .expect("an ActivationId is a UUIDv7");
-        results.insert(
-            activation,
-            SettledResult {
-                disposition: terminal.disposition(),
-                labels: None,
-                slots: std::collections::BTreeSet::new(),
-            },
-        );
+        terminals.insert(activation, terminal.disposition());
     }
-    let mut pins: HashMap<RecordId, Vec<RecordId>> = HashMap::new();
+    let mut pins: HashMap<RecordId, Vec<AdmittedInput>> = HashMap::new();
     for bytes in load(RecordKind::ResolvedInputSet)? {
         let set = giwri_engine::ResolvedInputSet::decode(&bytes).text()?;
+        pins.insert(set.id(), set.admission().unwrap_or_default().to_vec());
+    }
+
+    let mut pending: Vec<(RecordId, giwri_engine::consumer_admission::ConsumerFact)> = Vec::new();
+    for decision in decisions.values() {
+        let node = pinned_node(plan, decision.key().consumer(), decision.id())?;
+        let mut scope = scope_of(decision.key().scope_path())?;
+        if let Some(visit) = decision.visit() {
+            scope = path_of(visit)?;
+        }
+        let pinned = pins
+            .get(&decision.resolved_inputs())
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        // The positions are the inputs, stdin, then a loop entry's states.
+        let declared = plan.nodes()[node].states.len();
+        let states = pinned[pinned.len().saturating_sub(declared)..]
+            .iter()
+            .map(|pin| match pin {
+                AdmittedInput::Value { fact, .. } => Some(*fact),
+                _ => None,
+            })
+            .collect();
         let mut reads = Vec::new();
-        for pin in set.admission().unwrap_or_default() {
+        for pin in pinned {
             let (fact, guard) = match pin {
                 AdmittedInput::Value { fact, guard, .. } => (Some(*fact), guard.as_ref()),
                 AdmittedInput::Absent { guard } => (None, guard.as_ref()),
@@ -1303,46 +1787,42 @@ fn recovered_projection(
                 }
             }
         }
-        pins.insert(set.id(), reads);
-    }
-
-    let mut pending: Vec<(RecordId, giwri_engine::consumer_admission::ConsumerFact)> = Vec::new();
-    for bytes in load(RecordKind::AdmissionDecision)? {
-        let decision = AdmissionRecord::decode(&bytes).text()?;
-        let node = pinned_node(plan, decision.key().consumer(), decision.id())?;
-        let mut scope = scope_of(decision.key().scope_path())?;
-        if let Some(visit) = decision.visit() {
-            scope = path_of(visit)?;
-        }
+        let activation = decision.activation();
+        let settled = resolutions
+            .get(&activation)
+            .map(|(outcomes, slots)| {
+                (
+                    Disposition::Resolved,
+                    Some((outcomes.as_ref(), slots.as_slice())),
+                )
+            })
+            .or_else(|| {
+                terminals
+                    .get(&activation)
+                    .map(|disposition| (*disposition, None))
+            });
+        let result = settled
+            .map(|(disposition, resolution)| {
+                settled_result(
+                    content,
+                    ritual,
+                    &plan.nodes()[node],
+                    disposition,
+                    resolution,
+                    governing.get(&activation),
+                )
+            })
+            .transpose()?;
         pending.push((
-            decision.activation(),
+            activation,
             giwri_engine::consumer_admission::ConsumerFact {
                 family: giwri_engine::consumer_admission::FactFamily::Activation,
                 node,
                 scope,
                 anchors: decision.key().anchors().to_vec(),
-                reads: pins
-                    .get(&decision.resolved_inputs())
-                    .cloned()
-                    .unwrap_or_default(),
-                result: results
-                    .get(&decision.activation())
-                    .cloned()
-                    .map(|mut result| {
-                        if ritual.summons[decision.key().consumer()]
-                            .control
-                            .outcomes
-                            .is_some()
-                            && result.disposition == Disposition::Resolved
-                        {
-                            result
-                                .labels
-                                .get_or_insert_with(std::collections::BTreeSet::new);
-                        } else {
-                            result.labels = None;
-                        }
-                        result
-                    }),
+                reads,
+                result,
+                states,
             },
         ));
     }
@@ -1358,11 +1838,8 @@ fn recovered_projection(
                 scope,
                 anchors: record.anchors().to_vec(),
                 reads: Vec::new(),
-                result: Some(SettledResult {
-                    disposition: Disposition::Resolved,
-                    labels: None,
-                    slots: std::collections::BTreeSet::new(),
-                }),
+                result: Some(SettledResult::recorded(None)),
+                states: Vec::new(),
             },
         ));
     }
@@ -1378,6 +1855,7 @@ fn recovered_projection(
                 anchors: record.key().anchors().to_vec(),
                 reads: record.members().to_vec(),
                 result: Some(cohort_result(record.outcomes().iter().cloned())),
+                states: Vec::new(),
             },
         ));
     }
@@ -1569,5 +2047,9 @@ pub(super) fn resume_settled(
     Ok((payload, sound))
 }
 
+#[cfg(test)]
+mod condition_tests;
+#[cfg(test)]
+mod delivery_tests;
 #[cfg(test)]
 mod tests;

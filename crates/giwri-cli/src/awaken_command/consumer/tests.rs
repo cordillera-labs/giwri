@@ -13,7 +13,7 @@ use giwri_store::{
 use std::path::Path;
 use std::sync::Arc;
 
-fn awaken_with(
+pub(super) fn awaken_with(
     root: &Path,
     text: &str,
     entry: &[String],
@@ -23,7 +23,7 @@ fn awaken_with(
     awaken_in_flight(root, text, entry, arguments, association, 2)
 }
 
-fn awaken_in_flight(
+pub(super) fn awaken_in_flight(
     root: &Path,
     text: &str,
     entry: &[String],
@@ -52,7 +52,7 @@ fn awaken_in_flight(
     )
 }
 
-fn awaken(root: &Path, text: &str) -> Result<(AwakenPayload, bool), GiwriError> {
+pub(super) fn awaken(root: &Path, text: &str) -> Result<(AwakenPayload, bool), GiwriError> {
     awaken_with(
         root,
         text,
@@ -62,7 +62,7 @@ fn awaken(root: &Path, text: &str) -> Result<(AwakenPayload, bool), GiwriError> 
     )
 }
 
-fn attempted(payload: &AwakenPayload, summon: &str) -> Vec<String> {
+pub(super) fn attempted(payload: &AwakenPayload, summon: &str) -> Vec<String> {
     payload
         .visits
         .iter()
@@ -71,7 +71,7 @@ fn attempted(payload: &AwakenPayload, summon: &str) -> Vec<String> {
         .collect()
 }
 
-fn leaves(payload: &AwakenPayload) -> (usize, usize, usize) {
+pub(super) fn leaves(payload: &AwakenPayload) -> (usize, usize, usize) {
     let outcome = payload
         .outcome
         .as_ref()
@@ -79,7 +79,7 @@ fn leaves(payload: &AwakenPayload) -> (usize, usize, usize) {
     (outcome.successes, outcome.failures, outcome.pending)
 }
 
-fn root_continuation(root: &Path) -> ExecutionContinuationId {
+pub(super) fn root_continuation(root: &Path) -> ExecutionContinuationId {
     let objects = LocalObjectStore::open_existing(root).unwrap().unwrap();
     let content = Arc::new(ContentStore::new(objects));
     let registry = DurableRecordRegistry::create(root, content.clone()).unwrap();
@@ -94,7 +94,7 @@ fn root_continuation(root: &Path) -> ExecutionContinuationId {
     ExecutionContinuationId::from_uuid(record.id().as_uuid()).unwrap()
 }
 
-fn resume(root: &Path) -> Result<(AwakenPayload, bool), GiwriError> {
+pub(super) fn resume(root: &Path) -> Result<(AwakenPayload, bool), GiwriError> {
     super::super::resume::run_resume_anchored_impl_with_observation(
         &held(root),
         root_continuation(root),
@@ -105,7 +105,7 @@ fn resume(root: &Path) -> Result<(AwakenPayload, bool), GiwriError> {
     )
 }
 
-fn message(error: &GiwriError) -> String {
+pub(super) fn message(error: &GiwriError) -> String {
     format!("{error:?}")
 }
 
@@ -398,6 +398,10 @@ fn unsupported_surfaces_are_refused_before_anything_runs() {
             "GraphInstanceAdmission",
         ),
         (
+            "[ritual.summon.a]\ncommand = [\"true\"]\nslots.c = { stream = \"stdout\", limit = \"1MiB\", kind = \"collection\" }\n[ritual.summon.b]\ncommand = [\"true\"]\nafter = [\"a\"]\ninput = [{ evidence-from = \"a.c\", target = \"/in/c\", access = \"read\", optional = true }]\n",
+            "retained evidence",
+        ),
+        (
             "[ritual.summon.a]\ncommand = [\"true\"]\nwhen = { producer = \"missing\", outcome = \"x\" }\n",
             "GraphInstanceAdmission",
         ),
@@ -406,37 +410,6 @@ fn unsupported_surfaces_are_refused_before_anything_runs() {
         let error = awaken(project.path(), &format!("{base}{extra}")).unwrap_err();
         assert!(message(&error).contains(expected), "{expected}: {error:?}");
     }
-}
-
-#[test]
-fn an_unpinnable_input_stops_the_run_and_leaves_unfinished_work_unresumable() {
-    let project = project();
-    let text = r#"
-giwri_schema = "0.6.0"
-[ritual]
-name = "env-slot"
-entries = ["seed"]
-default-runtime = "local"
-[ritual.runtime.local]
-[ritual.argument.word]
-kind = "json"
-shape = { type = "enum", values = ["w"] }
-default = "w"
-[ritual.summon.seed]
-command = ["sh", "-c", "printf seed > out/value"]
-binding = [{ kind = "create", path = "/out/" }]
-slots.value = { path = "/out/value", kind = "file" }
-[ritual.summon.reader]
-command = ["true"]
-input = [
-  { from = "seed.value", target = "/in/value", access = "read" },
-  { from = "invocation.word", env = "WORD" },
-]
-"#;
-    let error = awaken(project.path(), text).unwrap_err();
-    assert!(message(&error).contains("invocation"), "{error:?}");
-    let error = resume(project.path()).unwrap_err();
-    assert!(message(&error).contains("unfinished"), "{error:?}");
 }
 
 const FAIL_FAST: &str = r#"
@@ -533,6 +506,7 @@ fn recorded_facts_outside_the_pinned_plan_or_lineage_are_refused() {
         anchors: vec![giwri_domain::RecordId::generate(RecordKind::Activation)],
         reads: Vec::new(),
         result: None,
+        states: Vec::new(),
     };
     let mut projection = giwri_engine::consumer_admission::AdmissionProjection::default();
     assert!(
@@ -540,25 +514,6 @@ fn recorded_facts_outside_the_pinned_plan_or_lineage_are_refused() {
             .unwrap_err()
             .contains("outside the selected lineage")
     );
-}
-
-#[test]
-fn reads_this_runtime_cannot_deliver_stop_the_run() {
-    let base = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"reads\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"printf 1 > out/n.json\"]\nbinding = [{ kind = \"create\", path = \"/out/\" }]\nslots.n = { path = \"/out/n.json\", kind = \"json\", shape = { type = \"integer\", min = 0, max = 9 } }\n[ritual.summon.b]\ncommand = [\"true\"]\n";
-    for (input, expected) in [
-        (
-            "input = [{ from = \"a.disposition\", target = \"/in/a.json\", access = \"read\" }]\n",
-            "disposition read",
-        ),
-        (
-            "input = [{ from = \"a.n\", env = \"N\" }]\n",
-            "environment-delivered",
-        ),
-    ] {
-        let project = project();
-        let error = awaken(project.path(), &format!("{base}{input}")).unwrap_err();
-        assert!(message(&error).contains(expected), "{expected}: {error:?}");
-    }
 }
 
 const NESTED: &str = r#"
@@ -605,14 +560,6 @@ fn nested_loops_restart_per_parent_visit_and_resume_settled() {
     assert_eq!(attempted(&payload, "close").len(), 2);
     let (resumed, _) = resume(project.path()).expect("the nested loops are settled");
     assert_eq!(leaves(&resumed), leaves(&payload));
-
-    let two_loops = NESTED.replace(
-        "input = [{ from = \"inner.iteration.max_visits\", env = \"LIMIT\" }]",
-        "input = [{ from = \"inner.iteration.number\", env = \"INNER\" }, { from = \"outer.iteration.number\", env = \"OUTER\" }]",
-    );
-    let project = self::project();
-    let error = awaken(project.path(), &two_loops).unwrap_err();
-    assert!(message(&error).contains("two different loops"), "{error:?}");
 }
 
 /// Refuses every registry transaction once `marker` exists: a crash cut at
@@ -894,26 +841,6 @@ fn a_project_holding_0_6_decisions_exhaustions_and_group_stops_is_reclaimable() 
         let report = run_anchored(true, &held(project.path()), form)
             .unwrap_or_else(|error| panic!("{form:?} reclaims a 0.6 project: {error:?}"));
         assert!(report.contains("\"record_count\""), "{report}");
-    }
-}
-
-#[test]
-fn stdin_and_collection_reads_are_refused_where_they_are_reached() {
-    let base = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"reached\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"printf 1 > out/f\"]\nbinding = [{ kind = \"create\", path = \"/out/\" }]\nslots.f = { path = \"/out/f\", kind = \"file\" }\nslots.c = { stream = \"stdout\", limit = \"1MiB\", kind = \"collection\" }\n[ritual.summon.b]\ncommand = [\"true\"]\n";
-    for (extra, expected) in [
-        (
-            "stdin = { from = \"a.f\" }\n",
-            "stdin delivery on the 0.6 surface",
-        ),
-        (
-            "input = [{ from = \"a.c\", target = \"/in/c\", access = \"read\" }]\n",
-            "collection inputs",
-        ),
-    ] {
-        let project = project();
-        let error = awaken(project.path(), &format!("{base}{extra}")).unwrap_err();
-        assert_eq!(error.location(), "ritual.summon.b", "{error:?}");
-        assert!(message(&error).contains(expected), "{expected}: {error:?}");
     }
 }
 

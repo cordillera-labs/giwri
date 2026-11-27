@@ -39,10 +39,10 @@ pub enum PlanSource {
     Slot(usize, Name),
     /// A producer's settled disposition projection.
     Disposition(usize),
-    /// A failed producer's retained candidate.
-    Evidence(usize),
-    /// A loop entry's engine-selected state.
-    State(usize),
+    /// A failed producer's retained candidate of one slot.
+    Evidence(usize, Name),
+    /// One engine-selected state of a loop entry.
+    State(usize, Name),
     /// A loop entry's visit ordinal.
     VisitNumber(usize),
     /// A loop entry's visit budget.
@@ -59,8 +59,8 @@ impl PlanSource {
         match self {
             Self::Slot(node, _)
             | Self::Disposition(node)
-            | Self::Evidence(node)
-            | Self::State(node)
+            | Self::Evidence(node, _)
+            | Self::State(node, _)
             | Self::VisitNumber(node)
             | Self::VisitLimit(node) => Some(*node),
             Self::Given => None,
@@ -71,8 +71,8 @@ impl PlanSource {
         match source {
             ModelSource::Slot(node, slot) => Self::Slot(*node, slot.clone()),
             ModelSource::Disposition(node) => Self::Disposition(*node),
-            ModelSource::Evidence(node) => Self::Evidence(*node),
-            ModelSource::State(node) => Self::State(*node),
+            ModelSource::Evidence(node, slot) => Self::Evidence(*node, slot.clone()),
+            ModelSource::State(node, name) => Self::State(*node, name.clone()),
             ModelSource::VisitNumber(node) => Self::VisitNumber(*node),
             ModelSource::VisitLimit(node) => Self::VisitLimit(*node),
             ModelSource::Given => Self::Given,
@@ -115,8 +115,9 @@ pub enum PlanTest {
     Labels(BTreeSet<Name>),
     /// The producer settled with this disposition.
     Disposition(Disposition),
-    /// A test on an observed value, detail, or attempt.
-    Observed,
+    /// A test on an observed value, detail, or attempt: an index into the
+    /// producer's [`PlanNode::tests`].
+    Observed(usize),
     /// The producer exists only by settling, as an exhaustion does.
     Settled,
 }
@@ -157,7 +158,7 @@ impl PlanAlternative {
                     test: match &atom.test {
                         AtomTest::Labels(labels) => PlanTest::Labels(labels.clone()),
                         AtomTest::Disposition(disposition) => PlanTest::Disposition(*disposition),
-                        AtomTest::Observed(_) => PlanTest::Observed,
+                        AtomTest::Observed(test) => PlanTest::Observed(*test),
                         AtomTest::Settled => PlanTest::Settled,
                     },
                 })
@@ -214,6 +215,9 @@ pub struct PlanNode {
     pub again: Vec<PlanAlternative>,
     /// The cohort of a group or Gather.
     pub cohort: Option<PlanCohort>,
+    /// The value, detail and attempt conditions other nodes test on this
+    /// one's settled result; [`PlanTest::Observed`] indexes them.
+    pub tests: Vec<AdmissionCondition>,
 }
 
 /// One loop of the forest.
@@ -237,7 +241,10 @@ pub struct ConsumerExecutionPlan {
 }
 
 impl ConsumerExecutionPlan {
-    pub(crate) fn of_model(model: &AdmissionModel) -> Self {
+    pub(crate) fn of_model(
+        model: &AdmissionModel,
+        alphabets: &crate::admission_results::ResultAlphabets,
+    ) -> Self {
         let nodes = model
             .nodes
             .iter()
@@ -281,6 +288,7 @@ impl ConsumerExecutionPlan {
                     fail_fast: cohort.fail_fast.clone(),
                     outcomes: cohort.outcomes.clone(),
                 }),
+                tests: alphabets.tests.get(&node.name).cloned().unwrap_or_default(),
             })
             .collect();
         let loops = model
@@ -497,8 +505,14 @@ input = [
                 PlanSource::Slot(1, slot),
             ),
             (ModelSource::Disposition(2), PlanSource::Disposition(2)),
-            (ModelSource::Evidence(3), PlanSource::Evidence(3)),
-            (ModelSource::State(4), PlanSource::State(4)),
+            (
+                ModelSource::Evidence(3, Name::new("e").unwrap()),
+                PlanSource::Evidence(3, Name::new("e").unwrap()),
+            ),
+            (
+                ModelSource::State(4, Name::new("s").unwrap()),
+                PlanSource::State(4, Name::new("s").unwrap()),
+            ),
             (ModelSource::VisitNumber(5), PlanSource::VisitNumber(5)),
             (ModelSource::VisitLimit(6), PlanSource::VisitLimit(6)),
             (ModelSource::Given, PlanSource::Given),
@@ -528,7 +542,7 @@ input = [
             read.atoms[0].test,
             PlanTest::Disposition(Disposition::ExecutionFailed)
         );
-        assert_eq!(read.atoms[1].test, PlanTest::Observed);
+        assert_eq!(read.atoms[1].test, PlanTest::Observed(0));
     }
 
     #[test]

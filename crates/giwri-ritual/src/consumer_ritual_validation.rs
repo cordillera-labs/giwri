@@ -68,7 +68,7 @@ impl ValidatedConsumerRitual {
             work: &work,
         });
         Ok(Self {
-            plan: ConsumerExecutionPlan::of_model(&analysis.model),
+            plan: ConsumerExecutionPlan::of_model(&analysis.model, &analysis.alphabets),
             topology,
             edges: graph
                 .edges()

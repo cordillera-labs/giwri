@@ -29,6 +29,18 @@ pub enum InputDelivery {
     Environment(EnvironmentVariableName),
 }
 
+impl InputDelivery {
+    /// The view target and access of a materialized delivery; `None` for an
+    /// environment delivery.
+    #[must_use]
+    pub const fn materialized(&self) -> Option<(&ViewPath, AccessMode)> {
+        match self {
+            Self::Materialized { target, access } => Some((target, *access)),
+            Self::Environment(_) => None,
+        }
+    }
+}
+
 /// One source and its one declared delivery destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypedInput {
@@ -189,6 +201,26 @@ mod tests {
         assert!(
             TypedStdin::from_authored(&table("evidence-from = 'review.plan'"), "stdin").is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod delivery_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_materialized_delivery_names_a_target() {
+        let target = ViewPath::new("/in/x").unwrap();
+        let materialized = InputDelivery::Materialized {
+            target: target.clone(),
+            access: AccessMode::Read,
+        };
+        assert_eq!(
+            materialized.materialized(),
+            Some((&target, AccessMode::Read))
+        );
+        let environment = InputDelivery::Environment(EnvironmentVariableName::new("X").unwrap());
+        assert_eq!(environment.materialized(), None);
     }
 }
 

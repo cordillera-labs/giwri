@@ -496,6 +496,7 @@ pub use route_decision_record::{
 };
 pub use route_evaluator::{
     RouteEvaluation, RouteEvaluationError, RouteFactInputs, SuccessfulJsonOutput, evaluate_route,
+    observed_condition_holds,
 };
 pub use semantic_delivery::{
     SemanticDeliveryEncodingError, canonical_json_file_bytes, encode_process_environment_value,

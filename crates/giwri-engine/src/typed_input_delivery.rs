@@ -438,6 +438,24 @@ impl PreparedTypedInputs {
     pub fn provenance(&self) -> &[TypedDeliveryProvenance] {
         &self.provenance
     }
+
+    /// Add another preparation's deliveries to this one.
+    ///
+    /// A consumer-declared Summon prepares each typed input on its own,
+    /// because one source (`visit.number` of two loops, or two field
+    /// projections of one slot) may legitimately supply two different
+    /// values there. Validation has already refused colliding targets and
+    /// environment names, so the union is exact: nothing is overwritten.
+    ///
+    /// Validation refuses two typed inputs naming one environment variable,
+    /// and a Summon declares at most one stdin, so neither union can drop a
+    /// value.
+    pub fn absorb(&mut self, other: Self) {
+        self.view_scopes.extend(other.view_scopes);
+        self.environment.extend(other.environment);
+        self.stdin = self.stdin.or(other.stdin);
+        self.provenance.extend(other.provenance);
+    }
 }
 
 /// Rebuilds the invocation-source delivery portion of a resolved input set.
@@ -988,16 +1006,28 @@ fn reject_target_collision(
     Ok(())
 }
 
+/// The reserved slot name of the engine-projected disposition fact.
+const DISPOSITION_SLOT: &str = "disposition";
+
 fn check_provenance(
     source: &ValueSource,
     provenance: RecordId,
 ) -> Result<(), TypedInputDeliveryError> {
-    let required = match source {
-        ValueSource::Invocation(_) => RecordKind::InvocationValues,
-        ValueSource::Visit(_) => RecordKind::LoopVisit,
-        ValueSource::Resolution(_) => RecordKind::ActivationResolution,
+    let required: &[RecordKind] = match source {
+        ValueSource::Invocation(_) => &[RecordKind::InvocationValues],
+        ValueSource::Visit(_) => &[RecordKind::LoopVisit],
+        // `<producer>.disposition` is the engine-projected result of a
+        // settled fact, never a written slot: the consumer surface reserves
+        // the slot name, and only that surface prepares a typed resolution
+        // value. It is authoritative by the fact's own settling record.
+        ValueSource::Resolution(reference) if reference.slot.as_str() == DISPOSITION_SLOT => &[
+            RecordKind::ActivationResolution,
+            RecordKind::TerminalDisposition,
+            RecordKind::GroupResult,
+        ],
+        ValueSource::Resolution(_) => &[RecordKind::ActivationResolution],
     };
-    if provenance.kind() == required {
+    if required.contains(&provenance.kind()) {
         Ok(())
     } else {
         Err(TypedInputDeliveryError::WrongProvenance {

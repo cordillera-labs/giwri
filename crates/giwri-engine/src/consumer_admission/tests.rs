@@ -23,18 +23,14 @@ fn plan(text: &str) -> ConsumerExecutionPlan {
 
 fn resolved(labels: &[&str], slots: &[&str]) -> SettledResult {
     SettledResult {
-        disposition: Disposition::Resolved,
         labels: Some(labels.iter().map(|label| name(label)).collect()),
         slots: slots.iter().map(|slot| name(slot)).collect(),
+        ..SettledResult::recorded(None)
     }
 }
 
 fn failed(disposition: Disposition) -> SettledResult {
-    SettledResult {
-        disposition,
-        labels: None,
-        slots: BTreeSet::new(),
-    }
+    SettledResult::failed(disposition)
 }
 
 /// One admitted Activation, as the trace reports it.
@@ -610,26 +606,6 @@ fn unsupported_plans_and_budgets_are_refused_before_any_decision() {
         ConsumerScheduler::new(&retry, vec![3]).unwrap().budget(0),
         3
     );
-    let value = plan(
-        r#"
-giwri_schema = "0.6.0"
-[ritual]
-name = "value"
-entries = ["gate"]
-default-runtime = "local"
-[ritual.runtime.local]
-[ritual.summon.gate]
-command = ["true"]
-[ritual.summon.next]
-command = ["true"]
-when = { producer = "gate", disposition = "execution_failed", attempt = { kind = "exited", exit_code = 2 } }
-"#,
-    );
-    let refusal = ConsumerScheduler::new(&value, Vec::new()).unwrap_err();
-    assert!(
-        refusal.to_string().contains("value, detail or attempt"),
-        "{refusal}"
-    );
 }
 
 #[test]
@@ -644,6 +620,7 @@ fn the_projection_is_an_identity_preserving_union() {
         anchors: Vec::new(),
         reads: Vec::new(),
         result: None,
+        states: Vec::new(),
     };
     facts.insert(id, fact.clone()).unwrap();
     facts.insert(id, fact.clone()).unwrap();
@@ -695,6 +672,7 @@ fn two_occurrences_in_one_current_scope_are_an_ambiguity_not_a_choice() {
                     anchors: Vec::new(),
                     reads: Vec::new(),
                     result: Some(resolved(&["elsewhere"], &[])),
+                    states: Vec::new(),
                 },
             )
             .unwrap();
@@ -721,6 +699,7 @@ fn the_activation_ceiling_is_enforced_at_decision_time() {
                 anchors: Vec::new(),
                 reads: Vec::new(),
                 result: Some(resolved(&[], &["value"])),
+                states: Vec::new(),
             },
         )
         .unwrap();
@@ -736,6 +715,7 @@ fn the_activation_ceiling_is_enforced_at_decision_time() {
                     anchors: Vec::new(),
                     reads: Vec::new(),
                     result: None,
+                    states: Vec::new(),
                 },
             )
             .unwrap();
@@ -836,6 +816,7 @@ fn put_at(
                 anchors: anchors.to_vec(),
                 reads: reads.to_vec(),
                 result,
+                states: Vec::new(),
             },
         )
         .unwrap();
@@ -860,28 +841,6 @@ fn a_pending_fact_is_a_pending_leaf() {
 }
 
 const HEADER: &str = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n";
-
-#[test]
-fn state_and_evidence_reads_are_refused_when_the_scheduler_is_built() {
-    let state = format!(
-        "{HEADER}[ritual.argument.seed]\nkind = \"json\"\nshape = {{ type = \"string\", max_bytes = 16 }}\ndefault = \"s\"\n\
-         [ritual.argument.limit]\nkind = \"json\"\nshape = {{ type = \"integer\", min = 1, max = 3 }}\ndefault = 2\n\
-         [ritual.summon.a]\ncommand = [\"true\"]\nmax_visits = {{ from = \"invocation.limit\" }}\nagain = {{ producer = \"a\", outcome = \"retry\" }}\n\
-         state.note = {{ kind = \"json\", shape = {{ type = \"string\", max_bytes = 16 }}, initial = \"invocation.seed\", previous = \"a.note\" }}\n\
-         input = [{{ from = \"a.state.note\", target = \"/in/note.json\", access = \"read\" }}]\n\
-         binding = [{{ kind = \"create\", path = \"/out/\" }}]\n\
-         slots.note = {{ path = \"/out/note.json\", kind = \"json\", shape = {{ type = \"string\", max_bytes = 16 }} }}\n\
-         outcomes.retry = {{ exit = 75 }}\noutcomes.ok = {{ exit = 0 }}\n"
-    );
-    assert!(refused(&state).contains("state"), "{state}");
-    let evidence = format!(
-        "{HEADER}[ritual.summon.a]\ncommand = [\"true\"]\nbinding = [{{ kind = \"create\", path = \"/out/\" }}]\n\
-         slots.report = {{ path = \"/out/report\", kind = \"file\" }}\n\
-         [ritual.summon.b]\ncommand = [\"true\"]\nwhen = {{ producer = \"a\", disposition = \"execution_failed\" }}\n\
-         input = [{{ evidence-from = \"a.report\", target = \"/in/report\", access = \"read\", optional = true }}]\n"
-    );
-    assert!(refused(&evidence).contains("evidence"), "{evidence}");
-}
 
 const DISPOSITIONS: &str = r#"
 giwri_schema = "0.6.0"
@@ -1092,19 +1051,6 @@ fn a_guard_waits_for_its_classifier_in_the_current_occurrence() {
         Some(resolved(&["pick"], &[])),
     );
     assert!(!admitted(&facts), "a selected producer that has not run");
-}
-
-#[test]
-fn a_continuation_only_member_comes_only_with_refused_loop_state() {
-    let text = include_str!("../../../giwri-cli/tests/fixtures/admission-review-loop.toml");
-    let plan = plan(text);
-    assert!(
-        plan.nodes()
-            .iter()
-            .any(|node| node.runs_only_when_continuing && node.states.is_empty()),
-        "the fixture's continuation-only member is a stateless reader of loop state"
-    );
-    assert!(refused(text).contains("loop state"));
 }
 
 #[test]
@@ -1320,4 +1266,165 @@ fn an_optional_read_with_no_producer_behind_the_anchors_is_absent() {
     let admitted = admitted_nodes(&plan, &facts);
     let reader = admitted.iter().find(|item| item.node == c).unwrap();
     assert_eq!(reader.inputs, vec![PinnedInput::Absent { guard: None }]);
+}
+
+const REVIEW_LOOP: &str =
+    include_str!("../../../giwri-cli/tests/fixtures/admission-review-loop.toml");
+
+/// The §2.2 review loop's results: `decide` answers `verdicts[visit - 1]`.
+fn review_oracle(verdicts: &'static [&'static str]) -> impl Fn(&str, u32) -> SettledResult {
+    move |node, ordinal| match node {
+        "prepare" | "fold" => resolved(&[], &["plan"]),
+        "review" => resolved(&[], &["notes"]),
+        "summarize" => resolved(&[], &["summary"]),
+        "check" => resolved(&[], &["findings"]),
+        "decide" => resolved(&[verdicts[ordinal as usize - 1]], &["assessment"]),
+        _ => resolved(&[], &[]),
+    }
+}
+
+fn fact_of(run: &Run, node: &str, ordinal: u32, resolution: InputResolution) -> PinnedInput {
+    PinnedInput::Fact {
+        fact: run.of(node, ordinal).id,
+        resolution,
+        guard: None,
+    }
+}
+
+#[test]
+fn loop_state_selects_initial_then_previous_and_members_read_the_selection() {
+    // The plan's §2.2 table: round 1 receives `prepare.plan`, round 2 round
+    // 1's `fold.plan`, and `report` the plan the deciding visit reviewed.
+    let run = run(REVIEW_LOOP, &[3], review_oracle(&["revise", "done"]));
+    assert_eq!(run.count("review"), 2);
+    assert_eq!(run.count("decide"), 2);
+    assert_eq!(
+        run.count("fold"),
+        1,
+        "fold does not run on the visit that exits"
+    );
+    assert_eq!(run.count("report"), 1);
+    assert_eq!(run.exhaustions, 0);
+    let initial = fact_of(&run, "prepare", 0, InputResolution::EnclosingScope);
+    let first = &run.of("review", 1).admission;
+    assert_eq!(first.states, vec![initial.clone()]);
+    assert_eq!(
+        first.inputs[0], initial,
+        "the entry reads its own selection"
+    );
+    let second = &run.of("review", 2).admission;
+    let previous = fact_of(&run, "fold", 1, InputResolution::PreviousVisit);
+    assert_eq!(second.states, vec![previous.clone()]);
+    assert_eq!(second.inputs[0], previous);
+    assert_eq!(
+        run.of("fold", 1).admission.inputs[0],
+        initial,
+        "a member reads its visit's selection, naming the source fact"
+    );
+    assert_eq!(
+        run.of("report", 0).admission.inputs[0],
+        fact_of(&run, "fold", 1, InputResolution::ExitedLoop),
+        "after the loop, the exiting visit's selection"
+    );
+    assert_eq!(run.facts.leaves(), (1, 0, 0));
+}
+
+#[test]
+fn a_continuation_only_member_is_not_admitted_on_an_exhausted_visit() {
+    let run = run(REVIEW_LOOP, &[2], review_oracle(&["revise", "revise"]));
+    assert_eq!(run.count("review"), 2);
+    assert_eq!(
+        run.count("fold"),
+        1,
+        "the final visit's revise records exhaustion"
+    );
+    assert_eq!(run.exhaustions, 1);
+    assert_eq!(run.count("report"), 1, "report claims the exhaustion");
+    assert_eq!(
+        run.of("report", 0).admission.inputs[0],
+        fact_of(&run, "fold", 1, InputResolution::ExitedLoop),
+        "the final visit's plan"
+    );
+}
+
+#[test]
+fn a_state_whose_selected_slot_is_missing_leaves_the_visit_unadmitted() {
+    let oracle = |node: &str, ordinal: u32| match node {
+        "fold" => resolved(&[], &[]),
+        other => review_oracle(&["revise", "done"])(other, ordinal),
+    };
+    let run = run(REVIEW_LOOP, &[3], oracle);
+    assert_eq!(run.count("review"), 1, "visit 2 needs fold's plan");
+    let oracle = |node: &str, ordinal: u32| match node {
+        "prepare" => resolved(&[], &[]),
+        other => review_oracle(&["done"])(other, ordinal),
+    };
+    assert_eq!(self::run(REVIEW_LOOP, &[3], oracle).count("review"), 0);
+}
+
+const EVIDENCE: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "evidence"
+entries = ["a"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.a]
+command = ["true"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+[ritual.summon.b]
+command = ["true"]
+when = { producer = "a", disposition = "execution_failed" }
+input = [{ evidence-from = "a.report", target = "/in/report", access = "read", optional = true }]
+"#;
+
+#[test]
+fn evidence_is_the_retained_candidate_or_an_explicit_absence() {
+    let retained = |_: &str, _: u32| SettledResult {
+        evidence: BTreeSet::from([name("report")]),
+        ..failed(Disposition::ExecutionFailed)
+    };
+    let run = run(EVIDENCE, &[], retained);
+    assert_eq!(
+        run.of("b", 0).admission.inputs,
+        vec![fact_of(&run, "a", 0, InputResolution::SameVisit)]
+    );
+    let run = self::run(EVIDENCE, &[], |_, _| failed(Disposition::ExecutionFailed));
+    assert_eq!(
+        run.of("b", 0).admission.inputs,
+        vec![PinnedInput::Absent { guard: None }]
+    );
+}
+
+#[test]
+fn value_detail_and_attempt_conditions_hold_on_the_tests_a_result_satisfies() {
+    let attempt = format!(
+        "{HEADER}[ritual.summon.a]\ncommand = [\"true\"]\n\
+         [ritual.summon.next]\ncommand = [\"true\"]\n\
+         when = {{ producer = \"a\", disposition = \"execution_failed\", attempt = {{ kind = \"exited\", exit_code = 2 }} }}\n"
+    );
+    let value = format!(
+        "{HEADER}[ritual.summon.a]\ncommand = [\"true\"]\nbinding = [{{ kind = \"create\", path = \"/out/\" }}]\n\
+         slots.v = {{ path = \"/out/v.json\", kind = \"json\", shape = {{ type = \"object\", fields = {{ ok = {{ type = \"boolean\" }} }} }} }}\n\
+         [ritual.summon.next]\ncommand = [\"true\"]\nwhen = {{ value = \"a.v.ok\", eq = true }}\n"
+    );
+    for (text, base) in [
+        (&attempt, failed(Disposition::ExecutionFailed)),
+        (&value, resolved(&[], &["v"])),
+    ] {
+        let plan = plan(text);
+        assert_eq!(plan.nodes()[node_of(&plan, "a")].tests.len(), 1, "{text}");
+        let holding = SettledResult {
+            tests: BTreeSet::from([0]),
+            ..base.clone()
+        };
+        let run = run(text, &[], |_, _| holding.clone());
+        assert_eq!(run.count("next"), 1, "{text}");
+        assert_eq!(
+            run.of("next", 0).admission.evidence,
+            vec![run.of("a", 0).id]
+        );
+        assert_eq!(self::run(text, &[], |_, _| base.clone()).count("next"), 0);
+    }
 }

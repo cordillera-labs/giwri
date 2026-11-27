@@ -49,8 +49,10 @@ impl NodeKind {
 pub(crate) enum ModelSource {
     Slot(usize, Name),
     Disposition(usize),
-    Evidence(usize),
-    State(usize),
+    /// A failed producer's retained candidate of one slot.
+    Evidence(usize, Name),
+    /// One declared state of a loop entry.
+    State(usize, Name),
     VisitNumber(usize),
     VisitLimit(usize),
     /// Fixed before the producer graph runs, or the expansion item itself.
@@ -63,8 +65,8 @@ impl ModelSource {
         match self {
             Self::Slot(node, _)
             | Self::Disposition(node)
-            | Self::Evidence(node)
-            | Self::State(node)
+            | Self::Evidence(node, _)
+            | Self::State(node, _)
             | Self::VisitNumber(node)
             | Self::VisitLimit(node) => Some(*node),
             Self::Given => None,
@@ -76,7 +78,7 @@ impl ModelSource {
     pub(crate) const fn is_fact(&self) -> bool {
         matches!(
             self,
-            Self::Slot(..) | Self::Disposition(_) | Self::Evidence(_)
+            Self::Slot(..) | Self::Disposition(_) | Self::Evidence(..)
         )
     }
 }
@@ -768,7 +770,9 @@ fn model_source(
             ModelSource::Slot(node(&slot.producer), slot.slot.clone())
         }
         AdmissionValueSource::Disposition(name) => ModelSource::Disposition(node(name)),
-        AdmissionValueSource::State { entry, .. } => ModelSource::State(node(entry)),
+        AdmissionValueSource::State { entry, slot } => {
+            ModelSource::State(node(entry), slot.clone())
+        }
         AdmissionValueSource::Iteration {
             entry,
             field: IterationField::Number,
@@ -808,7 +812,7 @@ fn describe_summons(
                 source: match &input.source {
                     ConsumerInputSource::Semantic(path) => model_source(&path.source, index),
                     ConsumerInputSource::Evidence(slot) => {
-                        ModelSource::Evidence(named(&slot.producer))
+                        ModelSource::Evidence(named(&slot.producer), slot.slot.clone())
                     }
                 },
                 optional: input.optional(),
@@ -935,10 +939,17 @@ mod tests {
     #[test]
     fn only_a_producers_own_result_is_a_settled_fact() {
         let slot = ModelSource::Slot(0, Name::new("slot").unwrap());
-        for fact in [slot, ModelSource::Disposition(0), ModelSource::Evidence(0)] {
+        for fact in [
+            slot.clone(),
+            ModelSource::Disposition(0),
+            ModelSource::Evidence(0, Name::new("slot").unwrap()),
+        ] {
             assert!(fact.is_fact());
         }
-        for value in [ModelSource::State(0), ModelSource::Given] {
+        for value in [
+            ModelSource::State(0, Name::new("state").unwrap()),
+            ModelSource::Given,
+        ] {
             assert!(!value.is_fact());
         }
     }

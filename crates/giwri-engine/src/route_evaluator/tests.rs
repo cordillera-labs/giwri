@@ -791,3 +791,94 @@ fn fallback_routes_do_not_require_attempt_classification_evidence() {
         &BTreeSet::from([name("recover")])
     );
 }
+
+#[test]
+fn an_observed_condition_holds_only_on_the_facts_it_tests() {
+    use giwri_grammar::{AdmissionValuePath, AdmissionValueSource, RouteAttempt, SlotRef};
+    use giwri_ritual::AdmissionCondition;
+    let value = |source: AdmissionValueSource| AdmissionCondition::Value {
+        path: AdmissionValuePath {
+            source,
+            fields: vec![name("ok")],
+        },
+        comparison: RouteComparison::Eq(CanonicalJson::boolean(true)),
+    };
+    let slot = value(AdmissionValueSource::Slot(SlotRef::parse("a.v").unwrap()));
+    let output = SuccessfulJsonOutput::new(BTreeMap::from([(name("v"), json(r#"{"ok":true}"#))]));
+    let resolved = Disposition::Resolved;
+    assert!(observed_condition_holds(
+        &slot,
+        resolved,
+        Some(&output),
+        None
+    ));
+    let empty = SuccessfulJsonOutput::new(BTreeMap::new());
+    assert!(!observed_condition_holds(
+        &slot,
+        resolved,
+        Some(&empty),
+        None
+    ));
+    assert!(!observed_condition_holds(
+        &slot,
+        Disposition::ExecutionFailed,
+        None,
+        None
+    ));
+    assert!(!observed_condition_holds(
+        &value(AdmissionValueSource::Invocation(name("v"))),
+        resolved,
+        Some(&output),
+        None
+    ));
+    let disposition = |detail, attempt| AdmissionCondition::Disposition {
+        producer: name("a"),
+        disposition: Disposition::ExecutionFailed,
+        detail,
+        attempt,
+    };
+    let failed = durable_facts(
+        TerminalClassification::detailed(DispositionDetail::nonzero_exit(2)),
+        AttemptOutcome::Ended(TerminalOutcome::Exited { code: 2 }),
+    );
+    let failure = Disposition::ExecutionFailed;
+    let exited = disposition(None, Some(RouteAttempt::Exited(2)));
+    assert!(observed_condition_holds(
+        &exited,
+        failure,
+        None,
+        Some(&failed)
+    ));
+    assert!(
+        !observed_condition_holds(&exited, failure, None, None),
+        "an attempt test needs the governing WakingResult"
+    );
+    let detail = disposition(
+        Some(RouteDetail {
+            code: giwri_domain::DetailCode::NonzeroExit,
+            evidence: Some(RouteDetailEvidence::ExitCode(2)),
+        }),
+        None,
+    );
+    assert!(observed_condition_holds(
+        &detail,
+        failure,
+        None,
+        Some(&failed)
+    ));
+    for unobserved in [
+        disposition(None, None),
+        AdmissionCondition::Exhausted(name("a")),
+        AdmissionCondition::Outcome {
+            producer: name("a"),
+            any_of: BTreeSet::from([name("x")]),
+        },
+    ] {
+        assert!(!observed_condition_holds(
+            &unobserved,
+            failure,
+            None,
+            Some(&failed)
+        ));
+    }
+}

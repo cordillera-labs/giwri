@@ -311,6 +311,66 @@ pub fn evaluate_route(
     })
 }
 
+/// Whether one consumer-declared value, detail or attempt condition holds on
+/// a producer's settled result (plan §4.3), evaluated by the same predicate
+/// rules a route uses. A value test reads one of the producer's own JSON
+/// slots and holds only on a resolution that has it; a detail or attempt
+/// test needs the governing `WakingResult`, so a fate without one (a
+/// cancellation) satisfies neither. Any other condition is not an observed
+/// test and never holds here.
+#[must_use]
+pub fn observed_condition_holds(
+    condition: &giwri_ritual::AdmissionCondition,
+    disposition: Disposition,
+    output: Option<&SuccessfulJsonOutput>,
+    waking: Option<&WakingResultRoutingFacts>,
+) -> bool {
+    use giwri_ritual::AdmissionCondition;
+    let when = match condition {
+        AdmissionCondition::Value { path, comparison } => match &path.source {
+            giwri_grammar::AdmissionValueSource::Slot(reference)
+                if output.is_some_and(|output| output.slots.contains_key(&reference.slot)) =>
+            {
+                RouteWhen::Output {
+                    path: OutputPath {
+                        slot: reference.slot.clone(),
+                        fields: path.fields.clone(),
+                    },
+                    comparison: comparison.clone(),
+                }
+            }
+            _ => return false,
+        },
+        AdmissionCondition::Disposition {
+            disposition,
+            detail,
+            attempt,
+            ..
+        } => RouteWhen::Classified {
+            disposition: *disposition,
+            test: match (detail, attempt) {
+                (Some(detail), _) => ClassifiedTest::Detail(detail.clone()),
+                (None, Some(attempt)) => ClassifiedTest::Attempt(*attempt),
+                (None, None) => return false,
+            },
+        },
+        AdmissionCondition::Outcome { .. } | AdmissionCondition::Exhausted(_) => return false,
+    };
+    let resolved = TerminalClassification::resolved();
+    let terminal = waking
+        .map(WakingResultRoutingFacts::classification)
+        .or_else(|| (disposition == Disposition::Resolved).then_some(&resolved));
+    let values = BTreeMap::new();
+    let facts = RouteFactInputs {
+        disposition,
+        terminal,
+        waking_result: waking,
+        own_successful_output: output,
+        semantic_values: &values,
+    };
+    matches!(matches_when(&when, facts), Ok(true))
+}
+
 fn rule_identity(rule: &RouteRule) -> Result<RouteRuleIdentity, RouteEvaluationError> {
     normalized_route_rule_identity(rule)
         .map_err(|error| RouteEvaluationError::UnrepresentableRuleIdentity(error.to_string()))

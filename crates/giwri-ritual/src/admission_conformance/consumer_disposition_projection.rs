@@ -26,14 +26,19 @@ fn disposition_projection_checks_known_top_level_fields() {
 
     for path in [
         "source.disposition.disposition",
-        "source.disposition.outcome",
+        "source.disposition.outcomes",
         "source.disposition.detail",
+        "source.disposition.schema",
     ] {
         assert!(graph(path, false).is_ok(), "valid Summon field: {path}");
     }
     for path in ["g.disposition.outcomes", "g.disposition.n"] {
         assert!(graph(path, true).is_ok(), "valid cohort field: {path}");
     }
+    assert!(
+        graph("source.disposition.outcome", false).is_err(),
+        "a Summon delivers its outcome set, not the historical singular outcome"
+    );
     assert!(
         graph("g.disposition.outcome", true).is_err(),
         "a cohort delivers its outcome set, not one outcome"

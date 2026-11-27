@@ -584,10 +584,10 @@ impl<'m> Reachability<'m> {
             ModelSource::Slot(producer, slot) => self
                 .settled_result(scope, state, *producer)
                 .is_some_and(|result| result.slots.contains(slot)),
-            ModelSource::Evidence(producer) => self
+            ModelSource::Evidence(producer, _) => self
                 .settled_result(scope, state, *producer)
                 .is_some_and(|result| carries_evidence(result.disposition)),
-            ModelSource::State(producer)
+            ModelSource::State(producer, _)
             | ModelSource::Disposition(producer)
             | ModelSource::VisitNumber(producer) => {
                 *producer == reader || self.is_final(scope, state, *producer)
@@ -634,7 +634,7 @@ impl<'m> Reachability<'m> {
                 }
                 let own_visit = matches!(
                     input.source,
-                    ModelSource::State(entry) | ModelSource::VisitNumber(entry)
+                    ModelSource::State(entry, _) | ModelSource::VisitNumber(entry)
                         if scope.item.is_some_and(|item| self.model.loops[item].entry == entry)
                 );
                 input.optional || own_visit || self.supplied(scope, state, node, &input.source)

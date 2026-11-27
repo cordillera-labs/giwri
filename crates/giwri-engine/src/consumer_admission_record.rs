@@ -70,11 +70,19 @@ pub enum AdmittedCondition {
     },
     /// The named loop recorded an exhaustion.
     Exhausted(Name),
+    /// A value, detail or attempt test on the producer's settled result,
+    /// as the topology records it (`producer` and `test`), held as its
+    /// canonical bytes.
+    Observed(String),
 }
 
 impl AdmittedCondition {
-    /// The recordable form of a validated condition, or `None` for one the
-    /// runtime does not evaluate.
+    /// The recordable form of a validated condition, or `None` for a test
+    /// on a value fixed before any producer ran, which validation refuses.
+    ///
+    /// # Panics
+    ///
+    /// Never: canonical JSON bytes are UTF-8.
     #[must_use]
     pub fn of(condition: &AdmissionCondition) -> Option<Self> {
         match condition {
@@ -92,7 +100,14 @@ impl AdmittedCondition {
                 disposition: *disposition,
             }),
             AdmissionCondition::Exhausted(entry) => Some(Self::Exhausted(entry.clone())),
-            AdmissionCondition::Disposition { .. } | AdmissionCondition::Value { .. } => None,
+            AdmissionCondition::Disposition { .. } | AdmissionCondition::Value { .. } => {
+                giwri_ritual::condition_record(condition).map(|record| {
+                    Self::Observed(
+                        String::from_utf8(record.to_canonical_bytes())
+                            .expect("canonical JSON is UTF-8"),
+                    )
+                })
+            }
         }
     }
 
@@ -121,6 +136,14 @@ impl AdmittedCondition {
             Self::Exhausted(entry) => CanonicalJson::object_of_distinct_members(vec![
                 member("kind", CanonicalJson::string("exhausted")),
                 member("loop", CanonicalJson::string(entry.as_str())),
+            ]),
+            Self::Observed(test) => CanonicalJson::object_of_distinct_members(vec![
+                member("kind", CanonicalJson::string("observed")),
+                member(
+                    "test",
+                    CanonicalJson::parse(test.as_bytes())
+                        .expect("an observed test holds canonical JSON"),
+                ),
             ]),
         }
     }
@@ -155,6 +178,10 @@ impl AdmittedCondition {
                 disposition: reader.named("disposition", Disposition::from_key)?,
             }),
             "exhausted" => Ok(Self::Exhausted(name("loop")?)),
+            "observed" => Ok(Self::Observed(
+                String::from_utf8(reader.required_member("test")?.to_canonical_bytes())
+                    .expect("canonical JSON is UTF-8"),
+            )),
             other => Err(RecordDecodeError::UnreadableValue {
                 member: "kind".to_owned(),
                 value: other.to_owned(),
@@ -168,6 +195,8 @@ impl AdmittedCondition {
 pub struct AdmittedEvidence {
     fact: RecordId,
     fate: Option<RecordId>,
+    /// The governing `WakingResult`, for a detail or attempt test read from it.
+    waking_result: Option<RecordId>,
 }
 
 impl AdmittedEvidence {
@@ -181,6 +210,27 @@ impl AdmittedEvidence {
         let evidence = Self {
             fact: activation,
             fate: Some(fate),
+            waking_result: None,
+        };
+        evidence.validate()?;
+        Ok(evidence)
+    }
+
+    /// The same, naming the governing `WakingResult` a detail or attempt
+    /// test was read from.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::settled`], and refuses a result of another family.
+    pub fn observed(
+        activation: RecordId,
+        fate: RecordId,
+        waking_result: RecordId,
+    ) -> Result<Self, RecordDecodeError> {
+        let evidence = Self {
+            fact: activation,
+            fate: Some(fate),
+            waking_result: Some(waking_result),
         };
         evidence.validate()?;
         Ok(evidence)
@@ -193,7 +243,11 @@ impl AdmittedEvidence {
     ///
     /// Refuses any other record family.
     pub fn recorded(fact: RecordId) -> Result<Self, RecordDecodeError> {
-        let evidence = Self { fact, fate: None };
+        let evidence = Self {
+            fact,
+            fate: None,
+            waking_result: None,
+        };
         evidence.validate()?;
         Ok(evidence)
     }
@@ -210,7 +264,22 @@ impl AdmittedEvidence {
         self.fate
     }
 
+    /// The governing `WakingResult` a detail or attempt test read.
+    #[must_use]
+    pub const fn waking_result(&self) -> Option<RecordId> {
+        self.waking_result
+    }
+
     fn validate(&self) -> Result<(), RecordDecodeError> {
+        if self
+            .waking_result
+            .is_some_and(|result| result.kind() != RecordKind::WakingResult)
+        {
+            return Err(BodyReader::wrong_shape(
+                "evidence.waking_result",
+                "a WakingResult",
+            ));
+        }
         match (self.fact.kind(), self.fate.map(|fate| fate.kind())) {
             (
                 RecordKind::Activation,
@@ -229,22 +298,32 @@ impl AdmittedEvidence {
         if let Some(fate) = self.fate {
             members.push(member("fate", CanonicalJson::string(fate.to_string())));
         }
+        if let Some(result) = self.waking_result {
+            members.push(member(
+                "waking_result",
+                CanonicalJson::string(result.to_string()),
+            ));
+        }
         CanonicalJson::object_of_distinct_members(members)
     }
 
     fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
         let reference = |text: &str| text.parse::<RecordId>().ok();
-        let evidence = Self {
-            fact: reader.named("fact", reference)?,
-            fate: reader
-                .optional_text("fate")?
+        let optional = |name: &str| {
+            reader
+                .optional_text(name)?
                 .map(|text| {
                     reference(text).ok_or_else(|| RecordDecodeError::UnreadableValue {
-                        member: "fate".to_owned(),
+                        member: name.to_owned(),
                         value: text.to_owned(),
                     })
                 })
-                .transpose()?,
+                .transpose()
+        };
+        let evidence = Self {
+            fact: reader.named("fact", reference)?,
+            fate: optional("fate")?,
+            waking_result: optional("waking_result")?,
         };
         evidence.validate()?;
         Ok(evidence)
@@ -660,12 +739,25 @@ mod tests {
                     disposition: Disposition::Resolved,
                 },
                 AdmittedCondition::Exhausted(name("review")),
+                AdmittedCondition::of(&AdmissionCondition::Disposition {
+                    producer: name("classify"),
+                    disposition: Disposition::ExecutionFailed,
+                    detail: None,
+                    attempt: Some(RouteAttempt::TimedOut),
+                })
+                .unwrap(),
             ],
             evidence: vec![
                 AdmittedEvidence::settled(classifier, id(RecordKind::ActivationResolution))
                     .unwrap(),
                 AdmittedEvidence::settled(classifier, id(RecordKind::TerminalDisposition)).unwrap(),
                 AdmittedEvidence::recorded(exhaustion).unwrap(),
+                AdmittedEvidence::observed(
+                    classifier,
+                    id(RecordKind::TerminalDisposition),
+                    id(RecordKind::WakingResult),
+                )
+                .unwrap(),
             ],
             activation: id(RecordKind::Activation),
             resolved_inputs: id(RecordKind::ResolvedInputSet),
@@ -799,6 +891,30 @@ mod tests {
             "not-an-id",
         );
         assert!(AdmissionRecord::decode(bad_fate.as_bytes()).is_err());
+        let fact = record.evidence()[0].fact();
+        let governing = record.evidence()[3].waking_result().unwrap();
+        for (from, to) in [
+            (
+                format!("\"fact\":\"{fact}\""),
+                "\"fact\":\"not-an-id\"".to_owned(),
+            ),
+            (
+                format!("\"waking_result\":\"{governing}\""),
+                "\"waking_result\":3".to_owned(),
+            ),
+            (
+                format!("\"waking_result\":\"{governing}\""),
+                "\"waking_result\":\"not-an-id\"".to_owned(),
+            ),
+            ("\"test\":".to_owned(), "\"tests\":".to_owned()),
+        ] {
+            let changed = text.replacen(&from, &to, 1);
+            assert_ne!(changed, text, "{from}");
+            assert!(
+                AdmissionRecord::decode(changed.as_bytes()).is_err(),
+                "{from}"
+            );
+        }
         let spaced = text.replacen(':', ": ", 1);
         assert!(AdmissionRecord::decode(spaced.as_bytes()).is_err());
     }
@@ -842,20 +958,31 @@ mod tests {
     }
 
     #[test]
-    fn only_runtime_evaluated_conditions_have_a_recorded_form() {
+    fn every_condition_on_a_producer_has_a_recorded_form() {
         let producer = name("gate");
         assert_eq!(
             AdmittedCondition::of(&AdmissionCondition::Exhausted(producer.clone())),
             Some(AdmittedCondition::Exhausted(producer.clone()))
         );
+        let recorded = AdmittedCondition::of(&AdmissionCondition::Disposition {
+            producer: producer.clone(),
+            disposition: Disposition::ExecutionFailed,
+            detail: None,
+            attempt: Some(RouteAttempt::TimedOut),
+        });
         assert!(
-            AdmittedCondition::of(&AdmissionCondition::Disposition {
-                producer: producer.clone(),
-                disposition: Disposition::ExecutionFailed,
-                detail: None,
-                attempt: Some(RouteAttempt::TimedOut),
-            })
-            .is_none()
+            matches!(&recorded, Some(AdmittedCondition::Observed(test))
+                if test.contains("\"producer\":\"gate\"") && test.contains("attempt")),
+            "an attempt test is recorded as observed: {recorded:?}"
+        );
+        assert!(
+            AdmittedEvidence::observed(
+                id(RecordKind::Activation),
+                id(RecordKind::TerminalDisposition),
+                id(RecordKind::Waking),
+            )
+            .is_err(),
+            "the governing result must be a WakingResult"
         );
         assert!(
             AdmittedCondition::of(&AdmissionCondition::Value {
