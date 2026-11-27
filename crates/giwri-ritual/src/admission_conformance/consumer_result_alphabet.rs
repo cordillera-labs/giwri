@@ -530,27 +530,31 @@ fn a_cohort_with_too_many_reachable_outcome_sets_is_refused() {
     // Thirteen members that may each end with any of thirteen labels, and one
     // outcome per label: every subset of the labels can hold, past the cap.
     let labels: Vec<String> = (0..13).map(|i| format!("l{i}")).collect();
-    let gate: String = labels
+    let gate = labels
         .iter()
         .enumerate()
-        .map(|(i, label)| format!("outcomes.{label}={{exit={i}}}\n"))
-        .collect();
+        .map(|(i, label)| format!("outcomes.{label}={{exit={i}}}"))
+        .collect::<Vec<_>>()
+        .join("\n");
     let members: Vec<String> = (0..13).map(|i| format!("m{i}")).collect();
-    let mut text = String::from("name='wide'\nentries=['m0']\n");
-    for member in &members {
-        text.push_str(&format!("[summon.{member}]\ncommand=['x']\n{gate}"));
-    }
-    text.push_str(&format!(
-        "[group.g]\nmembers=[{}]\n",
-        members
-            .iter()
-            .map(|member| format!("'{member}'"))
-            .collect::<Vec<_>>()
-            .join(",")
-    ));
-    for label in &labels {
-        text.push_str(&format!("outcomes.{label}={{any='{label}'}}\n"));
-    }
+    let summons = members
+        .iter()
+        .map(|member| format!("[summon.{member}]\ncommand=['x']\n{gate}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let listed = members
+        .iter()
+        .map(|member| format!("'{member}'"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let outcomes = labels
+        .iter()
+        .map(|label| format!("outcomes.{label}={{any='{label}'}}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let text = format!(
+        "name='wide'\nentries=['m0']\n{summons}\n[group.g]\nmembers=[{listed}]\n{outcomes}"
+    );
     assert_eq!(
         giwri_ritual::derive_result_alphabets(&ritual(&text)).unwrap_err(),
         giwri_ritual::ResultAlphabetError::TooManyClasses(name("g"))

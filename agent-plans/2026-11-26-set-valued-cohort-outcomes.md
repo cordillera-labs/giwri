@@ -1,7 +1,7 @@
 # Plan: Set-valued cohort outcomes and typed member-result criteria
 
 **Date:** 2026-11-26
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Amends §4.7–§4.9 of `2026-11-07-consumer-declared-admission.md` so that cohort gates (concurrency groups and Gathers) follow the same outcome model as a Summon after the 2026-11-12/13 classifier amendment: one disposition per occurrence plus a *set* of authored outcome labels. Cohort outcomes may overlap, no declared outcome holding resolves with an empty set, and member-result criteria distinguish engine dispositions from authored labels by type. Changes the reference model first, then the plan, grammar, validator, runtime selection, `GroupResult`, and the topology diagnostics.
 **Consumes:** `docs/conditional-outcomes-and-causal-eligibility.md` (set-valued Summon outcomes; cohorts "continue to have separately validated selection/coverage rules", which this plan revises), `docs/conditional-admission-record-freeze.md` (unclaimed exit 0 resolves with an empty set), plan §4.7 (count outcomes), §4.8 (groups, fail-fast determinism), §4.9 (Gathers), §7.3 (coverage).
 **Unblocks:** cohort outcomes that separate "the members crashed" from "the members voted no" (e.g. accept / reject / broken), loops and retries that key on a crash outcome, and the deferred typed-discriminator schema-freeze item in §4.7.
@@ -152,7 +152,7 @@ The timing-dependent-read rule of §4.8 is unchanged: member artifacts may be re
 
 ### Phase 7 — Validation
 
-- [ ] 7.1 Architecture/rules checks, `cargo fmt --all --check`, pedantic Clippy with warnings denied (toolchain 1.100.0), the workspace test suite, `scripts/duplication.sh`, the reference-model differential test, and `scripts/coverage.sh` (toolchain 1.99.1); fix failures.
+- [x] 7.1 Architecture/rules checks, `cargo fmt --all --check`, pedantic Clippy with warnings denied (toolchain 1.100.0), the workspace test suite, `scripts/duplication.sh`, the reference-model differential test, and `scripts/coverage.sh` (toolchain 1.99.1); fix failures.
 
 ## 6. Open questions
 
