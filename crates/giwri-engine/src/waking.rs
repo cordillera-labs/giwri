@@ -7233,6 +7233,25 @@ mod tests {
 
     const REPORT: &str = "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n";
 
+    /// Polls `ready` every 10 ms until it holds. A test's own wait has no
+    /// branch of its own, so its coverage never depends on how far another
+    /// thread got before the first look.
+    fn wait_until(mut ready: impl FnMut() -> bool) {
+        while !ready() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn wait_until_polls_until_its_condition_holds() {
+        let mut looks = 0;
+        wait_until(|| {
+            looks += 1;
+            looks == 3
+        });
+        assert_eq!(looks, 3);
+    }
+
     fn staged_kinds(registry: &MemoryRecordRegistry, kind: RecordKind) -> usize {
         registry.enumerate(Some(kind)).unwrap().len()
     }
@@ -7320,14 +7339,7 @@ mod tests {
         let started = std::time::Instant::now();
         let (outcome, stopped) = std::thread::scope(|scope| {
             let stopping = scope.spawn(|| {
-                // Sleep before each check, so no line depends on how far the
-                // member got before this thread first looked (CI coverage).
-                loop {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                    if staged_kinds(&registry, RecordKind::Waking) != 0 {
-                        break;
-                    }
-                }
+                wait_until(|| staged_kinds(&registry, RecordKind::Waking) != 0);
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 arbiter.stop(&key, fates).unwrap()
             });
