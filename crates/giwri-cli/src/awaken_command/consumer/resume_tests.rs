@@ -572,3 +572,46 @@ fn a_relaunched_activation_is_delivered_its_recorded_pins() {
     assert_eq!(attempted(&resumed, "c"), ["resolved"]);
     assert_eq!(attempted(&resumed, "x").len(), 0);
 }
+
+/// `release` waits admitted behind `a`'s cut and never crosses.
+const HELD_PUBLISH: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "held"
+entries = ["seed"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.seed]
+command = ["sh", "-c", "printf seed > out/value"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.value = { path = "/out/value", kind = "file" }
+[ritual.summon.a]
+command = ["sh", "-c", ": > '__MARKER__'"]
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+[ritual.summon.release]
+publish = { from = "seed.value", destination = "released/value" }
+"#;
+
+/// An admitted Publish with no recorded outcome may have changed the
+/// project, so it holds the branch for explicit reconciliation: the resume
+/// is refused before any child continuation exists.
+#[test]
+fn an_unresolved_publish_holds_the_branch() {
+    let project = project();
+    let marker = project.path().join("a-ran");
+    interrupted(
+        project.path(),
+        &HELD_PUBLISH.replace("__MARKER__", &marker.display().to_string()),
+        &marker,
+        &[],
+    );
+    let error = resume(project.path()).expect_err("the Publish holds the branch");
+    assert!(
+        message(&error).contains("unresolved Publish Activation"),
+        "{error:?}"
+    );
+    assert_eq!(
+        bodies(project.path(), RecordKind::ExecutionContinuation).len(),
+        1
+    );
+}

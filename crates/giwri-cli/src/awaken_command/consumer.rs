@@ -1049,8 +1049,8 @@ impl<'r> Driver<'r, '_> {
             &set,
             plan_values,
             giwri_engine::AttemptCoordinates::first(),
-        )?;
-        self.queue.push_back(job);
+        );
+        self.queue.push_back(job?);
         Ok(activation_id)
     }
 
@@ -1156,8 +1156,8 @@ impl<'r> Driver<'r, '_> {
             &item.set,
             plan_values,
             coordinates,
-        )?;
-        self.queue.push_back(job);
+        );
+        self.queue.push_back(job?);
         Ok(())
     }
 
@@ -2198,13 +2198,9 @@ fn recovered_projection(
         if let Some(visit) = decision.visit() {
             scope = path_of(visit)?;
         }
-        let set = sets.get(&decision.resolved_inputs()).ok_or_else(|| {
-            format!(
-                "AdmissionDecision {} names ResolvedInputSet {}, which is outside the selected lineage",
-                decision.id(),
-                decision.resolved_inputs()
-            )
-        })?;
+        let set = sets.get(&decision.resolved_inputs()).expect(
+            "an AdmissionDecision is admitted in one transaction with the ResolvedInputSet it names, under one owner",
+        );
         let pinned = set.admission().unwrap_or_default();
         // The positions are the inputs, stdin, then a loop entry's states.
         let declared = plan.nodes()[node].states.len();
@@ -2543,13 +2539,14 @@ pub(super) fn resume(
         .text()
         .and_then(|bytes| EffectiveConfigurationSnapshot::decode(&bytes).text())
         .map_err(&refuse)?;
-    let (invocation_values, invocation_record) = super::resume::load_pinned_invocation_facts(
+    let pinned = super::resume::load_pinned_invocation_facts(
         content,
         branch.invocation_values_record(),
         &effective,
         &ritual.arguments,
         project_root,
-    )?;
+    );
+    let (invocation_values, invocation_record) = pinned?;
     let selected: BTreeSet<Name> = effective.entries().iter().cloned().collect();
     let scheduler = ConsumerScheduler::new(plan, budgets(plan, ritual, &invocation_values))
         .text()
@@ -2601,7 +2598,8 @@ pub(super) fn resume(
         current_config,
         project_root,
         warnings,
-    )?;
+    );
+    let config = config?;
     let sandbox_kind = super::resume::pinned_sandbox_kind(instance, project_root)?;
     let executor_instance = ExecutorInstanceId::generate();
     let workspace = super::resume::create_resume_workspace(executor_instance, project_root)?;
@@ -2611,7 +2609,8 @@ pub(super) fn resume(
         workspace.path(),
         warnings,
         select_sandbox,
-    )?;
+    );
+    let sandbox = sandbox?;
     crate::project_resolution::still_anchored(anchored)?;
     let executor = Executor::new(
         content,
@@ -2622,14 +2621,15 @@ pub(super) fn resume(
         executor_instance,
     )
     .resolving_secrets(secrets);
-    let (child, continuation) = super::resume::admit_child_continuation(
+    let child = super::resume::admit_child_continuation(
         content,
         registry,
         branch,
         parent,
         max_in_flight,
         project_root,
-    )?;
+    );
+    let (child, continuation) = child?;
     let admission_capture = branch.admission_capture_record();
     let arbiter = giwri_engine::GroupArbiter::new();
     let Recovered {
