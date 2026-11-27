@@ -21,7 +21,10 @@ recorded `graph_instance:<uuid>` instead of a path, `giwri graph` renders the
 runtime overlay (`RuntimeOverlay`, overlay schema 1): per selected lineage,
 its quiescence, the visit tree with the statuses its facts establish, each
 Activation's recorded admission and result, group results and stops, live
-claimants, and leaves. The overlay names its definition by the instance's
+claimants, and leaves. Leaves are complete only once the lineage is
+quiescent; before that only the leaves no continuation can change are listed,
+and every other settled fact nothing has claimed yet is listed as
+`unclaimed`, as `giwri report` and the `awaken`/`resume` outcome list it. The overlay names its definition by the instance's
 `definition_text` digest (and `ritual_revision` when the run is linked);
 `giwri graph definition-text:b3:<hex>` renders that definition's static
 document from the project's store, whatever the file on disk now says. A

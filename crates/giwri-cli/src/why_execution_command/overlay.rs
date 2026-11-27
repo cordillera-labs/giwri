@@ -108,11 +108,7 @@ fn runtime_overlay(
                 stop: result.stop().map(|stop| stop.to_string()),
             })
             .collect();
-        cohorts.sort_by(|left, right| {
-            path_key(&left.scope)
-                .cmp(&path_key(&right.scope))
-                .then_with(|| left.group.cmp(&right.group))
-        });
+        by_place(&mut cohorts, |item| (&item.scope, &item.group));
         let mut stops: Vec<OverlayStop> = branch
             .group_stops()
             .iter()
@@ -128,26 +124,20 @@ fn runtime_overlay(
                     .collect(),
             })
             .collect();
-        stops.sort_by(|left, right| {
-            path_key(&left.scope)
-                .cmp(&path_key(&right.scope))
-                .then_with(|| left.group.cmp(&right.group))
-        });
+        by_place(&mut stops, |item| (&item.scope, &item.group));
+        let quiescent = derived
+            .outcome
+            .quiescent
+            .expect("a consumer-declared outcome states its quiescence");
         let mut claimants = derived.outcome.claimants;
-        let quiescent = quiescent(&claimants);
         // A claimant is one Summon in one scope (a loop entry's scope ends
         // with the visit it would open), so scope and Summon order them.
-        claimants.sort_by(|left, right| {
-            path_key(&left.scope)
-                .cmp(&path_key(&right.scope))
-                .then_with(|| left.summon.cmp(&right.summon))
-        });
+        by_place(&mut claimants, |item| (&item.scope, &item.summon));
         let mut leaves = derived.outcome.leaves;
-        leaves.sort_by(|left, right| {
-            path_key(&left.scope)
-                .cmp(&path_key(&right.scope))
-                .then_with(|| left.node.cmp(&right.node))
-        });
+        by_place(&mut leaves, |item| (&item.scope, &item.node));
+        // Like a leaf, an unclaimed fact is one node's fact in one scope.
+        let mut unclaimed = derived.outcome.unclaimed;
+        by_place(&mut unclaimed, |item| (&item.scope, &item.node));
         topology.get_or_insert(derived.topology);
         overlays.push(OverlayBranch {
             leaf_continuation: continuation_record_id(branch.continuation()).to_string(),
@@ -158,6 +148,7 @@ fn runtime_overlay(
             cohorts,
             stops,
             leaves,
+            unclaimed,
         });
     }
     let overlay = RuntimeOverlay {
@@ -174,13 +165,15 @@ fn runtime_overlay(
     ))
 }
 
-/// Whether a branch is quiescent, read off the same derived claimants
-/// `report` reads: none the scheduler is running, could admit now, or
-/// could still admit.
-fn quiescent(claimants: &[giwri_protocol::OverlayClaimant]) -> bool {
-    !claimants
-        .iter()
-        .any(|claimant| matches!(claimant.class.as_str(), "active" | "admissible" | "waiting"))
+/// Sorts one list of an overlay branch by visit path (numeric ordinals),
+/// then by the node, group or Summon each item names.
+fn by_place<T>(items: &mut [T], place: impl Fn(&T) -> (&String, &String)) {
+    items.sort_by(|left, right| {
+        let ((left_scope, left_name), (right_scope, right_name)) = (place(left), place(right));
+        path_key(left_scope)
+            .cmp(&path_key(right_scope))
+            .then_with(|| left_name.cmp(right_name))
+    });
 }
 
 /// The content identity of a set of record identities: the `JsonValue`

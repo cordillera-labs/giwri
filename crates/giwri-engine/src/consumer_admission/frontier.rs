@@ -8,7 +8,9 @@
 //! scheduler's own evaluation ([`ConsumerScheduler::decide`] and this share
 //! one per-combination check), and the leaf rules are the reference model's
 //! (`spikes/admission-model`, `explore.rs` `leaves`, `stranded_by`,
-//! `annotation`, under its default configuration).
+//! `annotation`, under its default configuration). The model classifies
+//! leaves of terminal states only, so before quiescence a leaf is reported
+//! only where no continuation can change it (see [`DerivedFrontier`]).
 
 use super::{
     AdmissionFault, AdmissionKind, AdmissionMiss, AdmissionProjection, Assessed, Batch, Claim,
@@ -57,7 +59,7 @@ pub enum LeafAnnotation {
     Unsatisfied { gaps: Vec<(usize, Name)> },
 }
 
-/// One terminal leaf: a settled fact nothing claims.
+/// One terminal leaf: a settled fact nothing claims, and nothing ever will.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Leaf {
     /// The fact.
@@ -117,18 +119,48 @@ pub struct Claimant {
 }
 
 /// The derived frontier of one projection.
+///
+/// "Nothing claims it" is a statement from absence, so a leaf is reported
+/// only where that absence is final. Once the branch is
+/// [quiescent](Self::quiescent), every settled, uncancelled fact nothing
+/// claims is a leaf. Before that, only the facts of a node no plan node
+/// depends on are leaves: nothing can ever anchor on or read them, and
+/// with no dependent node neither `blocked` nor the unsatisfied-input
+/// annotation can apply, so their leaf is already the one quiescence
+/// reports. Every other settled fact nothing has claimed so far is
+/// [`unclaimed`](Self::unclaimed): a waiting claimant may still claim it,
+/// and whether it is stranded depends on facts not yet settled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DerivedFrontier {
-    /// Every terminal leaf, in recorded order.
+    /// Every terminal leaf established so far, in recorded order: all of
+    /// them once quiescent. Each stays a leaf of the same class and
+    /// annotation however the branch continues.
     pub leaves: Vec<Leaf>,
+    /// Before quiescence, every other settled, uncancelled fact nothing
+    /// has claimed yet, in recorded order; empty once quiescent.
+    pub unclaimed: Vec<RecordId>,
     /// Every potential claimant not yet settled, unsettled Activations
     /// first in recorded order, then the rest in plan order.
     pub claimants: Vec<Claimant>,
 }
 
 impl DerivedFrontier {
+    /// Whether no claimant is active, admissible or waiting: the scheduler
+    /// has nothing more to do in this branch. A held claimant does not
+    /// prevent it; it awaits reconciliation, not the scheduler. Only a
+    /// quiescent branch's leaves are complete.
+    #[must_use]
+    pub fn quiescent(&self) -> bool {
+        !self.claimants.iter().any(|claimant| {
+            matches!(
+                claimant.class,
+                ClaimantClass::Active | ClaimantClass::Admissible | ClaimantClass::Waiting
+            )
+        })
+    }
+
     /// A run is finished when no claimant is active, admissible, waiting or
-    /// held.
+    /// held: quiescent with nothing held.
     #[must_use]
     pub fn finished(&self) -> bool {
         self.claimants
@@ -156,8 +188,9 @@ impl DerivedFrontier {
 }
 
 impl ConsumerScheduler<'_> {
-    /// §6's derived frontier: each potential claimant's live class and each
-    /// terminal leaf. `held` names the unsettled Activations an ambiguity
+    /// §6's derived frontier: each potential claimant's live class, each
+    /// terminal leaf established so far, and before quiescence each settled
+    /// fact not yet claimed (see [`DerivedFrontier`]). `held` names the unsettled Activations an ambiguity
     /// holds open (an `unsafe` ambiguous Waking, an unresolved Publish),
     /// which only the recorded attempts, not the facts, can say.
     ///
@@ -199,7 +232,8 @@ impl ConsumerScheduler<'_> {
             }
             potential.push((consumer, kind, scope, assessed));
         }
-        let live = self.downstream(&seeds);
+        let consumers = self.consumers();
+        let live = Self::downstream(&consumers, &seeds);
         for (node, kind, scope, assessed) in potential {
             let (class, misses) = match assessed {
                 None => (ClaimantClass::Admissible, Vec::new()),
@@ -224,10 +258,20 @@ impl ConsumerScheduler<'_> {
                 misses,
             });
         }
-        Ok(DerivedFrontier {
-            leaves: self.leaves(facts),
+        let mut frontier = DerivedFrontier {
+            leaves: Vec::new(),
+            unclaimed: Vec::new(),
             claimants,
-        })
+        };
+        let quiescent = frontier.quiescent();
+        for id in Self::unclaimed(facts) {
+            if quiescent || consumers[facts.facts[&id].node].is_empty() {
+                frontier.leaves.push(self.leaf(facts, id));
+            } else {
+                frontier.unclaimed.push(id);
+            }
+        }
+        Ok(frontier)
     }
 
     /// Why an admitted fact was admitted, read off its scope: a loop entry's
@@ -343,9 +387,11 @@ impl ConsumerScheduler<'_> {
         Ok(Some(misses))
     }
 
-    /// Every node a new fact of one of `seeds` could still reach: the
-    /// plan's dependencies followed forward to a fixpoint.
-    fn downstream(&self, seeds: &HashSet<usize>) -> HashSet<usize> {
+    /// Each plan node's dependents: every node whose admission, inputs,
+    /// states, cohort or exhaustion can anchor on or read one of its facts.
+    /// It over-approximates claims, never under: a node with no dependent
+    /// has facts nothing can ever claim.
+    fn consumers(&self) -> Vec<Vec<usize>> {
         let nodes = self.plan.nodes();
         let mut consumers: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
         let mut edge = |producer: usize, consumer: usize| consumers[producer].push(consumer);
@@ -390,6 +436,12 @@ impl ConsumerScheduler<'_> {
                 }
             }
         }
+        consumers
+    }
+
+    /// Every node a new fact of one of `seeds` could still reach: the
+    /// plan's dependencies followed forward to a fixpoint.
+    fn downstream(consumers: &[Vec<usize>], seeds: &HashSet<usize>) -> HashSet<usize> {
         let mut reached: HashSet<usize> = seeds.clone();
         let mut stack: Vec<usize> = seeds.iter().copied().collect();
         while let Some(node) = stack.pop() {
@@ -448,44 +500,51 @@ impl ConsumerScheduler<'_> {
         producers.iter().any(|producer| live.contains(producer))
     }
 
-    /// §6's terminal leaves: every settled, uncancelled fact that nothing
-    /// anchors on or reads.
-    fn leaves(&self, facts: &AdmissionProjection) -> Vec<Leaf> {
+    /// Every settled, uncancelled fact that nothing anchors on or reads
+    /// yet, in recorded order. A pending fact is no leaf yet, and a
+    /// cancelled member never is.
+    fn unclaimed(facts: &AdmissionProjection) -> Vec<RecordId> {
         let claimed: HashSet<RecordId> = facts
             .facts
             .values()
             .flat_map(|fact| fact.anchors.iter().chain(&fact.reads).copied())
             .collect();
-        let mut leaves = Vec::new();
-        for id in facts.order.iter().filter(|id| !claimed.contains(id)) {
-            let fact = &facts.facts[id];
-            // A pending fact is no leaf yet, and a cancelled member never is.
-            let Some(result) = fact
-                .result
-                .as_ref()
-                .filter(|result| result.disposition != Disposition::Cancelled)
-            else {
-                continue;
-            };
-            let (class, annotation) = if fact.family == FactFamily::Exhaustion {
-                (LeafClass::Exhausted, None)
-            } else if result.disposition != Disposition::Resolved {
-                (LeafClass::Failure, self.unsatisfied(facts, fact, result))
-            } else if let Some(claimant) = self.stranded_by(facts, *id, fact) {
-                (
-                    LeafClass::Blocked,
-                    Some(LeafAnnotation::Stranded { claimant }),
-                )
-            } else {
-                (LeafClass::Success, None)
-            };
-            leaves.push(Leaf {
-                fact: *id,
-                class,
-                annotation,
-            });
+        facts
+            .order
+            .iter()
+            .filter(|id| !claimed.contains(id))
+            .filter(|id| {
+                facts.facts[id]
+                    .result
+                    .as_ref()
+                    .is_some_and(|result| result.disposition != Disposition::Cancelled)
+            })
+            .copied()
+            .collect()
+    }
+
+    /// §6's classification of one unclaimed settled fact as a terminal
+    /// leaf, the reference model's `leaves` over a terminal state.
+    fn leaf(&self, facts: &AdmissionProjection, id: RecordId) -> Leaf {
+        let fact = &facts.facts[&id];
+        let result = fact.result.as_ref().expect("an unclaimed fact is settled");
+        let (class, annotation) = if fact.family == FactFamily::Exhaustion {
+            (LeafClass::Exhausted, None)
+        } else if result.disposition != Disposition::Resolved {
+            (LeafClass::Failure, self.unsatisfied(facts, fact, result))
+        } else if let Some(claimant) = self.stranded_by(facts, id, fact) {
+            (
+                LeafClass::Blocked,
+                Some(LeafAnnotation::Stranded { claimant }),
+            )
+        } else {
+            (LeafClass::Success, None)
+        };
+        Leaf {
+            fact: id,
+            class,
+            annotation,
         }
-        leaves
     }
 
     /// The prefix of `scope` a fact of node `consumer` could share: up to

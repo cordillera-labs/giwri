@@ -829,3 +829,101 @@ input = [
         report["outcome"]
     );
 }
+
+/// The entries [`QUIESCENCE`] runs from.
+pub(super) const QUIESCENCE_ENTRIES: [&str; 2] = ["seed", "note"];
+
+/// `seed` feeds `first` and `second`, which `join` reads; `note`, which
+/// nothing reads, fails. The run is cut while `second` runs.
+pub(super) const QUIESCENCE: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "quiescence"
+entries = ["seed", "note"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.seed]
+command = ["sh", "-c", "printf seed > out/value"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.value = { path = "/out/value", kind = "file" }
+[ritual.summon.note]
+command = ["false"]
+[ritual.summon.first]
+command = ["sh", "-c", "printf one > out/value"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.value = { path = "/out/value", kind = "file" }
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+[ritual.summon.second]
+command = ["sh", "-c", ": > '__MARKER__'; printf two > out/value"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.value = { path = "/out/value", kind = "file" }
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+[ritual.summon.join]
+command = ["true"]
+input = [
+  { from = "first.value", target = "/in/one", access = "read" },
+  { from = "second.value", target = "/in/two", access = "read" },
+]
+"#;
+
+/// Before quiescence, a settled fact a waiting claimant may still claim is
+/// unclaimed so far, not a leaf; a fact nothing in the plan can claim is
+/// already the leaf quiescence reports. After the resume reaches
+/// quiescence, every unclaimed fact is classified and the early leaf is
+/// unchanged.
+#[test]
+fn leaves_are_classified_at_quiescence_and_only_final_ones_before() {
+    let project = project();
+    let marker = project.path().join("second-ran");
+    interrupted(
+        project.path(),
+        &QUIESCENCE.replace("__MARKER__", &marker.display().to_string()),
+        &marker,
+        &QUIESCENCE_ENTRIES.map(str::to_owned),
+    );
+    let (report, text) = reported(project.path());
+    let outcome = &report["outcome"];
+    assert_eq!(outcome["quiescent"], false, "{outcome:#}");
+    let first = activations(project.path(), "first")[0].to_string();
+    assert_eq!(
+        outcome["unclaimed"],
+        serde_json::json!([{ "fact": first, "node": "first", "scope": "" }]),
+        "{outcome:#}"
+    );
+    // `note` failed and nothing in the plan reads it: a final leaf.
+    let note = activations(project.path(), "note")[0].to_string();
+    assert_eq!(
+        outcome["leaves"],
+        serde_json::json!([{ "fact": note, "node": "note", "scope": "", "class": "failure" }]),
+        "{outcome:#}"
+    );
+    assert_eq!(
+        (&outcome["successes"], &outcome["failures"]),
+        (&serde_json::json!(0), &serde_json::json!(1))
+    );
+    assert!(
+        text.contains(&format!("    unclaimed 'first' at root: {first}")),
+        "{text}"
+    );
+    assert!(
+        text.contains("    not quiescent: 1 settled fact(s) unclaimed so far, not yet leaves"),
+        "{text}"
+    );
+    assert!(!text.contains("leaf 'first'"), "{text}");
+
+    let root = root_continuation(project.path());
+    let (resumed, _) = resume_at(project.path(), root).expect("the frontier resumes");
+    let outcome = resumed.outcome.as_ref().unwrap();
+    assert_eq!(outcome.quiescent, Some(true));
+    assert_eq!(outcome.unclaimed, Vec::new());
+    let (report, text) = reported(project.path());
+    let outcome = &report["outcome"];
+    assert_eq!(outcome["quiescent"], true, "{outcome:#}");
+    assert!(outcome["unclaimed"].is_null(), "{outcome:#}");
+    let leaves = &outcome["leaves"];
+    assert_eq!(leaves.as_array().unwrap().len(), 2, "{leaves:#}");
+    assert_eq!(find(leaves, "node", "note", "")["fact"], note);
+    assert_eq!(find(leaves, "node", "note", "")["class"], "failure");
+    assert_eq!(find(leaves, "node", "join", "")["class"], "success");
+    assert!(!text.contains("not quiescent"), "{text}");
+}

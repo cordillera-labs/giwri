@@ -51,7 +51,8 @@ pub struct OverlayBranch {
     pub leaf_continuation: String,
     /// Whether no claimant is active, admissible or waiting: the scheduler
     /// has no more work in this lineage. What the end means is told by the
-    /// leaves; a held claimant still awaits reconciliation.
+    /// leaves, which are complete only then; a held claimant still awaits
+    /// reconciliation.
     pub quiescent: bool,
     /// Every `LoopVisit` of the lineage, by visit path.
     pub visits: Vec<OverlayVisit>,
@@ -63,8 +64,13 @@ pub struct OverlayBranch {
     pub cohorts: Vec<OverlayCohort>,
     /// Every `GroupStop` of the lineage.
     pub stops: Vec<OverlayStop>,
-    /// Every terminal leaf (plan §6).
+    /// Every terminal leaf established so far (plan §6), by visit path and
+    /// node: all of them once quiescent, and before that only those no
+    /// continuation can change.
     pub leaves: Vec<OverlayLeaf>,
+    /// Before quiescence, every other settled fact nothing has claimed yet,
+    /// by visit path and node; empty once quiescent.
+    pub unclaimed: Vec<OverlayUnclaimed>,
 }
 
 /// One loop visit.
@@ -164,7 +170,8 @@ pub struct OverlayStop {
     pub anchors: Vec<String>,
 }
 
-/// One terminal leaf of a consumer-declared branch.
+/// One terminal leaf of a consumer-declared branch: a settled fact nothing
+/// claims, where that absence is final.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct OverlayLeaf {
     /// The fact's record identity: an `Activation`, `Exhaustion` or
@@ -183,6 +190,19 @@ pub struct OverlayLeaf {
     /// left without a value, as `consumer:producer.slot`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unsatisfied: Vec<String>,
+}
+
+/// A settled fact of a branch that is not quiescent which nothing has
+/// claimed so far. It is not a leaf: a waiting claimant may still claim
+/// it, and whether it would be stranded depends on facts not yet settled.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OverlayUnclaimed {
+    /// The fact's record identity.
+    pub fact: String,
+    /// The Summon, group, or exhausted loop's entry it is a fact of.
+    pub node: String,
+    /// Its visit path, empty at the root.
+    pub scope: String,
 }
 
 /// One potential claimant of a consumer-declared branch.

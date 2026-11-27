@@ -1094,7 +1094,7 @@ That is computable over the finite unrolled graph. Held claimants (below) keep t
 
 A run is finished when no claimant is active, admissible, waiting, or held. A derived frontier cannot drift from the facts. If it ever proves slow, a cache may be added as an explicitly non-authoritative projection that can always be rebuilt (owner decision 2026-11-07).
 
-**Terminal leaves** (contract `:160`).
+**Terminal leaves** (contract `:160`). "Ends unclaimed" is a statement from absence, so leaves are classified only on a quiescent branch (no claimant active, admissible, or waiting). Before quiescence a settled fact nothing has claimed yet is reported as **unclaimed**, not as a leaf, except a fact of a node no plan node depends on, whose leaf no continuation can change (owner direction 2026-11-27; decision log, slice 6).
 - **`blocked`:** a resolved fact that ends unclaimed, where some potential claimant required it and became impossible only because a co-requirement is final-absent. It is counted within failure. Two examples:
   - a stranded join sibling;
   - a resolved lead-in of a loop whose visit 1 can never come because *another lead-in requirement* is final-absent.
@@ -1224,7 +1224,7 @@ A function of one GraphInstance at one verified registry snapshot. It uses the s
   - its state (active) or its settled result;
   - its resolved inputs, each with its recorded resolution kind (§5.4), explicit absences, and timing-dependence flags.
 - **Cohort results** with their order-free bodies. Also `GroupStop` facts, and the final record of each member.
-- **Leaves,** with their class and any unsatisfied-input annotation.
+- **Leaves,** with their class and any unsatisfied-input annotation: all of them once the branch is quiescent, and before that only those no continuation can change, beside the settled facts unclaimed so far (§6).
 - **Snapshot identity.** No registry snapshot id exists today (only the internal `RegistrySnapshot`, `instance_recovery.rs:807`). Phase 6 defines one: the digest of the verified set of record identities the overlay was computed from, so a view can say what it is showing and when it is stale.
 
 #### Renderers

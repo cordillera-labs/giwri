@@ -5,7 +5,9 @@
 //! stored, so the three commands cannot disagree about one projection.
 
 use super::{GiwriError, Located, PinnedRun, is_publish, recovered_projection};
-use crate::awaken_command::report::{ClaimantMiss, ClaimantReport, LeafReport, OutcomeReport};
+use crate::awaken_command::report::{
+    ClaimantMiss, ClaimantReport, LeafReport, OutcomeReport, UnclaimedReport,
+};
 use giwri_domain::{RecordId, RecordKind};
 use giwri_engine::LoopVisitRecord;
 use giwri_engine::consumer_admission::{
@@ -37,8 +39,8 @@ pub(in crate::awaken_command) fn scope_text(
         .join("/")
 }
 
-/// The report of one projection: its derived leaves and claimants, with
-/// `held` naming the Activations an ambiguity holds open.
+/// The report of one projection: its derived leaves, unclaimed facts and
+/// claimants, with `held` naming the Activations an ambiguity holds open.
 pub(super) fn outcome<'v>(
     scheduler: &ConsumerScheduler<'_>,
     plan: &ConsumerExecutionPlan,
@@ -77,6 +79,20 @@ pub(super) fn outcome<'v>(
             }
         })
         .collect();
+    let unclaimed = frontier
+        .unclaimed
+        .iter()
+        .map(|id| {
+            let fact = facts
+                .fact(*id)
+                .expect("an unclaimed fact is a fact of the projection it was derived from");
+            UnclaimedReport {
+                fact: id.to_string(),
+                node: name(fact.node),
+                scope: scope_text(plan, &fact.scope),
+            }
+        })
+        .collect();
     let claimants = frontier
         .claimants
         .iter()
@@ -97,7 +113,9 @@ pub(super) fn outcome<'v>(
         .collect();
     Ok(OutcomeReport::of_consumer(
         super::super::report::cycle_progress(visits),
+        frontier.quiescent(),
         leaves,
+        unclaimed,
         claimants,
     ))
 }

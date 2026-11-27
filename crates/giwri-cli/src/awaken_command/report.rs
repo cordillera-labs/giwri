@@ -83,11 +83,23 @@ pub struct OutcomeReport {
     /// remains open. This is provisional, not a terminal path reduction.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub provisional_success_fraction: Option<String>,
+    /// Whether a consumer-declared branch is quiescent: no claimant active,
+    /// admissible or waiting (a held one does not prevent it). Its leaves
+    /// are complete only then. Absent for a producer-routed branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiescent: Option<bool>,
     /// A consumer-declared (0.6) branch's terminal leaves (plan §6), each a
-    /// settled fact nothing claims. Absent for a producer-routed branch,
-    /// whose leaves are its recorded terminal occurrences.
+    /// settled fact nothing claims or ever can: all of them once quiescent,
+    /// before that only those no continuation can change. Absent for a
+    /// producer-routed branch, whose leaves are its recorded terminal
+    /// occurrences.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub leaves: Vec<LeafReport>,
+    /// A consumer-declared branch that is not quiescent: every other
+    /// settled fact nothing has claimed so far. None is a leaf yet, and
+    /// none is counted among the successes or failures.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unclaimed: Vec<UnclaimedReport>,
     /// A consumer-declared branch's potential claimants not yet settled,
     /// each with its live class and, unless active or held, why each of its
     /// alternatives does not admit it. Absent for a producer-routed branch.
@@ -99,6 +111,7 @@ pub struct OutcomeReport {
 /// overlay's shapes (plan §7.4), defined once in `giwri-protocol`.
 pub use giwri_protocol::{
     OverlayClaimant as ClaimantReport, OverlayLeaf as LeafReport, OverlayMiss as ClaimantMiss,
+    OverlayUnclaimed as UnclaimedReport,
 };
 
 /// The highest admitted visit and frozen budget for one recurrence scope.
@@ -152,7 +165,9 @@ impl OutcomeReport {
                 .then(|| format!("{successes}/{total}")),
             provisional_success_fraction: (frontier == OutcomeFrontier::Open && total > 0)
                 .then(|| format!("{successes}/{total}")),
+            quiescent: None,
             leaves: Vec::new(),
+            unclaimed: Vec::new(),
             claimants: Vec::new(),
         }
     }
@@ -170,12 +185,14 @@ impl OutcomeReport {
         )
     }
 
-    /// A consumer-declared branch's report, from its derived leaves and
-    /// claimants (plan §6): a held claimant is an ambiguous outcome, and
-    /// every claimant not closed is pending.
+    /// A consumer-declared branch's report, from its derived frontier (plan
+    /// §6): only leaves are counted, a held claimant is an ambiguous
+    /// outcome, and every claimant not closed is pending.
     pub(crate) fn of_consumer(
         cycles: Vec<CycleProgress>,
+        quiescent: bool,
         leaves: Vec<LeafReport>,
+        unclaimed: Vec<UnclaimedReport>,
         claimants: Vec<ClaimantReport>,
     ) -> Self {
         let class = |name: &str| leaves.iter().filter(|leaf| leaf.class == name).count();
@@ -198,7 +215,9 @@ impl OutcomeReport {
             class("blocked"),
         );
         Self {
+            quiescent: Some(quiescent),
             leaves,
+            unclaimed,
             claimants,
             ..report
         }
@@ -240,19 +259,27 @@ impl OutcomeReport {
     }
 
     /// The instance-level report of consumer-declared leaf branches: their
-    /// leaves and claimants united, a fact shared by sibling lineages
-    /// counted once.
+    /// leaves, unclaimed facts and claimants united, a fact shared by
+    /// sibling lineages counted once; quiescent when every branch is.
     pub(crate) fn of_consumer_branches(branches: &[Self]) -> Self {
         let mut cycles = BTreeMap::new();
+        let mut quiescent = true;
         let mut leaves = Vec::new();
+        let mut unclaimed = Vec::new();
         let mut claimants = Vec::new();
         for branch in branches {
             for cycle in &branch.cycles {
                 merge_cycle_progress(&mut cycles, cycle.clone());
             }
+            quiescent &= branch.quiescent != Some(false);
             for leaf in &branch.leaves {
                 if !leaves.contains(leaf) {
                     leaves.push(leaf.clone());
+                }
+            }
+            for fact in &branch.unclaimed {
+                if !unclaimed.contains(fact) {
+                    unclaimed.push(fact.clone());
                 }
             }
             for claimant in &branch.claimants {
@@ -261,7 +288,13 @@ impl OutcomeReport {
                 }
             }
         }
-        Self::of_consumer(cycles.into_values().collect(), leaves, claimants)
+        Self::of_consumer(
+            cycles.into_values().collect(),
+            quiescent,
+            leaves,
+            unclaimed,
+            claimants,
+        )
     }
 }
 
@@ -508,8 +541,8 @@ fn scope_or_root(scope: &str) -> &str {
     if scope.is_empty() { "root" } else { scope }
 }
 
-/// A consumer-declared branch's leaves and claimants (plan §6), one line
-/// each, every miss beneath its claimant.
+/// A consumer-declared branch's leaves, unclaimed facts and claimants
+/// (plan §6), one line each, every miss beneath its claimant.
 fn render_consumer_frontier(outcome: &OutcomeReport, lines: &mut Vec<String>) {
     for leaf in &outcome.leaves {
         let mut line = format!(
@@ -526,6 +559,20 @@ fn render_consumer_frontier(outcome: &OutcomeReport, lines: &mut Vec<String>) {
             let _ = write!(line, " (unsatisfied {gap})");
         }
         lines.push(line);
+    }
+    for fact in &outcome.unclaimed {
+        lines.push(format!(
+            "    unclaimed '{}' at {}: {}",
+            fact.node,
+            scope_or_root(&fact.scope),
+            fact.fact
+        ));
+    }
+    if outcome.quiescent == Some(false) {
+        lines.push(format!(
+            "    not quiescent: {} settled fact(s) unclaimed so far, not yet leaves",
+            outcome.unclaimed.len()
+        ));
     }
     for claimant in &outcome.claimants {
         let mut line = format!(
@@ -731,6 +778,13 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
                 outcome.successes, outcome.failures, outcome.exhausted, outcome.blocked
             )
         };
+        if !outcome.unclaimed.is_empty() {
+            let _ = write!(
+                summary,
+                "; {} settled fact(s) unclaimed so far, not yet leaves",
+                outcome.unclaimed.len()
+            );
+        }
         if outcome.frontier == OutcomeFrontier::Open || outcome.failures > 0 {
             let details = terminal_visit_details(payload);
             if !details.is_empty() {
@@ -771,7 +825,7 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
             .visits
             .iter()
             .filter(|visit| visit.attempted && visit.disposition != "resolved")
-            .map(render_unresolved_visit)
+            .map(|visit| render_unresolved_visit(visit, false))
             .collect();
         format!(
             "awakened: {resolved}/{attempted} summon(s) resolved; not resolved: {}",
@@ -780,25 +834,34 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
     }
 }
 
-fn render_unresolved_visit(visit: &AwakenVisit) -> String {
+/// One attempted visit that did not resolve. `pull` words the
+/// `publish_ambiguous` note for a consumer-declared run, where nothing is
+/// routed: a Summon that declares it consumes the outcome.
+fn render_unresolved_visit(visit: &AwakenVisit, pull: bool) -> String {
     let mut rendered = match &visit.diagnostic {
         Some(diagnostic) => format!("{} ({}: {diagnostic})", visit.summon, visit.disposition),
         None => format!("{} ({})", visit.summon, visit.disposition),
     };
     if visit.disposition == disposition_keyword(Disposition::PublishAmbiguous) {
-        rendered.push_str(
-            " [the destination may have changed; no automatic replay — route diagnosis, Capture, notification, or review]",
-        );
+        rendered.push_str(if pull {
+            " [the destination may have changed; no automatic re-Publish — a Summon may claim it for diagnosis, Capture, notification, or review]"
+        } else {
+            " [the destination may have changed; no automatic replay — route diagnosis, Capture, notification, or review]"
+        });
     }
     rendered
 }
 
 fn terminal_visit_details(payload: &AwakenPayload) -> Vec<String> {
+    let pull = payload
+        .outcome
+        .as_ref()
+        .is_some_and(|outcome| outcome.quiescent.is_some());
     payload
         .visits
         .iter()
         .filter(|visit| visit.attempted && visit.disposition != "resolved")
-        .map(render_unresolved_visit)
+        .map(|visit| render_unresolved_visit(visit, pull))
         .collect()
 }
 
@@ -900,7 +963,9 @@ mod tests {
             blocked: 0,
             success_fraction: success_fraction.map(str::to_owned),
             provisional_success_fraction: provisional_success_fraction.map(str::to_owned),
+            quiescent: None,
             leaves: Vec::new(),
+            unclaimed: Vec::new(),
             claimants: Vec::new(),
         }
     }
@@ -988,6 +1053,30 @@ mod tests {
         assert!(summary.contains("publish (publish_ambiguous)"));
         assert!(summary.contains("no automatic replay"));
         assert!(!summary.contains("join (skipped)"));
+
+        // A consumer-declared run routes nothing: the note says what may
+        // claim the outcome instead, and the summary counts the facts not
+        // yet claimed, which are not outcomes.
+        let mut pulled = outcome(OutcomeFrontier::Open, 0, 1, 0, 1, None, Some("0/1"));
+        pulled.quiescent = Some(false);
+        pulled.unclaimed = vec![super::UnclaimedReport {
+            fact: "activation:x".to_owned(),
+            node: "prepare".to_owned(),
+            scope: String::new(),
+        }];
+        let summary = summary_line(&AwakenPayload {
+            outcome: Some(pulled),
+            ..not_resolved
+        });
+        assert!(
+            summary.contains("no automatic re-Publish — a Summon may claim it"),
+            "{summary}"
+        );
+        assert!(!summary.contains("route"), "{summary}");
+        assert!(
+            summary.contains("; 1 settled fact(s) unclaimed so far, not yet leaves"),
+            "{summary}"
+        );
     }
 
     #[test]
@@ -1489,16 +1578,20 @@ mod tests {
         };
         let one = OutcomeReport::of_consumer(
             vec![cycle(1)],
+            true,
             vec![leaf("shared", "success"), leaf("one", "blocked")],
+            Vec::new(),
             vec![closed.clone()],
         );
         let two = OutcomeReport::of_consumer(
             vec![cycle(2)],
+            true,
             vec![leaf("shared", "success"), leaf("two", "exhausted")],
-            vec![closed],
+            Vec::new(),
+            vec![closed.clone()],
         );
         assert_eq!((one.successes, one.failures, one.blocked), (1, 1, 1));
-        let united = OutcomeReport::of_consumer_branches(&[one, two]);
+        let united = OutcomeReport::of_consumer_branches(&[one.clone(), two.clone()]);
         assert_eq!(united.leaves.len(), 3);
         assert_eq!(united.claimants.len(), 1);
         assert_eq!(
@@ -1513,5 +1606,32 @@ mod tests {
         assert_eq!(united.frontier, OutcomeFrontier::Closed);
         assert_eq!(united.success_fraction.as_deref(), Some("1/3"));
         assert_eq!(united.cycles, vec![cycle(2)]);
+        assert_eq!(united.quiescent, Some(true));
+        assert_eq!(united.unclaimed, Vec::new());
+
+        // A lineage still working makes the instance not quiescent; a fact
+        // unclaimed in two lineages is listed once and counted nowhere.
+        let unclaimed = super::UnclaimedReport {
+            fact: "pending".to_owned(),
+            node: "n".to_owned(),
+            scope: String::new(),
+        };
+        let working = || {
+            OutcomeReport::of_consumer(
+                Vec::new(),
+                false,
+                Vec::new(),
+                vec![unclaimed.clone()],
+                vec![super::ClaimantReport {
+                    class: "waiting".to_owned(),
+                    ..closed.clone()
+                }],
+            )
+        };
+        let united = OutcomeReport::of_consumer_branches(&[one, working(), working(), two]);
+        assert_eq!(united.quiescent, Some(false));
+        assert_eq!(united.unclaimed, vec![unclaimed]);
+        assert_eq!((united.successes, united.failures), (1, 2));
+        assert_eq!(united.frontier, OutcomeFrontier::Open);
     }
 }

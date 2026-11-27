@@ -161,11 +161,10 @@ fn agrees(root: &Path, text: &str) -> Value {
             .iter()
             .find(|leaf| leaf["leaf_continuation"] == branch["leaf_continuation"])
             .expect("the overlay's branch is a reported branch");
-        assert_eq!(set(&branch["leaves"]), set(&reported["outcome"]["leaves"]));
-        assert_eq!(
-            set(&branch["claimants"]),
-            set(&reported["outcome"]["claimants"])
-        );
+        let outcome = &reported["outcome"];
+        for list in ["leaves", "unclaimed", "claimants"] {
+            assert_eq!(set(&branch[list]), set(&outcome[list]), "{list}");
+        }
         for activation in branch["activations"].as_array().unwrap() {
             let id: giwri_domain::RecordId =
                 activation["activation"].as_str().unwrap().parse().unwrap();
@@ -178,7 +177,8 @@ fn agrees(root: &Path, text: &str) -> Value {
             .any(|claimant| {
                 ["active", "admissible", "waiting"].contains(&claimant["class"].as_str().unwrap())
             });
-        assert_eq!(branch["quiescent"], !working, "{branch:#}");
+        let quiescent = [&branch["quiescent"], &outcome["quiescent"]];
+        assert_eq!(quiescent, [&Value::Bool(!working); 2], "{branch:#}");
         facts_only(branch);
     }
     let ids: BTreeSet<&str> = topology["nodes"]
@@ -195,6 +195,7 @@ fn agrees(root: &Path, text: &str) -> Value {
             ("cohorts", "group"),
             ("stops", "group"),
             ("leaves", "node"),
+            ("unclaimed", "node"),
         ] {
             for item in branch[list].as_array().unwrap() {
                 let node = item[field].as_str().unwrap();
@@ -909,4 +910,42 @@ fn group_results_and_stops_are_ordered_by_scope_and_group() {
     };
     assert_eq!(groups("cohorts"), ["first", "second"]);
     assert_eq!(groups("stops"), ["first", "second"]);
+}
+
+/// Before quiescence the overlay lists a settled fact a waiting claimant
+/// may still claim as unclaimed, beside the leaves already final; after
+/// the resume it is classified.
+#[test]
+fn an_unquiescent_branch_overlays_its_unclaimed_facts() {
+    let project = project();
+    let marker = project.path().join("second-ran");
+    let text =
+        super::explain_tests::QUIESCENCE.replace("__MARKER__", &marker.display().to_string());
+    interrupted(
+        project.path(),
+        &text,
+        &marker,
+        &super::explain_tests::QUIESCENCE_ENTRIES.map(str::to_owned),
+    );
+    let payload = agrees(project.path(), &text);
+    let branch = branch(&payload);
+    assert_eq!(branch["quiescent"], false);
+    let first = activations(project.path(), "first")[0].to_string();
+    assert_eq!(
+        branch["unclaimed"],
+        serde_json::json!([{ "fact": first, "node": "first", "scope": "" }])
+    );
+    assert_eq!(branch["leaves"].as_array().unwrap().len(), 1);
+    assert_eq!(branch["leaves"][0]["node"], "note");
+    let view = overlay(project.path()).1;
+    assert!(
+        view.contains(&format!("\n  unclaimed first at root: {first}")),
+        "{view}"
+    );
+    resume(project.path()).expect("the branch resumes");
+    let payload = agrees(project.path(), &text);
+    let branch = super::overlay_tests::branch(&payload);
+    assert_eq!(branch["quiescent"], true);
+    assert_eq!(branch["unclaimed"], serde_json::json!([]));
+    assert_eq!(branch["leaves"].as_array().unwrap().len(), 2);
 }

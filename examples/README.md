@@ -55,7 +55,8 @@ revision yet, so each run answers the history-association question with
 ## Checking before running
 
 `giwri check ritual.toml` lists what each example leaves unhandled — a
-failed Summon that nothing repairs, an exhaustion nothing claims — and
+Summon failure no Summon of the Ritual repairs, an exhaustion no Summon
+claims — and
 every example acknowledges those reports in its `[ritual.acknowledge]`
 table, so `giwri check --strict ritual.toml` passes (it exits 3 on any
 report that is not acknowledged).
@@ -75,6 +76,10 @@ giwri why graph-instance 'graph_instance:<uuid>'  # every Activation and Waking 
 giwri why waking <waking-id>                      # everything one attempt's records say
 giwri why runtime-resolution <record-id>          # what one provider operation recorded
 ```
+
+An interrupted run is not quiescent until `giwri resume` finishes it: its
+outcome lists a settled fact that a waiting Summon may still consume as
+`unclaimed`, not as a leaf, and classifies it once nothing more can run.
 
 `why activation` takes the bare UUID of an `activation:<uuid>` leaf. A
 `0.6.0` run does not write the `--events` stream yet, so the outcome's leaves

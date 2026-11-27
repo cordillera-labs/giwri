@@ -536,18 +536,32 @@ pub fn overlay_text(topology: &StaticTopology, overlay: &RuntimeOverlay) -> Stri
                 let _ = write!(view, "\n    {}", miss.statement);
             }
         }
-        for leaf in &branch.leaves {
-            let _ = write!(
-                view,
-                "\n  {} leaf {} at {}: {}",
-                leaf.class,
-                leaf.node,
-                place(&leaf.scope),
-                leaf.fact
-            );
-        }
+        branch_ends(&mut view, branch);
     }
     view
+}
+
+/// A branch's leaves, then the settled facts it has not claimed yet.
+fn branch_ends(view: &mut String, branch: &giwri_protocol::OverlayBranch) {
+    for leaf in &branch.leaves {
+        let _ = write!(
+            view,
+            "\n  {} leaf {} at {}: {}",
+            leaf.class,
+            leaf.node,
+            place(&leaf.scope),
+            leaf.fact
+        );
+    }
+    for fact in &branch.unclaimed {
+        let _ = write!(
+            view,
+            "\n  unclaimed {} at {}: {}",
+            fact.node,
+            place(&fact.scope),
+            fact.fact
+        );
+    }
 }
 
 /// A visit path, or the root.

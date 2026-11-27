@@ -508,3 +508,142 @@ fn a_lead_in_a_gate_answered_is_a_success_leaf() {
     assert_eq!(leaf(&run, &frontier, "fetch").class, LeafClass::Success);
     assert_eq!(leaf(&run, &frontier, "gate").class, LeafClass::Success);
 }
+
+/// The leaves of a frontier, as (node, class), for comparing two frontiers
+/// of the same plan.
+fn classes(run: &Run, frontier: &DerivedFrontier) -> Vec<(usize, LeafClass)> {
+    frontier
+        .leaves
+        .iter()
+        .map(|leaf| (run.facts.fact(leaf.fact).unwrap().node, leaf.class))
+        .collect()
+}
+
+#[test]
+fn a_fact_a_waiting_claimant_may_still_claim_is_unclaimed_not_a_leaf() {
+    // Interrupted while `right` runs: `left` settled and nothing has
+    // claimed it yet, but `join` is waiting on `right` and may claim it.
+    let interrupted = run_until(JOIN, &[], |node, _| {
+        (node != "right").then(|| resolved(&[], &["value"]))
+    });
+    let frontier = frontier_of(&interrupted, &[]);
+    assert!(!frontier.quiescent());
+    assert_eq!(
+        claimant(&interrupted, &frontier, "join").class,
+        ClaimantClass::Waiting
+    );
+    assert_eq!(frontier.leaves, Vec::new());
+    assert_eq!(frontier.unclaimed, vec![interrupted.of("left", 0).id]);
+    assert_eq!(interrupted.leaves(), (0, 0, 1));
+
+    // Resumed to quiescence, the same fact is classified by what happened:
+    // claimed by `join`, or stranded by `right`'s failure.
+    let joined = run(JOIN, &[], |_, _| resolved(&[], &["value"]));
+    let frontier = frontier_of(&joined, &[]);
+    assert!(frontier.quiescent());
+    assert_eq!(frontier.unclaimed, Vec::new());
+    assert_eq!(
+        classes(&joined, &frontier),
+        vec![(node_of(&joined.plan, "join"), LeafClass::Success)]
+    );
+    let stranded = run(JOIN, &[], |node, _| match node {
+        "right" => failed(Disposition::ExecutionFailed),
+        _ => resolved(&[], &["value"]),
+    });
+    let frontier = frontier_of(&stranded, &[]);
+    assert!(frontier.quiescent());
+    assert_eq!(frontier.unclaimed, Vec::new());
+    assert_eq!(leaf(&stranded, &frontier, "left").class, LeafClass::Blocked);
+}
+
+#[test]
+fn a_settled_failure_a_waiting_claimant_reads_is_no_failure_leaf_yet() {
+    // `right` failed while `left` runs. `join` cannot be admitted, but the
+    // frontier only knows that once `left` settles, so `right` is not yet
+    // a failure leaf; at quiescence it is, with its annotation.
+    let interrupted = run_until(JOIN, &[], |node, _| {
+        (node == "seed").then(|| resolved(&[], &["value"]))
+    });
+    // The run stops on `left`, admitted first, with `right` queued; settle
+    // `right` as a crash after its result would leave it.
+    let mut facts = interrupted.facts.clone();
+    let right = interrupted.of("right", 0).id;
+    facts
+        .settle(right, failed(Disposition::ExecutionFailed))
+        .unwrap();
+    let frontier = ConsumerScheduler::new(&interrupted.plan, Vec::new())
+        .unwrap()
+        .frontier(&facts, &HashSet::new())
+        .unwrap();
+    assert!(!frontier.quiescent());
+    assert_eq!(frontier.leaves, Vec::new());
+    assert_eq!(frontier.unclaimed, vec![right]);
+}
+
+#[test]
+fn a_fact_nothing_in_the_plan_can_claim_is_a_leaf_before_quiescence_and_stays_one() {
+    // `first` and `second` both read `producer` and nothing reads either.
+    // Interrupted while `second` runs, `first`'s fact can never be claimed,
+    // so its leaf is already the one quiescence reports.
+    for settled in [resolved(&[], &[]), failed(Disposition::ExecutionFailed)] {
+        let oracle = |node: &str, _| match node {
+            "producer" => resolved(&[], &["value"]),
+            "first" => settled.clone(),
+            _ => resolved(&[], &[]),
+        };
+        let interrupted = run_until(super::FAN_OUT, &[], |node, ordinal| {
+            (node != "second").then(|| oracle(node, ordinal))
+        });
+        let early = frontier_of(&interrupted, &[]);
+        assert!(!early.quiescent());
+        assert_eq!(early.unclaimed, Vec::new());
+        let first = node_of(&interrupted.plan, "first");
+        let expected = if settled.disposition == Disposition::Resolved {
+            LeafClass::Success
+        } else {
+            LeafClass::Failure
+        };
+        assert_eq!(classes(&interrupted, &early), vec![(first, expected)]);
+        assert_eq!(early.leaves[0].annotation, None);
+
+        let finished = run(super::FAN_OUT, &[], oracle);
+        let last = frontier_of(&finished, &[]);
+        assert!(last.quiescent());
+        assert!(
+            classes(&finished, &last).contains(&(first, expected)),
+            "{:?}",
+            last.leaves
+        );
+        assert_eq!(last.leaves.len(), 2);
+    }
+}
+
+#[test]
+fn a_branch_whose_only_open_claimant_is_held_is_quiescent() {
+    // `second` is held by an ambiguity and nothing reads it: no claimant
+    // is active, admissible or waiting, so the branch is quiescent and its
+    // leaves are classified, though it is not finished.
+    let interrupted = run_until(super::FAN_OUT, &[], |node, _| {
+        (node != "second").then(|| resolved(&[], &["value"]))
+    });
+    let second = interrupted.of("second", 0).id;
+    let frontier = frontier_of(&interrupted, &[second]);
+    assert!(frontier.quiescent());
+    assert!(!frontier.finished());
+    assert_eq!(
+        claimant(&interrupted, &frontier, "second").class,
+        ClaimantClass::Held
+    );
+    assert_eq!(frontier.unclaimed, Vec::new());
+    assert_eq!(
+        classes(&interrupted, &frontier),
+        vec![(node_of(&interrupted.plan, "first"), LeafClass::Success)]
+    );
+    // A held claimant something waits on keeps the branch open.
+    let join = run_until(JOIN, &[], |node, _| {
+        (node != "right").then(|| resolved(&[], &["value"]))
+    });
+    let held = frontier_of(&join, &[join.of("right", 0).id]);
+    assert!(!held.quiescent());
+    assert_eq!(held.unclaimed, vec![join.of("left", 0).id]);
+}
