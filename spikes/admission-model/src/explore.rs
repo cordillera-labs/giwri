@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 use crate::config::{ClaimScope, EntryDecisionScope, LeafRule};
-use crate::engine::{Claim, Engine, Env, Ev, FKind, St, Val, FS, UNMATCHED, V};
+use crate::engine::{Claim, Engine, Env, Ev, FKind, St, Val, FS, V};
 use crate::model::{AtomC, Kind, Model, SrcC};
 use crate::ritual::Disp;
 
@@ -915,12 +915,19 @@ impl Exploration<'_> {
             FS::Pending(_) => "pending".into(),
             FS::Cancelled { .. } => "cancelled".into(),
             FS::Settled(r) if k.kind == FKind::Cohort => {
-                if *r == UNMATCHED {
-                    "unmatched".into()
+                // The outcome set, `+`-joined in declaration order; `{}` when
+                // no declared outcome holds.
+                let outcomes = &self.eng.m.nodes[k.node].cohort.as_ref().unwrap().outcomes;
+                let names: Vec<&str> = outcomes
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *r & (1 << i) != 0)
+                    .map(|(_, (o, _))| o.as_str())
+                    .collect();
+                if names.is_empty() {
+                    "{}".into()
                 } else {
-                    self.eng.m.nodes[k.node].cohort.as_ref().unwrap().outcomes[*r as usize]
-                        .0
-                        .clone()
+                    names.join("+")
                 }
             }
             FS::Settled(r) if self.eng.m.nodes[k.node].kind == Kind::Site => {

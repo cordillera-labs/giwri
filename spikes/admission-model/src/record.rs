@@ -164,28 +164,24 @@ fn surface(r: &Ritual) -> Result<Surface, String> {
             }
         }
     }
-    let engine: Vec<&str> = [
-        Disp::Resolved,
-        Disp::ExecutionFailed,
-        Disp::ContractFailed,
-        Disp::InputConflicted,
-        Disp::Cancelled,
-    ]
-    .iter()
-    .map(|d| d.name())
-    .collect();
-    for g in &r.groups {
-        let mut named: BTreeSet<String> = g
-            .fail_fast
+    // Every criterion label is declared on each member that declares any
+    // outcome, so the authored surface can produce what the model counts.
+    let cohorts = r
+        .groups
+        .iter()
+        .map(|g| (g.fail_fast.as_ref(), &g.outcomes, g.members.clone()))
+        .chain(r.gathers.iter().map(|g| (None, &g.outcomes, vec![g.site.clone()])));
+    for (fail_fast, outcomes, members) in cohorts {
+        let mut named: BTreeSet<String> = fail_fast
             .iter()
             .flat_map(|x| x.stop_on.iter().cloned())
             .collect();
-        for (_, form) in &g.outcomes {
+        for (_, form) in outcomes {
             if let CohortForm::AtLeast(_, of) | CohortForm::FewerThan(_, of) = form {
                 named.extend(of.iter().cloned());
             }
         }
-        for m in &g.members {
+        for m in &members {
             let m = r
                 .sites
                 .iter()
@@ -195,7 +191,7 @@ fn surface(r: &Ritual) -> Result<Surface, String> {
                 f.labels
                     .get_mut(m)
                     .unwrap()
-                    .extend(named.iter().filter(|n| !engine.contains(&n.as_str())).cloned());
+                    .extend(named.iter().filter(|n| !crate::cohort::is_disposition(n)).cloned());
             }
         }
     }
@@ -325,7 +321,7 @@ fn document(r: &Ritual) -> Result<String, String> {
             } else {
                 format!(", tolerate = {}", threshold(&x.tolerate))
             };
-            let _ = writeln!(out, "fail-fast = {{ stop-on = {:?}{tolerate} }}", x.stop_on);
+            let _ = writeln!(out, "fail-fast = {{ stop-on = {}{tolerate} }}", criterion(&x.stop_on));
         }
         cohort(&g.outcomes, &mut out)?;
     }
@@ -365,16 +361,32 @@ fn threshold(t: &Threshold) -> String {
     }
 }
 
+/// A criterion as typed atoms: an authored label as its name, a
+/// disposition as `{ disposition = "…" }`.
+fn criterion(of: &[String]) -> String {
+    let atoms: Vec<String> = of
+        .iter()
+        .map(|name| {
+            if crate::cohort::is_disposition(name) {
+                format!("{{ disposition = {name:?} }}")
+            } else {
+                format!("{name:?}")
+            }
+        })
+        .collect();
+    format!("[{}]", atoms.join(", "))
+}
+
 fn cohort(outcomes: &[(String, CohortForm)], out: &mut String) -> Result<(), String> {
     for (name, form) in outcomes {
         let text = match form {
             CohortForm::AtLeast(t, of) => {
-                format!("{{ at-least = {}, of = {of:?} }}", threshold(t))
+                format!("{{ at-least = {}, of = {} }}", threshold(t), criterion(of))
             }
             CohortForm::FewerThan(t, of) => {
-                format!("{{ fewer-than = {}, of = {of:?} }}", threshold(t))
+                format!("{{ fewer-than = {}, of = {} }}", threshold(t), criterion(of))
             }
-            CohortForm::Empty => "\"empty\"".into(),
+            CohortForm::Vacuous => "\"vacuous\"".into(),
             CohortForm::Stopped => "\"stopped\"".into(),
             CohortForm::AtMost(..) | CohortForm::Completed => {
                 return Err("removed cohort form".into());
@@ -631,18 +643,26 @@ pub fn mutations(r: &Ritual) -> Vec<Ritual> {
                 .outcomes
                 .retain(|(_, f)| *f != CohortForm::Stopped);
         });
-        add(format!("group{i}-overlap"), &|m| {
+        add(format!("group{i}-trivial"), &|m| {
             let form = crate::cohort::at_least("0", &["resolved"]);
             m.groups[i].outcomes.push(("always".into(), form));
+        });
+        add(format!("group{i}-overlap"), &|m| {
+            let form = crate::cohort::any_of("resolved");
+            m.groups[i].outcomes.push(("some".into(), form));
         });
         add(format!("group{i}-short"), &|m| {
             m.groups[i].members.pop();
         });
     }
     for i in 0..r.gathers.len() {
-        add(format!("gather{i}-overlap"), &|m| {
+        add(format!("gather{i}-trivial"), &|m| {
             let form = crate::cohort::at_least("0", &["resolved"]);
             m.gathers[i].outcomes.push(("always".into(), form));
+        });
+        add(format!("gather{i}-overlap"), &|m| {
+            let form = crate::cohort::any_of("resolved");
+            m.gathers[i].outcomes.push(("some".into(), form));
         });
     }
     for s in &r.sites {

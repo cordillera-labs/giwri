@@ -4,6 +4,10 @@ use admission_model::cohort::{
     at_least, evaluate, evaluate_members, fewer_than, stop_fires_members,
     validate_members, symmetric_outcomes_members, CohortForm, Eval, Threshold,
 };
+
+fn set(v: &[&str]) -> Eval {
+    v.iter().map(|x| (*x).to_string()).collect()
+}
 use admission_model::ritual::{Disp, FailFast, ResultSpec};
 
 fn successful(labels: &[&str]) -> ResultSpec {
@@ -28,11 +32,11 @@ fn cases() -> Vec<(String, CohortForm)> {
 fn two_labels_on_one_member_are_one_vote() {
     let a = successful(&["auth_changed", "api_changed"]).member_labels();
     let b = successful(&[]).member_labels();
-    assert_eq!(evaluate_members(&cases(), &[a, b], false), Eval::Outcome(1));
+    assert_eq!(evaluate_members(&cases(), &[a, b], false), set(&["fewer"]));
     // Compare two distinct members, each with one matching label.
     let a = successful(&["auth_changed"]).member_labels();
     let b = successful(&["api_changed"]).member_labels();
-    assert_eq!(evaluate_members(&cases(), &[a, b], false), Eval::Outcome(0));
+    assert_eq!(evaluate_members(&cases(), &[a, b], false), set(&["two"]));
 }
 
 #[test]
@@ -59,7 +63,7 @@ fn validation_checks_actual_set_memberships_not_joined_label_strings() {
         successful(&["api_changed"]).member_labels(),
     ];
     let v = validate_members(&cases(), &[0, 1, 2, 3], &alphabet, None, false);
-    assert!(v.overlaps.is_empty(), "{:?}", v.overlaps);
+    assert_eq!(v.sets, std::collections::BTreeSet::from([set(&["fewer"]), set(&["two"])]));
     assert!(v.gaps.is_empty(), "{:?}", v.gaps);
 }
 
@@ -68,13 +72,18 @@ fn disposition_is_not_an_outcome_and_failure_cannot_vote_as_resolved() {
     let mut failure = successful(&["auth_changed"]);
     failure.disp = Disp::ExecutionFailed;
     assert_eq!(failure.member_labels(), vec!["execution_failed"]);
+    assert_eq!(
+        successful(&["auth_changed"]).member_labels(),
+        vec!["auth_changed", "resolved"],
+        "a resolved member also carries its disposition"
+    );
     let values = vec![failure.member_labels(), successful(&[]).member_labels()];
     let rules = vec![
         ("failure".into(), at_least("1", &["execution_failed"])),
         ("no-failure".into(), fewer_than("1", &["execution_failed"])),
     ];
-    assert_eq!(evaluate_members(&rules, &values, false), Eval::Outcome(0));
-    assert_eq!(evaluate_members(&cases(), &values, false), Eval::Outcome(1));
+    assert_eq!(evaluate_members(&rules, &values, false), set(&["failure"]));
+    assert_eq!(evaluate_members(&cases(), &values, false), set(&["fewer"]));
 }
 
 #[test]
@@ -92,5 +101,5 @@ fn symmetry_reduced_settlement_order_does_not_double_count_multilabel_member() {
     oracle.insert(successful(&[]).member_labels(), 1);
     let (outcomes, visited) = symmetric_outcomes_members(&cases(), None, &oracle);
     assert!(visited >= 2, "must explore distinct settlement states");
-    assert_eq!(outcomes, BTreeSet::from([Eval::Outcome(1)]));
+    assert_eq!(outcomes, BTreeSet::from([set(&["fewer"])]));
 }

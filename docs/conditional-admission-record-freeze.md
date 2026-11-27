@@ -172,12 +172,20 @@ that member once. The denominator is the complete frozen population,
 including members that failed or were cancelled.
 
 Internally, keep engine dispositions and authored outcomes typed and
-distinct. Any final authored count-selector syntax must distinguish
-`disposition = execution_failed` from an authored outcome *named*
-`execution_failed`, rather than forcing authors to rely on a string
-namespace collision. Existing historical scalar count expressions
-keep their versioned meaning; this is an authoring/schema decision
-for the new 0.6 surface.
+distinct. The 0.6 count-selector syntax spells an engine disposition
+`{ disposition = "execution_failed" }` and an authored label as a bare
+name, and disposition spellings are reserved as outcome names, so no
+string namespace collision is possible. Existing historical scalar
+count expressions keep their versioned meaning.
+
+The cohort's own result is set-valued (2026-11-26): `GroupResult`
+records `outcomes`, the sorted, distinct names of every declared
+outcome that holds, possibly empty, under a family schema bump to 2
+with no `CANONICAL_RECORD_SCHEMA` change. An empty set is a resolved
+result, not a contract failure: `group_outcome_unmatched` and
+`gather_outcome_unmatched` are retired. The schema-2 Gather resolution
+records `outcomes` the same way, and `<cohort>.disposition` delivers
+`{ outcomes, n }`.
 
 For mixed conditional static and mapped branches:
 
@@ -229,4 +237,4 @@ process replay, or arbitrary cross-lineage reconciliation.
 
 ## 8. Implementation status (2026-11-25)
 
-The `wip/157-engine` runtime writes these records for real: `AdmissionDecision` schema 2, the positional `admission` member of `ResolvedInputSet` (guard proofs name the classifier's settling `ActivationResolution`), `ActivationResolution` schema 4 outcome sets, `Exhaustion` schema 2 decision points, `GroupResult`, and a consumer-surface `GraphInstance`. Each admission is preserved to the CAS and admitted in one registry transaction (§4); a mid-transaction crash cut admits nothing and a retry admits all. Recovery enforces one decision per causal key and in-order visit minting. The exact encodings, and every choice this document left open, are in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-25 entry). Serial fail-fast groups cancel queued members (cancel claim and fate in one transaction). Still not production-conformant: concurrent fail-fast staging and stop/settlement claims (§4–§5), exact substitution (0.6 reuse is refused), sibling-lineage isolation evidence, and `why` beyond the graph-instance view. §7's freeze posture is unchanged.
+The `wip/157-engine` runtime writes these records for real: `AdmissionDecision` schema 2, the positional `admission` member of `ResolvedInputSet` (guard proofs name the classifier's settling `ActivationResolution`), `ActivationResolution` schema 4 outcome sets, `Exhaustion` schema 2 decision points, `GroupResult` (schema 2 `outcomes` set since 2026-11-26), and a consumer-surface `GraphInstance`. Each admission is preserved to the CAS and admitted in one registry transaction (§4); a mid-transaction crash cut admits nothing and a retry admits all. Recovery enforces one decision per causal key and in-order visit minting. The exact encodings, and every choice this document left open, are in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-25 entry). Serial fail-fast groups cancel queued members (cancel claim and fate in one transaction). Still not production-conformant: concurrent fail-fast staging and stop/settlement claims (§4–§5), exact substitution (0.6 reuse is refused), sibling-lineage isolation evidence, and `why` beyond the graph-instance view. §7's freeze posture is unchanged.

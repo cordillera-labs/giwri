@@ -101,17 +101,49 @@ The [candidate record protocol](conditional-admission-record-freeze.md) now give
 classification only after the Activation actually resolves. Do not
 reclassify a failed classifier as an empty set.
 
-Group and Gather count outcome vocabulary remains provisionally unchanged;
-a multi-label cohort member counts **once per matching member criterion**.
-The reference model now includes this case, but typed authored-label versus
-engine-disposition authoring, production integration, and legacy record
-compatibility still require conformance.
+Summon outcome names are also constrained: no outcome, on a Summon or a
+cohort, may be named with a disposition spelling (`resolved`,
+`execution_failed`, `contract_failed`, `input_conflicted`,
+`publish_ambiguous`, `abandoned`, `skipped`, `cancelled`, the domain
+`Disposition` vocabulary).
 
-Group and Gather count outcomes use `at-least`, `fewer-than`, `all`, `any`,
-and `empty`; `stopped` is available only to a fail-fast group. Percentages
-compare exactly against the full cohort membership, including cancelled
-members, and `fewer-than` is the complement of the same `at-least` threshold.
-The plan defines precedence, empty-population handling, and coverage checks.
+**Cohort outcomes (0.6, set-valued since 2026-11-26).** Group and Gather
+count outcomes use `at-least`, `fewer-than`, `all`, `any`, and `"vacuous"`;
+`"stopped"` is available only to a fail-fast group. `of`, `all`, `any`, and
+`stop-on` take a criterion: one atom or a list mixing both kinds.
+
+```toml
+outcomes.accept = { at-least = "75%", of = "yes" }
+outcomes.reject = { fewer-than = "75%", of = "yes" }
+outcomes.broken = { any = { disposition = ["execution_failed", "contract_failed"] } }
+outcomes.none = "vacuous"
+fail-fast = { stop-on = ["fail", { disposition = ["execution_failed", "contract_failed"] }] }
+```
+
+- A bare name is an authored label: it matches a resolved member whose label
+  set contains it. `{ disposition = "x" }` or `{ disposition = ["x", "y"] }`
+  matches a member whose one disposition is named; `{ disposition = "resolved" }`
+  counts every resolved member regardless of labels. A member counts at most
+  once per criterion. The full frozen membership, including cancelled
+  members, is the denominator.
+- Refused: a bare disposition spelling in a criterion (with a hint to write
+  `{ disposition = … }`), an unknown name inside `{ disposition = … }`,
+  `{ disposition = "cancelled" }` in a count criterion or `stop-on`, a bare
+  label no member can produce, the trivial thresholds `at-least` or
+  `fewer-than` `0` or `"0%"` (a plain dependency says the same), and the
+  retired spelling `"empty"` (with a hint naming `"vacuous"`; no alias).
+- `at-least "P%"` is false at n = 0 and `fewer-than "P%"` true; `all` is
+  `at-least "100%"`. `at-least` and `fewer-than` with the same threshold and
+  criterion are exact complements at every n. `"vacuous"` holds at n = 0,
+  beside any other outcome that holds there.
+- A cohort resolves with the **set** of every declared outcome that holds;
+  outcomes may overlap. After a fail-fast stop the set is `{stopped}`, or
+  empty when `"stopped"` is not declared. When no outcome holds the cohort
+  still resolves, with an empty set, and consumers of its labels are proven
+  excluded. `<cohort>.disposition` delivers `{ outcomes, n }`.
+- Coverage gaps (distributions with an empty outcome set) and, when a gap
+  exists, member results named by no outcome or `stop-on` are reported by
+  `giwri check`, not refused.
 
 This document settles the V1 TOML authoring surface for GIWRI project configuration and Ritual root documents. It is a surface over already-settled semantics: nothing here introduces execution behavior, and where this document and a semantic document disagree, the semantic document wins.
 

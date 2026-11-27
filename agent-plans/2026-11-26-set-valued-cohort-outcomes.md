@@ -1,7 +1,7 @@
 # Plan: Set-valued cohort outcomes and typed member-result criteria
 
 **Date:** 2026-11-26
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** Amends §4.7–§4.9 of `2026-11-07-consumer-declared-admission.md` so that cohort gates (concurrency groups and Gathers) follow the same outcome model as a Summon after the 2026-11-12/13 classifier amendment: one disposition per occurrence plus a *set* of authored outcome labels. Cohort outcomes may overlap, no declared outcome holding resolves with an empty set, and member-result criteria distinguish engine dispositions from authored labels by type. Changes the reference model first, then the plan, grammar, validator, runtime selection, `GroupResult`, and the topology diagnostics.
 **Consumes:** `docs/conditional-outcomes-and-causal-eligibility.md` (set-valued Summon outcomes; cohorts "continue to have separately validated selection/coverage rules", which this plan revises), `docs/conditional-admission-record-freeze.md` (unclaimed exit 0 resolves with an empty set), plan §4.7 (count outcomes), §4.8 (groups, fail-fast determinism), §4.9 (Gathers), §7.3 (coverage).
 **Unblocks:** cohort outcomes that separate "the members crashed" from "the members voted no" (e.g. accept / reject / broken), loops and retries that key on a crash outcome, and the deferred typed-discriminator schema-freeze item in §4.7.
@@ -121,9 +121,9 @@ The timing-dependent-read rule of §4.8 is unchanged: member artifacts may be re
 
 ### Phase 1 — Tests first (red)
 
-- [ ] 1.1 Reference model: specimens for the votes Gather (every row of §3.3), a fail-fast group whose stop yields `{stopped}` and one with `"stopped"` undeclared yielding the empty set, n = 0 with and without `"vacuous"`, a loop whose `again` keys on `broken` to retry the fan-out, and a consumer of a label absent from the set being proven excluded.
-- [ ] 1.2 Reference model: arithmetic tests that `at-least "P%"` is false and `fewer-than "P%"` true at n = 0, and that they stay exact complements for n in 0..=200 and assorted P.
-- [ ] 1.3 Grammar: typed atoms in `of`, `all`, `any`, `stop-on` (single, list, mixed); refusal of unknown disposition names inside `{ disposition = … }`; refusal of trivial thresholds with their location; refusal of every disposition spelling as a declared outcome name (Summon and cohort) and as a bare criterion name; refusal of `{ disposition = "cancelled" }` in count criteria and `stop-on`; `"vacuous"` parsed, and the old `"empty"` spelling refused with a hint naming `"vacuous"` (0.6 is unfrozen, so no alias is kept).
+- [x] 1.1 Reference model: specimens for the votes Gather (every row of §3.3), a fail-fast group whose stop yields `{stopped}` and one with `"stopped"` undeclared yielding the empty set, n = 0 with and without `"vacuous"`, a loop whose `again` keys on `broken` to retry the fan-out, and a consumer of a label absent from the set being proven excluded.
+- [x] 1.2 Reference model: arithmetic tests that `at-least "P%"` is false and `fewer-than "P%"` true at n = 0, and that they stay exact complements for n in 0..=200 and assorted P.
+- [x] 1.3 Grammar: typed atoms in `of`, `all`, `any`, `stop-on` (single, list, mixed); refusal of unknown disposition names inside `{ disposition = … }`; refusal of trivial thresholds with their location; refusal of every disposition spelling as a declared outcome name (Summon and cohort) and as a bare criterion name; refusal of `{ disposition = "cancelled" }` in count criteria and `stop-on`; `"vacuous"` parsed, and the old `"empty"` spelling refused with a hint naming `"vacuous"` (0.6 is unfrozen, so no alias is kept).
 - [ ] 1.4 Ritual validation: overlapping cohort outcomes accepted; a consumer of an overlapping pair admitted once; the reworded coverage diagnostics (gap present / absent); `cohort_uncounted_result` suppressed when no gap.
 - [ ] 1.5 Engine/CLI: a real run of a static group producing a two-label set, a run producing the empty set and excluding its consumer, `GroupResult` schema-2 round trip and refusal of an unsorted or duplicated set, and resume of a settled cohort with a multi-label result.
 
@@ -131,15 +131,15 @@ The timing-dependent-read rule of §4.8 is unchanged: member artifacts may be re
 
 ### Phase 2 — Reference model
 
-- [ ] 2.1 Change `Threshold::at_least` / complement at n = 0, cohort evaluation to return a set, typed atoms, and the trivial-threshold refusal, and the `"empty"` → `"vacuous"` rename; re-record `reference_model_expectations.toml`.
+- [x] 2.1 Change `Threshold::at_least` / complement at n = 0, cohort evaluation to return a set, typed atoms, and the trivial-threshold refusal, and the `"empty"` → `"vacuous"` rename; re-record `reference_model_expectations.toml`.
 
 ### Phase 3 — Normative documents
 
-- [ ] 3.1 Amend the admission plan §4.7–§4.9, §7.3 and the §2.4 examples; record the decisions in the decision log; update `docs/conditional-outcomes-and-causal-eligibility.md` (remove the "separately validated selection" carve-out) and `docs/authored-surface-schema.md`.
+- [x] 3.1 Amend the admission plan §4.7–§4.9, §7.3 and the §2.4 examples; record the decisions in the decision log; update `docs/conditional-outcomes-and-causal-eligibility.md` (remove the "separately validated selection" carve-out) and `docs/authored-surface-schema.md`.
 
 ### Phase 4 — Grammar, domain, validation
 
-- [ ] 4.1 Typed criterion atoms in `giwri-grammar`; `CountThreshold` n = 0 rule in `giwri-domain`.
+- [x] 4.1 Typed criterion atoms in `giwri-grammar`; `CountThreshold` n = 0 rule in `giwri-domain`.
 - [ ] 4.2 `cohort_validation` and reachability: outcome-set alphabets, overlap accepted, trivial thresholds refused, diagnostics reworded.
 
 ### Phase 5 — Engine and records

@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
-use crate::cohort::{evaluate_members, stop_fires_members, Eval};
+use crate::cohort::{evaluate_members, stop_fires_members};
 use crate::config::{
     AdmissionIdentity, AttachmentRule, ClaimRegistration, CoConjunct, Config, ContinuationKeys,
     GroupBody, HistoryRule, LaunchPoint, LeaveDirection, MemberFinal, NestedVisitLookup, Recovery,
@@ -14,7 +14,6 @@ use crate::model::{AltC, AtomC, Kind, Model, SrcC};
 use crate::ritual::{Disp, ResultSpec};
 
 pub const UNSET: u8 = 254;
-pub const UNMATCHED: u8 = 255;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum FKind {
@@ -272,7 +271,6 @@ pub struct Engine<'m> {
     pub budgets: Vec<u32>,
     pub it: Interner,
     table: Vec<Vec<ResultSpec>>,
-    unmatched: Vec<ResultSpec>,
     cancelled: ResultSpec,
     plain: ResultSpec,
     /// Violations found while evaluating one admission; committed only when
@@ -365,29 +363,28 @@ impl<'m> Engine<'m> {
                     } else {
                         &[]
                     };
+                    // A settled cohort's result is a set of its outcomes,
+                    // encoded as the bit mask `outcomes[i]` ↦ bit `i`.
                     let c = n.cohort.as_ref().unwrap();
-                    if c.outcomes.is_empty() {
-                        vec![spec(Disp::Resolved, None, None, slots)]
-                    } else {
-                        c.outcomes
-                            .iter()
-                            .map(|(o, _)| spec(Disp::Resolved, Some(o), None, slots))
-                            .collect()
-                    }
+                    assert!(c.outcomes.len() <= 8, "a cohort result fits in a u8 mask");
+                    (0..1usize << c.outcomes.len())
+                        .map(|mask| {
+                            let mut labels: Vec<String> = c
+                                .outcomes
+                                .iter()
+                                .enumerate()
+                                .filter(|(i, _)| mask & (1 << i) != 0)
+                                .map(|(_, (o, _))| o.clone())
+                                .collect();
+                            labels.sort();
+                            ResultSpec {
+                                outcomes: labels,
+                                ..spec(Disp::Resolved, None, None, slots)
+                            }
+                        })
+                        .collect()
                 }
                 Kind::Site | Kind::Exhaustion => vec![spec(Disp::Resolved, None, None, &[])],
-            })
-            .collect();
-        let unmatched = m
-            .nodes
-            .iter()
-            .map(|n| {
-                let d = if n.kind == Kind::Gather {
-                    "gather_outcome_unmatched"
-                } else {
-                    "group_outcome_unmatched"
-                };
-                spec(Disp::ContractFailed, None, Some(d), &[])
             })
             .collect();
         Self {
@@ -397,7 +394,6 @@ impl<'m> Engine<'m> {
             budgets: b,
             it: Interner::new(),
             table,
-            unmatched,
             cancelled: spec(Disp::Cancelled, None, Some("group_stop"), &[]),
             plain: spec(Disp::Resolved, None, None, &[]),
             scratch: vec![],
@@ -417,9 +413,7 @@ impl<'m> Engine<'m> {
         match fs {
             FS::Pending(_) => None,
             FS::Cancelled { .. } => Some(&self.cancelled),
-            FS::Settled(r) => Some(if *r == UNMATCHED {
-                &self.unmatched[node]
-            } else if self.m.nodes[node].kind == Kind::Site {
+            FS::Settled(r) => Some(if self.m.nodes[node].kind == Kind::Site {
                 &self.plain
             } else {
                 &self.table[node][*r as usize]
@@ -2256,17 +2250,13 @@ impl<'m> Engine<'m> {
                 let res = if coh.outcomes.is_empty() {
                     0
                 } else {
-                    match evaluate_members(&coh.outcomes, &results, stopped) {
-                        Eval::Outcome(i) => u8::try_from(i).unwrap(),
-                        Eval::Unmatched => UNMATCHED,
-                        Eval::Overlap(v) => {
-                            st.viol.insert(format!(
-                                "cohort-overlap: {} outcomes {v:?}",
-                                self.m.nodes[g].name
-                            ));
-                            u8::try_from(v[0]).unwrap()
-                        }
-                    }
+                    let set = evaluate_members(&coh.outcomes, &results, stopped);
+                    coh.outcomes
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (o, _))| set.contains(o))
+                        .map(|(i, _)| 1u8 << i)
+                        .sum()
                 };
                 st.facts.insert(cid, FS::Settled(res));
                 if self.cfg.group_body == GroupBody::WithTriggers {

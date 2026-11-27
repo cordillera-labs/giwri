@@ -78,8 +78,9 @@ fn n1_attachment_not_inherited_downstream_of_a_side_branch() {
 /// N2 (Moderate): read without a `GroupStop` condition, §4.8's recovery rule
 /// ("a member Activation with no Waking gets the final record `cancelled`")
 /// cancels a member although no stop fired. Count forms then run over a
-/// cancelled member, so a coordinator crash turns `pass` into
-/// `group_outcome_unmatched`: the cohort outcome depends on crash timing. The
+/// cancelled member, so a coordinator crash turns `pass` into the empty
+/// outcome set (formerly `group_outcome_unmatched`): the cohort outcome
+/// depends on crash timing. The
 /// checker, which cancels only after a stop, accepts.
 #[test]
 fn n2_recovery_cancel_without_group_stop() {
@@ -101,7 +102,7 @@ fn n2_recovery_cancel_without_group_stop() {
             .copied()
             .find(|f| e.describe(*f) == "root:cohort:suites")
             .unwrap();
-        e.result(t, suites) == "unmatched"
+        e.result(t, suites) == "{}"
             && !t.facts.keys().any(|f| e.describe(*f).contains(":stop:"))
     }));
     let (_c, _e, p) = run(&model(&fail_fast_group(), Config::rev4()), &[]);

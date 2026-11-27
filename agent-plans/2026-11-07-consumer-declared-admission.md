@@ -6,6 +6,8 @@
 **Scope:** Replace GIWRI's producer-routed (push) control model with consumer-declared admission (pull), and restate bounded recurrence on top of it.
 
 **2026-11-12 architecture amendment (after revision 8.7):** The validated [conditional outcome-set and causal-eligibility design](../docs/conditional-outcomes-and-causal-eligibility.md) changes the planned 0.6 semantics: resolved Summons may produce a **set** of ritual-authored outcome labels, and consumers may declare **current-occurrence conditional required inputs** with negative eligibility proofs. Earlier singular/mutually-exclusive outcome and ordinary-optional-input assertions in this plan are superseded where they disagree with that amendment. The reference model is green, but selector rules, durable encodings, and the listed cross-feature cases are **not yet schema-frozen**; keep the remainder of revision 8.7's commitments unless explicitly superseded.
+
+**2026-11-26 cohort amendment:** [Set-valued cohort outcomes](2026-11-26-set-valued-cohort-outcomes.md) brings cohort gates in line with that model: a resolved cohort reports every declared outcome that holds, overlap is accepted, no outcome holding resolves with an empty set, member-result criteria name dispositions with typed `{ disposition = … }` atoms, and `"empty"` is renamed `"vacuous"`. §2.4 and §4.7–§4.9 are amended in place.
 - A Summon declares its outputs, its inputs, and the conditions under which it runs. The scheduler computes the execution graph from those declarations.
 - Loops are declared at their entry. They carry engine-selected state and iteration inputs, nest, run in sequence, and exhaust into routable facts.
 - Parallel results are consumed through **cohort gates**: concurrency groups and Gathers. Both share one count-outcome vocabulary.
@@ -339,7 +341,7 @@ outcomes.fail = { exit = 1 }
 # so cancellation timing never changes what is admitted next (§4.8).
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }
+fail-fast = { stop-on = ["fail", { disposition = ["execution_failed", "contract_failed"] }] }
 outcomes.pass = { all = "pass" }
 outcomes.fail = "stopped"
 
@@ -376,8 +378,8 @@ outcomes.changes = { value = "notes.approve", eq = false }
 expansion = "code_reviews"
 member-slot = "notes"
 slots.population = { kind = "collection" }
-outcomes.approved = { all = "approve" }                         # also holds when `split` emits no groups
-outcomes.changes = { fewer-than = "100%", of = "approve" }      # a crashed review counts as not approving
+outcomes.approved = { all = "approve" }                         # false when `split` emits no groups
+outcomes.changes = { fewer-than = "100%", of = "approve" }      # a crashed review, or none, counts as not approving
 
 # ── Outer gate ───────────────────────────────────────────────────────
 [ritual.summon.review]                 # agent gate: "is the feature acceptable?"
@@ -448,19 +450,23 @@ A static group, without fail-fast, that tolerates dissent:
 members = ["security_review", "perf_review", "api_review"]
 outcomes.approve = { at-least = 2, of = "approve" }
 outcomes.changes = { fewer-than = 2, of = "approve" }   # a crashed reviewer is simply not counted as approving
+outcomes.broken = { any = { disposition = ["execution_failed", "contract_failed"] } }   # co-holds with either
 ```
+
+Outcomes may overlap: a crashed reviewer beside one approval gives `{changes, broken}`, and beside two approvals `{approve, broken}`. A consumer that must not proceed past a crash keys on `broken`; one that only needs the verdict ignores it.
 
 A fail-fast group over a dynamic population that tolerates flaky shards:
 
 ```toml
 [ritual.group.shards]
 members = ["shard_runs"]               # one expansion site, e.g. 100 shards
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"], tolerate = "2%" }
+fail-fast = { stop-on = ["fail", { disposition = ["execution_failed", "contract_failed"] }], tolerate = "2%" }
 outcomes.pass = { at-least = "98%", of = "pass" }
 outcomes.fail = "stopped"
 # 100 shards: two `stop-on` results are tolerated, and the third stops the group.
 # A shard ending `input_conflicted` is neither: with no stop and fewer than 98
-# passes, the group settles `group_outcome_unmatched`, and `giwri check` reports the gap.
+# passes, no declared outcome holds, so the group resolves with an empty outcome
+# set; consumers of `pass` and `fail` are both excluded, and `giwri check` reports the gap.
 ```
 
 A Gather quorum, with no execution control:
@@ -471,8 +477,18 @@ expansion = "voters"
 member-slot = "ballot"
 slots.population = { kind = "collection" }
 outcomes.accept = { at-least = "75%", of = "yes" }
-outcomes.reject = { fewer-than = "75%", of = "yes" }    # complementary for every population size
+outcomes.reject = { fewer-than = "75%", of = "yes" }    # complementary for every population size, including 0
+outcomes.broken = { any = { disposition = ["execution_failed", "contract_failed"] } }
+outcomes.none = "vacuous"                               # n = 0; holds beside `reject`
 ```
+
+| Members | Outcome set |
+| --- | --- |
+| 4 × `yes` | `{accept}` |
+| 3 × `yes`, 1 × `no` | `{accept}` |
+| 2 × `yes`, 1 × `no`, 1 × `execution_failed` | `{reject, broken}` |
+| 3 × `yes`, 1 × `execution_failed` | `{accept, broken}` |
+| none | `{none, reject}` |
 
 ### 2.5 A coding agent that corrects its own work
 
@@ -772,44 +788,71 @@ Concurrency groups (§4.8) and Gathers (§4.9) are **cohort gates**. Both decide
 | Extra outcome forms | `"stopped"` (only with `fail-fast`) | none |
 | Result record | `GroupResult` | the Gather's resolution (schema 2) |
 
-**Member results (0.6 amendment).** Each member occurrence is counted once by its settled record after retries. A resolved Summon supplies its **set** of authored labels (possibly empty); a non-resolved member supplies its **engine disposition** such as `execution_failed`, `contract_failed`, `input_conflicted`, `publish_ambiguous`, or `cancelled`. These are typed, disjoint condition classes even if an author names an outcome `execution_failed`. A criterion over multiple authored labels tests **membership/intersection once per member**, not once per label. A non-gate resolved member still has engine disposition `resolved` and may be counted through that typed condition. The full frozen membership, including failed/cancelled members, determines the denominator. A cohort's mutually validated *result selection* must not be confused with multi-label *member classification*; the 0.6 selector grammar and records remain under conformance review.
+**Member results (0.6 amendment; set-valued cohorts, 2026-11-26).** Each member occurrence is counted once by its settled record after retries. A resolved member supplies disposition `resolved` plus its **set** of authored labels (possibly empty); any other member supplies exactly one **engine disposition**: `execution_failed`, `contract_failed`, `input_conflicted`, `publish_ambiguous`, or `cancelled`. The full frozen membership, including failed and cancelled members, determines the denominator.
 
-**Outcome forms.**
+**Criteria.** `of`, `all`, `any`, and `stop-on` take a **criterion**: one atom, or a list mixing both kinds of atom. A member satisfies a criterion when any atom matches, and is counted at most once per criterion however many of its labels match.
+
+| Atom | Spelling | Matches |
+| --- | --- | --- |
+| authored label | `"yes"` | the member resolved and its label set contains `yes` |
+| disposition | `{ disposition = "execution_failed" }` or `{ disposition = ["execution_failed", "contract_failed"] }` | the member's one disposition is a named one |
+
+```toml
+outcomes.accept = { at-least = "75%", of = "yes" }
+outcomes.reject = { fewer-than = "75%", of = "yes" }
+outcomes.broken = { any = { disposition = ["execution_failed", "contract_failed"] } }
+fail-fast = { stop-on = ["fail", { disposition = ["execution_failed", "contract_failed"] }] }
+```
+
+- The disposition spelling matches the `when` predicate form (`{ producer = "b", disposition = "contract_failed" }`). `{ disposition = "resolved" }` counts every resolved member regardless of its labels.
+- **Disposition spellings are reserved.** No outcome, on a Summon or a cohort, may be named `resolved`, `execution_failed`, `contract_failed`, `input_conflicted`, `publish_ambiguous`, `abandoned`, `skipped`, or `cancelled`; the list is the domain `Disposition` enum. A bare name in a criterion is therefore always an authored label, and a bare disposition spelling there is refused with a hint to write `{ disposition = … }`. An unknown name inside `{ disposition = … }` is refused.
+- **`{ disposition = "cancelled" }` is refused** in count criteria and `stop-on`, where it can never hold: members are cancelled only after a stop, after which count forms are not evaluated and the stop has already fired. A consumer recovers from a stop through the group's `"stopped"` outcome (§4.8).
+- A bare label in a criterion that no member can produce is refused (`UnproducibleCohortLabel`).
+
+**Outcome forms.** n is the frozen membership; count is the number of members satisfying the criterion.
 
 | Form | Holds when |
 | --- | --- |
-| `{ at-least = <N or "P%">, of = <r or [r…]> }` | count ≥ N, or count ≥ P·n/100 |
-| `{ fewer-than = <N or "P%">, of = <r or [r…]> }` | count < N, or count < P·n/100. It is the exact complement of `at-least` with the same threshold. |
-| `{ all = "<r>" }` | sugar for `at-least = "100%"` |
-| `{ any = "<r>" }` | sugar for `at-least = 1` |
-| `"empty"` | n = 0. When declared, it takes precedence at n = 0. |
+| `{ at-least = N, of = … }` | count ≥ N (N ≥ 1) |
+| `{ at-least = "P%", of = … }` | **n > 0** and count ≥ P·n/100 (P > 0) |
+| `{ fewer-than = N, of = … }` | count < N (N ≥ 1) |
+| `{ fewer-than = "P%", of = … }` | **n = 0** or count < P·n/100 (P > 0) |
+| `{ all = … }` | sugar for `at-least = "100%"`: false at n = 0 |
+| `{ any = … }` | sugar for `at-least = 1` |
+| `"vacuous"` | n = 0 (renamed from `"empty"` on 2026-11-26; `"empty"` is refused with a hint, no alias) |
 | `"stopped"` | the group's fail-fast stop fired. Groups only. |
 
-- **Counting (0.6).** `count` is the number of **member occurrences** satisfying the typed criterion: an authored-label predicate intersects that member's outcome set; a disposition predicate matches the member's engine disposition. A member with several matching labels still contributes exactly one, and a failed member cannot impersonate an authored empty label set. Results outside the criterion are not counted, so a crash under a typed authored-label `approve` criterion counts as not approving. The exact TOML discriminator is a schema-freeze task.
+- **Complements.** `at-least` and `fewer-than` with the same threshold and criterion are exact complements for every n, including 0. A percentage `at-least` implies at least one member, so a zero-member Gather is not approved by `all` or `at-least "P%"`; its rejection path fires.
+- **Trivial thresholds are refused.** `at-least 0`, `at-least "0%"`, `fewer-than 0`, and `fewer-than "0%"` say nothing a plain dependency does not: a consumer that should run whenever the cohort finishes depends on it with no outcome condition.
 - **Fractions count against the full membership** of the cohort occurrence (owner decision 2026-11-07), including members that were cancelled or never started. `n` is fixed when the occurrence starts: the static member count, or the recorded population size for an expansion. Comparisons use exact rational arithmetic, with no rounding.
   - Count forms are evaluated only when no stop fired, and members are cancelled only after a stop. So the "cancelled or never started" part matters only for `tolerate` (spike decision 10).
-- **Precedence.** `"stopped"` comes first, then `"empty"` at n = 0, then the count forms. A count form is evaluated only over complete results: every member settled, and no stop fired.
-- **No match.** A cohort occurrence whose results match no outcome settles `contract_failed`, with detail `group_outcome_unmatched` for groups and `gather_outcome_unmatched` for Gathers.
-- **Order-free result.** The cohort result body is `{ outcome, n }`. Nothing in it depends on completion order or on which members were cancelled.
+
+**Selection (set-valued, 2026-11-26).** A cohort occurrence settles once every member has its final record. Then:
+- **If a stop fired,** the outcome set is `{stopped}` if `"stopped"` is declared, otherwise empty. Count forms are not evaluated, because cancelled members have no result.
+- **Otherwise,** the outcome set is every declared count form that holds, plus `"vacuous"` when n = 0 and it is declared.
+- The occurrence's disposition is `resolved` in both cases, **including when the set is empty**. This parallels a Summon's unclaimed exit 0: consumers waiting on any of its labels are proven excluded. The earlier `group_outcome_unmatched` and `gather_outcome_unmatched` contract failures are retired.
+- Cohort labels are read exactly like a Summon's: `when = { producer = "votes", outcome = "broken" }` tests membership, and `any` over several labels of one cohort occurrence is one atomic predicate, so overlapping labels enable a consumer once.
+- **Order-free result.** The cohort result body is `{ outcomes, n }`, with `outcomes` sorted and distinct. Nothing in it depends on completion order or on which members were cancelled.
   - Per-member results, counts, and stop triggers are provenance, derived on demand from the member records by `why` and `report`.
   - `<cohort>.disposition` delivers this body.
 - **Monotone only.** Thresholds are monotone counts over complete results, or the monotone stop count. A rule such as "a majority of the members that finished" would depend on timing, and is not expressible. Anything richer, such as weighted votes, a single member's veto, or per-member rules, belongs in a gate Summon over a Gather.
 
 **Validation, for every feasible n** (§7.1).
-- **Exclusivity is refused if violated.** The outcomes must be pairwise exclusive for every n in the feasible range, including n = 0.
-  - The feasible range is the static member count, or 0 to the fan-out ceiling for an expansion, narrowed by the collection shape's declared bounds.
-  - `at-least X` versus `fewer-than X` on the same `of` set is exclusive and exhaustive by construction.
-  - `at-least` versus `at-most`, a pairing revision 2 allowed, overlapped at n = 0 and left gaps for fractions. `at-most` is removed.
-- **Coverage is reported, not refused.** The report names unmatched result combinations, the member results counted by no outcome and named in no `stop-on`, and outcomes that hold vacuously at n = 0.
+- The feasible range is the static member count, or 0 to the fan-out ceiling for an expansion, narrowed by the collection shape's declared bounds.
+- **Overlap is accepted.** Cohort outcomes may co-hold; the exclusivity refusal of earlier revisions is withdrawn (2026-11-26). Revision 2's `at-most` stays removed.
+- **Result alphabet.** The reachable-state analysis derives a cohort's result alphabet as the set of reachable **outcome sets** over every feasible n and member-result distribution, as it derives a Summon's label-set alphabet; consumer exclusivity and anchor checks then apply to cohort labels as they do to Summon labels. The sets are computed exactly by enumerating every distribution when that fits the analysis' distribution budget. Beyond it (large expansion populations) the analysis uses a sound over-approximation: every set of count-form labels that are pairwise able to co-hold, the empty set only when the outcomes are not provably exhaustive, and the exact n = 0 and stopped sets. It can only refuse more, never admit an unexamined state.
+- **Coverage is reported, not refused,** and is advisory in the same sense as a Summon's unclaimed exit 0 (§7.3):
+  - `cohort_coverage_gap` names a member-result distribution whose outcome set is empty: "no declared outcome holds, so the cohort resolves with no label";
+  - `cohort_uncounted_result` is reported only when a gap exists: "a member ending `X` is named by no outcome or `stop-on`, so it only ever counts as a non-match".
 
 ### 4.8 Concurrency groups
 
-A group is a declared cohort gate over parallel members. Consumers see only the group's outcome. They may not predicate on individual members' outcomes or dispositions, and validation enforces this.
+A group is a declared cohort gate over parallel members. Consumers see only the group's outcome set. They may not predicate on individual members' outcomes or dispositions, and validation enforces this. In particular a consumer may not key on a member's `cancelled`, because which members are cancelled depends on timing; it recovers from a fail-fast stop through the group's outcome instead, `when = { producer = <group>, outcome = <label of "stopped"> }` (owner decision 2026-11-26).
 
 ```toml
 [ritual.group.test_shards]
 members = ["unit_tests", "integration_tests", "e2e_tests"]   # Summons, or one expansion site
-fail-fast = { stop-on = ["fail", "execution_failed", "contract_failed"] }   # optional
+fail-fast = { stop-on = ["fail", { disposition = ["execution_failed", "contract_failed"] }] }   # optional
 outcomes.pass = { all = "pass" }
 outcomes.fail = "stopped"
 ```
@@ -824,7 +867,7 @@ outcomes.fail = "stopped"
 - **Final records.** Each member has exactly one **final record**: its own settlement or `cancelled`.
 - **When it is recorded.** The group result is recorded only once every member has its final record. That is true with or without fail-fast.
 
-**Fail-fast.** It is opt-in, and the default is to run everything to completion. `stop-on` lists member results (§4.7). It has no implicit default.
+**Fail-fast.** It is opt-in, and the default is to run everything to completion. `stop-on` is a criterion (§4.7): authored labels and `{ disposition = … }` atoms, never `cancelled`. It has no implicit default.
 - **Tolerance.** `tolerate = <N or "P%">` (default 0). The group stops when the count of `stop-on` results is **more than** N, or more than P·n/100.
   - At n = 100 and `"2%"`, the third stops it. At n = 50, the second does. At n = 10, the first does.
 - **The stop.** The scheduler records `GroupStop` for the group occurrence. Its key is `(scope continuation, group, group occurrence)`, using the lineage's scope continuation (§5.5). Its body is that key plus its **owning continuation**, the continuation that wrote it, which places it in one lineage on recovery (§5.5, Y1). Any coordinator that observes the count exceeding the tolerance writes a record with the same causal key; record identities stay UUIDv7.
@@ -843,10 +886,10 @@ outcomes.fail = "stopped"
   - **Who writes a final record.** A launched member's runner writes it. A coordinator writes one for a member whose cancel claim won, and recovery writes one in exactly the fenced case below.
   - **A launched member with an unknown result, after a `GroupStop`.** Its runner can never report: the sandbox helper dies with its coordinator (`PR_SET_PDEATHSIG`, `crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs:211, 342`), and the Waking result is written in the coordinator's process (`waking.rs:1286`). If no settlement claim won, recovery admits or replays the member stop claim, then closes it `cancelled { started: true, outcome: unknown }`, with no artifacts. If a settlement claim won, recovery instead finishes that settlement from durable staging; a missing or corrupt stage is held for repair. A final record already in the selected lineage remains authoritative. This is the fencing fact the landed `safe` ambiguity path already permits: the old runner cannot write after its coordinator has died. Revision 7 held every such member until an operator resolved it, which no landed record supports and which could leave a run stuck forever (round 3, M1).
   - **Fail-fast members must be fenceable.** A member declaring `ambiguous_retry = "unsafe"` cannot be in a fail-fast group. Effect-capable members are already refused (below), so every fail-fast member is `safe`.
-- **Determinism.** The stop count only grows, and cancellation happens only after the count exceeds the tolerance. So `"stopped"` holds in exactly those runs where running every member to completion would also exceed it.
+- **Determinism.** The stop count only grows, and cancellation happens only after the count exceeds the tolerance. So `"stopped"` holds in exactly those runs where running every member to completion would also exceed it. After a stop the outcome set is `{stopped}`, or empty when `"stopped"` is not declared, and count forms are not evaluated (§4.7), so set-valued selection leaves this argument unchanged.
   - **What is admitted next** is independent of completion order, because the cohort result body is order-free (§4.7).
   - **What is cancelled is not.** Which members were cancelled, and therefore which member artifacts exist, depends on timing.
-  - **Reading member artifacts.** They may therefore be read only as optional inputs under `"stopped"`, threshold, or `any` outcomes. Their presence or absence is recorded in `ResolvedInputSet`, and it never changes afterwards, because the group result waits for final records. A consumer's reuse key may still differ between runs. `giwri check` lists every timing-dependent input (§4.1). Under `{ all = "<outcome>" }`, every member resolved with that outcome, so non-optional reads are allowed.
+  - **Reading member artifacts.** They may therefore be read only as optional inputs under `"stopped"`, threshold, `any`, or disposition outcomes. Their presence or absence is recorded in `ResolvedInputSet`, and it never changes afterwards, because the group result waits for final records. A consumer's reuse key may still differ between runs. `giwri check` lists every timing-dependent input (§4.1). Under `{ all = "<label>" }`, every member resolved with that label, so non-optional reads are allowed; this is the only alternative that implies it.
 - **Restrictions.**
   - A member with external-effect authority, meaning a Publish boundary or a Runtime granting network access, cannot be in a fail-fast group. Its cancellation would leave an effect ambiguous.
   - **Resume, only when a `GroupStop` exists** for the member's group occurrence:
@@ -880,10 +923,10 @@ Runtime Expansion/Gather does not exist yet (`crates/giwri-engine/src/scheduler.
    - Each member's Activation is anchored on the site's anchor plus its key.
    - A template's other inputs resolve through the member's anchor history (§5.4), and never give the template an admission of its own: members are admitted when the site's anchor settles, as landed. So each such input's producer must be a skeleton ancestor of the site, or impossible in that visit (§5.2 "Templates"). This relaxes the landed refusal of template inputs (`docs/authored-surface-schema.md:440`), which pull resolution makes unambiguous.
 3. **Members are unordered siblings.** A requirement on a template's slot from outside its expansion is refused, because there is no "nearest" among concurrent members. Gathers and groups are the only consumers of a population.
-4. **Gather outcomes.** A Gather may declare count outcomes (§4.7). It is then a cohort gate whose outcome is evaluated once every member has settled.
+4. **Gather outcomes.** A Gather may declare count outcomes (§4.7). It is then a cohort gate whose outcome set is evaluated once every member has settled.
    - This supersedes "not privileged Gather modes" (`docs/authored-surface-schema.md:375, 447-448`), for count outcomes only. Richer population logic stays in a gate Summon over the Gather.
    - A Gather whose expansion is a member of a fail-fast group may not declare outcomes. The group's outcome is the decision there, and the Gather's counts would depend on timing.
-5. **Schema 2.** The population has a new layout and digest context. Schema 1 is frozen and forbids a new disposition (`docs/gather-population-record-encoding.md:25-31, 204-222`). Schema 2 always records each member's key, disposition, outcome, `cancelled` detail, and selected `member-slot` value, plus the Gather's cohort result.
+5. **Schema 2.** The population has a new layout and digest context. Schema 1 is frozen and forbids a new disposition (`docs/gather-population-record-encoding.md:25-31, 204-222`). Schema 2 always records each member's key, disposition, outcome labels, `cancelled` detail, and selected `member-slot` value, plus the Gather's cohort result as `outcomes`: sorted, distinct names, possibly empty, as in `GroupResult`.
 6. **Inside loops.** Expansion inside a loop body is allowed, which lifts the contract's no-expansion-in-cycle rule. Each visit re-expands, and expansion, member, and Gather identities are scoped to the visit path.
 7. **Groups over expansions** follow §4.8, including fail-fast over a dynamic population, with n fixed at the recorded population size.
 
@@ -1075,7 +1118,7 @@ Validation explores an abstract model of one scope at a time.
 **The abstract model.**
 - **Admission.** Each Summon, cohort gate, and expansion site is admitted only when its alternative's conditions hold in that state. A fact exists only where its admission was possible.
 - **Results (0.6).** An admitted producer settles nondeterministically with a **set** of any simultaneously satisfiable authored outcome labels on `resolved` (including the empty set where the contract permits), or one engine-defined failure disposition. The outcome alphabet and classifier/slot constraints must cover every reachable co-holding set, not assume exclusive singleton labels.
-- **Cohort outcomes.** A static group's outcome is computed from its members' abstract results. An expansion's cohort outcome is a nondeterministic choice among its declared outcomes and "unmatched". Count exclusivity is validated separately (§4.7).
+- **Cohort outcomes.** A static group's outcome set is computed from its members' abstract results. An expansion's cohort outcome set is a nondeterministic choice among its reachable outcome sets, the empty set included where coverage has a gap (§4.7). Cohort labels then behave like a Summon's labels.
 - **Visits** are abstracted by two booleans: first or later, and final or not. The facts of visit n−1 are available only on a later visit.
   - On a later visit, previous-visit inputs are present or absent according to the abstract state of visit n−1.
   - On a final visit, an `again` that holds becomes `Exhaustion`, never a continuation.
@@ -1129,7 +1172,7 @@ These are located refusals.
 - **Reported by `giwri check`, not refused:**
   - every declared outcome that no claimant handles, which ends as a default terminal outcome;
   - every failure disposition with no handler, with its terminal outcome and annotation. For example: "`unit_tests` exit 2 is `execution_failed`, which stops `test_shards`, which then answers `fail`. A crash and an answer take the same continuation." The author can then decide whether `stop-on` should include crashes;
-  - cohort coverage gaps and vacuous n = 0 outcomes (§4.7);
+  - cohort coverage gaps, where no declared outcome holds and the cohort resolves with no label, and, only when a gap exists, member results named by no outcome or `stop-on` (§4.7);
   - timing-dependent member reads (§4.8);
   - continuation-only Summons that run on the final visit (§4.4);
   - side branches that run on every visit.
@@ -1227,7 +1270,7 @@ Rounds 1–3 gave the specimens, with no plan, to a newcomer. Revision 3 changed
 - *Previous-visit inputs look like current-visit inputs.* The owner chose not to mark them: the execution model is stated once (§3.1, "the most recent fact before you, within your round"), §2.5 shows it on a coding agent, and `giwri graph` marks such inputs. Round 4's comprehension reader receives §3.1 with the samples, to test whether the stated model is enough.
 - *Loop bodies and nesting are never declared*, and *inner-loop resets are invisible.* §3.1 points 4–6 state them; `giwri graph` renders them.
 - *`fold`'s hidden rules.* Stated in §3.1 point 7 and the §2.2 comments.
-- *A zero-review Gather counts as approved,* and *percentages and the denominator are undefined.* Both are defined (§4.7) but surprising; `giwri check` reports vacuous n = 0 outcomes.
+- *A zero-review Gather counts as approved,* and *percentages and the denominator are undefined.* Both are defined (§4.7). Since 2026-11-26 a percentage `at-least` (and so `all`) is false at n = 0 and its `fewer-than` complement true, so a zero-review Gather is rejected; `"vacuous"` names the n = 0 case explicitly.
 - *A `fold` crash looks like a stall.* It ends in a `failure` leaf (§6, §3.1 point 9).
 
 **Changed in the syntax.**
@@ -1322,7 +1365,7 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 
 ### Phase 3 — Domain, sandbox, threshold
 
-- [ ] 3.1 Add the `cancelled` disposition and `group_stop` / cohort unmatched detail codes. Preserve legacy `outcome_unmatched` decoding **without emitting it for an otherwise valid normal-exit-zero empty label set**; store **canonical authored outcome sets** (not only one outcome) on resolved Activations. New canonical bytes remain gated on real-binary classification and recovery tests.
+- [ ] 3.1 Add the `cancelled` disposition and the `group_stop` detail code (the cohort unmatched detail codes were retired on 2026-11-26: a cohort with no holding outcome resolves with an empty set). Preserve legacy `outcome_unmatched` decoding **without emitting it for an otherwise valid normal-exit-zero empty label set**; store **canonical authored outcome sets** (not only one outcome) on resolved Activations. New canonical bytes remain gated on real-binary classification and recovery tests.
 - [ ] 3.2 Add the sandbox `TerminalOutcome` and the helper-protocol stop request: termination, grace, forced kill. Partial output never reaches the CAS.
 
 ### Phase 4 — Grammar
@@ -1438,7 +1481,8 @@ Vary the completion order, and assert identical admissions and inputs, apart fro
 13. **Groups without fail-fast.** Cover:
     - the reviewers quorum, including a crashed reviewer;
     - `{ all }` and `{ any }`;
-    - a member result that no outcome counts, giving `group_outcome_unmatched`.
+    - a member result that no outcome counts, giving the empty outcome set and excluding every consumer of the group's labels;
+    - overlapping outcomes, such as a crash outcome beside a verdict, and a consumer of an overlapping pair admitted once.
 14. **Fail-fast group.** Cover:
     - a running suite stopped mid-run and a queued one never started, both `cancelled`;
     - no partial artifact;
@@ -1451,7 +1495,7 @@ Vary the completion order, and assert identical admissions and inputs, apart fro
     - fractions against full membership when members are cancelled or never started;
     - exact rational boundaries, such as 3 members at 66% and 67%;
     - `at-least` and `fewer-than` complements at n = 0 and at large n;
-    - `"empty"` precedence;
+    - `"vacuous"` co-holding with other outcomes at n = 0, and `at-least "P%"` false / `fewer-than "P%"` true at n = 0;
     - the coverage report for results in neither `stop-on` nor `of`.
 16. **Expansion contract** (when Expansion lands). Cover:
     - template marking and admission by site;
@@ -1495,7 +1539,7 @@ Cases 17–25 come from the spike. Each has a minimal specimen in `spikes/admiss
 3. ~~**Publish under pull.**~~ Answered by review round 3: it needed the re-Publish guard, now consumer-side (§7.3), and held boundary Activations (§6). Effect attempts are otherwise unchanged.
 4. **Grace period.** What is the stop-request grace period, and is it set per Runtime or per group?
 5. **Literal budgets.** Should `max_visits` accept a literal integer?
-6. **Early cohort decisions.** A monotone threshold such as `at-least 2` is final before every member settles. Should a cohort decide early? The outcome is the same, but latency is lower. Deferred for now: cohorts decide over complete results.
+6. **Early cohort decisions.** A monotone threshold such as `at-least 2` is final before every member settles. Should a cohort decide early? The outcome is the same, but latency is lower. Deferred for now: cohorts decide over complete results. Set-valued outcomes (2026-11-26) make early decisions harder, since every declared form must be final, not just one.
 7. **Merged launch-or-cancel conflicts.** When records from independent coordinators are merged and both a launch and a cancel claim exist for one member, should that specific conflict reconcile automatically (for example, deterministically by claim identity) instead of stopping projection as divergent claims do today (§4.8, R5)?
 
 Resolved in earlier revisions: the live frontier is derived on demand (rev 2), and quorum and thresholds are allowed for both cohort kinds (rev 2, extended to Gathers in rev 3).
@@ -1755,6 +1799,6 @@ Findings triaged out by the 0.5h rule, with the phase that fixes them.
 | Implementation: provisional percentage parsing had a finite precision limit; resolved by exact decimal comparison without that limit (tests cover long fractions and large membership) | 4, 5 |
 | Implementation: schema-2 cancellation detail names an execution-specific stop key while semantic GatherPopulation excludes observation identity; reconcile exact semantic and manifest encoding without changing admission or counting | 2.3, 6.4 |
 | Implementation (superseded 2026-11-13, an unclaimed exit 0 is now a resolved empty set): an unclaimed exit 0 is `execution_failed` (§4.2), but `nonzero_exit` asserts a nonzero status; the registry now has `unclaimed_exit` with typed exit-code evidence, to be emitted and versioned during engine integration | 3.1, 6.5 |
-| Implementation: the reference model's cohort `evaluate` selects the first `stopped` or `empty` outcome even when several are declared, so its validation does not report those duplicates as overlaps. This differs from §4.7's general pairwise-exclusivity wording; no §2 or §11 specimen verdict is known to change. Follow the model under 0.5h and revisit the ambiguity during cohort implementation. | 5.5 |
+| Implementation: the reference model's cohort `evaluate` selects the first `stopped` or `empty` outcome even when several are declared, so its validation does not report those duplicates as overlaps. This differs from §4.7's general pairwise-exclusivity wording; no §2 or §11 specimen verdict is known to change. Follow the model under 0.5h and revisit the ambiguity during cohort implementation. **Dissolved 2026-11-26:** cohort outcomes are set-valued, so nothing is chosen ([set-valued cohort outcomes](2026-11-26-set-valued-cohort-outcomes.md)). | 5.5 |
 | Implementation: §4.2 does not say how a value gate selects outcomes when a selector reads a slot that is outcome-specific to a different outcome, or how an absent selector source is classified. The fact-level spike does not model value selectors; the §2 examples use common selector slots, and no §11 specimen is known to change verdict. Resolve the availability and failure rules when implementing value gates. | 5.4, 6.5 |
 | Implementation: outcome-bearing exact reuse needs pinned gate-selector compatibility. The current ActivationPlan and ReuseKeyBody carry no outcome selectors or definition digest, so otherwise identical commands with different gates have the same key. Outcome-bearing reuse remains disabled until the key and plan include the gate contract, source WakingResult evidence is verified in the appropriate lineage, and selection evidence is propagated and checked. | 6.5 |

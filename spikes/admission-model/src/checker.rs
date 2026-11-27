@@ -10,7 +10,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::cohort::{evaluate_members, stop_fires_members, validate_members, CohortForm, Eval};
+use crate::cohort::{evaluate_members, is_disposition, stop_fires_members, validate_members, CohortForm, Validation};
 use crate::config::{
     AgainRule, AlternativeScopes, BackEdgeDecided, BypassQuantifier, CheckerMode, CoConjunct,
     DecidedCurrent, PerScopeRule, SingleAttachment, TemplateInputs, TimingFlag,
@@ -193,6 +193,12 @@ const CANCEL: u16 = 250;
 
 /// The abstract result alphabet of a node.
 fn results(m: &Model, x: usize) -> Vec<ResultSpec> {
+    results_over(m, x, false)
+}
+
+/// The alphabet of a node, a cohort's derived from its members' derived
+/// results, or (`all`) from their alphabet with every failure (S3).
+fn results_over(m: &Model, x: usize, all: bool) -> Vec<ResultSpec> {
     let n = &m.nodes[x];
     let plain = |slots: &[&str]| ResultSpec {
         disp: Disp::Resolved,
@@ -215,25 +221,47 @@ fn results(m: &Model, x: usize) -> Vec<ResultSpec> {
             if c.outcomes.is_empty() {
                 return vec![plain(slots)];
             }
-            let mut v: Vec<ResultSpec> = c
-                .outcomes
-                .iter()
-                .map(|(o, _)| ResultSpec {
-                    outcome: Some(o.clone()),
+            // The reachable outcome sets, each one resolved result.
+            cohort_validation(m, x, all)
+                .sets
+                .into_iter()
+                .map(|set| ResultSpec {
+                    outcomes: set.into_iter().collect(),
                     ..plain(slots)
                 })
-                .collect();
-            v.push(ResultSpec {
-                disp: Disp::ContractFailed,
-                outcome: None,
-                outcomes: vec![],
-                detail: Some("outcome_unmatched".into()),
-                slots: vec![],
-                evidence: vec![],
-            });
-            v
+                .collect()
         }
     }
+}
+
+/// §4.7 validation of one cohort over every feasible n and the union of its
+/// members' results.
+fn cohort_validation(m: &Model, x: usize, all: bool) -> Validation {
+    let c = m.nodes[x].cohort.as_ref().unwrap();
+    let template = c.site.map(|s| m.nodes[s].site.as_ref().unwrap().template);
+    let ns: Vec<u64> = match c.site {
+        Some(s) => (0..=u64::from(m.nodes[s].site.as_ref().unwrap().ceiling)).collect(),
+        None => vec![c.members.len() as u64],
+    };
+    let mut alphabet: BTreeSet<Vec<String>> = BTreeSet::new();
+    for &mm in c.members.iter().chain(template.iter()) {
+        let member = if all {
+            all_failures(m, mm)
+        } else {
+            m.nodes[mm].alphabet.clone()
+        };
+        for r in &member {
+            alphabet.insert(r.member_labels());
+        }
+    }
+    let alphabet: Vec<Vec<String>> = alphabet.into_iter().collect();
+    validate_members(
+        &c.outcomes,
+        &ns,
+        &alphabet,
+        c.fail_fast.as_ref(),
+        m.cfg.allow_rev2_forms,
+    )
 }
 
 /// §5.2 revision 7 "Alphabet-independent" (S3): a Summon's resolved results
@@ -241,7 +269,7 @@ fn results(m: &Model, x: usize) -> Vec<ResultSpec> {
 /// `contract_failed` is added once without detail and once per detail some
 /// atom names, so the set depends on the authored surface only.
 fn all_failures(m: &Model, x: usize) -> Vec<ResultSpec> {
-    let mut v: Vec<ResultSpec> = results(m, x);
+    let mut v: Vec<ResultSpec> = results_over(m, x, true);
     if m.nodes[x].kind != Kind::Summon {
         return v;
     }
@@ -467,52 +495,75 @@ fn structural(m: &Model, rep: &mut CheckReport) {
             }
         }
         // Exact reuse (§4.4) is checked after the analysis (`exact_reuse`).
+        // Decision 7 of the 2026-11-26 amendment: disposition spellings are
+        // reserved as outcome names on every Summon.
+        let reserved: BTreeSet<&String> = node
+            .alphabet
+            .iter()
+            .flat_map(|r| r.outcomes.iter().chain(r.outcome.iter()))
+            .filter(|label| is_disposition(label))
+            .collect();
+        for label in reserved {
+            rep.refuse(
+                "OutcomeNamedLikeDisposition",
+                format!("{}: outcome {label} is spelled like a disposition", node.name),
+            );
+        }
         // Cohorts (§4.7–§4.9).
         if let Some(c) = &node.cohort {
             let template = c.site.map(|s| m.nodes[s].site.as_ref().unwrap().template);
-            let ns: Vec<u64> = match c.site {
-                Some(s) => (0..=u64::from(m.nodes[s].site.as_ref().unwrap().ceiling)).collect(),
-                None => vec![c.members.len() as u64],
-            };
-            let mut alphabet: BTreeSet<Vec<String>> = BTreeSet::new();
-            for &mm in c.members.iter().chain(template.iter()) {
-                for r in &m.nodes[mm].alphabet {
-                    alphabet.insert(r.member_labels());
-                }
-            }
-            let alphabet: Vec<Vec<String>> = alphabet.into_iter().collect();
-            let v = validate_members(
-                &c.outcomes,
-                &ns,
-                &alphabet,
-                c.fail_fast.as_ref(),
-                m.cfg.allow_rev2_forms,
-            );
-            for (k, a, b) in &v.overlaps {
-                rep.refuse(
-                    "CohortOutcomesOverlap",
-                    format!("{}: {a} and {b} overlap at n = {k}", node.name),
-                );
-            }
+            let v = cohort_validation(m, x, false);
             for r in &v.removed {
                 rep.refuse(
                     "RemovedCountForm",
                     format!("{}: outcome {r} uses a removed form", node.name),
                 );
             }
-            for r in &v.vacuous_at_zero {
-                rep.notes
-                    .push(format!("{}: {r} holds vacuously at n = 0", node.name));
+            for r in &v.trivial {
+                rep.refuse(
+                    "TrivialCohortThreshold",
+                    format!("{}: outcome {r} has a trivial threshold; depend on the cohort instead", node.name),
+                );
+            }
+            for r in &v.cancelled {
+                rep.refuse(
+                    "CancelledInCohortCriterion",
+                    format!("{}: {r} names cancelled, which can never be counted", node.name),
+                );
+            }
+            // The model's member alphabets are exploration oracles, not the
+            // authored surface: `record` declares every criterion label on a
+            // member that declares any outcome. A label is unproducible only
+            // when no member declares an outcome at all.
+            let declares = c.members.iter().chain(template.iter()).any(|&mm| {
+                m.nodes[mm]
+                    .alphabet
+                    .iter()
+                    .any(|r| r.outcome.is_some() || !r.outcomes.is_empty())
+            });
+            for r in v.unproducible.iter().filter(|_| !declares) {
+                rep.refuse(
+                    "UnproducibleCohortLabel",
+                    format!("{}: no member can produce the label {r}", node.name),
+                );
+            }
+            for (r, _) in &c.outcomes {
+                if is_disposition(r) {
+                    rep.refuse(
+                        "OutcomeNamedLikeDisposition",
+                        format!("{}: outcome {r} is spelled like a disposition", node.name),
+                    );
+                }
             }
             for r in &v.uncounted {
                 rep.notes.push(format!(
-                    "{}: member result {r} is counted by no outcome and stops nothing",
+                    "{}: a member ending {r} is named by no outcome or stop-on, so it only ever counts as a non-match",
                     node.name
                 ));
             }
             if !v.gaps.is_empty() {
                 rep.notes.push(format!(
-                    "{}: {} unmatched result combinations, e.g. {:?}",
+                    "{}: no declared outcome holds, so the cohort resolves with no label, for {} result combinations, e.g. {:?}",
                     node.name,
                     v.gaps.len(),
                     v.gaps[0]
@@ -1644,11 +1695,17 @@ impl<'m> Analyzer<'m> {
                     .fail_fast
                     .as_ref()
                     .is_some_and(|ff| stop_fires_members(ff, &settled_names, c.members.len() as u64));
-                let r = match evaluate_members(&c.outcomes, &names, stopped) {
-                    Eval::Outcome(i) => u16::try_from(i).unwrap(),
-                    Eval::Unmatched | Eval::Overlap(_) => u16::try_from(c.outcomes.len()).unwrap(),
+                let r = if c.outcomes.is_empty() {
+                    0
+                } else {
+                    let set: Vec<String> =
+                        evaluate_members(&c.outcomes, &names, stopped).into_iter().collect();
+                    let i = self.res[g]
+                        .iter()
+                        .position(|sp| sp.outcomes == set)
+                        .expect("the cohort alphabet holds every reachable outcome set");
+                    u16::try_from(i).unwrap()
                 };
-                let r = if c.outcomes.is_empty() { 0 } else { r };
                 s.v[k] = r + 2;
                 changed = true;
             }

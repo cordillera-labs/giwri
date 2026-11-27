@@ -54,10 +54,12 @@ impl ResultSpec {
         self.outcome.is_some() || !self.outcomes.is_empty()
     }
 
-    /// One cohort member's possible matching labels. Multiple simultaneous
-    /// authored outcomes form one ballot: the threshold counts the member
-    /// once when **any** label in the queried set matches. A non-resolved
-    /// member contributes only its engine disposition, never authored labels.
+    /// One cohort member's result, as the names a criterion can match.
+    /// Multiple simultaneous authored outcomes form one ballot: the threshold
+    /// counts the member once when **any** name in the queried criterion
+    /// matches. A resolved member carries `resolved` (the typed atom
+    /// `{ disposition = "resolved" }`) and its labels; any other member only
+    /// its engine disposition, never authored labels.
     #[must_use]
     pub fn member_labels(&self) -> Vec<String> {
         if self.disp != Disp::Resolved {
@@ -67,9 +69,7 @@ impl ResultSpec {
         if let Some(legacy) = &self.outcome {
             labels.push(legacy.clone());
         }
-        if labels.is_empty() {
-            labels.push(self.disp.name().to_string());
-        }
+        labels.push(self.disp.name().to_string());
         labels.sort();
         labels.dedup();
         labels

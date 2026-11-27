@@ -1,8 +1,39 @@
 //! §4.7 count outcomes: one vocabulary for cohort gates. Exact rational arithmetic.
+//!
+//! Since the 2026-11-26 amendment (`agent-plans/2026-11-26-set-valued-cohort-outcomes.md`)
+//! a settled cohort reports **every** declared outcome that holds, as a set.
+//! Overlap is accepted, and no outcome holding resolves with the empty set.
+//!
+//! A member result is the sorted list of names a criterion can match: a
+//! resolved member carries `resolved` and each of its authored labels, any
+//! other member exactly its one disposition. Disposition spellings are
+//! reserved as outcome names, so a criterion's typed atom
+//! `{ disposition = "x" }` and a bare label `"x"` can share this one list
+//! without ambiguity: a criterion names a disposition by its spelling.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ritual::FailFast;
+
+/// Every disposition spelling, reserved as an outcome name on every Summon
+/// and cohort. The model's own `Disp` has only the dispositions it explores;
+/// production derives this list from its domain `Disposition` enum.
+pub const DISPOSITION_NAMES: [&str; 8] = [
+    "resolved",
+    "execution_failed",
+    "contract_failed",
+    "input_conflicted",
+    "publish_ambiguous",
+    "abandoned",
+    "skipped",
+    "cancelled",
+];
+
+/// Whether a criterion name is a typed disposition atom.
+#[must_use]
+pub fn is_disposition(name: &str) -> bool {
+    DISPOSITION_NAMES.contains(&name)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Threshold {
@@ -32,13 +63,16 @@ impl Threshold {
             Threshold::Count(s.parse().unwrap())
         }
     }
-    /// `count ≥ N` or `count ≥ P·n/100`.
+    /// `count ≥ N`, or `n > 0` and `count ≥ P·n/100`: a percentage implies
+    /// at least one member (decision 4).
     #[must_use]
     pub fn at_least(&self, count: u64, n: u64) -> bool {
         match self {
             Threshold::Count(k) => count >= *k,
             Threshold::Percent { num, den } => {
-                u128::from(count) * 100 * u128::from(*den) >= u128::from(*num) * u128::from(n)
+                n > 0
+                    && u128::from(count) * 100 * u128::from(*den)
+                        >= u128::from(*num) * u128::from(n)
             }
         }
     }
@@ -52,13 +86,20 @@ impl Threshold {
             }
         }
     }
+    /// `0` or `"0%"`: a count outcome with it says nothing a plain
+    /// dependency does not (decision 6).
+    #[must_use]
+    pub fn is_trivial(&self) -> bool {
+        matches!(self, Threshold::Count(0) | Threshold::Percent { num: 0, .. })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CohortForm {
     AtLeast(Threshold, Vec<String>),
     FewerThan(Threshold, Vec<String>),
-    Empty,
+    /// `"vacuous"`: n = 0 (renamed from `"empty"`). Co-holds with count forms.
+    Vacuous,
     Stopped,
     /// Revision 2 only (removed in revision 3).
     AtMost(Threshold, Vec<String>),
@@ -96,9 +137,36 @@ pub fn at_most(t: &str, of: &[&str]) -> CohortForm {
     )
 }
 
+/// One scalar result of the historical corpus as a member result: an engine
+/// disposition stands alone, anything else is a resolved member's label.
+#[must_use]
+pub fn scalar_member(r: &str) -> Vec<String> {
+    if is_disposition(r) {
+        vec![r.to_string()]
+    } else {
+        let mut v = vec!["resolved".to_string(), r.to_string()];
+        v.sort();
+        v
+    }
+}
+
+fn scalar_members(results: &[String]) -> Vec<Vec<String>> {
+    results.iter().map(|r| scalar_member(r)).collect()
+}
+
 impl CohortForm {
-    /// Raw truth over full result-label sets. Each member contributes at
-    /// most **one** vote to any criterion even if several labels match.
+    /// The criterion a count form counts members by.
+    #[must_use]
+    pub fn criterion(&self) -> Option<&[String]> {
+        match self {
+            CohortForm::AtLeast(_, of) | CohortForm::FewerThan(_, of) | CohortForm::AtMost(_, of) => {
+                Some(of)
+            }
+            _ => None,
+        }
+    }
+    /// Raw truth over full member results. Each member contributes at most
+    /// **one** vote to any criterion even if several of its names match.
     #[must_use]
     pub fn holds_members(&self, results: &[Vec<String>], stopped: bool) -> bool {
         let n = results.len() as u64;
@@ -114,60 +182,47 @@ impl CohortForm {
                 }
             },
             CohortForm::Completed => results.iter().all(|r| !r.iter().any(|label| label == "cancelled")),
-            CohortForm::Empty => n == 0,
+            CohortForm::Vacuous => n == 0,
             CohortForm::Stopped => stopped,
         }
     }
     /// Compatibility wrapper for historical scalar-member fixtures.
     #[must_use]
     pub fn holds(&self, results: &[String], stopped: bool) -> bool {
-        self.holds_members(&results.iter().cloned().map(|r| vec![r]).collect::<Vec<_>>(), stopped)
+        self.holds_members(&scalar_members(results), stopped)
     }
     #[must_use]
     pub fn is_count_form(&self) -> bool {
-        !matches!(self, CohortForm::Empty | CohortForm::Stopped)
+        !matches!(self, CohortForm::Vacuous | CohortForm::Stopped)
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Eval {
-    Outcome(usize),
-    Unmatched,
-    Overlap(Vec<usize>),
-}
+/// A settled cohort's outcome set: the names of every declared outcome that
+/// holds.
+pub type Eval = BTreeSet<String>;
 
-/// §4.7 evaluation with precedence: `"stopped"`, then `"empty"` at n = 0,
-/// then the count forms over complete results.
+/// §4.7 selection (§3.3 of the amendment). After a stop, only `"stopped"`
+/// holds, and count forms are not evaluated: cancelled members have no
+/// result. Otherwise every count form that holds, plus `"vacuous"` at n = 0.
 #[must_use]
 pub fn evaluate_members(outcomes: &[(String, CohortForm)], results: &[Vec<String>], stopped: bool) -> Eval {
-    if stopped {
-        return outcomes
-            .iter()
-            .position(|(_, f)| *f == CohortForm::Stopped)
-            .map_or(Eval::Unmatched, Eval::Outcome);
-    }
-    if results.is_empty() {
-        if let Some(i) = outcomes.iter().position(|(_, f)| *f == CohortForm::Empty) {
-            return Eval::Outcome(i);
-        }
-    }
-    let hits: Vec<usize> = outcomes
+    outcomes
         .iter()
-        .enumerate()
-        .filter(|(_, (_, f))| f.is_count_form() && f.holds_members(results, false))
-        .map(|(i, _)| i)
-        .collect();
-    match hits.len() {
-        0 => Eval::Unmatched,
-        1 => Eval::Outcome(hits[0]),
-        _ => Eval::Overlap(hits),
-    }
+        .filter(|(_, f)| {
+            if stopped {
+                *f == CohortForm::Stopped
+            } else {
+                *f != CohortForm::Stopped && f.holds_members(results, false)
+            }
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
 }
 
 /// Historical scalar result wrapper; new engine paths use members directly.
 #[must_use]
 pub fn evaluate(outcomes: &[(String, CohortForm)], results: &[String], stopped: bool) -> Eval {
-    evaluate_members(outcomes, &results.iter().cloned().map(|r| vec![r]).collect::<Vec<_>>(), stopped)
+    evaluate_members(outcomes, &scalar_members(results), stopped)
 }
 
 /// Whether a stop fires over completed member sets. Each member votes once.
@@ -180,21 +235,28 @@ pub fn stop_fires_members(ff: &FailFast, results: &[Vec<String>], n: u64) -> boo
 /// Scalar compatibility for the original corpus.
 #[must_use]
 pub fn stop_fires(ff: &FailFast, results: &[String], n: u64) -> bool {
-    stop_fires_members(ff, &results.iter().cloned().map(|r| vec![r]).collect::<Vec<_>>(), n)
+    stop_fires_members(ff, &scalar_members(results), n)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Validation {
-    /// (n, outcome a, outcome b): both hold for some complete result vector.
-    pub overlaps: Vec<(u64, String, String)>,
-    /// Outcomes (other than `"empty"`) that hold vacuously at n = 0.
-    pub vacuous_at_zero: Vec<String>,
-    /// (n, a result vector as counts) matched by no outcome and no stop.
+    /// Every outcome set some feasible n and complete member-result
+    /// distribution settles with: the cohort's result alphabet.
+    pub sets: BTreeSet<Eval>,
+    /// (n, a result vector as counts) for which no declared outcome holds,
+    /// so the cohort resolves with no label. Reported, not refused.
     pub gaps: Vec<(u64, BTreeMap<String, u64>)>,
     /// Revision-2 forms present when they are not allowed.
     pub removed: Vec<String>,
-    /// Member results counted by no outcome and named in no `stop-on`.
+    /// Member results counted by no outcome and named in no `stop-on`,
+    /// reported only when a gap exists.
     pub uncounted: Vec<String>,
+    /// Outcomes with a trivial threshold (`0` or `"0%"`).
+    pub trivial: Vec<String>,
+    /// Outcomes (or `stop-on`) whose criterion names `cancelled`.
+    pub cancelled: Vec<String>,
+    /// Criterion labels no member can produce.
+    pub unproducible: Vec<String>,
 }
 
 /// §4.7 validation for every feasible n.
@@ -211,20 +273,30 @@ pub fn validate_members(
         if matches!(f, CohortForm::AtMost(..) | CohortForm::Completed) && !allow_rev2 {
             v.removed.push(name.clone());
         }
+        if let CohortForm::AtLeast(t, _) | CohortForm::FewerThan(t, _) = f {
+            if t.is_trivial() {
+                v.trivial.push(name.clone());
+            }
+        }
+    }
+    let named: Vec<(String, &[String])> = outcomes
+        .iter()
+        .filter_map(|(name, f)| f.criterion().map(|of| (name.clone(), of)))
+        .chain(ff.map(|ff| ("stop-on".to_string(), &ff.stop_on[..])))
+        .collect();
+    let producible: BTreeSet<&String> = alphabet.iter().flatten().collect();
+    for (name, of) in &named {
+        if of.iter().any(|x| x == "cancelled") {
+            v.cancelled.push(name.clone());
+        }
+        for label in of.iter().filter(|x| !is_disposition(x)) {
+            if !producible.contains(label) && !v.unproducible.contains(label) {
+                v.unproducible.push(label.clone());
+            }
+        }
     }
     // Partition the alphabet into classes that no form or stop-on distinguishes.
-    let mut sets: Vec<Vec<String>> = outcomes
-        .iter()
-        .filter_map(|(_, f)| match f {
-            CohortForm::AtLeast(_, of)
-            | CohortForm::FewerThan(_, of)
-            | CohortForm::AtMost(_, of) => Some(of.clone()),
-            _ => None,
-        })
-        .collect();
-    if let Some(ff) = ff {
-        sets.push(ff.stop_on.clone());
-    }
+    let sets: Vec<&[String]> = named.iter().map(|(_, of)| *of).collect();
     let mut classes: BTreeMap<Vec<bool>, Vec<Vec<String>>> = BTreeMap::new();
     for r in alphabet {
         classes
@@ -232,6 +304,7 @@ pub fn validate_members(
             .or_default()
             .push(r.clone());
     }
+    let mut uncounted = vec![];
     for r in alphabet {
         let counted = sets.iter().any(|s| r.iter().any(|label| s.contains(label)));
         if !counted
@@ -239,12 +312,11 @@ pub fn validate_members(
                 .iter()
                 .all(|(_, f)| !matches!(f, CohortForm::Completed))
         {
-            v.uncounted.push(r.join("+"));
+            uncounted.push(r.join("+"));
         }
     }
     let reps: Vec<Vec<String>> = classes.values().map(|c| c[0].clone()).collect();
     let k = reps.len();
-    let mut seen_overlap = BTreeSet::new();
     for &n in ns {
         let mut counts = vec![0u64; k];
         compositions(n, k, 0, &mut counts, &mut |c| {
@@ -254,38 +326,21 @@ pub fn validate_members(
                 .flat_map(|(r, &m)| std::iter::repeat_n(r.clone(), m as usize))
                 .collect();
             let stopped = ff.is_some_and(|ff| stop_fires_members(ff, &results, n));
-            match evaluate_members(outcomes, &results, stopped) {
-                Eval::Overlap(hits) => {
-                    for (i, &a) in hits.iter().enumerate() {
-                        for &b in &hits[i + 1..] {
-                            if seen_overlap.insert((n, a, b)) {
-                                v.overlaps
-                                    .push((n, outcomes[a].0.clone(), outcomes[b].0.clone()));
-                            }
-                        }
+            let set = evaluate_members(outcomes, &results, stopped);
+            if set.is_empty() && v.gaps.len() < 10_000 {
+                let mut m = BTreeMap::new();
+                for (r, &cnt) in reps.iter().zip(c) {
+                    if cnt > 0 {
+                        m.insert(r.join("+"), cnt);
                     }
                 }
-                Eval::Unmatched => {
-                    if v.gaps.len() < 10_000 {
-                        let mut m = BTreeMap::new();
-                        for (r, &cnt) in reps.iter().zip(c) {
-                            if cnt > 0 {
-                                m.insert(r.join("+"), cnt);
-                            }
-                        }
-                        v.gaps.push((n, m));
-                    }
-                }
-                Eval::Outcome(_) => {}
+                v.gaps.push((n, m));
             }
+            v.sets.insert(set);
         });
     }
-    if ns.contains(&0) {
-        for (name, f) in outcomes {
-            if f.is_count_form() && f.holds_members(&[], false) {
-                v.vacuous_at_zero.push(name.clone());
-            }
-        }
+    if !v.gaps.is_empty() {
+        v.uncounted = uncounted;
     }
     v
 }
@@ -299,13 +354,7 @@ pub fn validate(
     ff: Option<&FailFast>,
     allow_rev2: bool,
 ) -> Validation {
-    validate_members(
-        outcomes,
-        ns,
-        &alphabet.iter().cloned().map(|r| vec![r]).collect::<Vec<_>>(),
-        ff,
-        allow_rev2,
-    )
+    validate_members(outcomes, ns, &scalar_members(alphabet), ff, allow_rev2)
 }
 
 fn compositions(n: u64, k: usize, i: usize, counts: &mut Vec<u64>, f: &mut dyn FnMut(&[u64])) {
@@ -399,6 +448,6 @@ pub fn symmetric_outcomes(
     oracle: &BTreeMap<String, u64>,
 ) -> (BTreeSet<Eval>, usize) {
     let members: BTreeMap<Vec<String>, u64> =
-        oracle.iter().map(|(key, n)| (vec![key.clone()], *n)).collect();
+        oracle.iter().map(|(key, n)| (scalar_member(key), *n)).collect();
     symmetric_outcomes_members(outcomes, ff, &members)
 }
