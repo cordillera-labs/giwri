@@ -28,7 +28,7 @@ use giwri_engine::consumer_admission::{
 use giwri_engine::{
     ActivationOutcome, ActivationPlan, ActivationRecord, AdmissionKind, AdmissionParts,
     AdmissionRecord, AdmissionRecordKey, AdmittedCondition, AdmittedEvidence, AdmittedInput,
-    ConsumerAdmissionWrite, ConsumerFactWrite, EffectiveConfigurationSnapshot,
+    BoundaryCrossing, ConsumerAdmissionWrite, ConsumerFactWrite, EffectiveConfigurationSnapshot,
     ExecutionContinuationRecord, Executor, ExhaustionRecord, GraphInstanceRecord,
     GroupResultRecord, GroupStopKey, GroupStopRecord, ImmutableValue, InputGuardProof,
     InvocationValues, InvocationValuesRecord, LoopVisitRecord, MaterializationCache,
@@ -36,9 +36,9 @@ use giwri_engine::{
     record_consumer_fact, resolve_inputs,
 };
 use giwri_grammar::{
-    AdmissionValueSource, ConsumerInputSource, ConsumerRitual, ConsumerRitualDocument,
-    ConsumerSummon, InputDelivery, InputValueSource, Name, ProjectConfig, SlotKind, TypedInput,
-    ValueSource as SemanticValueSource, VisitValue,
+    AdmissionValueSource, BoundarySummon, ConsumerInputSource, ConsumerRitual,
+    ConsumerRitualDocument, ConsumerSummon, InputDelivery, InputValueSource, Name, ProjectConfig,
+    SlotKind, TypedInput, ValueSource as SemanticValueSource, VisitValue,
 };
 use giwri_protocol::MachineWarning;
 use giwri_ritual::{ConsumerDocumentIdentity, ConsumerExecutionPlan, ValidatedConsumerRitual};
@@ -129,12 +129,25 @@ fn refuse_unsupported(
             "history association of a 0.6 Ritual; pass --unlinked",
         ));
     }
+    let fail_fast_members: std::collections::BTreeSet<&Name> = ritual
+        .groups
+        .values()
+        .filter(|group| group.fail_fast.is_some())
+        .flat_map(|group| &group.members)
+        .collect();
     for (name, summon) in &ritual.summons {
         let location = format!("ritual.summon.{name}");
-        if summon.boundary.is_some() {
+        // A fail-fast member answers to its occurrence's settlement
+        // arbitration, which an engine-side crossing and an exact
+        // substitution (neither of which has a Waking to stage or stop) do
+        // not take part in.
+        if fail_fast_members.contains(name)
+            && (summon.boundary.is_some()
+                || summon.reuse == Some(giwri_grammar::ReusePolicy::Exact))
+        {
             return Err(unsupported(
                 &location,
-                "Capture and Publish Summons on the 0.6 surface",
+                "a boundary or exact-reuse Summon as a fail-fast group member",
             ));
         }
         if summon
@@ -153,12 +166,6 @@ fn refuse_unsupported(
             return Err(unsupported(
                 &location,
                 "retained evidence delivered by environment, or of a collection slot",
-            ));
-        }
-        if summon.reuse == Some(giwri_grammar::ReusePolicy::Exact) {
-            return Err(unsupported(
-                &location,
-                "exact reuse on the 0.6 surface, whose key does not yet bind the outcome contract",
             ));
         }
     }
@@ -308,6 +315,17 @@ pub(super) fn run(
         invocation: &invocation_values,
         invocation_record: invocation_record.id(),
         capture: (admission.observation, admission.tree),
+        captured: HashMap::new(),
+        crossings: super::Crossings {
+            anchor: invocation.anchored,
+            config: invocation.config,
+            content: content.as_ref(),
+            registry: &registry,
+            cache: &cache,
+            project_root: invocation.anchored.path(),
+            continuation,
+            executor_instance,
+        },
     };
     driver.run(&executor, invocation.max_in_flight)?;
     let (successes, failures, pending) = driver.facts.leaves();
@@ -372,8 +390,20 @@ fn budgets(
 
 struct Job<'r> {
     fact: RecordId,
-    plan: ActivationPlan,
-    runtime: giwri_ritual::EffectiveRuntime<'r>,
+    work: Work<'r>,
+}
+
+/// What one admitted Activation does.
+enum Work<'r> {
+    /// A Waking, attempted (or substituted) by the executor.
+    Waking {
+        plan: Box<ActivationPlan>,
+        runtime: giwri_ritual::EffectiveRuntime<'r>,
+    },
+    /// An explicit Capture, crossed here by the engine.
+    Capture(&'r giwri_grammar::CaptureSummon),
+    /// A safe Publish of its pinned source value, crossed here by the engine.
+    Publish(&'r giwri_grammar::PublishSummon, ImmutableValue),
 }
 
 struct Driver<'r, 'e> {
@@ -404,6 +434,10 @@ struct Driver<'r, 'e> {
     invocation_record: RecordId,
     /// The admission Capture's observation and tree: `project.capture`.
     capture: (RecordId, ContentDigest),
+    /// Each resolved boundary Capture Activation's observation and tree.
+    captured: HashMap<RecordId, (RecordId, ContentDigest)>,
+    /// This run's engine-side boundary crossings.
+    crossings: super::Crossings<'e>,
 }
 
 impl Driver<'_, '_> {
@@ -421,9 +455,40 @@ impl Driver<'_, '_> {
             let mut in_flight = 0;
             loop {
                 self.step()?;
+                let mut settled_here = false;
                 while in_flight < max_in_flight.max(1)
                     && let Some(job) = self.queue.pop_front()
                 {
+                    // A boundary crossing is engine work with no Waking: it
+                    // runs here, and its settlement is decided on before
+                    // anything else launches.
+                    let (plan, runtime) = match job.work {
+                        Work::Waking { plan, runtime } => (plan, runtime),
+                        Work::Capture(capture) => {
+                            self.cross(job.fact, BoundaryCrossing::Capture, |driver| {
+                                driver.capture(job.fact, capture)
+                            })?;
+                            settled_here = true;
+                            continue;
+                        }
+                        Work::Publish(publish, source) => {
+                            self.cross(job.fact, BoundaryCrossing::Publish, |driver| {
+                                driver
+                                    .crossings
+                                    .publish(activation_of(job.fact), publish, &source)
+                            })?;
+                            settled_here = true;
+                            continue;
+                        }
+                    };
+                    #[cfg(test)]
+                    if let Some(outcome) =
+                        reuse_tests::substituted(&plan, self.content, self.registry)
+                    {
+                        self.complete(job.fact, Ok(giwri_engine::StagedOutcome::Settled(outcome)))?;
+                        settled_here = true;
+                        continue;
+                    }
                     let gated = self.claim_launch(job.fact)?;
                     let sender = sender.clone();
                     let (arbiter, content, registry) = (self.arbiter, self.content, self.registry);
@@ -433,11 +498,11 @@ impl Driver<'_, '_> {
                         // arbitration; every other Activation runs as ever.
                         let outcome = match gated {
                             None => executor
-                                .execute(&job.plan, job.runtime)
+                                .execute(&plan, runtime)
                                 .map(giwri_engine::StagedOutcome::Settled),
                             Some(key) => executor.execute_staged(
-                                &job.plan,
-                                job.runtime,
+                                &plan,
+                                runtime,
                                 &giwri_engine::MemberGate::new(
                                     arbiter, key, job.fact, owner, content, registry,
                                 ),
@@ -446,6 +511,9 @@ impl Driver<'_, '_> {
                         let _ = sender.send((job.fact, outcome));
                     });
                     in_flight += 1;
+                }
+                if settled_here {
+                    continue;
                 }
                 if in_flight == 0 {
                     return Ok(());
@@ -608,12 +676,8 @@ impl Driver<'_, '_> {
 
     /// The `cancelled` fate a member closes with, written as `TerminalDisposition`.
     fn cancelled(&self, member: RecordId, fate: RecordId) -> giwri_engine::TerminalDisposition {
-        giwri_engine::TerminalDisposition::new(
-            fate,
-            ActivationId::from_uuid(member.as_uuid()).expect("an Activation id is an ActivationId"),
-            Disposition::Cancelled,
-        )
-        .in_continuation(self.continuation)
+        giwri_engine::TerminalDisposition::new(fate, activation_of(member), Disposition::Cancelled)
+            .in_continuation(self.continuation)
     }
 
     /// Settle `member` `cancelled` in the projection and the report.
@@ -889,6 +953,35 @@ impl Driver<'_, '_> {
         }
         self.node_of.insert(activation_id, admission.node);
 
+        // A boundary Summon crosses in the engine, with no Runtime, view or
+        // Waking (`docs/boundary-summon-semantics.md` §§4–5). A Publish's
+        // source is the value its last position pinned.
+        match &summon.boundary {
+            Some(BoundarySummon::Capture(capture)) => {
+                self.queue.push_back(Job {
+                    fact: activation_id,
+                    work: Work::Capture(capture),
+                });
+                return Ok(activation_id);
+            }
+            Some(BoundarySummon::Publish(publish)) => {
+                // Validation lets a Publish read only another Summon's slot,
+                // so its last position pins that Summon's fact.
+                let source = admission
+                    .inputs
+                    .last()
+                    .and_then(PinnedInput::fact)
+                    .expect("a Publish pins its source fact as its last position");
+                let source = self.routed_slot(&location, source, &publish.from)?;
+                self.queue.push_back(Job {
+                    fact: activation_id,
+                    work: Work::Publish(publish, source.value()),
+                });
+                return Ok(activation_id);
+            }
+            None => {}
+        }
+
         let runtime = giwri_ritual::consumer_effective_runtime(self.ritual, &node.name)
             .expect("consumer validation resolves every Summon's Runtime");
         let legacy = routed_summon(summon, plan_values.typed_declarations);
@@ -918,8 +1011,10 @@ impl Driver<'_, '_> {
         }
         self.queue.push_back(Job {
             fact: activation_id,
-            plan,
-            runtime,
+            work: Work::Waking {
+                plan: Box::new(plan),
+                runtime,
+            },
         });
         Ok(activation_id)
     }
@@ -940,11 +1035,12 @@ impl Driver<'_, '_> {
         minted: Option<&LoopVisitRecord>,
     ) -> Result<(giwri_engine::ResolvedInputSet, PlanValues), GiwriError> {
         let location = self.location(admission.node);
-        let runtime = giwri_ritual::consumer_effective_runtime(
+        // A boundary Summon has no Runtime, and no typed input to need one.
+        let environment = giwri_ritual::consumer_effective_runtime(
             self.ritual,
             &self.plan.nodes()[admission.node].name,
         )
-        .expect("consumer validation resolves every Summon's Runtime");
+        .map(|runtime| runtime.definition().env.clone());
         let positions = summon
             .control
             .inputs
@@ -1004,6 +1100,13 @@ impl Driver<'_, '_> {
                 )),
             }
         }
+        // Positions past the authored inputs and stdin: a Publish's source.
+        let authored = pins.len();
+        pins.extend(
+            admission.inputs[authored..]
+                .iter()
+                .map(|pinned| self.pin(pinned, admission, minted)),
+        );
         // Each typed value is prepared on its own: one source may supply two
         // values here (the visit ordinals of two loops, two fields of one
         // slot), and validation has already refused colliding destinations.
@@ -1016,7 +1119,9 @@ impl Driver<'_, '_> {
                     std::slice::from_ref(&declaration),
                     None,
                     &[value],
-                    &runtime.definition().env,
+                    environment
+                        .as_ref()
+                        .expect("a Summon with a typed input runs a process, whose Runtime validation resolves"),
                     &[],
                     &targets,
                 )
@@ -1155,16 +1260,7 @@ impl Driver<'_, '_> {
             }
             // The scheduler refuses expansions, so the other given value is
             // the project Capture.
-            (PinnedInput::Given, _) => Supplied::Routed(
-                PredecessorValue::new(
-                    giwri_ritual::ValueSource::Capture,
-                    self.capture.0,
-                    Name::new("capture").expect("a reserved slot name is a name"),
-                    ImmutableValue::tree(self.capture.1)
-                        .expect("an admission Capture always preserves a tree"),
-                )
-                .expect("a Capture value is authoritative by its Capture record"),
-            ),
+            (PinnedInput::Given, _) => Supplied::Routed(self.admission_capture()),
             (PinnedInput::VisitNumber { number, visit }, _) => Supplied::Typed(Self::visit_value(
                 VisitValue::Number,
                 *number,
@@ -1233,6 +1329,60 @@ impl Driver<'_, '_> {
         .expect("a visit value satisfies the visit shape")
     }
 
+    /// `project.capture`: the admission Capture's tree.
+    fn admission_capture(&self) -> PredecessorValue {
+        PredecessorValue::new(
+            giwri_ritual::ValueSource::Capture,
+            self.capture.0,
+            Name::new("capture").expect("a reserved slot name is a name"),
+            ImmutableValue::tree(self.capture.1)
+                .expect("an admission Capture always preserves a tree"),
+        )
+        .expect("a Capture value is authoritative by its Capture record")
+    }
+
+    /// One resolved slot delivered whole, as a tree, a file, or a JSON file:
+    /// a boundary Capture's tree by its observation, any other slot by its
+    /// resolution.
+    fn routed_slot(
+        &self,
+        location: &str,
+        fact: RecordId,
+        reference: &giwri_grammar::SlotRef,
+    ) -> Result<PredecessorValue, GiwriError> {
+        if let Some((observation, tree)) = self.captured.get(&fact) {
+            return Ok(PredecessorValue::new(
+                giwri_ritual::ValueSource::Capture,
+                *observation,
+                reference.slot.clone(),
+                ImmutableValue::tree(*tree).expect("a boundary Capture preserves a tree"),
+            )
+            .expect("a boundary Capture value is authoritative by its observation"));
+        }
+        let resolution = self.fates[&fact]
+            .1
+            .as_ref()
+            .expect("the scheduler pins a slot only of a resolution");
+        let digest = resolution
+            .value(&reference.slot)
+            .expect("the scheduler pins a slot only of a resolution that has it");
+        // Classification preserves each slot in its declared kind's domain.
+        let value = match self.ritual.summons[&reference.producer].slots[&reference.slot].kind {
+            SlotKind::Tree => ImmutableValue::tree(digest).expect("a tree slot records a tree"),
+            SlotKind::File => {
+                ImmutableValue::file(digest).expect("a file slot records file content")
+            }
+            _ => json_file_projection(self.content, digest).at(location)?,
+        };
+        Ok(PredecessorValue::new(
+            giwri_ritual::ValueSource::Resolution,
+            resolution.id(),
+            reference.slot.clone(),
+            value,
+        )
+        .expect("a resolution supplies a Resolution-class value"))
+    }
+
     /// One resolved slot: an ordinary input when it is delivered whole as a
     /// tree, file or JSON file, otherwise a typed value of the resolution.
     fn slot_value(
@@ -1243,6 +1393,15 @@ impl Driver<'_, '_> {
         fields: &[Name],
         whole: bool,
     ) -> Result<Supplied, GiwriError> {
+        let declared = &self.ritual.summons[&reference.producer].slots[&reference.slot];
+        if matches!(
+            (declared.kind, whole),
+            (SlotKind::Tree | SlotKind::File, _) | (SlotKind::Json, true)
+        ) {
+            return Ok(Supplied::Routed(
+                self.routed_slot(location, fact, reference)?,
+            ));
+        }
         let resolution = self.fates[&fact]
             .1
             .as_ref()
@@ -1250,56 +1409,33 @@ impl Driver<'_, '_> {
         let digest = resolution
             .value(&reference.slot)
             .expect("the scheduler pins a slot only of a resolution that has it");
-        let declared = &self.ritual.summons[&reference.producer].slots[&reference.slot];
-        let routed = |value| {
-            Supplied::Routed(
-                PredecessorValue::new(
-                    giwri_ritual::ValueSource::Resolution,
-                    resolution.id(),
-                    reference.slot.clone(),
-                    value,
-                )
-                .expect("a resolution supplies a Resolution-class value"),
-            )
-        };
         let source = SemanticValueSource::Resolution(reference.clone());
-        Ok(match (declared.kind, whole) {
-            // Classification preserves each slot in its declared kind's domain.
-            (SlotKind::Tree, _) => {
-                routed(ImmutableValue::tree(digest).expect("a tree slot records a tree"))
-            }
-            (SlotKind::File, _) => {
-                routed(ImmutableValue::file(digest).expect("a file slot records file content"))
-            }
-            (SlotKind::Json, true) => {
-                routed(json_file_projection(self.content, digest).at(location)?)
-            }
-            (SlotKind::Json, false) => {
-                // Validation projects a field, or delivers by environment,
-                // only from a JSON slot whose shape declares it.
-                let shape = declared
-                    .shape
-                    .as_ref()
-                    .and_then(|shape| shape.field(fields))
-                    .expect("a projected or environment-delivered JSON slot has a shape");
-                Supplied::Typed(
-                    giwri_engine::VerifiedTypedValue::json(
-                        source,
-                        resolution.id(),
-                        project(&self.json(location, digest)?, fields),
-                        shape.clone(),
-                    )
-                    .expect("classification verified the slot against its declared shape"),
+        Ok(if declared.kind == SlotKind::Json {
+            // Validation projects a field, or delivers by environment,
+            // only from a JSON slot whose shape declares it.
+            let shape = declared
+                .shape
+                .as_ref()
+                .and_then(|shape| shape.field(fields))
+                .expect("a projected or environment-delivered JSON slot has a shape");
+            Supplied::Typed(
+                giwri_engine::VerifiedTypedValue::json(
+                    source,
+                    resolution.id(),
+                    project(&self.json(location, digest)?, fields),
+                    shape.clone(),
                 )
-            }
-            (SlotKind::Collection, _) => Supplied::Typed(
+                .expect("classification verified the slot against its declared shape"),
+            )
+        } else {
+            Supplied::Typed(
                 giwri_engine::VerifiedTypedValue::collection(
                     source,
                     resolution.id(),
                     self.json(location, digest)?,
                 )
                 .expect("classification verified the collection slot is an array"),
-            ),
+            )
         })
     }
 
@@ -1390,11 +1526,17 @@ impl Driver<'_, '_> {
             )
         } else {
             let (fate, resolution) = &self.fates[&fact];
-            let outcomes = resolution
-                .as_ref()
-                .map_or_else(CanonicalJson::null, |resolution| {
-                    labels(&resolution.outcomes().cloned().unwrap_or_default())
-                });
+            // A resolved boundary Capture has no resolution and no labels.
+            let outcomes = if result.disposition == Disposition::Resolved {
+                labels(
+                    &resolution
+                        .as_ref()
+                        .and_then(|resolution| resolution.outcomes().cloned())
+                        .unwrap_or_default(),
+                )
+            } else {
+                CanonicalJson::null()
+            };
             let detail = self
                 .attempts
                 .get(&fact)
@@ -1447,21 +1589,35 @@ impl Driver<'_, '_> {
             }
             MemberEnd::Settled(outcome) => *outcome,
         };
-        // The routed Summon declares neither reuse nor a boundary, and its
-        // plan keeps final authority, so every attempt is physical and
-        // settles its Activation with a resolution or a terminal fate.
+        // The plan keeps final authority, so an attempt settles its
+        // Activation with a resolution or a terminal fate; an exact
+        // substitution resolves it with no attempt, and so with no governing
+        // `WakingResult` for a test or evidence to read.
         let diagnostic = outcome.undelivered_launch();
-        let attempt = outcome.expect_attempted();
-        let fate = attempt
-            .fate()
-            .expect("a final attempt settles its Activation");
-        let disposition = attempt.disposition();
-        self.fates
-            .insert(fact, (fate.id(), fate.resolution().cloned()));
-        let governing = Governing::decode(&attempt.result().to_canonical_bytes())
-            .expect("a WakingResult's own canonical bytes decode");
-        let slots: Vec<(Name, ContentDigest)> = fate
-            .resolution()
+        let (fate, resolution, disposition, governing) = match outcome {
+            ActivationOutcome::Substituted { resolution, .. } => (
+                resolution.id(),
+                Some(resolution),
+                Disposition::Resolved,
+                None,
+            ),
+            ActivationOutcome::Attempted(attempt) => {
+                let fate = attempt
+                    .fate()
+                    .expect("a final attempt settles its Activation");
+                (
+                    fate.id(),
+                    fate.resolution().cloned(),
+                    attempt.disposition(),
+                    Some(
+                        Governing::decode(&attempt.result().to_canonical_bytes())
+                            .expect("a WakingResult's own canonical bytes decode"),
+                    ),
+                )
+            }
+        };
+        let slots: Vec<(Name, ContentDigest)> = resolution
+            .as_ref()
             .map(|resolution| {
                 resolution
                     .slots()
@@ -1475,20 +1631,95 @@ impl Driver<'_, '_> {
             self.ritual,
             &self.plan.nodes()[node],
             disposition,
-            fate.resolution()
+            resolution
+                .as_ref()
                 .map(|resolution| (resolution.outcomes(), slots.as_slice())),
-            Some(&governing),
+            governing.as_ref(),
         )
         .at(&location)?;
-        self.attempts.insert(fact, governing);
+        self.fates.insert(fact, (fate, resolution));
         self.visits_report.push(AwakenVisit {
             summon: self.plan.nodes()[node].name.to_string(),
             disposition: disposition_keyword(disposition).to_owned(),
-            attempted: true,
+            attempted: governing.is_some(),
             diagnostic,
             created: None,
         });
+        if let Some(governing) = governing {
+            self.attempts.insert(fact, governing);
+        }
         self.facts.settle(fact, result).at(&location)
+    }
+
+    /// Perform one boundary Activation's crossing, record its terminal facts,
+    /// and settle it: a resolved Capture by its observation, which supplies
+    /// its one tree slot, every other crossing by its `TerminalDisposition`.
+    fn cross(
+        &mut self,
+        fact: RecordId,
+        crossing: BoundaryCrossing,
+        perform: impl FnOnce(&mut Self) -> super::Crossed,
+    ) -> Result<(), GiwriError> {
+        let node = self.node_of[&fact];
+        let location = self.location(node);
+        let crossed = perform(self);
+        let diagnostic = crossed.diagnostic().map(str::to_owned);
+        let (disposition, progress) = (crossed.disposition, crossed.progress);
+        let terminal = self
+            .crossings
+            .record(&location, activation_of(fact), crossing, crossed)?;
+        let name = &self.plan.nodes()[node].name;
+        let slots: Vec<(Name, ContentDigest)> = self
+            .captured
+            .get(&fact)
+            .map(|(_, tree)| {
+                self.ritual.summons[name]
+                    .slots
+                    .keys()
+                    .map(|slot| (slot.clone(), *tree))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let fate = terminal.map_or_else(|| self.captured[&fact].0, |terminal| terminal.id());
+        self.fates.insert(fact, (fate, None));
+        let result = settled_result(
+            self.content,
+            self.ritual,
+            &self.plan.nodes()[node],
+            disposition,
+            (disposition == Disposition::Resolved).then_some((None, slots.as_slice())),
+            None,
+        )
+        .at(&location)?;
+        self.visits_report.push(AwakenVisit {
+            summon: name.to_string(),
+            disposition: disposition_keyword(disposition).to_owned(),
+            attempted: false,
+            diagnostic,
+            created: Some(progress.created),
+        });
+        self.facts.settle(fact, result).at(&location)
+    }
+
+    /// One explicit Capture, into its one declared slot.
+    fn capture(
+        &mut self,
+        fact: RecordId,
+        capture: &giwri_grammar::CaptureSummon,
+    ) -> super::Crossed {
+        let declared = self.ritual.summons[&self.plan.nodes()[self.node_of[&fact]].name]
+            .slots
+            .values()
+            .next()
+            .map(|slot| slot.kind)
+            .expect("a Capture Summon declares exactly one slot");
+        let (crossed, record) = self
+            .crossings
+            .capture(activation_of(fact), capture, declared);
+        if let Some(record) = record {
+            self.captured.insert(fact, (record.id(), record.tree()));
+        }
+        crossed
     }
 }
 
@@ -1625,6 +1856,11 @@ fn project(value: &CanonicalJson, fields: &[Name]) -> CanonicalJson {
     })
 }
 
+/// The Activation identity of an `Activation` record.
+fn activation_of(fact: RecordId) -> ActivationId {
+    ActivationId::from_uuid(fact.as_uuid()).expect("an Activation id is an ActivationId")
+}
+
 /// The producer-routed `Summon` the executor plans from: the same command,
 /// Runtime, bindings, slots and typed deliveries, with no routing. The
 /// consumer's ordinary inputs reach the view through its `ResolvedInputSet`.
@@ -1632,7 +1868,7 @@ fn routed_summon(summon: &ConsumerSummon, typed_inputs: Vec<TypedInput>) -> giwr
     giwri_grammar::Summon {
         command: summon.command.clone(),
         boundary: None,
-        reuse: None,
+        reuse: summon.reuse,
         ambiguous_retry: summon.ambiguous_retry,
         runtime: summon.runtime.clone(),
         timeout: summon.timeout,
@@ -1748,6 +1984,13 @@ fn recovered_projection(
             .expect("an ActivationId is a UUIDv7");
         terminals.insert(activation, terminal.disposition());
     }
+    // Every Capture observation's tree, for the boundary Captures the
+    // frontier says each resolved.
+    let mut observed: HashMap<RecordId, ContentDigest> = HashMap::new();
+    for bytes in load(RecordKind::Capture)? {
+        let record = giwri_engine::CaptureRecord::decode(&bytes).text()?;
+        observed.insert(record.id(), record.tree());
+    }
     let mut pins: HashMap<RecordId, Vec<AdmittedInput>> = HashMap::new();
     for bytes in load(RecordKind::ResolvedInputSet)? {
         let set = giwri_engine::ResolvedInputSet::decode(&bytes).text()?;
@@ -1788,6 +2031,17 @@ fn recovered_projection(
             }
         }
         let activation = decision.activation();
+        let captured: Option<Vec<(Name, ContentDigest)>> =
+            match branch.frontier().of(activation_of(activation)) {
+                giwri_engine::FrontierState::BoundaryResolved { observation } => Some(
+                    ritual.summons[&plan.nodes()[node].name]
+                        .slots
+                        .keys()
+                        .map(|slot| (slot.clone(), observed[observation]))
+                        .collect(),
+                ),
+                _ => None,
+            };
         let settled = resolutions
             .get(&activation)
             .map(|(outcomes, slots)| {
@@ -1795,6 +2049,11 @@ fn recovered_projection(
                     Disposition::Resolved,
                     Some((outcomes.as_ref(), slots.as_slice())),
                 )
+            })
+            .or_else(|| {
+                captured
+                    .as_ref()
+                    .map(|slots| (Disposition::Resolved, Some((None, slots.as_slice()))))
             })
             .or_else(|| {
                 terminals
@@ -2048,8 +2307,12 @@ pub(super) fn resume_settled(
 }
 
 #[cfg(test)]
+mod boundary_tests;
+#[cfg(test)]
 mod condition_tests;
 #[cfg(test)]
 mod delivery_tests;
+#[cfg(test)]
+mod reuse_tests;
 #[cfg(test)]
 mod tests;

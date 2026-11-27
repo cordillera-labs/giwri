@@ -1020,10 +1020,12 @@ fn check_provenance(
         // settled fact, never a written slot: the consumer surface reserves
         // the slot name, and only that surface prepares a typed resolution
         // value. It is authoritative by the fact's own settling record.
+        // A resolved boundary Capture is settled by its own observation.
         ValueSource::Resolution(reference) if reference.slot.as_str() == DISPOSITION_SLOT => &[
             RecordKind::ActivationResolution,
             RecordKind::TerminalDisposition,
             RecordKind::GroupResult,
+            RecordKind::Capture,
         ],
         ValueSource::Resolution(_) => &[RecordKind::ActivationResolution],
     };

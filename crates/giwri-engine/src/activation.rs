@@ -262,6 +262,9 @@ pub struct ActivationPlan {
 pub struct OutcomeContract {
     common_slots: BTreeSet<Name>,
     outcomes: BTreeMap<Name, giwri_grammar::GateOutcome>,
+    /// Each label's exit codes and outcome-specific slots, as the selector
+    /// contract states them canonically.
+    selectors: BTreeMap<Name, (BTreeSet<i32>, BTreeSet<Name>)>,
 }
 
 impl OutcomeContract {
@@ -277,11 +280,14 @@ impl OutcomeContract {
         outcomes: BTreeMap<Name, giwri_grammar::GateOutcome>,
     ) -> Result<Self, crate::OutcomeSetExitError> {
         let mut conditional = BTreeSet::new();
+        let mut selectors = BTreeMap::new();
         for (name, outcome) in &outcomes {
-            if !matches!(outcome.selector, giwri_grammar::GateSelector::Exit(_)) {
+            let giwri_grammar::GateSelector::Exit(codes) = &outcome.selector else {
                 return Err(crate::OutcomeSetExitError::NonExitSelector(name.clone()));
-            }
-            conditional.extend(outcome.slots.iter().flatten().cloned());
+            };
+            let specific: BTreeSet<Name> = outcome.slots.iter().flatten().cloned().collect();
+            conditional.extend(specific.iter().cloned());
+            selectors.insert(name.clone(), (codes.clone(), specific));
         }
         Ok(Self {
             common_slots: slots
@@ -290,7 +296,36 @@ impl OutcomeContract {
                 .cloned()
                 .collect(),
             outcomes,
+            selectors,
         })
+    }
+
+    /// Each label's exit codes and outcome-specific slots, sorted; an absent
+    /// slot list and an empty one alike.
+    #[must_use]
+    pub const fn selectors(&self) -> &BTreeMap<Name, (BTreeSet<i32>, BTreeSet<Name>)> {
+        &self.selectors
+    }
+
+    /// What this contract classifies a resolved exit `code` as: its whole
+    /// matching label set and the slots that set requires, or `None` for an
+    /// unclaimed nonzero exit, which resolves nothing.
+    #[must_use]
+    pub fn classify_exit(&self, code: i32) -> Option<(BTreeSet<Name>, BTreeSet<Name>)> {
+        let labels: BTreeSet<Name> = self
+            .selectors
+            .iter()
+            .filter(|(_, (codes, _))| codes.contains(&code))
+            .map(|(label, _)| label.clone())
+            .collect();
+        if code != 0 && labels.is_empty() {
+            return None;
+        }
+        let mut required = self.common_slots.clone();
+        for label in &labels {
+            required.extend(self.selectors[label].1.iter().cloned());
+        }
+        Some((labels, required))
     }
 
     /// The slots every resolution requires.

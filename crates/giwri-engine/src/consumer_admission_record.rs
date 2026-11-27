@@ -205,7 +205,8 @@ impl AdmittedEvidence {
     /// # Errors
     ///
     /// Refuses a fact that is not an `Activation`, or a fate that is not its
-    /// `ActivationResolution` or `TerminalDisposition`.
+    /// `ActivationResolution`, `TerminalDisposition`, or — for a resolved
+    /// boundary Capture — its `Capture` observation.
     pub fn settled(activation: RecordId, fate: RecordId) -> Result<Self, RecordDecodeError> {
         let evidence = Self {
             fact: activation,
@@ -283,7 +284,11 @@ impl AdmittedEvidence {
         match (self.fact.kind(), self.fate.map(|fate| fate.kind())) {
             (
                 RecordKind::Activation,
-                Some(RecordKind::ActivationResolution | RecordKind::TerminalDisposition),
+                Some(
+                    RecordKind::ActivationResolution
+                    | RecordKind::TerminalDisposition
+                    | RecordKind::Capture,
+                ),
             )
             | (RecordKind::Exhaustion | RecordKind::GroupResult, None) => Ok(()),
             _ => Err(BodyReader::wrong_shape(

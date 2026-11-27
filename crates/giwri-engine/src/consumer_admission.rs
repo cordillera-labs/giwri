@@ -353,6 +353,17 @@ pub enum PinnedInput {
     VisitLimit(u32),
 }
 
+impl PinnedInput {
+    /// The producer fact this position pinned, if it pinned one.
+    #[must_use]
+    pub const fn fact(&self) -> Option<RecordId> {
+        match self {
+            Self::Fact { fact, .. } => Some(*fact),
+            _ => None,
+        }
+    }
+}
+
 /// One admission the step found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedAdmission {

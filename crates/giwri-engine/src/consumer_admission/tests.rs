@@ -1428,3 +1428,18 @@ fn value_detail_and_attempt_conditions_hold_on_the_tests_a_result_satisfies() {
         assert_eq!(self::run(text, &[], |_, _| base.clone()).count("next"), 0);
     }
 }
+
+#[test]
+fn only_a_fact_position_names_a_fact() {
+    let fact = RecordId::generate(RecordKind::Activation);
+    assert_eq!(
+        PinnedInput::Fact {
+            fact,
+            resolution: InputResolution::SameVisit,
+            guard: None,
+        }
+        .fact(),
+        Some(fact)
+    );
+    assert_eq!(PinnedInput::Given.fact(), None);
+}

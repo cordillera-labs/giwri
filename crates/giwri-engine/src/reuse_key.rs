@@ -56,13 +56,14 @@
 //! record, it is a claim carried *on* one, and changing what the claim covers
 //! must change the digest rather than being silently absorbed.
 
+use crate::activation::OutcomeContract;
 use crate::exec_records::EnvelopeSummary;
 use crate::record_encoding::member;
 use crate::typed_input_delivery::TypedDeliveryProvenance;
 use giwri_domain::CanonicalJson;
 use giwri_domain::{ContentDigest, DigestDomain};
 use giwri_grammar::{AccessMode, Adapter, Name, SecretRequirement, SummonSlot};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// The shape this build computes a key from.
@@ -167,6 +168,47 @@ pub struct ReuseKeyBody {
     secrets: Vec<SecretRequirement>,
     envelope: EnvelopeSummary,
     runtime: String,
+    outcomes: Option<Selectors>,
+}
+
+/// The canonical selector contract one outcome-classified Activation is
+/// classified under: each label's exit codes and outcome-specific slots,
+/// sorted, with an absent slot list and an empty one stated alike.
+///
+/// It is the classification half of the declared result contract, beside the
+/// slots the key already states: two programs that agree on every
+/// process-visible member but classify one exit into different labels are
+/// not one result (plan item 6.5; the reference model's
+/// `compatible_reuse`). The common slots are not stated separately, because
+/// they are the declared slots no label names, and both are already here.
+/// Each label's exit codes and outcome-specific slots.
+type Selectors = BTreeMap<Name, (BTreeSet<i32>, BTreeSet<Name>)>;
+
+fn outcome_contract_value(selectors: &Selectors) -> CanonicalJson {
+    CanonicalJson::object_of_distinct_members(
+        selectors
+            .iter()
+            .map(|(label, (codes, slots))| {
+                member(
+                    label.as_str(),
+                    CanonicalJson::object_of_distinct_members(vec![
+                        member(
+                            "exit",
+                            CanonicalJson::array(codes.iter().copied().map(CanonicalJson::integer)),
+                        ),
+                        member(
+                            "slots",
+                            CanonicalJson::array(
+                                slots
+                                    .iter()
+                                    .map(|slot| CanonicalJson::string(slot.as_str())),
+                            ),
+                        ),
+                    ]),
+                )
+            })
+            .collect(),
+    )
 }
 
 impl ReuseKeyBody {
@@ -206,7 +248,19 @@ impl ReuseKeyBody {
             secrets,
             envelope,
             runtime: runtime.into(),
+            outcomes: None,
         }
+    }
+
+    /// The same contract, classified into outcome sets by `contract`.
+    ///
+    /// Absent for every Activation with no outcome contract, so the key of
+    /// every such Activation — every 0.5.1 Summon among them — is
+    /// byte-identical to the one this layout always computed.
+    #[must_use]
+    pub fn classified_by(mut self, contract: &OutcomeContract) -> Self {
+        self.outcomes = Some(contract.selectors().clone());
+        self
     }
 
     /// The canonical RFC 8785 bytes this key is derived from.
@@ -260,6 +314,9 @@ impl ReuseKeyBody {
         // something unnamed.
         if let Some(stdin) = self.stdin {
             members.push(member("stdin", CanonicalJson::string(stdin.to_string())));
+        }
+        if let Some(outcomes) = &self.outcomes {
+            members.push(member("outcomes", outcome_contract_value(outcomes)));
         }
         CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
     }
@@ -440,6 +497,64 @@ mod tests {
             String::from_utf8(shaped.to_canonical_bytes())
                 .unwrap()
                 .contains(r#""shape":{"#)
+        );
+    }
+
+    /// Plan item 6.5: the selector contract is keyed — absent for an
+    /// unclassified Activation, so its key is unchanged, and canonical, so
+    /// only what a label selects and requires moves it.
+    #[test]
+    fn an_outcome_contract_is_keyed_canonically_and_only_when_present() {
+        let contract = |codes: &[i32], slots: Option<&[&str]>| {
+            OutcomeContract::new(
+                &body().slots,
+                [(
+                    Name::new("fail").unwrap(),
+                    giwri_grammar::GateOutcome {
+                        selector: giwri_grammar::GateSelector::Exit(
+                            codes.iter().copied().collect(),
+                        ),
+                        slots: slots.map(|slots| {
+                            slots.iter().map(|slot| Name::new(*slot).unwrap()).collect()
+                        }),
+                    },
+                )]
+                .into_iter()
+                .collect(),
+            )
+            .unwrap()
+        };
+        let base = body().key();
+        let classified = body().classified_by(&contract(&[1, 2], None)).key();
+        assert_ne!(classified, base);
+        assert!(
+            String::from_utf8(
+                body()
+                    .classified_by(&contract(&[2, 1], None))
+                    .to_canonical_bytes()
+            )
+            .unwrap()
+            .contains(r#""outcomes":{"fail":{"exit":[1,2],"slots":[]}}"#)
+        );
+        assert_eq!(
+            body().classified_by(&contract(&[2, 1], Some(&[]))).key(),
+            classified,
+            "an empty slot list is an absent one, and exit order is not authored identity"
+        );
+        assert_differing(
+            classified,
+            vec![
+                (
+                    "an exit code",
+                    body().classified_by(&contract(&[1], None)).key(),
+                ),
+                (
+                    "an outcome-specific slot",
+                    body()
+                        .classified_by(&contract(&[1, 2], Some(&["report"])))
+                        .key(),
+                ),
+            ],
         );
     }
 

@@ -662,13 +662,20 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
 
         let mut substitution = None;
         let answer = plan_reuse(plan.reuse(), plan.coordinates(), key, |key| {
-            let (answer, found) = find_substitution(self.content, self.registry, key)?;
+            let (answer, found) =
+                find_substitution(self.content, self.registry, key, plan.outcome_contract())?;
             substitution = found;
             Ok::<_, LookupFailure>(answer)
         })
         .map_err(unreadable_histories)?;
 
-        let decision = answer.map(|answer| build_reuse_decision(plan, key, answer));
+        // A hit from a classified source counts its witnesses over label
+        // sets and selecting exits as well as values (`ReuseDecision`
+        // schema 2).
+        let classified = substitution
+            .as_ref()
+            .is_some_and(|found| found.classification().is_some());
+        let decision = answer.map(|answer| build_reuse_decision(plan, key, answer, classified));
         if let Some(found) = substitution {
             let decision = decision.expect("a substitution is only found through a decision");
             return self
@@ -906,7 +913,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             return Ok(None);
         };
         let inputs = self.resolved_inputs(plan).map_err(unreadable_histories)?;
-        Ok(Some(ReuseKeyBody::new(
+        let body = ReuseKeyBody::new(
             plan.command().to_vec(),
             plan.environment().clone(),
             inputs
@@ -926,7 +933,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             plan.secrets().to_vec(),
             envelope.clone(),
             identity.as_str(),
-        )))
+        );
+        Ok(Some(match plan.outcome_contract() {
+            Some(contract) => body.classified_by(contract),
+            None => body,
+        }))
     }
 
     /// The recorded input set this attempt executes against.
@@ -970,6 +981,15 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             slots,
         )
         .in_continuation(plan.continuation());
+        // An outcome-classified source lends its whole label set and the
+        // exit that selected it, which the lookup re-derived under this
+        // Activation's own contract before choosing it.
+        let resolution = match found.classification() {
+            Some((outcomes, exit_code)) => {
+                resolution.with_exit_outcome_set(outcomes.clone(), exit_code)
+            }
+            None => resolution,
+        };
         record_substitution(self.content, self.registry, decision, &resolution)
             .map_err(unrecorded_substitution)?;
         Ok(ActivationOutcome::Substituted {
@@ -1876,13 +1896,15 @@ fn build_reuse_decision(
     plan: &ActivationPlan,
     key: Option<crate::reuse_key::ReuseKey>,
     answer: ReuseAnswer,
+    classified: bool,
 ) -> ReuseDecision {
-    ReuseDecision::new(
-        plan.mint_record(RecordKind::ReuseDecision),
-        plan.activation(),
-        key,
-        answer,
-    )
+    let id = plan.mint_record(RecordKind::ReuseDecision);
+    match (answer, classified) {
+        (ReuseAnswer::Hit { source, witnesses }, true) => {
+            ReuseDecision::hit_with_outcome_witnesses(id, plan.activation(), key, source, witnesses)
+        }
+        (answer, _) => ReuseDecision::new(id, plan.activation(), key, answer),
+    }
     .in_continuation(plan.continuation())
 }
 
@@ -6381,6 +6403,18 @@ mod tests {
         key: crate::reuse_key::ReuseKey,
         value: &[u8],
     ) -> RecordId {
+        classified_source_of(store, registry, plan, key, value, None)
+    }
+
+    /// As [`source_of`], classified into `labels` by `exit_code` when given.
+    fn classified_source_of(
+        store: &Store,
+        registry: &MemoryRecordRegistry,
+        plan: &ActivationPlan,
+        key: crate::reuse_key::ReuseKey,
+        value: &[u8],
+        classification: Option<(&[&str], i32)>,
+    ) -> RecordId {
         let source_plan = ActivationPlan::of_summon(
             ActivationId::generate(),
             plan.continuation(),
@@ -6425,6 +6459,11 @@ mod tests {
                 held,
             )],
         );
+        let resolution = match classification {
+            Some((labels, exit_code)) => resolution
+                .with_exit_outcome_set(labels.iter().map(|label| name(label)).collect(), exit_code),
+            None => resolution,
+        };
         let body = store
             .preserve(
                 ActivationResolution::DOMAIN,
@@ -6712,6 +6751,91 @@ mod tests {
             ReuseAnswer::Miss {
                 reason: MissReason::NoSource
             }
+        );
+    }
+
+    /// The `exact` plan classified by `{fail: exit 1, pass: exit 0}`.
+    fn classified_exact_plan(store: &Store, registry: &MemoryRecordRegistry) -> ActivationPlan {
+        let plan = exact_plan(store, registry);
+        let exit = |code: i32| giwri_grammar::GateOutcome {
+            selector: giwri_grammar::GateSelector::Exit(BTreeSet::from([code])),
+            slots: None,
+        };
+        let contract = crate::OutcomeContract::new(
+            plan.slots(),
+            [(name("fail"), exit(1)), (name("pass"), exit(0))]
+                .into_iter()
+                .collect(),
+        )
+        .expect("an exit contract");
+        plan.classified_by(contract)
+    }
+
+    /// Plan item 6.5: an outcome-classified Activation keys its selector
+    /// contract, and a hit substitutes the source's whole label set and the
+    /// exit that selected it, counting witnesses over both.
+    #[test]
+    fn a_classified_hit_substitutes_the_label_set_and_its_exit() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized);
+        let key_of = |plan: &ActivationPlan| {
+            executor
+                .realized(plan, any_effective_runtime(), &realized("sha256:one"))
+                .expect("the attempt reached a known outcome")
+                .expect_attempted()
+                .waking()
+                .reuse_key()
+                .expect("a strong realization identifies the contract")
+        };
+        let unclassified = key_of(&exact_plan(&engine.store, &registry));
+        let first = classified_exact_plan(&engine.store, &registry);
+        let key = key_of(&first);
+        assert_ne!(key, unclassified, "the selector contract is keyed");
+        let source = classified_source_of(
+            &engine.store,
+            &registry,
+            &first,
+            key,
+            b"the prior answer",
+            Some((&["fail"], 1)),
+        );
+
+        let plan = classified_exact_plan(&engine.store, &registry);
+        let outcome = executor
+            .realized(&plan, any_effective_runtime(), &realized("sha256:one"))
+            .expect("the Activation is resolved");
+        let decision = outcome.decision().expect("a hit").clone();
+        assert_eq!(
+            decision.answer(),
+            ReuseAnswer::Hit {
+                source,
+                witnesses: 1
+            }
+        );
+        assert!(decision.uses_outcome_witnesses());
+        let resolution = outcome.resolution().expect("a resolution").clone();
+        assert_eq!(
+            resolution.basis(),
+            crate::exec_records::Basis::Substitution(source)
+        );
+        let stored = crate::exec_records::ActivationResolutionFacts::decode(
+            &resolution.to_canonical_bytes(),
+        )
+        .expect("the substituted resolution reads back");
+        assert_eq!(stored.outcomes(), Some(&BTreeSet::from([name("fail")])));
+        assert_eq!(
+            stored.outcome_selection(),
+            Some(crate::OutcomeSelectionEvidence::Exit { exit_code: 1 })
         );
     }
 

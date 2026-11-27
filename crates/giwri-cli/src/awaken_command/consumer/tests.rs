@@ -382,12 +382,15 @@ fn unsupported_surfaces_are_refused_before_anything_runs() {
     let base = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"refused\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n";
     for (extra, expected) in [
         (
-            "[ritual.summon.a]\ncapture = { source = \"src\" }\nslots.snapshot = { kind = \"tree\" }\n",
-            "Capture and Publish",
+            "[ritual.summon.a]\ncommand = [\"true\"]\nreuse = \"exact\"\noutcomes.pass = { exit = 0 }\noutcomes.fail = { exit = 1 }\n\
+             [ritual.group.g]\nmembers = [\"a\"]\nfail-fast = { stop-on = [\"fail\"] }\noutcomes.ok = { all = \"pass\" }\noutcomes.stopped = \"stopped\"\n",
+            "fail-fast group member",
         ),
         (
-            "[ritual.summon.a]\ncommand = [\"true\"]\nreuse = \"exact\"\n",
-            "exact reuse",
+            "[ritual.summon.a]\ncommand = [\"true\"]\nslots.items = { stream = \"stdout\", limit = \"1MiB\", kind = \"collection\" }\n\
+             [ritual.summon.observe]\ncapture = { source = \"incoming/\" }\nslots.tree = { kind = \"tree\" }\n\
+             [ritual.expansion.each]\ntemplate = \"observe\"\ncollection = \"a.items\"\nkey = \"item_id\"\n",
+            "cannot be a template",
         ),
         (
             "[ritual.argument.text]\nkind = \"json\"\ndefault = \"x\"\n[ritual.summon.a]\ncommand = [\"true\"]\nstdin = { from = \"invocation.text\" }\n",
