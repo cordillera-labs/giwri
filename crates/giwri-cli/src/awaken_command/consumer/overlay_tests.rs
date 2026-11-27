@@ -931,9 +931,14 @@ fn an_unquiescent_branch_overlays_its_unclaimed_facts() {
     let branch = branch(&payload);
     assert_eq!(branch["quiescent"], false);
     let first = activations(project.path(), "first")[0].to_string();
+    let other = activations(project.path(), "other")[0].to_string();
+    // Sorted by visit path and node, like the leaves.
     assert_eq!(
         branch["unclaimed"],
-        serde_json::json!([{ "fact": first, "node": "first", "scope": "" }])
+        serde_json::json!([
+            { "fact": first, "node": "first", "scope": "" },
+            { "fact": other, "node": "other", "scope": "" },
+        ])
     );
     assert_eq!(branch["leaves"].as_array().unwrap().len(), 1);
     assert_eq!(branch["leaves"][0]["node"], "note");

@@ -833,7 +833,7 @@ input = [
 /// The entries [`QUIESCENCE`] runs from.
 pub(super) const QUIESCENCE_ENTRIES: [&str; 2] = ["seed", "note"];
 
-/// `seed` feeds `first` and `second`, which `join` reads; `note`, which
+/// `seed` feeds `first`, `other` and `second`, which `join` reads; `note`, which
 /// nothing reads, fails. The run is cut while `second` runs.
 pub(super) const QUIESCENCE: &str = r#"
 giwri_schema = "0.6.0"
@@ -853,6 +853,11 @@ command = ["sh", "-c", "printf one > out/value"]
 binding = [{ kind = "create", path = "/out/" }]
 slots.value = { path = "/out/value", kind = "file" }
 input = [{ from = "seed.value", target = "/in/value", access = "read" }]
+[ritual.summon.other]
+command = ["sh", "-c", "printf other > out/value"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.value = { path = "/out/value", kind = "file" }
+input = [{ from = "seed.value", target = "/in/value", access = "read" }]
 [ritual.summon.second]
 command = ["sh", "-c", ": > '__MARKER__'; printf two > out/value"]
 binding = [{ kind = "create", path = "/out/" }]
@@ -862,6 +867,7 @@ input = [{ from = "seed.value", target = "/in/value", access = "read" }]
 command = ["true"]
 input = [
   { from = "first.value", target = "/in/one", access = "read" },
+  { from = "other.value", target = "/in/other", access = "read" },
   { from = "second.value", target = "/in/two", access = "read" },
 ]
 "#;
@@ -885,9 +891,13 @@ fn leaves_are_classified_at_quiescence_and_only_final_ones_before() {
     let outcome = &report["outcome"];
     assert_eq!(outcome["quiescent"], false, "{outcome:#}");
     let first = activations(project.path(), "first")[0].to_string();
+    let other = activations(project.path(), "other")[0].to_string();
     assert_eq!(
         outcome["unclaimed"],
-        serde_json::json!([{ "fact": first, "node": "first", "scope": "" }]),
+        serde_json::json!([
+            { "fact": first, "node": "first", "scope": "" },
+            { "fact": other, "node": "other", "scope": "" },
+        ]),
         "{outcome:#}"
     );
     // `note` failed and nothing in the plan reads it: a final leaf.
@@ -906,7 +916,7 @@ fn leaves_are_classified_at_quiescence_and_only_final_ones_before() {
         "{text}"
     );
     assert!(
-        text.contains("    not quiescent: 1 settled fact(s) unclaimed so far, not yet leaves"),
+        text.contains("    not quiescent: 2 settled fact(s) unclaimed so far, not yet leaves"),
         "{text}"
     );
     assert!(!text.contains("leaf 'first'"), "{text}");
