@@ -776,3 +776,52 @@ fn only_a_producer_s_slot_or_disposition_can_be_guarded() {
         );
     }
 }
+
+/// A site requires its collection slot, not merely a settled producer
+/// (plan §4.9 item 2). When `a` resolves `none` without `items`, no Expansion
+/// exists, so neither a fallback join nor a template's optional read of the
+/// fallback can co-hold with the Gather.
+#[test]
+fn a_site_is_admitted_only_when_its_collection_is_present() {
+    let a = summon(
+        "a",
+        "input = [{ from = \"project.capture\", target = \"/in/0\", access = \"read\" }]
+binding = [{ kind = \"create\", path = \"/out/\" }]
+slots.items = { path = \"/out/items\", kind = \"collection\" }
+slots.note = { path = \"/out/note\", kind = \"file\" }
+outcomes.some = { exit = [0], slots = [\"items\"] }
+outcomes.none = { exit = [1], slots = [\"note\"] }
+",
+    );
+    let template = |extra: &str| {
+        summon(
+            "w",
+            &format!(
+                "input = [{{ from = \"expansion.item\", target = \"/in/0\", access = \"read\" }}{extra}]
+binding = [{{ kind = \"create\", path = \"/out/\" }}]
+slots.v = {{ path = \"/out/v\", kind = \"file\" }}
+outcomes.ok = {{ exit = [0] }}
+"
+            ),
+        )
+    };
+    let fan = "[ritual.expansion.fan]\ntemplate = \"w\"\ncollection = \"a.items\"\nkey = \"id\"\n[ritual.gather.gw]\nexpansion = \"fan\"\nmember-slot = \"v\"\nslots.population = { kind = \"collection\" }\noutcomes.ok = { at-least = \"100%\", of = [\"ok\"] }\n";
+
+    let join = summon(
+        "report",
+        "when = { any = [{ producer = \"a\", outcome = \"none\" }, { producer = \"gw\", outcome = \"ok\" }] }\n",
+    );
+    assert_accepted(&[&a, &template(""), fan, &join]);
+
+    let fallback = summon(
+        "fallback",
+        "when = { producer = \"a\", outcome = \"none\" }
+input = [{ from = \"a.note\", target = \"/in/0\", access = \"read\" }]
+binding = [{ kind = \"create\", path = \"/out/\" }]
+slots.hint = { path = \"/out/hint\", kind = \"file\" }
+",
+    );
+    let optional_hint =
+        ", { from = \"fallback.hint\", target = \"/in/1\", access = \"read\", optional = true }";
+    assert_accepted(&[&a, &template(optional_hint), fan, &fallback]);
+}

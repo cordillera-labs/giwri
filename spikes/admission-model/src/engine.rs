@@ -1661,6 +1661,14 @@ impl<'m> Engine<'m> {
                 _ => return None,
             }
         }
+        // §4.9 item 2: a site requires its collection slot. A producer that
+        // resolved without it admits no Expansion, member, or Gather.
+        if let Some(collection) = self.m.nodes[x].site.as_ref().map(|sc| sc.collection.clone()) {
+            let v = self.resolve_src(st, x, &collection, None, s_new, &anchors, &[], 0);
+            if !matches!(v, V::Present(_)) {
+                return None;
+            }
+        }
         let mut inputs = vec![];
         let mut guards = vec![];
         for (i, inp) in self.m.nodes[x].inputs.clone().iter().enumerate() {

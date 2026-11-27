@@ -615,6 +615,12 @@ impl<'m> Reachability<'m> {
                 .atoms
                 .iter()
                 .all(|atom| self.atom_holds(scope, state, atom))
+            // A site's collection is a requirement (plan §4.9 item 2): a
+            // producer that resolved without the slot admits no Expansion.
+            && described
+                .collection
+                .as_ref()
+                .is_none_or(|collection| self.supplied(scope, state, node, collection))
             && described.inputs.iter().all(|input| {
                 if let Some((classifier, label)) = &input.guard {
                     // Only a resolved classifier proves a label absent.

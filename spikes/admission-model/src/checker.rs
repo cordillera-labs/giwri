@@ -1250,6 +1250,14 @@ impl<'m> Analyzer<'m> {
                 _ => true,
             }
         };
+        // §4.9 item 2: a site's collection is a requirement, not only its
+        // producer's settlement. A producer resolving without the slot
+        // admits no Expansion.
+        if let Some(sc_site) = &m.nodes[x].site {
+            if !present(&sc_site.collection) {
+                return false;
+            }
+        }
         for inp in &m.nodes[x].inputs {
             if let Some(AtomC::Outcome(g, label)) = &inp.selected_by {
                 // The classifier must be settled successfully. An absent

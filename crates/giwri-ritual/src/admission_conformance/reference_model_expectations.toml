@@ -3427,6 +3427,68 @@ labels = []
 slots = []
 
 [[case]]
+name = "fallback-or-gathered"
+codes = []
+refined = []
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["split"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.summon.split]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.items = { path = "/out/items", kind = "collection" }
+slots.note = { path = "/out/note", kind = "file" }
+outcomes.none = { exit = [1], slots = ["note"] }
+outcomes.some = { exit = [0], slots = ["items"] }
+[ritual.summon.w]
+command = ["run"]
+input = [{ from = "expansion.item", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.v = { path = "/out/v", kind = "file" }
+outcomes.ok = { exit = [0] }
+[ritual.summon.report]
+command = ["run"]
+when = { any = [{ producer = "split", outcome = "none" }, { producer = "gw", outcome = "ok" }] }
+input = []
+[ritual.expansion.fan]
+template = "w"
+collection = "split.items"
+key = "id"
+[ritual.gather.gw]
+expansion = "fan"
+member-slot = "v"
+slots.population = { kind = "collection" }
+outcomes.ok = { at-least = "100%", of = ["ok"] }
+'''
+[[case.result]]
+summon = "split"
+disposition = "resolved"
+labels = ["some"]
+slots = ["items"]
+[[case.result]]
+summon = "split"
+disposition = "resolved"
+labels = ["none"]
+slots = ["note"]
+[[case.result]]
+summon = "w"
+disposition = "resolved"
+labels = ["ok"]
+slots = ["v"]
+[[case.result]]
+summon = "report"
+disposition = "resolved"
+labels = []
+slots = []
+
+[[case]]
 name = "feature"
 codes = []
 refined = []
