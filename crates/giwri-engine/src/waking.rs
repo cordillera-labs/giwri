@@ -7320,8 +7320,13 @@ mod tests {
         let started = std::time::Instant::now();
         let (outcome, stopped) = std::thread::scope(|scope| {
             let stopping = scope.spawn(|| {
-                while staged_kinds(&registry, RecordKind::Waking) == 0 {
+                // Sleep before each check, so no line depends on how far the
+                // member got before this thread first looked (CI coverage).
+                loop {
                     std::thread::sleep(std::time::Duration::from_millis(10));
+                    if staged_kinds(&registry, RecordKind::Waking) != 0 {
+                        break;
+                    }
                 }
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 arbiter.stop(&key, fates).unwrap()
