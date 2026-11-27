@@ -806,7 +806,20 @@ pub fn resolve_entry_selection(
     graph: &ValidatedRitual,
     selected: &BTreeSet<Name>,
 ) -> Result<BTreeSet<Name>, EntrySelectionError> {
-    let declared = graph.entries();
+    resolve_declared_entry_selection(graph.entries(), selected)
+}
+
+/// [`resolve_entry_selection`] over a declared entry set, for a surface
+/// whose validated form is not a [`ValidatedRitual`] (the consumer-declared
+/// 0.6 Ritual). One rule serves both surfaces.
+///
+/// # Errors
+///
+/// As [`resolve_entry_selection`].
+pub fn resolve_declared_entry_selection(
+    declared: &BTreeSet<Name>,
+    selected: &BTreeSet<Name>,
+) -> Result<BTreeSet<Name>, EntrySelectionError> {
     for name in selected {
         if !declared.contains(name) {
             return Err(EntrySelectionError::UndeclaredEntry(name.clone()));

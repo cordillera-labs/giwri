@@ -4136,6 +4136,34 @@ fn run_observed(
     )
 }
 
+/// The `--entry` names an invocation selected, each a valid name.
+fn parse_entry_selection(entry: &[String]) -> Result<std::collections::BTreeSet<Name>, GiwriError> {
+    entry
+        .iter()
+        .map(|name| {
+            giwri_grammar::Name::new(name).map_err(|error| {
+                GiwriError::from(ExecError::new(
+                    "--entry",
+                    ExecErrorKind::InvalidEntryName(error.to_string()),
+                ))
+            })
+        })
+        .collect()
+}
+
+/// An entry selection the declared entries refuse, at `--entry`.
+fn entry_selection_error(error: giwri_engine::EntrySelectionError) -> GiwriError {
+    let kind = match error {
+        giwri_engine::EntrySelectionError::UndeclaredEntry(name) => {
+            ExecErrorKind::UndeclaredEntry(name.to_string())
+        }
+        giwri_engine::EntrySelectionError::NoEntrySelected(entries) => {
+            ExecErrorKind::NoEntrySelected(entries.iter().map(ToString::to_string).collect())
+        }
+    };
+    GiwriError::from(ExecError::new("--entry", kind))
+}
+
 /// The same run with the local configuration search supplied by the caller.
 ///
 /// This is a value seam, not a second environment reader: production passes
@@ -4216,6 +4244,7 @@ fn run_observed_with_local_config(
                 policy: &policy,
                 unmapped,
                 association: association_request,
+                choose_association,
                 max_in_flight,
             },
             warnings,
@@ -4223,27 +4252,9 @@ fn run_observed_with_local_config(
     }
     let loaded = crate::document_loading::load_text(text)?;
 
-    let mut selected = std::collections::BTreeSet::new();
-    for name in entry {
-        let parsed = giwri_grammar::Name::new(name).map_err(|error| {
-            GiwriError::from(ExecError::new(
-                "--entry",
-                ExecErrorKind::InvalidEntryName(error.to_string()),
-            ))
-        })?;
-        selected.insert(parsed);
-    }
-    let resolved_entries = resolve_entry_selection(&loaded.graph, &selected).map_err(|error| {
-        let kind = match error {
-            giwri_engine::EntrySelectionError::UndeclaredEntry(name) => {
-                ExecErrorKind::UndeclaredEntry(name.to_string())
-            }
-            giwri_engine::EntrySelectionError::NoEntrySelected(entries) => {
-                ExecErrorKind::NoEntrySelected(entries.iter().map(ToString::to_string).collect())
-            }
-        };
-        GiwriError::from(ExecError::new("--entry", kind))
-    })?;
+    let selected = parse_entry_selection(entry)?;
+    let resolved_entries =
+        resolve_entry_selection(&loaded.graph, &selected).map_err(entry_selection_error)?;
     // Resolve and validate every declared JSON argument before opening the
     // content substrate or taking the admission Capture. Root admission pins
     // this effective set; the visit-aware decider later binds invocation and

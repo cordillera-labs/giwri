@@ -301,6 +301,9 @@ input = [{{ from = "a.s", env = "S" }}]
     let error = awaken(project.path(), &text).unwrap_err();
     assert_eq!(error.location(), "ritual.summon.b", "{error:?}");
     assert!(message(&error).contains("NUL"), "{error:?}");
+    // Resume reaches the same refusal from the recorded facts: the pinned
+    // plan admits `b` again, and its value is still undeliverable.
     let error = resume(project.path()).unwrap_err();
-    assert!(message(&error).contains("unfinished"), "{error:?}");
+    assert_eq!(error.location(), "ritual.summon.b", "{error:?}");
+    assert!(message(&error).contains("NUL"), "{error:?}");
 }

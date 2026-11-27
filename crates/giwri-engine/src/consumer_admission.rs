@@ -419,6 +419,8 @@ pub enum ConsumerDecision {
 pub struct ConsumerScheduler<'plan> {
     plan: &'plan ConsumerExecutionPlan,
     budgets: Vec<u32>,
+    /// The declared entries the invocation did not select.
+    unselected: BTreeSet<usize>,
 }
 
 type OccurrenceKey = (usize, VisitPath, Vec<RecordId>);
@@ -459,7 +461,21 @@ impl<'plan> ConsumerScheduler<'plan> {
                 node.name
             )));
         }
-        Ok(Self { plan, budgets })
+        Ok(Self {
+            plan,
+            budgets,
+            unselected: BTreeSet::new(),
+        })
+    }
+
+    /// The same scheduler, never admitting the entry nodes in `unselected`:
+    /// the declared entries an invocation did not select
+    /// (`docs/authored-surface-schema.md`, Entries). Their facts never exist,
+    /// so whatever requires them is never admitted either.
+    #[must_use]
+    pub fn without_entries(mut self, unselected: impl IntoIterator<Item = usize>) -> Self {
+        self.unselected.extend(unselected);
+        self
     }
 
     /// The visit budget of one loop.
@@ -817,7 +833,7 @@ impl<'plan> ConsumerScheduler<'plan> {
         batch: &mut Batch,
     ) -> Result<(), AdmissionFault> {
         for (index, node) in self.plan.nodes().iter().enumerate() {
-            if node.kind != PlanNodeKind::Summon {
+            if node.kind != PlanNodeKind::Summon || self.unselected.contains(&index) {
                 continue;
             }
             if let Some(loop_index) = node.entry_of {

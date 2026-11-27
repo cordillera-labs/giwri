@@ -539,10 +539,10 @@ pub use projection::{
 pub use scheduler::{
     ActivationContext, ActivationDecider, ActivationEdgeOrigin, ActivationOrigin, DecisionDispatch,
     EntrySelectionError, EntrySelectionSource, ResumedActivation, RouteTargetSelection, Traversal,
-    TraversalError, UnsupportedExecution, Visit, reachable_from, resolve_entry_selection, traverse,
-    traverse_bounded_routed, traverse_bounded_routed_resuming, traverse_resuming, traverse_routed,
-    traverse_routed_resuming, unsupported_execution, unsupported_execution_bounded_routed,
-    unsupported_execution_routed,
+    TraversalError, UnsupportedExecution, Visit, reachable_from, resolve_declared_entry_selection,
+    resolve_entry_selection, traverse, traverse_bounded_routed, traverse_bounded_routed_resuming,
+    traverse_resuming, traverse_routed, traverse_routed_resuming, unsupported_execution,
+    unsupported_execution_bounded_routed, unsupported_execution_routed,
 };
 pub use secret_placement::{
     EphemeralCaptureDirectory, EphemeralSecretDirectory, PlacementBoundary, PlacementError,

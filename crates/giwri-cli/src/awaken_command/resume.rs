@@ -86,12 +86,18 @@ pub(super) fn run_resume_anchored_impl_with_observation_and_policy(
     .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
     let parent = continuation_record_id(continuation);
     if branch.graph_instance_record().is_consumer_declared() {
-        return super::consumer::resume_settled(
-            content.as_ref(),
-            &registry,
+        return super::consumer::resume(
+            super::consumer::ConsumerResume {
+                content: content.as_ref(),
+                registry: &registry,
+                anchored,
+                parent,
+                current_config: &current_config,
+                secrets: &secrets,
+                max_in_flight,
+            },
             branch,
-            anchored,
-            parent,
+            warnings,
         );
     }
     let prepared = prepare_resume(
@@ -171,15 +177,7 @@ pub(super) fn prepare_resume(
         project_resumable_branch(&branch, content, &loaded.graph, &selected, project_root)?;
     let (invocation_values, invocation_record) =
         load_pinned_invocation(content, &branch, &effective, &loaded.graph, project_root)?;
-    let sandbox_kind = SandboxKind::from_keyword(instance.executor_profile()).ok_or_else(|| {
-        graph_instance_admission_error(
-            project_root,
-            format!(
-                "the pinned executor profile '{}' is unsupported by this build",
-                instance.executor_profile()
-            ),
-        )
-    })?;
+    let sandbox_kind = pinned_sandbox_kind(instance, project_root)?;
     Ok(PreparedResume {
         branch,
         loaded,
@@ -191,6 +189,22 @@ pub(super) fn prepare_resume(
         projection,
         sandbox_kind,
         has_work,
+    })
+}
+
+/// The executor profile the instance pinned, as this build's sandbox kind.
+pub(super) fn pinned_sandbox_kind(
+    instance: &GraphInstanceRecord,
+    project_root: &Path,
+) -> Result<SandboxKind, GiwriError> {
+    SandboxKind::from_keyword(instance.executor_profile()).ok_or_else(|| {
+        graph_instance_admission_error(
+            project_root,
+            format!(
+                "the pinned executor profile '{}' is unsupported by this build",
+                instance.executor_profile()
+            ),
+        )
     })
 }
 
@@ -335,16 +349,16 @@ fn load_pinned_invocation(
         content,
         branch.invocation_values_record(),
         effective,
-        graph,
+        &graph.ritual().arguments,
         project_root,
     )
 }
 
-fn load_pinned_invocation_facts(
+pub(super) fn load_pinned_invocation_facts(
     content: &ContentStore<LocalObjectStore>,
     record: Option<&giwri_engine::InvocationValuesRecord>,
     effective: &EffectiveConfigurationSnapshot,
-    graph: &ValidatedRitual,
+    arguments_declared: &BTreeMap<Name, giwri_grammar::ArgumentDefinition>,
     project_root: &Path,
 ) -> Result<
     (
@@ -385,7 +399,7 @@ fn load_pinned_invocation_facts(
     }
 
     let mut declarations = BTreeMap::new();
-    for (name, definition) in &graph.ritual().arguments {
+    for (name, definition) in arguments_declared {
         declarations.insert(
             name.clone(),
             giwri_engine::ArgumentDeclaration::new(
@@ -488,7 +502,13 @@ pub(super) fn project_resumable_branch(
             format!("{}; no child continuation was admitted", blocked.state()),
         ));
     }
-    if let Some(publish) = unresolved_publish_activation(branch, graph) {
+    if let Some(publish) = unresolved_publish_activation(branch, |summon| {
+        graph.ritual().summons.get(summon).is_some_and(|summon| {
+            summon
+                .boundary()
+                .is_some_and(|boundary| matches!(boundary, BoundarySummon::Publish(_)))
+        })
+    }) {
         return Err(graph_instance_admission_error(
             project_root,
             format!(
@@ -532,21 +552,18 @@ pub(super) fn project_resumable_branch(
     Ok((projection, has_work))
 }
 
-pub(super) fn unresolved_publish_activation<'a>(
-    branch: &'a giwri_engine::BranchRecovery,
-    graph: &ValidatedRitual,
-) -> Option<&'a giwri_engine::ActivationFrontier> {
+/// The first unresolved Activation of a Summon `is_publish` names: a Publish
+/// that may have changed the project before its outcome was recorded.
+pub(super) fn unresolved_publish_activation(
+    branch: &giwri_engine::BranchRecovery,
+    is_publish: impl Fn(&Name) -> bool,
+) -> Option<&giwri_engine::ActivationFrontier> {
     branch.frontier().unresolved().find(|frontier| {
         branch
             .activation_records()
             .iter()
             .find(|record| record.activation_id() == frontier.activation())
-            .and_then(|record| graph.ritual().summons.get(record.summon()))
-            .is_some_and(|summon| {
-                summon
-                    .boundary()
-                    .is_some_and(|boundary| matches!(boundary, BoundarySummon::Publish(_)))
-            })
+            .is_some_and(|record| is_publish(record.summon()))
     })
 }
 
@@ -659,25 +676,14 @@ pub(super) fn execute_resumed_branch_with(
     )
     .resolving_secrets(secrets);
 
-    let child_id = RecordId::generate(RecordKind::ExecutionContinuation);
-    let child = ExecutionContinuationRecord::child(
-        child_id,
-        branch.graph_instance(),
+    let (child, child_id) = admit_child_continuation(
+        content,
+        registry,
+        &branch,
         parent,
-        branch
-            .segments()
-            .last()
-            .map_or_else(Vec::new, |segment| segment.record_ids().to_vec()),
-    )
-    .expect("validated branch identities and its sorted direct segment form a valid child cut")
-    .with_max_in_flight(
-        u8::try_from(max_in_flight).expect("the public execution policy validates its worker cap"),
-    )
-    .expect("the public execution policy validates its worker cap");
-    giwri_engine::admit_execution_continuation(content, registry, &child)
-        .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
-    let child_id = ExecutionContinuationId::from_uuid(child_id.as_uuid())
-        .expect("a continuation RecordId contains a UUIDv7 identity");
+        max_in_flight,
+        project_root,
+    )?;
 
     let admission_capture = branch.admission_capture_record();
     let admission = AdmissionCapture {
@@ -808,6 +814,38 @@ pub(super) fn execute_resumed_branch_with(
     )
 }
 
+/// Admit the child continuation that resumes `branch` from its direct
+/// segment, before anything it does is recorded.
+pub(super) fn admit_child_continuation(
+    content: &ContentStore<LocalObjectStore>,
+    registry: &DurableRecordRegistry,
+    branch: &giwri_engine::BranchRecovery,
+    parent: RecordId,
+    max_in_flight: usize,
+    project_root: &Path,
+) -> Result<(ExecutionContinuationRecord, ExecutionContinuationId), GiwriError> {
+    let child_id = RecordId::generate(RecordKind::ExecutionContinuation);
+    let child = ExecutionContinuationRecord::child(
+        child_id,
+        branch.graph_instance(),
+        parent,
+        branch
+            .segments()
+            .last()
+            .map_or_else(Vec::new, |segment| segment.record_ids().to_vec()),
+    )
+    .expect("validated branch identities and its sorted direct segment form a valid child cut")
+    .with_max_in_flight(
+        u8::try_from(max_in_flight).expect("the public execution policy validates its worker cap"),
+    )
+    .expect("the public execution policy validates its worker cap");
+    giwri_engine::admit_execution_continuation(content, registry, &child)
+        .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
+    let child_id = ExecutionContinuationId::from_uuid(child_id.as_uuid())
+        .expect("a continuation RecordId contains a UUIDv7 identity");
+    Ok((child, child_id))
+}
+
 fn resume_route_error(detail: String) -> ExecError {
     ExecError::new("resume.route", ExecErrorKind::ExecutionProvenance(detail))
 }
@@ -855,7 +893,7 @@ fn finish_resumed_execution(
     Ok((result, sound))
 }
 
-fn create_resume_workspace(
+pub(super) fn create_resume_workspace(
     executor_instance: ExecutorInstanceId,
     project_root: &Path,
 ) -> Result<tempfile::TempDir, GiwriError> {
@@ -880,7 +918,7 @@ pub(super) fn map_resume_workspace(
     }
 }
 
-fn resumed_sandbox(
+pub(super) fn resumed_sandbox(
     sandbox_kind: SandboxKind,
     launches_payload: bool,
     workspace: &Path,
@@ -2628,9 +2666,14 @@ mod tests {
             &entries,
             giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
         );
-        let (legacy_values, legacy_record) =
-            load_pinned_invocation_facts(&content, None, &legacy, &graph, root.path())
-                .expect("legacy V1 histories have no typed argument record");
+        let (legacy_values, legacy_record) = load_pinned_invocation_facts(
+            &content,
+            None,
+            &legacy,
+            &graph.ritual().arguments,
+            root.path(),
+        )
+        .expect("legacy V1 histories have no typed argument record");
         assert_eq!(legacy_values.values().len(), 0);
         assert!(legacy_record.is_none());
 
@@ -2642,9 +2685,14 @@ mod tests {
             giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
             &empty_values,
         );
-        let (v2_values, v2_record) =
-            load_pinned_invocation_facts(&content, None, &empty_v2, &graph, root.path())
-                .expect("pre-typed histories with no arguments remain readable");
+        let (v2_values, v2_record) = load_pinned_invocation_facts(
+            &content,
+            None,
+            &empty_v2,
+            &graph.ritual().arguments,
+            root.path(),
+        )
+        .expect("pre-typed histories with no arguments remain readable");
         assert_eq!(v2_values.values().len(), 0);
         assert!(v2_record.is_none());
     }
@@ -2678,8 +2726,14 @@ mod tests {
             &values,
         );
 
-        let error = load_pinned_invocation_facts(&content, None, &effective, &graph, root.path())
-            .expect_err("nonempty pinned V2 arguments require their admitted root fact");
+        let error = load_pinned_invocation_facts(
+            &content,
+            None,
+            &effective,
+            &graph.ritual().arguments,
+            root.path(),
+        )
+        .expect_err("nonempty pinned V2 arguments require their admitted root fact");
 
         assert!(
             error
@@ -2768,9 +2822,14 @@ mod tests {
         )
         .unwrap();
 
-        let error =
-            load_pinned_invocation_facts(&content, Some(&record), &effective, &graph, root.path())
-                .expect_err("the root fact cannot contradict its effective configuration");
+        let error = load_pinned_invocation_facts(
+            &content,
+            Some(&record),
+            &effective,
+            &graph.ritual().arguments,
+            root.path(),
+        )
+        .expect_err("the root fact cannot contradict its effective configuration");
 
         assert!(
             error
@@ -2842,9 +2901,14 @@ mod tests {
         )
         .unwrap();
 
-        let error =
-            load_pinned_invocation_facts(&content, Some(&record), &effective, &graph, root.path())
-                .expect_err("a matching InvocationValues pin still requires its immutable bytes");
+        let error = load_pinned_invocation_facts(
+            &content,
+            Some(&record),
+            &effective,
+            &graph.ritual().arguments,
+            root.path(),
+        )
+        .expect_err("a matching InvocationValues pin still requires its immutable bytes");
 
         assert!(error.to_string().contains(root.path().to_str().unwrap()));
     }

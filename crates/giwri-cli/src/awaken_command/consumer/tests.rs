@@ -196,29 +196,6 @@ fn a_loop_runs_its_budget_records_exhaustion_and_resumes_settled() {
     assert_eq!(leaves(&resumed), (1, 0, 0));
 }
 
-#[test]
-fn entry_selection_and_history_association_are_refused() {
-    let project = project();
-    let error = awaken_with(
-        project.path(),
-        RETRY,
-        &["attempt".to_owned()],
-        &[],
-        crate::history_association::AssociationRequest::Unlinked,
-    )
-    .unwrap_err();
-    assert!(message(&error).contains("entry selection"), "{error:?}");
-    let error = awaken_with(
-        project.path(),
-        RETRY,
-        &[],
-        &[],
-        crate::history_association::AssociationRequest::Automatic,
-    )
-    .unwrap_err();
-    assert!(message(&error).contains("history association"), "{error:?}");
-}
-
 const GUARDED: &str = r#"
 giwri_schema = "0.6.0"
 [ritual]
@@ -567,8 +544,8 @@ fn nested_loops_restart_per_parent_visit_and_resume_settled() {
 
 /// Refuses every registry transaction once `marker` exists: a crash cut at
 /// whatever the coordinator writes after the stopped payload saw its stop.
-struct CrashOnceMarked {
-    marker: std::path::PathBuf,
+pub(super) struct CrashOnceMarked {
+    pub(super) marker: std::path::PathBuf,
 }
 
 impl giwri_store::DurabilityObserver for CrashOnceMarked {
@@ -734,9 +711,8 @@ fn a_crash_after_a_stop_is_recovered_with_the_fate_its_claim_named() {
     );
     drop(registry);
 
-    // Resume finishes the arbitration before anything else; this runtime
-    // then refuses the unfinished 0.6 work after the group, as it does for
-    // any branch that is not settled.
+    // Resume finishes the arbitration before anything else, then resumes
+    // the unfinished work after it: the stopped group's result.
     let resumed = resume(project.path());
     let registry = DurableRecordRegistry::create(project.path(), content.clone()).unwrap();
     let closed = registry.lookup(fate).unwrap().expect("recovery closed it");
@@ -761,9 +737,20 @@ fn a_crash_after_a_stop_is_recovered_with_the_fate_its_claim_named() {
         2,
         "seed and fail have results; the stopped member never does"
     );
+    let results = registry.enumerate(Some(RecordKind::GroupResult)).unwrap();
+    let [result] = results.as_slice() else {
+        panic!("the resume records the stopped group's one result: {results:?}");
+    };
+    let result =
+        giwri_engine::GroupResultRecord::decode(&content.load(&result.digest()).unwrap()).unwrap();
+    assert!(
+        result.stop().is_some(),
+        "the result names the recovered stop"
+    );
     drop(registry);
-    let error = resumed.expect_err("the group result and its consumers are still unfinished");
-    assert!(message(&error).contains("unfinished work"), "{error:?}");
+    let (resumed, _) = resumed.expect("the stopped group's result is resumed");
+    assert!(resumed.resume.as_ref().unwrap().child.is_some());
+    assert!(resumed.visits.is_empty(), "no member is relaunched");
 }
 
 #[test]

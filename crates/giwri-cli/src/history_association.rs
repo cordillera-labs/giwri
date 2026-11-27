@@ -57,6 +57,40 @@ pub(crate) fn resolve(
     request: AssociationRequest,
     choose: &mut dyn FnMut(&AssociationQuestion) -> Result<AssociationAnswer, String>,
 ) -> Result<Option<RecordId>, GiwriError> {
+    resolve_identified(
+        project_root,
+        ritual_path,
+        config,
+        Some(identity),
+        request,
+        choose,
+    )
+}
+
+/// [`resolve`] for a document with no normalized-definition identity: the
+/// consumer-declared (0.6) surface, whose canonical record is not defined
+/// yet (`ConsumerDocumentIdentity`). No recorded `RitualRevision` can
+/// semantically match it, so every bound history offers no candidate: the
+/// request is answered exactly as for a bound Grimoire with no matching
+/// revision, after the same full verification of the bound store.
+pub(crate) fn resolve_unidentified(
+    project_root: &Path,
+    ritual_path: &Path,
+    config: &ProjectConfig,
+    request: AssociationRequest,
+    choose: &mut dyn FnMut(&AssociationQuestion) -> Result<AssociationAnswer, String>,
+) -> Result<Option<RecordId>, GiwriError> {
+    resolve_identified(project_root, ritual_path, config, None, request, choose)
+}
+
+fn resolve_identified(
+    project_root: &Path,
+    ritual_path: &Path,
+    config: &ProjectConfig,
+    identity: Option<&DocumentIdentity>,
+    request: AssociationRequest,
+    choose: &mut dyn FnMut(&AssociationQuestion) -> Result<AssociationAnswer, String>,
+) -> Result<Option<RecordId>, GiwriError> {
     let Some((alias, binding)) = binding_for_path(project_root, ritual_path, config) else {
         return resolve_without_binding(ritual_path, request, choose);
     };
@@ -107,7 +141,7 @@ fn resolve_bound(
     ritual_path: &Path,
     alias: &str,
     binding: &giwri_grammar::RitualBinding,
-    identity: &DocumentIdentity,
+    identity: Option<&DocumentIdentity>,
     request: AssociationRequest,
     choose: &mut dyn FnMut(&AssociationQuestion) -> Result<AssociationAnswer, String>,
 ) -> Result<Option<RecordId>, GiwriError> {
@@ -149,8 +183,11 @@ fn resolve_bound(
 fn matching_candidates(
     store: &LoreStore,
     grimoire: GrimoireId,
-    identity: &DocumentIdentity,
+    identity: Option<&DocumentIdentity>,
 ) -> Vec<RecordId> {
+    let Some(identity) = identity else {
+        return Vec::new();
+    };
     store
         .history()
         .revisions_of(grimoire)
@@ -546,6 +583,64 @@ mod tests {
             "ritual_revision_association_failed"
         );
         assert!(unexpected_question(&AssociationQuestion::NoBinding).is_err());
+    }
+
+    /// A 0.6 document has no normalized-definition identity, so a bound
+    /// Grimoire never holds a semantic match for it: an explicit revision
+    /// is refused, `--unlinked` is honoured, and the automatic request asks
+    /// the no-match question — each after the bound store verified.
+    #[test]
+    fn an_unidentified_document_never_matches_a_bound_revision() {
+        let fixture = Fixture::new();
+        let (project, ritual) = project_path(&fixture);
+        let config = fixture.config(true);
+        let refused = resolve_unidentified(
+            project,
+            &ritual,
+            &config,
+            AssociationRequest::Revision(fixture.root_revision),
+            &mut unexpected_question,
+        )
+        .unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("is not a semantically matching member"),
+            "{refused}"
+        );
+        assert_eq!(
+            resolve_unidentified(
+                project,
+                &ritual,
+                &config,
+                AssociationRequest::Unlinked,
+                &mut unexpected_question,
+            )
+            .unwrap(),
+            None
+        );
+        let mut asked = Vec::new();
+        assert_eq!(
+            resolve_unidentified(
+                project,
+                &ritual,
+                &config,
+                AssociationRequest::Automatic,
+                &mut |question| {
+                    asked.push(question.clone());
+                    Ok(AssociationAnswer::Unlinked)
+                },
+            )
+            .unwrap(),
+            None
+        );
+        assert!(
+            matches!(
+                asked.as_slice(),
+                [AssociationQuestion::NoMatchingRevision { grimoire, .. }] if *grimoire == fixture.grimoire
+            ),
+            "{asked:?}"
+        );
     }
 
     #[test]
