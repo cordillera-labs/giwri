@@ -9,14 +9,23 @@ A root document with `giwri_schema = "0.6.0"` is parsed and completely checked b
 the validated Ritual's static topology (plan §7.4): a text view, or under
 `--json` the canonical `StaticTopology` document (topology schema 1) with its
 nodes, edges, loops, cohorts, claimants, diagnostics, and work ceilings. It
-carries no source locations and no definition digest yet. `giwri check` lists
-that document's diagnostics, the §7.3 reports that never refuse a Ritual, and
-exits 0 for any accepted Ritual; its `--json` is the same document. Given a
+carries no source locations yet. `giwri check` lists
+that document's diagnostics, the §7.3 reports that never refuse a Ritual,
+marking each one the Ritual acknowledges (below), and exits 0 for any
+accepted Ritual; its `--json` is the same document, where an acknowledged
+report carries `"acknowledged": true`. `giwri check --strict` prints the
+same output and exits **3** when any report is not acknowledged (0 when
+every one is; 1 for a refused Ritual and 2 for a usage error, as without
+`--strict`). Given a
 recorded `graph_instance:<uuid>` instead of a path, `giwri graph` renders the
 runtime overlay (`RuntimeOverlay`, overlay schema 1): per selected lineage,
-the visit tree, each Activation's recorded admission and result, group
-results and stops, live claimants, and leaves, beside the pinned definition's
-static document. A 0.5.1 document or instance has
+its quiescence, the visit tree with the statuses its facts establish, each
+Activation's recorded admission and result, group results and stops, live
+claimants, and leaves. The overlay names its definition by the instance's
+`definition_text` digest (and `ritual_revision` when the run is linked);
+`giwri graph definition-text:b3:<hex>` renders that definition's static
+document from the project's store, whatever the file on disk now says. A
+0.5.1 document or instance has
 no topology, and `giwri graph` and `giwri check` refuse it with `schema_has_no_topology`. Every
 `giwri awaken` runs a 0.6.0 Ritual, and refuses before writing anything the
 forms its runtime does not execute yet (listed in the consumer-admission
@@ -48,6 +57,43 @@ vocabulary. An Expansion template declares its item as an ordinary input from
 `expansion.item`. The 0.6 surface removes `route`, `policy`, `otherwise`,
 `carry`, `visit.*`, a site's `item` key, and Gather `member-outcome`. The full
 grammar, validation rules, and examples are in the plan's §§2 and 4.
+
+### Acknowledging `giwri check` reports (0.6)
+
+Every accepted Ritual carries reports — at least one, since some Summon's
+`execution_failed` is always unhandled — and whether one matters is
+particular to the Ritual. Its author accepts the ones that do not in
+`[ritual.acknowledge.<node>]`, keyed by the report's code and naming the
+subject the report names:
+
+```toml
+[ritual.acknowledge]
+greet = { unhandled_failure = ["contract_failed", "execution_failed"] }
+prep = { unhandled_exhaustion = true }
+escalate = { timing_dependent_input = ["unit_tests.report"] }
+```
+
+- `<node>` is the producer name of a Summon, group, Gather or expansion
+  site; for `unhandled_exhaustion` it is the loop's entry.
+- `unhandled_failure` lists dispositions, `unhandled_outcome` outcome labels,
+  `cohort_uncounted_result` member results as the report spells them
+  (`approve+changes`), and `timing_dependent_input` the references the
+  Summon's timing-dependent inputs read (two deliveries of one reference
+  are one dependence). Each list is non-empty and distinct.
+- `unhandled_exhaustion`, `cohort_coverage_gap`, `cohort_coverage_unexamined`,
+  `continuation_only_on_final_visit` and `side_branch_per_visit` occur at
+  most once per node and take `true`.
+- An acknowledgement that names no report of that node is **refused**
+  (`stale_acknowledgement`) by every command that validates the Ritual, so
+  adding a handler, or editing away what was acknowledged, cannot leave an
+  acknowledgement silently claiming something. A malformed one is refused by
+  the grammar (`invalid_acknowledgement`, or the ordinary unknown-key and
+  type errors).
+- The table is a statement about the whole Ritual, so it lives beside the
+  constructs rather than in them: a Summon still names none of its
+  consumers. It changes no admission, plan, exact-reuse key or record; the
+  only identity it changes is the one any text changes, the
+  `DefinitionText` digest.
 
 ### 0.6 static validation limits
 

@@ -446,32 +446,36 @@ pub fn text_view(document: &StaticTopology) -> String {
     view
 }
 
-/// The overlay's text view: the static view of the pinned definition, then
-/// each branch's visits, Activations, group results, stops, claimants and
-/// leaves, in the document's order.
+/// The overlay's text view: the static view of the definition it names
+/// (`topology`), then each branch's quiescence, visits, Activations, group
+/// results, stops, claimants and leaves, in the document's order.
 #[must_use]
-pub fn overlay_text(overlay: &RuntimeOverlay) -> String {
-    let mut view = text_view(&overlay.topology);
+pub fn overlay_text(topology: &StaticTopology, overlay: &RuntimeOverlay) -> String {
+    let mut view = text_view(topology);
     let _ = write!(
         view,
-        "\n\ngraph instance {} (overlay schema {}) at snapshot {}",
-        overlay.graph_instance, overlay.overlay_schema, overlay.snapshot
+        "\n\ngraph instance {} (overlay schema {}) at snapshot {}, definition {}",
+        overlay.graph_instance, overlay.overlay_schema, overlay.snapshot, overlay.definition_text
     );
     for branch in &overlay.branches {
-        let _ = write!(view, "\n\nbranch {}:", branch.leaf_continuation);
+        let _ = write!(
+            view,
+            "\n\nbranch {}: {}",
+            branch.leaf_continuation,
+            if branch.quiescent {
+                "quiescent"
+            } else {
+                "not quiescent"
+            }
+        );
         for visit in &branch.visits {
-            let _ = write!(
-                view,
-                "\n  visit {} {} (budget {})",
-                visit.path, visit.status, visit.budget
-            );
+            let _ = write!(view, "\n  visit {}", visit.path);
+            if !visit.statuses.is_empty() {
+                let _ = write!(view, " {}", visit.statuses.join(", "));
+            }
+            let _ = write!(view, " (budget {})", visit.budget);
             if let Some(exhaustion) = &visit.exhaustion {
-                let handled = if exhaustion.handled {
-                    "handled"
-                } else {
-                    "unhandled"
-                };
-                let _ = write!(view, ", {handled} {}", exhaustion.fact);
+                let _ = write!(view, ", {exhaustion}");
             }
             if !visit.exited_by.is_empty() {
                 let _ = write!(view, ", exited by {}", visit.exited_by.join(", "));

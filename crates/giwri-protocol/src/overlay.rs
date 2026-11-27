@@ -4,8 +4,11 @@
 //! number, [`RUNTIME_OVERLAY_SCHEMA`]. It is a projection of the verified
 //! records of the instance's selected lineages, computed by the same code
 //! that `report` and `why activation` use, so it is never a second source of
-//! truth. Each lineage is one [`OverlayBranch`], tagged by its leaf
-//! continuation. Within a branch every list is sorted by visit path and node
+//! truth. It names the definition it was computed under by the
+//! `DefinitionText` digest the instance recorded, so a renderer reads the
+//! static document from that digest (`giwri graph <digest>`), never from a
+//! file that may since have changed. Each lineage is one [`OverlayBranch`],
+//! tagged by its leaf continuation. Within a branch every list is sorted by visit path and node
 //! name, never by record identity, so an overlay whose identities are
 //! replaced by stable placeholders does not depend on completion order.
 //!
@@ -13,7 +16,6 @@
 //! `why activation`'s payload members: they are defined once, here, and a
 //! change to them changes this schema number.
 
-use crate::StaticTopology;
 use serde::{Deserialize, Serialize};
 
 /// The schema number of [`RuntimeOverlay`].
@@ -29,10 +31,14 @@ pub struct RuntimeOverlay {
     /// identity the overlay was computed from: the union of its branches'
     /// selected records. A view compares it to say whether it is stale.
     pub snapshot: String,
-    /// The static topology of the instance's pinned definition, which every
-    /// node id below names. It is carried whole because no definition digest
-    /// exists for a 0.6 Ritual to refer to it by.
-    pub topology: StaticTopology,
+    /// The instance's `DefinitionText` digest: the exact Ritual text it
+    /// ran, held in the content store. Its static document, which every
+    /// node id below names, is `giwri graph <definition_text>`.
+    pub definition_text: String,
+    /// The `RitualRevision` the run is associated with; absent for an
+    /// unlinked run, which every 0.6 run is today.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ritual_revision: Option<String>,
     /// One entry per selected leaf continuation, ordered by its identity
     /// as `report` orders them.
     pub branches: Vec<OverlayBranch>,
@@ -43,6 +49,10 @@ pub struct RuntimeOverlay {
 pub struct OverlayBranch {
     /// The lineage's leaf `ExecutionContinuation`.
     pub leaf_continuation: String,
+    /// Whether no claimant is active, admissible or waiting: the scheduler
+    /// has no more work in this lineage. What the end means is told by the
+    /// leaves; a held claimant still awaits reconciliation.
+    pub quiescent: bool,
     /// Every `LoopVisit` of the lineage, by visit path.
     pub visits: Vec<OverlayVisit>,
     /// Every claimant not yet settled, with its live class (plan §6).
@@ -72,27 +82,21 @@ pub struct OverlayVisit {
     pub parent: Option<String>,
     /// The loop's visit budget in this run.
     pub budget: u32,
-    /// `continued` (a next visit was admitted), `exhausted`, `exited` (a
-    /// claimant outside the visit was admitted on its facts), `running`
-    /// (something in it, or its next visit, is still live), or `ended`
-    /// (none of these: nothing continued, exhausted, or exited it).
-    pub status: String,
-    /// The claimants outside the visit admitted on its facts, by node id.
+    /// What the facts establish about the visit, each true for good once
+    /// true, in this order: `continued` (the loop's next visit in the same
+    /// parent is recorded), `exhausted` (an `Exhaustion` names it), and
+    /// `exited` (something outside the loop was admitted on a fact inside
+    /// it). A visit knows nothing of its consumers, so none of these says
+    /// whether it is still running or has ended; the branch's quiescence
+    /// and leaves say that.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub statuses: Vec<String>,
+    /// The Summons outside the loop admitted on the visit's facts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exited_by: Vec<String>,
-    /// The visit's `Exhaustion`, when it was the final visit.
+    /// The `Exhaustion` that names the visit, its loop's final one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exhaustion: Option<OverlayExhaustion>,
-}
-
-/// A visit's exhaustion.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OverlayExhaustion {
-    /// The `Exhaustion` record.
-    pub fact: String,
-    /// Whether something claims it: an unhandled exhaustion is an
-    /// `exhausted` leaf.
-    pub handled: bool,
+    pub exhaustion: Option<String>,
 }
 
 /// One admitted Activation.

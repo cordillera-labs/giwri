@@ -2445,6 +2445,27 @@ fn is_publish(ritual: &ConsumerRitual, summon: &Name) -> bool {
     )
 }
 
+/// The validated Ritual whose exact text the store holds under `digest`, a
+/// `DefinitionText` digest, with its document identity. The store verifies
+/// the bytes against the digest, so the text is the one that was pinned,
+/// whatever the file on disk now says. `project_root` locates a refusal.
+pub(crate) fn pinned_definition(
+    content: &ContentStore<LocalObjectStore>,
+    digest: ContentDigest,
+    project_root: &Path,
+) -> Result<(ConsumerDocumentIdentity, ValidatedConsumerRitual), GiwriError> {
+    let refuse = |detail: String| graph_instance_admission_error(project_root, detail);
+    let bytes = content.load(&digest).text().map_err(&refuse)?;
+    let text = String::from_utf8(bytes).text().map_err(&refuse)?;
+    let (identity, document) = ConsumerDocumentIdentity::compute(&text)
+        .text()
+        .map_err(&refuse)?;
+    let validated = ValidatedConsumerRitual::validate(document.ritual)
+        .text()
+        .map_err(&refuse)?;
+    Ok((identity, validated))
+}
+
 /// What a recorded consumer-declared run pinned: its validated Ritual,
 /// read from the instance's `DefinitionText` and never the current file,
 /// its invocation values, and its entry selection. Resume continues under
@@ -2466,16 +2487,9 @@ impl PinnedRun {
     ) -> Result<Self, GiwriError> {
         let refuse = |detail: String| graph_instance_admission_error(project_root, detail);
         let instance = branch.graph_instance_record();
-        let bytes = content
-            .load(&instance.definition_text())
-            .text()
-            .map_err(&refuse)?;
-        let text = String::from_utf8(bytes).text().map_err(&refuse)?;
-        let (identity, document) = ConsumerDocumentIdentity::compute(&text)
-            .text()
-            .map_err(&refuse)?;
-        if identity.definition_text() != instance.definition_text()
-            || identity.normalized_fault_overlay() != instance.normalized_fault_overlay()
+        let (identity, validated) =
+            pinned_definition(content, instance.definition_text(), project_root)?;
+        if identity.normalized_fault_overlay() != instance.normalized_fault_overlay()
             || identity.normalized_run_metadata() != instance.normalized_run_metadata()
         {
             return Err(refuse(
@@ -2483,9 +2497,6 @@ impl PinnedRun {
                     .to_owned(),
             ));
         }
-        let validated = ValidatedConsumerRitual::validate(document.ritual)
-            .text()
-            .map_err(&refuse)?;
         // The pinned configuration: its digest is the instance's, verified
         // by the load, and its decoder re-derives it.
         let effective = content

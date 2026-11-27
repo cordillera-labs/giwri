@@ -52,6 +52,14 @@ No example is a tracked Ritual, and a `0.6.0` Ritual cannot be recorded as a
 revision yet, so each run answers the history-association question with
 `--unlinked`. Run interactively without it, `giwri awaken` asks.
 
+## Checking before running
+
+`giwri check ritual.toml` lists what each example leaves unhandled — a
+failed Summon that nothing repairs, an exhaustion nothing claims — and
+every example acknowledges those reports in its `[ritual.acknowledge]`
+table, so `giwri check --strict ritual.toml` passes (it exits 3 on any
+report that is not acknowledged).
+
 ## Asking about what happened
 
 Every example ends with recorded history, and the point of GIWRI is that the
@@ -61,6 +69,8 @@ history answers questions:
 giwri --json awaken ritual.toml --unlinked        # the outcome names every leaf and the fact it is a leaf of
 giwri why activation <activation-uuid>            # how it was admitted, what it read, which Waking resolved it
 giwri report 'graph_instance:<uuid>'              # the recorded outcome, named by `why activation`
+giwri graph 'graph_instance:<uuid>'               # the run overlaid on the definition it pinned
+giwri graph 'definition-text:b3:<hex>'            # that definition's static topology, from the store
 giwri why graph-instance 'graph_instance:<uuid>'  # every Activation and Waking of the run
 giwri why waking <waking-id>                      # everything one attempt's records say
 giwri why runtime-resolution <record-id>          # what one provider operation recorded

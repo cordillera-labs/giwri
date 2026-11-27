@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
 
-fn records<T>(
+pub(super) fn records<T>(
     root: &Path,
     kind: RecordKind,
     decode: fn(&[u8]) -> Result<T, giwri_engine::RecordDecodeError>,

@@ -437,6 +437,7 @@ fn feature_loop(acknowledge: &str) -> Result<ValidatedConsumerRitual, crate::Con
 /// The `[ritual.acknowledge]` text that names every report of `topology`
 /// by its own subject.
 fn acknowledging(topology: &ConsumerTopology) -> String {
+    use std::fmt::Write as _;
     let mut by_node: BTreeMap<String, BTreeMap<&str, Vec<String>>> = BTreeMap::new();
     for found in &topology.diagnostics {
         let value = match &found.qualifier {
@@ -452,23 +453,21 @@ fn acknowledging(topology: &ConsumerTopology) -> String {
     }
     let mut text = String::new();
     for (node, codes) in by_node {
-        text.push_str(&format!("[ritual.acknowledge.{node}]\n"));
+        let _ = writeln!(text, "[ritual.acknowledge.{node}]");
         for (code, values) in codes {
             if values == ["true"] {
-                text.push_str(&format!("{code} = true\n"));
+                let _ = writeln!(text, "{code} = true");
             } else {
-                text.push_str(&format!("{code} = [{}]\n", values.join(", ")));
+                let _ = writeln!(text, "{code} = [{}]", values.join(", "));
             }
         }
     }
     text
 }
 
-/// Every report kind occurs in one of these Rituals, and each Ritual that
-/// acknowledges every report by its own subject has none unacknowledged,
-/// with the same plan and the same reports otherwise.
-#[test]
-fn every_report_is_acknowledged_by_its_own_subject() {
+/// Rituals that between them, with the feature loop, carry every report
+/// kind, each with its entries.
+fn reporting_rituals() -> Vec<(&'static str, Vec<String>)> {
     let member = "outcomes.ok = { exit = 0 }\noutcomes.bad = { exit = 1 }\n";
     let counted = [
         &summon("a", member) as &str,
@@ -517,6 +516,19 @@ fn every_report_is_acknowledged_by_its_own_subject() {
         summon("t", &template),
         "[ritual.gather.all]\nexpansion = \"each\"\nmember-slot = \"v\"\nslots.population = { kind = \"collection\" }\noutcomes.none = \"vacuous\"\noutcomes.fine = { all = \"ok\" }\noutcomes.not = { at-least = 1, of = [\"bad\", { disposition = [\"execution_failed\", \"contract_failed\"] }] }\n".to_owned(),
     ];
+    vec![
+        ("[\"a\", \"b\", \"c\", \"d\"]", counted.to_vec()),
+        ("[\"a\"]", side.to_vec()),
+        ("[\"b\"]", continuation.to_vec()),
+        ("[\"a\"]", gathered.to_vec()),
+    ]
+}
+
+/// Every report kind occurs in one of these Rituals, and each Ritual that
+/// acknowledges every report by its own subject has none unacknowledged,
+/// with the same plan and the same reports otherwise.
+#[test]
+fn every_report_is_acknowledged_by_its_own_subject() {
     let mut seen = BTreeSet::new();
     let check = |plain: ValidatedConsumerRitual,
                  acknowledged: &dyn Fn(&str) -> ValidatedConsumerRitual,
@@ -551,12 +563,7 @@ fn every_report_is_acknowledged_by_its_own_subject() {
             .collect();
         assert_eq!(unmarked, plain.topology().diagnostics);
     };
-    for (entries, parts) in [
-        ("[\"a\", \"b\", \"c\", \"d\"]", counted.to_vec()),
-        ("[\"a\"]", side.to_vec()),
-        ("[\"b\"]", continuation.to_vec()),
-        ("[\"a\"]", gathered.to_vec()),
-    ] {
+    for (entries, parts) in reporting_rituals() {
         let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
         check(
             validated(entries, &parts).unwrap(),
@@ -689,4 +696,36 @@ fn an_acknowledgement_naming_no_report_is_refused() {
         "ritual.acknowledge.a.unhandled_failure",
         "'a' has no unhandled_failure report for 'execution_failed'",
     );
+}
+
+/// Two deliveries of one reference are one timing dependence: one name
+/// acknowledges both reports.
+#[test]
+fn one_name_acknowledges_every_delivery_of_a_timing_dependent_read() {
+    let (unacknowledged, _) = FEATURE_LOOP.split_once("[ritual.acknowledge]").unwrap();
+    let twice = unacknowledged.replace(
+        "  { from = \"unit_tests.report\", target = \"/in/unit.txt\", access = \"read\", optional = true },\n",
+        "  { from = \"unit_tests.report\", target = \"/in/unit.txt\", access = \"read\", optional = true },\n  { from = \"unit_tests.report\", target = \"/in/unit-again.txt\", access = \"read\", optional = true },\n",
+    );
+    assert_ne!(twice, unacknowledged);
+    let value: toml::Value = toml::from_str(&format!(
+        "{twice}[ritual.acknowledge.escalate]\ntiming_dependent_input = [\"unit_tests.report\"]\n"
+    ))
+    .unwrap();
+    let validated = ValidatedConsumerRitual::validate(
+        ConsumerRitual::from_authored(&value["ritual"], "ritual").unwrap(),
+    )
+    .unwrap();
+    let unit: Vec<bool> = validated
+        .topology()
+        .diagnostics
+        .iter()
+        .filter(|found| {
+            found.subject.as_str() == "escalate"
+                && found.qualifier
+                    == giwri_grammar::ReportQualifier::Named("unit_tests.report".to_owned())
+        })
+        .map(|found| found.acknowledged)
+        .collect();
+    assert_eq!(unit, [true, true]);
 }

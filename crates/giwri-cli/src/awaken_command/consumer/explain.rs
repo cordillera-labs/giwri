@@ -12,9 +12,7 @@ use giwri_engine::consumer_admission::{
     AdmissionFault, AdmissionMiss, AdmissionProjection, ConsumerScheduler, FactFamily,
     LeafAnnotation,
 };
-use giwri_protocol::{
-    OverlayActivation, OverlayAdmission, OverlayExhaustion, OverlayResult, OverlayVisit,
-};
+use giwri_protocol::{OverlayActivation, OverlayAdmission, OverlayResult, OverlayVisit};
 use giwri_ritual::ConsumerExecutionPlan;
 use giwri_store::{ContentStore, LocalObjectStore};
 use std::collections::HashSet;
@@ -254,7 +252,7 @@ pub(crate) fn branch_overlay(
             outcome,
         } = derivation;
         let plan = pinned.validated.execution_plan();
-        let visits = overlay_visits(plan, &recovered, &outcome);
+        let visits = overlay_visits(plan, &recovered);
         let timing = pinned.validated.timing_dependent_inputs();
         let mut activations: Vec<OverlayActivation> = recovered
             .facts
@@ -331,27 +329,12 @@ pub(crate) fn path_key(path: &str) -> Vec<(&str, u32)> {
         .collect()
 }
 
-/// Whether `scope` is `path` or lies within it.
-fn within(scope: &str, path: &str) -> bool {
-    scope
-        .strip_prefix(path)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-}
-
-/// Every recorded visit with its status (plan §7.4, "the visit tree"),
-/// read off the projection and `report`'s own leaves and claimants.
-fn overlay_visits(
-    plan: &ConsumerExecutionPlan,
-    recovered: &super::Recovered,
-    outcome: &OutcomeReport,
-) -> Vec<OverlayVisit> {
+/// Every recorded visit with the statuses its facts establish (plan §7.4,
+/// "the visit tree"), read off the projection alone: a visit is never
+/// called running or ended, which would be a guess about consumers it
+/// cannot know of.
+fn overlay_visits(plan: &ConsumerExecutionPlan, recovered: &super::Recovered) -> Vec<OverlayVisit> {
     let facts = &recovered.facts;
-    let live: Vec<&str> = outcome
-        .claimants
-        .iter()
-        .filter(|claimant| claimant.class != "closed")
-        .map(|claimant| claimant.scope.as_str())
-        .collect();
     let mut visits: Vec<OverlayVisit> = recovered
         .visits
         .iter()
@@ -373,13 +356,7 @@ fn overlay_visits(
                 let fact = facts.fact(*id).expect("a projection lists only its facts");
                 match fact.family {
                     FactFamily::Exhaustion if fact.scope == *path => {
-                        exhaustion = Some(OverlayExhaustion {
-                            fact: id.to_string(),
-                            handled: !outcome
-                                .leaves
-                                .iter()
-                                .any(|leaf| leaf.fact == id.to_string()),
-                        });
+                        exhaustion = Some(id.to_string());
                     }
                     FactFamily::Activation
                         if !sibling(&fact.scope)
@@ -394,24 +371,17 @@ fn overlay_visits(
                     _ => {}
                 }
             }
-            let path_text = scope_text(plan, path);
-            let next_text = scope_text(plan, &next);
-            let status = if exhaustion.is_some() {
-                "exhausted"
-            } else if recovered.visits.contains_key(&next) {
-                "continued"
-            } else if !exited_by.is_empty() {
-                "exited"
-            } else if live
-                .iter()
-                .any(|scope| within(scope, &path_text) || within(scope, &next_text))
-            {
-                "running"
-            } else {
-                "ended"
-            };
+            let statuses = [
+                ("continued", recovered.visits.contains_key(&next)),
+                ("exhausted", exhaustion.is_some()),
+                ("exited", !exited_by.is_empty()),
+            ]
+            .into_iter()
+            .filter(|(_, holds)| *holds)
+            .map(|(status, _)| status.to_owned())
+            .collect();
             OverlayVisit {
-                path: path_text,
+                path: scope_text(plan, path),
                 visit: record.id().to_string(),
                 entry: plan.nodes()[plan.loops()[loop_index].entry]
                     .name
@@ -419,7 +389,7 @@ fn overlay_visits(
                 ordinal,
                 parent: (!parent.is_empty()).then(|| scope_text(plan, parent)),
                 budget: record.budget(),
-                status: status.to_owned(),
+                statuses,
                 exited_by: exited_by.into_iter().collect(),
                 exhaustion,
             }
@@ -472,16 +442,12 @@ fn derived<T>(
 
 #[cfg(test)]
 mod tests {
-    use super::{path_key, within};
+    use super::path_key;
 
     #[test]
-    fn a_visit_path_is_ordered_and_contained_by_its_steps() {
+    fn a_visit_path_is_ordered_by_its_steps() {
         assert_eq!(path_key(""), []);
         assert!(path_key("review#9") < path_key("review#10"));
         assert!(path_key("outer#1/inner#2") < path_key("outer#2"));
-        assert!(within("outer#1", "outer#1"));
-        assert!(within("outer#1/inner#1", "outer#1"));
-        assert!(!within("review#10", "review#1"));
-        assert!(!within("", "review#1"));
     }
 }

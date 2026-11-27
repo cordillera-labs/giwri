@@ -548,14 +548,27 @@ fn render_consumer_frontier(outcome: &OutcomeReport, lines: &mut Vec<String>) {
     }
 }
 
+/// What an open frontier's pending count counts: a producer-routed
+/// branch's pending paths, or a consumer-declared branch's live claimants.
+/// Pull admission has no paths waiting to be followed, only consumers that
+/// may still be admitted, and only a consumer-declared report has them.
+fn pending_unit(outcome: &OutcomeReport) -> &'static str {
+    if outcome.claimants.is_empty() {
+        "pending path(s)"
+    } else {
+        "live claimant(s)"
+    }
+}
+
 fn outcome_summary(subject: &str, outcome: &OutcomeReport) -> String {
     match outcome.frontier {
         OutcomeFrontier::Open => {
             let observed = outcome.successes + outcome.failures + outcome.ambiguous;
             if let Some(fraction) = &outcome.provisional_success_fraction {
                 format!(
-                    "open frontier; {} pending path(s); {} successes, {} failures, {} ambiguous among {} observed outcomes (provisional {fraction})",
+                    "open frontier; {} {}; {} successes, {} failures, {} ambiguous among {} observed outcomes (provisional {fraction})",
                     outcome.pending,
+                    pending_unit(outcome),
                     outcome.successes,
                     outcome.failures,
                     outcome.ambiguous,
@@ -563,8 +576,9 @@ fn outcome_summary(subject: &str, outcome: &OutcomeReport) -> String {
                 )
             } else {
                 format!(
-                    "open frontier; {} pending path(s); no observed outcomes",
-                    outcome.pending
+                    "open frontier; {} {}; no observed outcomes",
+                    outcome.pending,
+                    pending_unit(outcome)
                 )
             }
         }
@@ -682,17 +696,19 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
             let observed = outcome.successes + outcome.failures + outcome.ambiguous;
             if let Some(fraction) = &outcome.provisional_success_fraction {
                 format!(
-                    "ritual still open: {} successes, {} failures, and {} ambiguous among {} observed outcomes; {} pending path(s) (provisional success fraction {fraction}, no final fraction)",
+                    "ritual still open: {} successes, {} failures, and {} ambiguous among {} observed outcomes; {} {} (provisional success fraction {fraction}, no final fraction)",
                     outcome.successes,
                     outcome.failures,
                     outcome.ambiguous,
                     observed,
-                    outcome.pending
+                    outcome.pending,
+                    pending_unit(outcome)
                 )
             } else {
                 format!(
-                    "ritual still open: no observed outcomes; {} pending path(s) (no final fraction)",
-                    outcome.pending
+                    "ritual still open: no observed outcomes; {} {} (no final fraction)",
+                    outcome.pending,
+                    pending_unit(outcome)
                 )
             }
         } else if outcome.frontier == OutcomeFrontier::Unfinished {

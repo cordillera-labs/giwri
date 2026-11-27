@@ -7,7 +7,7 @@ use super::super::test_support::held;
 use super::super::tests::{project, write_ritual};
 use super::condition_tests::review;
 use super::explain_tests::{
-    DECISIONS, FAIL_FAST, QUORUM, RETRY, activations, graph_instance, reported, why,
+    DECISIONS, FAIL_FAST, QUORUM, RETRY, activations, graph_instance, records, reported, why,
 };
 use super::resume_tests::{HELD_PUBLISH, NESTED, interrupted};
 use super::tests::{awaken, awaken_in_flight, awaken_with, resume};
@@ -68,6 +68,48 @@ fn static_document(text: &str) -> Value {
     serde_json::from_slice::<Value>(&stdout).unwrap()["payload"].clone()
 }
 
+/// What `graph <definition-text digest>` prints from the project's store:
+/// its exit code, its `--json` bytes, and its text view.
+fn definition_document(root: &Path, digest: &str) -> (ExitCode, Vec<u8>, Vec<u8>) {
+    let run = |json: bool| {
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let mut args = vec!["giwri"];
+        if json {
+            args.push("--json");
+        }
+        args.extend(["--project", root.to_str().unwrap(), "graph", digest]);
+        let code = crate::execute(&args, &mut stdout, &mut stderr);
+        (code, stdout)
+    };
+    let ((code, json), (_, text)) = (run(true), run(false));
+    (code, json, text)
+}
+
+/// The static document of the definition an overlay names, read from the
+/// store by its digest alone.
+fn named_document(root: &Path, payload: &Value) -> Value {
+    let (code, bytes, _) = definition_document(root, payload["definition_text"].as_str().unwrap());
+    assert_eq!(
+        code,
+        ExitCode::SUCCESS,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    serde_json::from_slice::<Value>(&bytes).unwrap()["payload"].clone()
+}
+
+/// The project's one `GraphInstance` record.
+fn instance(root: &Path) -> giwri_engine::GraphInstanceRecord {
+    let [instance] = records(
+        root,
+        giwri_domain::RecordKind::GraphInstance,
+        giwri_engine::GraphInstanceRecord::decode,
+    )
+    .try_into()
+    .unwrap_or_else(|_| panic!("one GraphInstance"));
+    instance
+}
+
 fn set(value: &Value) -> BTreeSet<String> {
     value
         .as_array()
@@ -78,19 +120,36 @@ fn set(value: &Value) -> BTreeSet<String> {
 }
 
 /// Everything the overlay of a recorded run must agree with, whatever the
-/// run: `report`'s leaves and claimants for each branch, `why activation`'s
-/// admission for each Activation, the static document of the pinned
-/// definition, byte-identical output across reads, every node id resolving
-/// in that document, and a text view that begins with the static one.
+/// run: the instance's own definition text and revision association, the
+/// static document `graph` derives from that digest alone (which is the
+/// document of the Ritual that ran), `report`'s leaves and claimants for
+/// each branch, `why activation`'s admission for each Activation, visit
+/// statuses that are facts, a quiescence read off the same claimants,
+/// byte-identical output across reads, every node id resolving in the
+/// static document, and a text view that begins with the static one.
 fn agrees(root: &Path, text: &str) -> Value {
     let (payload, view) = overlay(root);
     assert_eq!(payload["overlay_schema"], 1);
     assert_eq!(payload["graph_instance"], graph_instance(root));
-    let topology = &payload["topology"];
+    let recorded = instance(root);
     assert_eq!(
-        *topology,
+        payload["definition_text"],
+        recorded.definition_text().to_string()
+    );
+    assert!(
+        recorded.ritual_revision().is_none(),
+        "every run here is unlinked"
+    );
+    assert!(payload.get("ritual_revision").is_none(), "{payload:#}");
+    assert!(
+        payload.get("topology").is_none(),
+        "the overlay names its definition"
+    );
+    let topology = named_document(root, &payload);
+    assert_eq!(
+        topology,
         static_document(text),
-        "the overlay changes no static fact"
+        "the named definition is the one that ran"
     );
     let (report, _) = reported(root);
     let branches = payload["branches"].as_array().unwrap();
@@ -112,6 +171,15 @@ fn agrees(root: &Path, text: &str) -> Value {
                 activation["activation"].as_str().unwrap().parse().unwrap();
             assert_eq!(activation["admission"], why(root, id).0, "{activation:#}");
         }
+        let working = branch["claimants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|claimant| {
+                ["active", "admissible", "waiting"].contains(&claimant["class"].as_str().unwrap())
+            });
+        assert_eq!(branch["quiescent"], !working, "{branch:#}");
+        facts_only(branch);
     }
     let ids: BTreeSet<&str> = topology["nodes"]
         .as_array()
@@ -148,13 +216,52 @@ fn agrees(root: &Path, text: &str) -> Value {
             .to_canonical_bytes(),
         line
     );
-    let topology: giwri_protocol::StaticTopology =
-        serde_json::from_value(topology.clone()).unwrap();
-    assert!(
-        view.starts_with(&crate::graph_command::text_view(&topology)),
-        "{view}"
+    let topology: giwri_protocol::StaticTopology = serde_json::from_value(topology).unwrap();
+    let static_view = crate::graph_command::text_view(&topology);
+    assert!(view.starts_with(&static_view), "{view}");
+    let (_, _, named_view) =
+        definition_document(root, payload["definition_text"].as_str().unwrap());
+    assert_eq!(
+        String::from_utf8(named_view).unwrap(),
+        format!("{static_view}\n")
     );
     payload
+}
+
+/// A visit carries only what its facts establish, each of which stays true:
+/// `continued` exactly when its loop's next visit in the same parent is
+/// recorded, `exhausted` exactly when an `Exhaustion` names it, `exited`
+/// exactly when something outside the loop was admitted on a fact inside
+/// it. There is no `running` and no `ended`.
+fn facts_only(branch: &Value) {
+    let visits = branch["visits"].as_array().unwrap();
+    let paths: BTreeSet<&str> = visits
+        .iter()
+        .map(|visit| visit["path"].as_str().unwrap())
+        .collect();
+    for visit in visits {
+        assert!(visit.get("status").is_none(), "{visit:#}");
+        let statuses: Vec<&str> = visit["statuses"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|status| status.as_str().unwrap())
+            .collect();
+        let path = visit["path"].as_str().unwrap();
+        let (head, ordinal) = path.rsplit_once('#').unwrap();
+        let next = format!("{head}#{}", ordinal.parse::<u32>().unwrap() + 1);
+        let mut expected = Vec::new();
+        if paths.contains(next.as_str()) {
+            expected.push("continued");
+        }
+        if visit.get("exhaustion").is_some() {
+            expected.push("exhausted");
+        }
+        if visit.get("exited_by").is_some() {
+            expected.push("exited");
+        }
+        assert_eq!(statuses, expected, "{visit:#}");
+    }
 }
 
 fn branch(payload: &Value) -> &Value {
@@ -164,8 +271,16 @@ fn branch(payload: &Value) -> &Value {
     branch
 }
 
-/// (path, status, exited by, exhaustion handled) per visit.
-fn visits(branch: &Value) -> Vec<(String, String, Vec<String>, Option<bool>)> {
+/// (path, statuses, exited by, whether an exhaustion names it) per visit.
+fn visits(branch: &Value) -> Vec<(String, Vec<String>, Vec<String>, bool)> {
+    let strings = |value: &Value| -> Vec<String> {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| item.as_str().unwrap().to_owned())
+            .collect()
+    };
     branch["visits"]
         .as_array()
         .unwrap()
@@ -173,14 +288,9 @@ fn visits(branch: &Value) -> Vec<(String, String, Vec<String>, Option<bool>)> {
         .map(|visit| {
             (
                 visit["path"].as_str().unwrap().to_owned(),
-                visit["status"].as_str().unwrap().to_owned(),
-                visit["exited_by"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|node| node.as_str().unwrap().to_owned())
-                    .collect(),
-                visit["exhaustion"]["handled"].as_bool(),
+                strings(&visit["statuses"]),
+                strings(&visit["exited_by"]),
+                visit["exhaustion"].is_string(),
             )
         })
         .collect()
@@ -188,15 +298,15 @@ fn visits(branch: &Value) -> Vec<(String, String, Vec<String>, Option<bool>)> {
 
 fn visit(
     path: &str,
-    status: &str,
+    statuses: &[&str],
     exited_by: &[&str],
-    handled: Option<bool>,
-) -> (String, String, Vec<String>, Option<bool>) {
+    exhausted: bool,
+) -> (String, Vec<String>, Vec<String>, bool) {
     (
         path.to_owned(),
-        status.to_owned(),
+        statuses.iter().map(|status| (*status).to_owned()).collect(),
         exited_by.iter().map(|node| (*node).to_owned()).collect(),
-        handled,
+        exhausted,
     )
 }
 
@@ -237,6 +347,7 @@ fn a_settled_run_overlays_its_activations_and_leaves() {
     let payload = agrees(project.path(), DECISIONS);
     let branch = branch(&payload);
     assert_eq!(branch["visits"], serde_json::json!([]));
+    assert_eq!(branch["quiescent"], true);
     let gate = branch["activations"]
         .as_array()
         .unwrap()
@@ -265,9 +376,9 @@ fn a_settled_run_overlays_its_activations_and_leaves() {
     assert_eq!(nodes, sorted);
 }
 
-/// A loop is a tree of visits: each continued visit, the visit its gate
-/// ended (exited by the exit consumer), and an exhausted final visit whose
-/// exhaustion an exit claims.
+/// A loop is a tree of visits, each carrying what its facts establish: a
+/// continued visit, the visit its gate let the exit consumer out of, and
+/// an exhausted final visit that its exhaustion's claimant also exited.
 #[test]
 fn a_loop_overlays_its_visit_tree() {
     let done = project();
@@ -277,8 +388,8 @@ fn a_loop_overlays_its_visit_tree() {
     assert_eq!(
         visits(branch(&payload)),
         [
-            visit("review#1", "continued", &[], None),
-            visit("review#2", "exited", &["report"], None),
+            visit("review#1", &["continued"], &[], false),
+            visit("review#2", &["exited"], &["report"], false),
         ]
     );
     let first = &branch(&payload)["visits"][0];
@@ -297,16 +408,18 @@ fn a_loop_overlays_its_visit_tree() {
     assert_eq!(
         visits(branch(&payload)),
         [
-            visit("review#1", "continued", &[], None),
-            visit("review#2", "exhausted", &["report"], Some(true)),
+            visit("review#1", &["continued"], &[], false),
+            visit("review#2", &["exhausted", "exited"], &["report"], true),
         ]
     );
 }
 
-/// An unhandled exhaustion is an exhausted leaf and an unhandled visit; a
-/// visit whose gate failed with nothing to claim it ended there.
+/// An unhandled exhaustion is an exhausted leaf, and its visit is only
+/// exhausted; a visit whose gate failed with nothing to claim it has no
+/// status at all: the leaves say how the run ended, and the branch is
+/// quiescent.
 #[test]
-fn an_unhandled_exhaustion_and_a_failed_gate_end_their_visits() {
+fn an_unhandled_exhaustion_and_a_failed_gate_leave_their_visits_as_facts() {
     let project = project();
     awaken(project.path(), RETRY).expect("the loop exhausts");
     let payload = agrees(project.path(), RETRY);
@@ -314,11 +427,11 @@ fn an_unhandled_exhaustion_and_a_failed_gate_end_their_visits() {
     assert_eq!(
         visits(branch),
         [
-            visit("attempt#1", "continued", &[], None),
-            visit("attempt#2", "exhausted", &[], Some(false)),
+            visit("attempt#1", &["continued"], &[], false),
+            visit("attempt#2", &["exhausted"], &[], true),
         ]
     );
-    let exhaustion = branch["visits"][1]["exhaustion"]["fact"].clone();
+    let exhaustion = branch["visits"][1]["exhaustion"].clone();
     let leaf = &branch["leaves"][0];
     assert_eq!(
         (leaf["class"].as_str(), &leaf["fact"]),
@@ -330,14 +443,21 @@ fn an_unhandled_exhaustion_and_a_failed_gate_end_their_visits() {
     assert_ne!(text, review("3", "*", "1", "done"), "the gate now fails");
     awaken(failed.path(), &text).expect("the loop runs");
     let payload = agrees(failed.path(), &text);
-    assert_eq!(
-        visits(super::overlay_tests::branch(&payload)),
-        [visit("review#1", "ended", &[], None)]
+    let branch = super::overlay_tests::branch(&payload);
+    assert_eq!(visits(branch), [visit("review#1", &[], &[], false)]);
+    assert!(branch["visits"][0].get("statuses").is_none());
+    assert_eq!(branch["quiescent"], true);
+    assert!(
+        overlay(failed.path())
+            .1
+            .contains("\n  visit review#1 (budget 3)"),
+        "a visit with no status is named alone"
     );
 }
 
 /// Nested visits name their parent visit, and the inner loop's visits are
-/// sorted inside each outer one.
+/// sorted inside each outer one. Each inner loop's final visit is both
+/// exhausted and exited, by `close`, which its exhaustion admits.
 #[test]
 fn nested_visits_name_their_parent() {
     let project = project();
@@ -353,7 +473,13 @@ fn nested_visits_name_their_parent() {
             (
                 visit["path"].as_str().unwrap().to_owned(),
                 visit["parent"].as_str().map(ToOwned::to_owned),
-                visit["status"].as_str().unwrap().to_owned(),
+                visit["statuses"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|status| status.as_str().unwrap())
+                    .collect::<Vec<_>>()
+                    .join("+"),
             )
         })
         .collect();
@@ -370,7 +496,7 @@ fn nested_visits_name_their_parent() {
             (
                 "outer#1/inner#2".to_owned(),
                 some("outer#1"),
-                "exhausted".to_owned()
+                "exhausted+exited".to_owned()
             ),
             ("outer#2".to_owned(), None, "exhausted".to_owned()),
             (
@@ -381,7 +507,7 @@ fn nested_visits_name_their_parent() {
             (
                 "outer#2/inner#2".to_owned(),
                 some("outer#2"),
-                "exhausted".to_owned()
+                "exhausted+exited".to_owned()
             ),
         ]
     );
@@ -390,7 +516,7 @@ fn nested_visits_name_their_parent() {
         branch["visits"][2]["exited_by"],
         serde_json::json!(["close"])
     );
-    assert_eq!(branch["visits"][2]["exhaustion"]["handled"], true);
+    assert!(branch["visits"][2]["exhaustion"].is_string());
 }
 
 /// A stopped group: its result names the stop, the stop is listed with its
@@ -574,9 +700,10 @@ fn an_unfinished_run_overlays_its_active_held_and_waiting_claimants() {
     }
 }
 
-/// An unfinished visit is running.
+/// An unfinished visit has no status, since nothing about it is settled
+/// yet, and its branch is not quiescent: work remains.
 #[test]
-fn an_unfinished_visit_is_running() {
+fn an_unfinished_visit_has_no_status_and_its_branch_is_not_quiescent() {
     let project = project();
     let marker = project.path().join("summarized");
     let text = review("3", "1", "1", "done").replace(
@@ -590,8 +717,15 @@ fn an_unfinished_visit_is_running() {
     let payload = agrees(project.path(), &text);
     assert_eq!(
         visits(branch(&payload)),
-        [visit("review#1", "running", &[], None)]
+        [visit("review#1", &[], &[], false)]
     );
+    assert_eq!(branch(&payload)["quiescent"], false);
+    let view = overlay(project.path()).1;
+    assert!(view.contains(": not quiescent"), "{view}");
+    // A pull-model branch has live claimants, not pending paths.
+    let (_, report) = reported(project.path());
+    assert!(report.contains(" live claimant(s)"), "{report}");
+    assert!(!report.contains("pending path"), "{report}");
 }
 
 /// An unresolved Publish holds its Activation.
@@ -618,14 +752,52 @@ fn an_unresolved_publish_is_held() {
     assert_eq!(claimant["class"], "held");
 }
 
-/// The overlay is of the pinned definition, not the current file.
+/// The overlay names the pinned definition, not the current file: after
+/// the file is edited, the digest it names still renders the Ritual that
+/// ran, from the store alone. A digest the store does not hold is refused,
+/// and `--file` still reads a file named like one.
 #[test]
-fn the_overlay_reads_the_pinned_definition() {
+fn the_overlay_names_the_pinned_definition() {
     let project = project();
     awaken(project.path(), RETRY).expect("the loop exhausts");
+    let before = overlay(project.path()).0;
     write_ritual(project.path(), &QUORUM.replace("quorum", "edited"));
     let (payload, _) = overlay(project.path());
-    assert_eq!(payload["topology"], static_document(RETRY));
+    assert_eq!(payload["definition_text"], before["definition_text"]);
+    assert_eq!(
+        named_document(project.path(), &payload),
+        static_document(RETRY)
+    );
+
+    let unknown = format!("definition-text:b3:{}", "0".repeat(64));
+    let (code, bytes, _) = definition_document(project.path(), &unknown);
+    assert_eq!(
+        code,
+        ExitCode::from(1),
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+
+    let directory = tempfile::TempDir::new().unwrap();
+    let named = directory.path().join(&unknown);
+    std::fs::write(&named, RETRY).unwrap();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let code = crate::execute(
+        &[
+            "giwri",
+            "--json",
+            "graph",
+            "--file",
+            named.to_str().unwrap(),
+        ],
+        &mut stdout,
+        &mut stderr,
+    );
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stdout).unwrap()["payload"],
+        static_document(RETRY)
+    );
 }
 
 /// A name that is not a recorded `GraphInstance` is refused as `report`

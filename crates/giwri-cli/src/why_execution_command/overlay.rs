@@ -1,51 +1,80 @@
 //! `giwri graph <graph-instance>`: the runtime overlay document of one
-//! recorded consumer-declared `GraphInstance` (plan §7.4).
+//! recorded consumer-declared `GraphInstance` (plan §7.4), and
+//! `giwri graph <definition-text digest>`: the static document of the
+//! definition an overlay names, read from the store rather than a file.
 //!
-//! Every part of it is a projection `report` or `why activation` already
-//! makes: the leaves and claimants are `report`'s, computed by the
+//! Every part of the overlay is a projection `report` or `why activation`
+//! already makes: the leaves and claimants are `report`'s, computed by the
 //! scheduler's own frontier ([`giwri_engine::consumer_admission`]); each
 //! Activation's admission is `why activation`'s, read off its recorded
 //! `AdmissionDecision`; and the group results and stops are the selected
 //! lineage's own records. Nothing is stored, and nothing is re-derived from
 //! the current Ritual file.
 
-use super::{Recorded, continuation_record_id, instance_branches};
-use crate::awaken_command::{consumer_branch_overlay, path_key};
+use super::{Recorded, continuation_record_id, instance_branches, map_record_storage};
+use crate::awaken_command::{consumer_branch_overlay, path_key, pinned_definition};
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use giwri_domain::{CanonicalJson, ContentDigest, DigestDomain, RecordId};
 use giwri_engine::ProjectAnchor;
 use giwri_protocol::{
     MachineEnvelope, OverlayBranch, OverlayCohort, OverlayStop, RUNTIME_OVERLAY_SCHEMA,
-    RuntimeOverlay,
+    RuntimeOverlay, StaticTopology,
 };
+use giwri_store::{ContentStore, LocalObjectStore};
 use std::collections::BTreeSet;
 
 const LOCATION: &str = "graph.graph-instance";
 
-/// The overlay of the named `GraphInstance`: the canonical envelope under
-/// `--json`, the text view otherwise.
+/// The overlay of the named `GraphInstance`, or the static document of the
+/// named `DefinitionText`: the canonical envelope under `--json`, the text
+/// view otherwise.
 pub(crate) fn run_graph_overlay_anchored(
     json: bool,
     anchored: &ProjectAnchor,
-    graph_instance: &str,
+    named: &str,
 ) -> Result<String, GiwriError> {
+    if let Ok(digest) = named.parse::<ContentDigest>() {
+        return definition_document(json, anchored, digest);
+    }
     let recorded = Recorded::read(LOCATION, anchored)?;
-    let overlay = runtime_overlay(&recorded, graph_instance, anchored.path())?;
+    let (overlay, topology) = runtime_overlay(&recorded, named, anchored.path())?;
     Ok(if json {
         crate::graph_command::canonical(&MachineEnvelope::new(overlay))
     } else {
-        crate::graph_command::overlay_text(&overlay)
+        crate::graph_command::overlay_text(&topology, &overlay)
+    })
+}
+
+/// The static document of the definition text the project's store holds
+/// under `digest`: what a renderer pairs with an overlay naming it.
+fn definition_document(
+    json: bool,
+    anchored: &ProjectAnchor,
+    digest: ContentDigest,
+) -> Result<String, GiwriError> {
+    let located = anchored.path().display().to_string();
+    let objects = map_record_storage(
+        LocalObjectStore::create(&anchored.descriptor_path()),
+        &located,
+    )?;
+    let (_, validated) = pinned_definition(&ContentStore::new(objects), digest, anchored.path())?;
+    let document = crate::graph_command::static_topology(validated.topology());
+    Ok(if json {
+        crate::graph_command::canonical(&MachineEnvelope::new(document))
+    } else {
+        crate::graph_command::text_view(&document)
     })
 }
 
 /// The runtime overlay of one recorded `GraphInstance`, one branch per
 /// selected leaf continuation (plan §16, Y6), in the order recovery lists
-/// them: by leaf continuation identity, as `report` lists them.
+/// them: by leaf continuation identity, as `report` lists them; and the
+/// static document of the definition it names, for the text view.
 fn runtime_overlay(
     recorded: &Recorded,
     value: &str,
     project_root: &std::path::Path,
-) -> Result<RuntimeOverlay, GiwriError> {
+) -> Result<(RuntimeOverlay, StaticTopology), GiwriError> {
     let (id, instance, branches) = instance_branches(recorded, value, LOCATION)?;
     if !instance.is_consumer_declared() {
         return Err(CliError::new(LOCATION, CliErrorKind::SchemaHasNoTopology).into());
@@ -107,6 +136,7 @@ fn runtime_overlay(
                 .then_with(|| left.group.cmp(&right.group))
         });
         let mut claimants = derived.outcome.claimants;
+        let quiescent = quiescent(&claimants);
         // A claimant is one Summon in one scope (a loop entry's scope ends
         // with the visit it would open), so scope and Summon order them.
         claimants.sort_by(|left, right| {
@@ -123,6 +153,7 @@ fn runtime_overlay(
         topology.get_or_insert(derived.topology);
         overlays.push(OverlayBranch {
             leaf_continuation: continuation_record_id(branch.continuation()).to_string(),
+            quiescent,
             visits: derived.visits,
             claimants,
             activations: derived.activations,
@@ -131,13 +162,29 @@ fn runtime_overlay(
             leaves,
         });
     }
-    Ok(RuntimeOverlay {
+    let overlay = RuntimeOverlay {
         overlay_schema: RUNTIME_OVERLAY_SCHEMA,
         graph_instance: id.to_string(),
         snapshot: snapshot_identity(&records),
-        topology: topology.expect("a GraphInstance has at least its root branch"),
+        definition_text: instance.definition_text().to_string(),
+        ritual_revision: instance
+            .ritual_revision()
+            .map(|revision| revision.to_string()),
         branches: overlays,
-    })
+    };
+    Ok((
+        overlay,
+        topology.expect("a GraphInstance has at least its root branch"),
+    ))
+}
+
+/// Whether a branch is quiescent, read off the same derived claimants
+/// `report` reads: none the scheduler is running, could admit now, or
+/// could still admit.
+fn quiescent(claimants: &[giwri_protocol::OverlayClaimant]) -> bool {
+    !claimants
+        .iter()
+        .any(|claimant| matches!(claimant.class.as_str(), "active" | "admissible" | "waiting"))
 }
 
 /// The content identity of a set of record identities: the `JsonValue`
