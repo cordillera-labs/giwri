@@ -78,6 +78,8 @@ pub enum ConsumerRefusalCode {
     ExitNotGated,
     AutomaticRepublish,
     ExactReuseWithoutVaryingInput,
+    // Acknowledged reports.
+    StaleAcknowledgement,
 }
 
 /// A located refusal of one consumer-declared Ritual.

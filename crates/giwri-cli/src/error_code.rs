@@ -91,6 +91,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::InvalidRouteRule(_) => "invalid_route_rule",
         DefinitionErrorKind::InvalidAdmissionPredicate(_) => "invalid_admission_predicate",
         DefinitionErrorKind::InvalidGateOutcome(_) => "invalid_gate_outcome",
+        DefinitionErrorKind::InvalidAcknowledgement(_) => "invalid_acknowledgement",
         DefinitionErrorKind::ConflictingSummonRouting => "conflicting_summon_routing",
         DefinitionErrorKind::InvalidTypedInput(_) => "invalid_typed_input",
         DefinitionErrorKind::ShapeOnNonJsonSlot => "shape_on_non_json_slot",
@@ -254,6 +255,7 @@ fn admission_code(code: ConsumerRefusalCode) -> &'static str {
         ConsumerRefusalCode::ExitNotGated => "exit_not_gated",
         ConsumerRefusalCode::AutomaticRepublish => "automatic_republish",
         ConsumerRefusalCode::ExactReuseWithoutVaryingInput => "exact_reuse_without_varying_input",
+        ConsumerRefusalCode::StaleAcknowledgement => "stale_acknowledgement",
     }
 }
 
@@ -300,19 +302,10 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
     }
 }
 
-/// The stable code of one report a static topology carries.
+/// The stable code of one report a static topology carries: the code
+/// `[ritual.acknowledge]` names it by.
 pub(crate) const fn topology_report_code(report: TopologyReport) -> &'static str {
-    match report {
-        TopologyReport::CohortCoverageGap => "cohort_coverage_gap",
-        TopologyReport::CohortCoverageUnexamined => "cohort_coverage_unexamined",
-        TopologyReport::CohortUncountedResult => "cohort_uncounted_result",
-        TopologyReport::ContinuationOnlyOnFinalVisit => "continuation_only_on_final_visit",
-        TopologyReport::SideBranchPerVisit => "side_branch_per_visit",
-        TopologyReport::TimingDependentInput => "timing_dependent_input",
-        TopologyReport::UnhandledExhaustion => "unhandled_exhaustion",
-        TopologyReport::UnhandledFailure => "unhandled_failure",
-        TopologyReport::UnhandledOutcome => "unhandled_outcome",
-    }
+    report.keyword()
 }
 
 fn exec_code(kind: &ExecErrorKind) -> &'static str {
@@ -642,6 +635,10 @@ mod tests {
             (
                 DefinitionErrorKind::InvalidGateOutcome(String::new()),
                 "invalid_gate_outcome",
+            ),
+            (
+                DefinitionErrorKind::InvalidAcknowledgement(String::new()),
+                "invalid_acknowledgement",
             ),
             (
                 DefinitionErrorKind::ConflictingSummonRouting,
@@ -1245,6 +1242,10 @@ mod tests {
             (
                 ConsumerRefusalCode::ExactReuseWithoutVaryingInput,
                 "exact_reuse_without_varying_input",
+            ),
+            (
+                ConsumerRefusalCode::StaleAcknowledgement,
+                "stale_acknowledgement",
             ),
         ];
         for (code, expected) in cases {

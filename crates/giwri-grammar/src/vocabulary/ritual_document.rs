@@ -463,3 +463,30 @@ pub mod gate_outcome {
     pub const SLOTS: &str = super::summon::SLOTS;
     pub const KEYS: &[&str] = &[EXIT, VALUE, SLOTS];
 }
+
+/// `[ritual.acknowledge.<node>]`: the §7.3 reports of one node the author
+/// accepts, keyed by the report's stable code.
+pub mod acknowledge {
+    /// `[ritual].acknowledge`, the 0.6 acknowledgement table.
+    pub const TABLE: &str = "acknowledge";
+    pub const COHORT_COVERAGE_GAP: &str = "cohort_coverage_gap";
+    pub const COHORT_COVERAGE_UNEXAMINED: &str = "cohort_coverage_unexamined";
+    pub const COHORT_UNCOUNTED_RESULT: &str = "cohort_uncounted_result";
+    pub const CONTINUATION_ONLY_ON_FINAL_VISIT: &str = "continuation_only_on_final_visit";
+    pub const SIDE_BRANCH_PER_VISIT: &str = "side_branch_per_visit";
+    pub const TIMING_DEPENDENT_INPUT: &str = "timing_dependent_input";
+    pub const UNHANDLED_EXHAUSTION: &str = "unhandled_exhaustion";
+    pub const UNHANDLED_FAILURE: &str = "unhandled_failure";
+    pub const UNHANDLED_OUTCOME: &str = "unhandled_outcome";
+    pub const KEYS: &[&str] = &[
+        COHORT_COVERAGE_GAP,
+        COHORT_COVERAGE_UNEXAMINED,
+        COHORT_UNCOUNTED_RESULT,
+        CONTINUATION_ONLY_ON_FINAL_VISIT,
+        SIDE_BRANCH_PER_VISIT,
+        TIMING_DEPENDENT_INPUT,
+        UNHANDLED_EXHAUSTION,
+        UNHANDLED_FAILURE,
+        UNHANDLED_OUTCOME,
+    ];
+}

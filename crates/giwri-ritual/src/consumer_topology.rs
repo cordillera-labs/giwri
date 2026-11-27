@@ -21,11 +21,12 @@ use crate::admission_model::{AdmissionModel, NodeKind};
 use crate::admission_reachability::Findings;
 use crate::{ConsumerGraph, ConsumerWorkCeiling, ResultAlphabets};
 use giwri_domain::{CanonicalJson, Disposition};
-use giwri_grammar::{ConsumerRitual, Name};
+use giwri_grammar::{ConsumerRitual, Name, ReportQualifier};
 use std::collections::BTreeMap;
 
 /// What a node is in the dependency graph.
 pub use crate::admission_model::NodeKind as TopologyNodeKind;
+pub(crate) use diagnostics::acknowledge;
 
 /// The canonical record of one normalized admission condition, as the
 /// topology spells it: its producer and its test. A condition on a value
@@ -363,21 +364,18 @@ pub struct TopologyDiagnostic {
     pub nodes: Vec<String>,
     /// Positions in the edge list.
     pub edges: Vec<usize>,
+    /// The node an acknowledgement names: a Summon, group, Gather or
+    /// expansion site, or the entry of an exhausted loop.
+    pub subject: Name,
+    /// What within it the report is about.
+    pub qualifier: ReportQualifier,
+    /// Whether `[ritual.acknowledge]` accepts it.
+    pub acknowledged: bool,
 }
 
-/// Every report a topology can carry, by stable name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum TopologyReport {
-    CohortCoverageGap,
-    CohortCoverageUnexamined,
-    CohortUncountedResult,
-    ContinuationOnlyOnFinalVisit,
-    SideBranchPerVisit,
-    TimingDependentInput,
-    UnhandledExhaustion,
-    UnhandledFailure,
-    UnhandledOutcome,
-}
+/// Every report a topology can carry, by stable name: the authored
+/// vocabulary `[ritual.acknowledge]` names them by.
+pub use giwri_grammar::ReportKind as TopologyReport;
 
 /// Worst-case work, checked against the documented limits.
 #[derive(Debug, Clone, PartialEq, Eq)]

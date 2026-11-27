@@ -406,3 +406,287 @@ fn an_exit_admitted_on_two_loop_members_lists_both_anchors_in_order() {
         .collect();
     assert_eq!(anchors, ["b", "d"]);
 }
+
+/// Validation of `parts`, refusal included.
+fn validated(
+    entries: &str,
+    parts: &[&str],
+) -> Result<ValidatedConsumerRitual, crate::ConsumerRefusal> {
+    let head = HEAD.replace("[\"a\"]", entries);
+    let source = format!("{head}{}", parts.concat());
+    let value: toml::Value = toml::from_str(&source).unwrap();
+    ValidatedConsumerRitual::validate(
+        ConsumerRitual::from_authored(&value["ritual"], "ritual").unwrap(),
+    )
+}
+
+const FEATURE_LOOP: &str = include_str!("../../../../examples/feature-loop/ritual.toml");
+
+/// The shipped feature loop without its own acknowledgements, with
+/// `acknowledge` instead.
+fn feature_loop(acknowledge: &str) -> Result<ValidatedConsumerRitual, crate::ConsumerRefusal> {
+    let (unacknowledged, _) = FEATURE_LOOP
+        .split_once("[ritual.acknowledge]")
+        .expect("the example acknowledges its reports");
+    let value: toml::Value = toml::from_str(&format!("{unacknowledged}{acknowledge}")).unwrap();
+    ValidatedConsumerRitual::validate(
+        ConsumerRitual::from_authored(&value["ritual"], "ritual").unwrap(),
+    )
+}
+
+/// The `[ritual.acknowledge]` text that names every report of `topology`
+/// by its own subject.
+fn acknowledging(topology: &ConsumerTopology) -> String {
+    let mut by_node: BTreeMap<String, BTreeMap<&str, Vec<String>>> = BTreeMap::new();
+    for found in &topology.diagnostics {
+        let value = match &found.qualifier {
+            giwri_grammar::ReportQualifier::Whole => "true".to_owned(),
+            giwri_grammar::ReportQualifier::Named(name) => format!("\"{name}\""),
+        };
+        by_node
+            .entry(found.subject.to_string())
+            .or_default()
+            .entry(found.code.keyword())
+            .or_default()
+            .push(value);
+    }
+    let mut text = String::new();
+    for (node, codes) in by_node {
+        text.push_str(&format!("[ritual.acknowledge.{node}]\n"));
+        for (code, values) in codes {
+            if values == ["true"] {
+                text.push_str(&format!("{code} = true\n"));
+            } else {
+                text.push_str(&format!("{code} = [{}]\n", values.join(", ")));
+            }
+        }
+    }
+    text
+}
+
+/// Every report kind occurs in one of these Rituals, and each Ritual that
+/// acknowledges every report by its own subject has none unacknowledged,
+/// with the same plan and the same reports otherwise.
+#[test]
+fn every_report_is_acknowledged_by_its_own_subject() {
+    let member = "outcomes.ok = { exit = 0 }\noutcomes.bad = { exit = 1 }\n";
+    let counted = [
+        &summon("a", member) as &str,
+        &summon("b", member),
+        &summon("c", member),
+        &summon("d", member),
+        "[ritual.group.g]\nmembers = [\"a\", \"b\"]\nfail-fast = { stop-on = [\"bad\"], tolerate = \"50%\" }\noutcomes.fine = { all = \"ok\" }\noutcomes.halted = \"stopped\"\n",
+        "[ritual.group.h]\nmembers = [\"c\", \"d\"]\noutcomes.most = { at-least = 2, of = [\"ok\"] }\noutcomes.some = { any = \"bad\" }\n",
+        &summon(
+            "e",
+            "when = { all = [{ producer = \"g\", outcome = \"fine\" }, { producer = \"h\", outcome = \"most\" }] }\n",
+        ),
+    ]
+    .map(ToOwned::to_owned);
+    let side = [
+        LOOP.to_owned(),
+        summon(
+            "a",
+            "max_visits = { from = \"invocation.n\" }\nagain = { producer = \"d\", outcome = \"more\" }\n",
+        ),
+        summon("d", DECIDE),
+        summon("s", "when = { producer = \"d\", outcome = \"more\" }\n"),
+        summon("z", "when = { producer = \"d\", outcome = \"stop\" }\n"),
+    ];
+    let continuation = [
+        LOOP.to_owned(),
+        summon(
+            "a",
+            "max_visits = { from = \"invocation.n\" }\nagain = { producer = \"d\", outcome = \"more\" }\nstate.x = { kind = \"file\", initial = \"b.f\", previous = \"m.f\" }\n",
+        ),
+        summon("b", FILE),
+        summon("d", DECIDE),
+        summon(
+            "m",
+            &format!("{FILE}input = [{{ from = \"a.iteration.number\", env = \"N\" }}]\n"),
+        ),
+        summon("z", "when = { producer = \"d\", outcome = \"stop\" }\n"),
+    ];
+    let item = "binding = [{ kind = \"create\", path = \"/out/\" }]\nslots.items = { path = \"/out/items\", kind = \"collection\" }\n";
+    let template = format!(
+        "input = [{{ from = \"expansion.item\", target = \"/in/item.json\", access = \"read\" }}]\n{JSON}outcomes.ok = {{ exit = 0 }}\noutcomes.bad = {{ exit = 1 }}\n"
+    );
+    let gathered = [
+        summon("a", item),
+        "[ritual.expansion.each]\ntemplate = \"t\"\ncollection = \"a.items\"\nkey = \"id\"\n".to_owned(),
+        summon("t", &template),
+        "[ritual.gather.all]\nexpansion = \"each\"\nmember-slot = \"v\"\nslots.population = { kind = \"collection\" }\noutcomes.none = \"vacuous\"\noutcomes.fine = { all = \"ok\" }\noutcomes.not = { at-least = 1, of = [\"bad\", { disposition = [\"execution_failed\", \"contract_failed\"] }] }\n".to_owned(),
+    ];
+    let mut seen = BTreeSet::new();
+    let check = |plain: ValidatedConsumerRitual,
+                 acknowledged: &dyn Fn(&str) -> ValidatedConsumerRitual,
+                 seen: &mut BTreeSet<TopologyReport>| {
+        assert!(
+            plain
+                .topology()
+                .diagnostics
+                .iter()
+                .all(|found| !found.acknowledged)
+        );
+        seen.extend(codes(plain.topology()));
+        let all = acknowledged(&acknowledging(plain.topology()));
+        assert!(
+            all.topology()
+                .diagnostics
+                .iter()
+                .all(|found| found.acknowledged),
+            "{:?}",
+            all.topology().diagnostics
+        );
+        assert_eq!(all.execution_plan(), plain.execution_plan());
+        let unmarked: Vec<_> = all
+            .topology()
+            .diagnostics
+            .iter()
+            .cloned()
+            .map(|found| TopologyDiagnostic {
+                acknowledged: false,
+                ..found
+            })
+            .collect();
+        assert_eq!(unmarked, plain.topology().diagnostics);
+    };
+    for (entries, parts) in [
+        ("[\"a\", \"b\", \"c\", \"d\"]", counted.to_vec()),
+        ("[\"a\"]", side.to_vec()),
+        ("[\"b\"]", continuation.to_vec()),
+        ("[\"a\"]", gathered.to_vec()),
+    ] {
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+        check(
+            validated(entries, &parts).unwrap(),
+            &|acknowledge| {
+                let mut with = parts.clone();
+                with.push(acknowledge);
+                validated(entries, &with).unwrap()
+            },
+            &mut seen,
+        );
+    }
+    check(
+        feature_loop("").unwrap(),
+        &|acknowledge| feature_loop(acknowledge).unwrap(),
+        &mut seen,
+    );
+    assert_eq!(seen, BTreeSet::from(TopologyReport::ALL));
+}
+
+/// A report names its node and, within it, what the acknowledgement must
+/// name: the disposition or label, the reference an input reads, or
+/// nothing.
+#[test]
+fn a_report_names_its_subject_as_authored() {
+    let plain = feature_loop("").unwrap();
+    let subjects: BTreeSet<(
+        TopologyReport,
+        String,
+        giwri_grammar::ReportQualifier,
+        String,
+    )> = plain
+        .topology()
+        .diagnostics
+        .iter()
+        .map(|found| {
+            (
+                found.code,
+                found.subject.to_string(),
+                found.qualifier.clone(),
+                found.location.clone(),
+            )
+        })
+        .collect();
+    for expected in [
+        (
+            TopologyReport::TimingDependentInput,
+            "escalate",
+            giwri_grammar::ReportQualifier::Named("unit_tests.report".to_owned()),
+            "ritual.summon.escalate.input",
+        ),
+        (
+            TopologyReport::UnhandledExhaustion,
+            "prep",
+            giwri_grammar::ReportQualifier::Whole,
+            "ritual.summon.prep.max_visits",
+        ),
+        (
+            TopologyReport::UnhandledFailure,
+            "deliver",
+            giwri_grammar::ReportQualifier::Named("execution_failed".to_owned()),
+            "ritual.summon.deliver",
+        ),
+    ] {
+        let expected = (
+            expected.0,
+            expected.1.to_owned(),
+            expected.2,
+            expected.3.to_owned(),
+        );
+        assert!(subjects.contains(&expected), "{expected:?} in {subjects:?}");
+    }
+}
+
+/// An acknowledgement that names no report is refused where it is written,
+/// whether it never named one or the report it named went away.
+#[test]
+fn an_acknowledgement_naming_no_report_is_refused() {
+    let refused = |parts: &[&str], location: &str, names: &str| {
+        let refusal = validated("[\"a\"]", parts).expect_err("the acknowledgement is stale");
+        assert_eq!(
+            refusal.code(),
+            crate::ConsumerRefusalCode::StaleAcknowledgement
+        );
+        assert_eq!(refusal.location(), location);
+        assert!(refusal.message().contains(names), "{}", refusal.message());
+    };
+    let a = summon("a", "");
+    refused(
+        &[
+            &a,
+            "[ritual.acknowledge.a]\nunhandled_failure = [\"input_conflicted\"]\n",
+        ],
+        "ritual.acknowledge.a.unhandled_failure",
+        "'a' has no unhandled_failure report for 'input_conflicted'",
+    );
+    refused(
+        &[&a, "[ritual.acknowledge.a]\nunhandled_exhaustion = true\n"],
+        "ritual.acknowledge.a.unhandled_exhaustion",
+        "'a' has no unhandled_exhaustion report,",
+    );
+    refused(
+        &[
+            &a,
+            "[ritual.acknowledge.a]\ntiming_dependent_input = [\"b.f\"]\n",
+        ],
+        "ritual.acknowledge.a.timing_dependent_input",
+        "'a' has no timing_dependent_input report for 'b.f'",
+    );
+    refused(
+        &[
+            &a,
+            "[ritual.acknowledge.nobody]\nunhandled_failure = [\"execution_failed\"]\n",
+        ],
+        "ritual.acknowledge.nobody.unhandled_failure",
+        "'nobody' has no unhandled_failure report",
+    );
+    // Accepted while nothing handles the failure; refused once something does.
+    let acknowledged = "[ritual.acknowledge.a]\nunhandled_failure = [\"execution_failed\"]\n";
+    validated("[\"a\"]", &[&a, acknowledged]).expect("the failure is unhandled");
+    refused(
+        &[
+            &a,
+            &summon(
+                "h",
+                "when = { producer = \"a\", disposition = \"execution_failed\" }\n",
+            ),
+            "[ritual.acknowledge.h]\nunhandled_failure = [\"execution_failed\"]\n",
+            acknowledged,
+        ],
+        "ritual.acknowledge.a.unhandled_failure",
+        "'a' has no unhandled_failure report for 'execution_failed'",
+    );
+}

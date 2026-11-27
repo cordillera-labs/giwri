@@ -805,13 +805,22 @@ fn check_lists_the_reports_of_every_accepted_ritual() {
         let document = document(source);
         let reports = document["diagnostics"].as_array().unwrap();
         let mut lines = view.lines();
+        let acknowledged = reports
+            .iter()
+            .filter(|found| found["acknowledged"] == true)
+            .count();
         assert_eq!(
             lines.next().unwrap(),
             format!(
-                "ritual {}: accepted with {} report{}",
+                "ritual {}: accepted with {} report{}{}",
                 text(&document["ritual"]),
                 reports.len(),
-                if reports.len() == 1 { "" } else { "s" }
+                if reports.len() == 1 { "" } else { "s" },
+                if acknowledged == 0 {
+                    String::new()
+                } else {
+                    format!(", {acknowledged} acknowledged")
+                }
             )
         );
         let listed: Vec<String> = lines.map(ToOwned::to_owned).collect();
@@ -819,10 +828,15 @@ fn check_lists_the_reports_of_every_accepted_ritual() {
             .iter()
             .map(|found| {
                 format!(
-                    "  {} at {}: {}",
+                    "  {} at {}: {}{}",
                     text(&found["code"]),
                     text(&found["location"]),
-                    text(&found["message"])
+                    text(&found["message"]),
+                    if found["acknowledged"] == true {
+                        " (acknowledged)"
+                    } else {
+                        ""
+                    }
                 )
             })
             .collect();
@@ -936,4 +950,138 @@ fn file_names_a_document_even_when_it_looks_like_a_record() {
     );
     assert_eq!(code, ExitCode::from(2));
     assert_eq!(stdout, b"");
+}
+
+const ONE: &str = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"one\"\nentries = [\"only\"]\n\
+    default-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.only]\ncommand = [\"true\"]\n";
+const ONE_ACKNOWLEDGED: &str =
+    "[ritual.acknowledge.only]\nunhandled_failure = [\"execution_failed\"]\n";
+const ONE_REPORT: &str = "  unhandled_failure at ritual.summon.only: results of 'only' ending \
+    execution_failed are handled by nothing and end as a failure leaf";
+
+/// `check --strict` fails, with exit code 3 and otherwise the same output,
+/// exactly when some report is not acknowledged; an acknowledged report is
+/// still listed, marked, in `check`, in `graph`'s text view, and in the
+/// document.
+#[test]
+fn check_strict_fails_only_on_an_unacknowledged_report() {
+    let plain = run("check", ONE, &[]);
+    assert!(plain.success());
+    let strict = run("check", ONE, &[]);
+    assert_eq!(strict.stdout, plain.stdout);
+    let strict = run_strict(ONE, &[]);
+    assert_eq!(strict.code, ExitCode::from(3));
+    assert_eq!(
+        String::from_utf8(strict.stdout).unwrap(),
+        format!(
+            "ritual one: accepted with 1 report\n{ONE_REPORT}\nstrict: 1 report is not acknowledged\n"
+        )
+    );
+    let json = run_strict(ONE, &["--json"]);
+    assert_eq!(json.code, ExitCode::from(3));
+    assert_eq!(json.stdout, bytes(ONE));
+
+    let acknowledged = format!("{ONE}{ONE_ACKNOWLEDGED}");
+    let strict = run_strict(&acknowledged, &[]);
+    assert!(strict.success());
+    assert_eq!(
+        String::from_utf8(strict.stdout).unwrap(),
+        format!(
+            "ritual one: accepted with 1 report, 1 acknowledged\n{ONE_REPORT} (acknowledged)\n"
+        )
+    );
+    assert_eq!(
+        document(&acknowledged)["diagnostics"][0]["acknowledged"],
+        true
+    );
+    assert!(
+        document(ONE)["diagnostics"][0]
+            .get("acknowledged")
+            .is_none()
+    );
+    let json = run_strict(&acknowledged, &["--json"]);
+    assert!(json.success());
+    assert_eq!(json.stdout, bytes(&acknowledged));
+    let view = String::from_utf8(graph(&acknowledged, &[]).stdout).unwrap();
+    assert!(
+        view.contains(&format!("{ONE_REPORT} (acknowledged)\n")),
+        "{view}"
+    );
+
+    // Two reports, one acknowledged: the plural, and only the other counts.
+    let two = ONE.replace("command = [\"true\"]", "command = [\"true\"]\nslots.f = { path = \"/out/f\", kind = \"file\" }\nbinding = [{ kind = \"create\", path = \"/out/\" }]");
+    let strict = run_strict(&format!("{two}{ONE_ACKNOWLEDGED}"), &[]);
+    assert_eq!(strict.code, ExitCode::from(3));
+    let view = String::from_utf8(strict.stdout).unwrap();
+    assert!(
+        view.starts_with("ritual one: accepted with 2 reports, 1 acknowledged\n"),
+        "{view}"
+    );
+    assert!(
+        view.ends_with("\nstrict: 1 report is not acknowledged\n"),
+        "{view}"
+    );
+    let strict = run_strict(&two, &[]);
+    let view = String::from_utf8(strict.stdout).unwrap();
+    assert!(
+        view.ends_with("\nstrict: 2 reports are not acknowledged\n"),
+        "{view}"
+    );
+}
+
+fn run_strict(source: &str, flags: &[&str]) -> Output {
+    let directory = TempDir::new().unwrap();
+    let ritual = directory.path().join("ritual.toml");
+    fs::write(&ritual, source).unwrap();
+    let mut args = vec!["giwri"];
+    args.extend(flags);
+    args.extend(["check", "--strict", ritual.to_str().unwrap()]);
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let code = crate::execute(&args, &mut stdout, &mut stderr);
+    Output {
+        code,
+        stdout,
+        stderr,
+    }
+}
+
+/// Every shipped example acknowledges what it leaves unhandled.
+#[test]
+fn every_shipped_example_passes_check_strict() {
+    for (name, source) in EXAMPLES {
+        let output = run_strict(source, &[]);
+        assert!(
+            output.success(),
+            "{name}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+/// An acknowledgement of a report that does not occur refuses the Ritual
+/// wherever it is validated, strict or not.
+#[test]
+fn a_stale_acknowledgement_refuses_the_ritual() {
+    let stale = format!("{ONE}[ritual.acknowledge.only]\nunhandled_exhaustion = true\n");
+    for output in [
+        run("check", &stale, &["--json"]),
+        run_strict(&stale, &["--json"]),
+        run("validate", &stale, &["--json"]),
+        graph(&stale, &["--json"]),
+    ] {
+        assert_eq!(output.code, ExitCode::from(1));
+        let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(envelope["error"]["code"], "stale_acknowledgement");
+        let message = text(&envelope["error"]["message"]);
+        assert!(
+            message.contains("ritual.acknowledge.only.unhandled_exhaustion"),
+            "{message}"
+        );
+    }
+    let malformed = format!("{ONE}[ritual.acknowledge.only]\nunhandled_exhaustion = false\n");
+    let output = run("check", &malformed, &["--json"]);
+    assert_eq!(output.code, ExitCode::from(1));
+    let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "invalid_acknowledgement");
 }

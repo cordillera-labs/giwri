@@ -59,6 +59,8 @@ use std::process::ExitCode;
 const EXIT_SUCCESS: u8 = 0;
 const EXIT_FAILURE: u8 = 1;
 const EXIT_USAGE: u8 = 2;
+/// `check --strict` over an accepted Ritual with an unacknowledged report.
+const EXIT_UNACKNOWLEDGED: u8 = 3;
 
 /// Parses the real process arguments and runs the resulting command against
 /// the real process stdout and stderr.
@@ -226,7 +228,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
             Some(graph_instance) => return dispatch_overlay(&cli, graph_instance, out, err),
             None => (file, DocumentCommand::Graph),
         },
-        Command::Check { file } => (file, DocumentCommand::Check),
+        Command::Check { file, strict } => (file, DocumentCommand::Check { strict: *strict }),
         // The `why` family splits here rather than downstream. A
         // recorded-history question names no Ritual document and reads
         // `--project` as the project root the engine substrate lives beneath,
@@ -278,9 +280,13 @@ fn dispatch_document_command(
     }
 
     match run_command(command, cli.json, &path, warnings.clone()) {
-        Ok(report) => {
+        Ok((report, sound)) => {
             let _ = writeln!(out, "{report}");
-            ExitCode::from(EXIT_SUCCESS)
+            ExitCode::from(if sound {
+                EXIT_SUCCESS
+            } else {
+                EXIT_UNACKNOWLEDGED
+            })
         }
         Err(error) => report_error(&error, cli.json, warnings, out, err),
     }
@@ -294,7 +300,7 @@ enum DocumentCommand<'a> {
     Validate,
     Inspect,
     Graph,
-    Check,
+    Check { strict: bool },
     Why(StaticQuestion<'a>),
 }
 
@@ -985,13 +991,18 @@ pub(crate) fn render_success<T: Serialize>(
     }
 }
 
+/// The command's output, and whether it succeeded: only `check --strict`
+/// can render and still fail.
 fn run_command(
     command: &DocumentCommand<'_>,
     json: bool,
     path: &Path,
     warnings: Vec<MachineWarning>,
-) -> Result<String, GiwriError> {
-    match command {
+) -> Result<(String, bool), GiwriError> {
+    let rendered = match command {
+        DocumentCommand::Check { strict } => {
+            return crate::graph_command::check(path, json, *strict, warnings);
+        }
         DocumentCommand::Validate => Ok(match load_for_validation(path)? {
             Validated::Executable(loaded) => {
                 let payload = validate_payload(&loaded);
@@ -1003,7 +1014,6 @@ fn run_command(
             }
         }),
         DocumentCommand::Graph => crate::graph_command::graph(path, json, warnings),
-        DocumentCommand::Check => crate::graph_command::check(path, json, warnings),
         DocumentCommand::Inspect => {
             let loaded = load(path)?;
             let payload = inspect_payload(&loaded);
@@ -1034,7 +1044,8 @@ fn run_command(
                 }
             }
         }
-    }
+    };
+    rendered.map(|report| (report, true))
 }
 
 #[cfg(test)]

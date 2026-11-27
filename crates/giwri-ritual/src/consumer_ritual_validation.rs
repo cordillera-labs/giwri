@@ -7,7 +7,7 @@ use crate::admission_scopes::{ScopeFacts, check_scopes, place_non_members};
 use crate::consumer_contracts::check_contracts;
 use crate::consumer_execution_plan::ConsumerExecutionPlan;
 use crate::consumer_graph::graph_declarations;
-use crate::consumer_topology::{ConsumerTopology, Validation, describe};
+use crate::consumer_topology::{ConsumerTopology, Validation, acknowledge, describe};
 use crate::{
     ConsumerGraph, ConsumerGraphNode, ConsumerLoopAnalysis, ConsumerRefusal,
     ConsumerRefusalCode as Code, ConsumerWorkCeiling, MAX_EXPANSION_POPULATION,
@@ -58,7 +58,7 @@ impl ValidatedConsumerRitual {
         let scopes = analysis.side_branch_scopes();
         let loops = graph.analyze_loops(&scopes, &analysis.bypassed)?;
         let work = check_work(&ritual, &loops, &analysis.model)?;
-        let topology = describe(&Validation {
+        let mut topology = describe(&Validation {
             ritual: &ritual,
             graph: &graph,
             model: &analysis.model,
@@ -67,6 +67,7 @@ impl ValidatedConsumerRitual {
             side_branches: &scopes,
             work: &work,
         });
+        acknowledge(&ritual, &mut topology.diagnostics)?;
         Ok(Self {
             plan: ConsumerExecutionPlan::of_model(&analysis.model, &analysis.alphabets),
             topology,

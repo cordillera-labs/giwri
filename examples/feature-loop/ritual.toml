@@ -219,3 +219,19 @@ input = [
 ]
 # Outer exhaustion (`prep` out of feature rounds) is handled by nothing, so it
 # ends as an `exhausted` leaf.
+
+# What this Ritual leaves unhandled on purpose. `giwri check` marks these
+# reports acknowledged, and `giwri check --strict` fails on any other.
+# - A failed Summon ends its path as a failure leaf; nothing repairs it.
+# - `prep` running out of feature rounds ends as an exhausted leaf.
+# - `implement` and `escalate` read the test reports optionally, and a
+#   fail-fast stop decides whether a cancelled suite left one: these reads
+#   are timing-dependent by design, each named by the reference it reads.
+[ritual.acknowledge]
+deliver = { unhandled_failure = ["execution_failed"] }
+escalate = { timing_dependent_input = ["e2e_tests.report", "integration_tests.report", "unit_tests.report"], unhandled_failure = ["execution_failed"] }
+implement = { timing_dependent_input = ["e2e_tests.report", "integration_tests.report", "unit_tests.report"], unhandled_failure = ["contract_failed", "execution_failed"] }
+plan = { unhandled_failure = ["contract_failed", "execution_failed"] }
+plan_check = { unhandled_failure = ["contract_failed", "execution_failed"] }
+prep = { unhandled_exhaustion = true, unhandled_failure = ["contract_failed", "execution_failed"] }
+review = { unhandled_failure = ["contract_failed", "execution_failed"] }

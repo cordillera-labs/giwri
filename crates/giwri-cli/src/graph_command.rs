@@ -43,9 +43,10 @@ pub(crate) fn graph(
 
 /// `giwri check`: validates the Ritual at `path` and reports the §7.3
 /// coverage reports of the accepted Ritual. They never refuse it, so an
-/// accepted Ritual succeeds whatever they say; a refused one fails with its
-/// refusal. Under `--json` the payload is the static topology document,
-/// whose `diagnostics` are the reports.
+/// accepted Ritual succeeds whatever they say, unless `strict` asks that
+/// every one be acknowledged; a refused one fails with its refusal. Under
+/// `--json` the payload is the static topology document, whose
+/// `diagnostics` are the reports. The flag is whether the check passed.
 ///
 /// # Errors
 ///
@@ -54,14 +55,29 @@ pub(crate) fn graph(
 pub(crate) fn check(
     path: &Path,
     json: bool,
+    strict: bool,
     warnings: Vec<MachineWarning>,
-) -> Result<String, GiwriError> {
+) -> Result<(String, bool), GiwriError> {
     let document = topology_of(path)?;
-    Ok(if json {
+    let unacknowledged = document
+        .diagnostics
+        .iter()
+        .filter(|found| !found.acknowledged)
+        .count();
+    let failed = strict && unacknowledged > 0;
+    let mut rendered = if json {
         canonical(&MachineEnvelope::with_warnings(document, warnings))
     } else {
         check_text(&document)
-    })
+    };
+    if failed && !json {
+        let _ = write!(
+            rendered,
+            "\nstrict: {unacknowledged} report{} not acknowledged",
+            if unacknowledged == 1 { " is" } else { "s are" }
+        );
+    }
+    Ok((rendered, !failed))
 }
 
 /// The validated 0.6.0 Ritual's static topology document.
@@ -84,14 +100,33 @@ fn check_text(document: &StaticTopology) -> String {
         document.ritual,
         if count == 1 { "" } else { "s" }
     );
+    let acknowledged = document
+        .diagnostics
+        .iter()
+        .filter(|found| found.acknowledged)
+        .count();
+    if acknowledged > 0 {
+        let _ = write!(view, ", {acknowledged} acknowledged");
+    }
     for found in &document.diagnostics {
-        let _ = write!(
-            view,
-            "\n  {} at {}: {}",
-            found.code, found.location, found.message
-        );
+        let _ = write!(view, "\n{}", diagnostic_line(found));
     }
     view
+}
+
+/// One report as `check` and the text view list it.
+fn diagnostic_line(found: &TopologyDiagnostic) -> String {
+    format!(
+        "  {} at {}: {}{}",
+        found.code,
+        found.location,
+        found.message,
+        if found.acknowledged {
+            " (acknowledged)"
+        } else {
+            ""
+        }
+    )
 }
 
 /// The RFC 8785 bytes of an envelope, through the workspace's one encoder.
@@ -332,6 +367,7 @@ fn diagnostic(diagnostic: &ritual::TopologyDiagnostic) -> TopologyDiagnostic {
         message: diagnostic.message.clone(),
         nodes: diagnostic.nodes.clone(),
         edges: diagnostic.edges.clone(),
+        acknowledged: diagnostic.acknowledged,
     }
 }
 
@@ -574,11 +610,7 @@ fn claimant_view(view: &mut String, document: &StaticTopology) {
         view.push_str("\ndiagnostics:\n");
     }
     for found in &document.diagnostics {
-        let _ = writeln!(
-            view,
-            "  {} at {}: {}",
-            found.code, found.location, found.message
-        );
+        let _ = writeln!(view, "{}", diagnostic_line(found));
     }
 }
 

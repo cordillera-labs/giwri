@@ -5,7 +5,8 @@ use super::{
     TopologyCaseKind, TopologyCoverage, TopologyDiagnostic, TopologyLeaf, TopologyProducer,
     TopologyReport as Report, Validation,
 };
-use crate::{CohortGap, MemberResult};
+use crate::{CohortGap, ConsumerRefusal, ConsumerRefusalCode, MemberResult};
+use giwri_grammar::{ConsumerRitual, Name, ReportQualifier as Qualifier};
 use std::collections::BTreeSet;
 
 pub(super) fn diagnostics(
@@ -33,11 +34,54 @@ pub(super) fn diagnostics(
     found
 }
 
+/// Marks each report `[ritual.acknowledge]` names, and refuses an
+/// acknowledgement that names none: one left behind when a handler, a
+/// stop or an edit removed its report must not keep claiming it.
+pub(crate) fn acknowledge(
+    ritual: &ConsumerRitual,
+    diagnostics: &mut [TopologyDiagnostic],
+) -> Result<(), ConsumerRefusal> {
+    for (node, kinds) in &ritual.acknowledge {
+        for (kind, qualifiers) in kinds {
+            for qualifier in qualifiers {
+                // Two inputs of one Summon may read one reference, delivered
+                // twice: that is one dependence, so one name accepts both.
+                let mut named = diagnostics
+                    .iter_mut()
+                    .filter(|found| {
+                        found.code == *kind
+                            && found.subject == *node
+                            && found.qualifier == *qualifier
+                    })
+                    .peekable();
+                if named.peek().is_none() {
+                    let within = match qualifier {
+                        Qualifier::Whole => String::new(),
+                        Qualifier::Named(name) => format!(" for '{name}'"),
+                    };
+                    return Err(ConsumerRefusal::new(
+                        ConsumerRefusalCode::StaleAcknowledgement,
+                        format!("ritual.acknowledge.{node}.{}", kind.keyword()),
+                        format!(
+                            "'{node}' has no {} report{within}, so this acknowledges nothing; remove it",
+                            kind.keyword()
+                        ),
+                    ));
+                }
+                named.for_each(|found| found.acknowledged = true);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One report about `subject`, unacknowledged.
 fn report(
     code: Report,
     location: String,
     message: String,
     nodes: Vec<String>,
+    (subject, qualifier): (Name, Qualifier),
 ) -> TopologyDiagnostic {
     TopologyDiagnostic {
         code,
@@ -45,6 +89,9 @@ fn report(
         message,
         nodes,
         edges: Vec::new(),
+        subject,
+        qualifier,
+        acknowledged: false,
     }
 }
 
@@ -72,7 +119,8 @@ fn unhandled(
             } else {
                 "results"
             };
-            let (code, location, message) = match case.case {
+            let named = Qualifier::Named(case.name.clone());
+            let (code, location, message, qualifier) = match case.case {
                 TopologyCaseKind::Outcome => (
                     Report::UnhandledOutcome,
                     format!("{location}.outcomes.{}", case.name),
@@ -81,6 +129,7 @@ fn unhandled(
                         case.name,
                         leaf(ends)
                     ),
+                    named,
                 ),
                 TopologyCaseKind::Disposition => (
                     Report::UnhandledFailure,
@@ -91,6 +140,7 @@ fn unhandled(
                         leaf(ends),
                         required_by(validation, node, &case.claimants)
                     ),
+                    named,
                 ),
                 TopologyCaseKind::Exhaustion => (
                     Report::UnhandledExhaustion,
@@ -99,9 +149,11 @@ fn unhandled(
                         "{described} is handled by nothing and ends as an {} leaf",
                         leaf(ends)
                     ),
+                    Qualifier::Whole,
                 ),
             };
-            found.push(report(code, location, message, vec![id.clone()]));
+            let subject = (model.nodes[node].name.clone(), qualifier);
+            found.push(report(code, location, message, vec![id.clone()], subject));
         }
     }
 }
@@ -160,6 +212,7 @@ fn cohort_coverage(validation: &Validation<'_>, found: &mut Vec<TopologyDiagnost
                     gap_text(gap)
                 ),
                 vec![id.clone()],
+                (described.name.clone(), Qualifier::Whole),
             ));
         } else if analysis.gaps_truncated && !analysis.exhaustive {
             found.push(report(
@@ -169,17 +222,19 @@ fn cohort_coverage(validation: &Validation<'_>, found: &mut Vec<TopologyDiagnost
                     "{named} was not examined at every population, so it may resolve with no label"
                 ),
                 vec![id.clone()],
+                (described.name.clone(), Qualifier::Whole),
             ));
         }
         for result in &analysis.uncounted {
+            let result = result_text(result);
             found.push(report(
                 Report::CohortUncountedResult,
                 location.clone(),
                 format!(
-                    "a member of {named} ending {} is named by no outcome or stop-on, so it only ever counts as a non-match",
-                    result_text(result)
+                    "a member of {named} ending {result} is named by no outcome or stop-on, so it only ever counts as a non-match"
                 ),
                 vec![id.clone()],
+                (described.name.clone(), Qualifier::Named(result)),
             ));
         }
     }
@@ -226,6 +281,10 @@ fn timing(validation: &Validation<'_>, edges: &Edges, found: &mut Vec<TopologyDi
                 model.describe(node)
             ),
             nodes,
+            (
+                model.nodes[node].name.clone(),
+                Qualifier::Named(reads.to_owned()),
+            ),
         );
         diagnostic.edges.push(edge);
         found.push(diagnostic);
@@ -246,6 +305,7 @@ fn per_visit(validation: &Validation<'_>, found: &mut Vec<TopologyDiagnostic>) {
                     model.describe(node)
                 ),
                 vec![validation.id(node)],
+                (model.nodes[node].name.clone(), Qualifier::Whole),
             ));
         }
     }
@@ -260,6 +320,7 @@ fn per_visit(validation: &Validation<'_>, found: &mut Vec<TopologyDiagnostic>) {
                 model.describe(node)
             ),
             validation.ids([node, loop_entry]),
+            (name.clone(), Qualifier::Whole),
         ));
     }
 }

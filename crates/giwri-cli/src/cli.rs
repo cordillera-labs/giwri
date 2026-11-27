@@ -83,10 +83,14 @@ pub enum Command {
     },
     /// Validate a 0.6.0 Ritual and list the reports that do not refuse it:
     /// unhandled outcomes and failures, cohort coverage gaps, timing-dependent
-    /// reads, and per-visit work.
+    /// reads, and per-visit work. Each one `[ritual.acknowledge]` accepts is
+    /// marked acknowledged.
     Check {
         #[command(flatten)]
         file: FileArgs,
+        /// Exit 3 when any report is not acknowledged.
+        #[arg(long)]
+        strict: bool,
     },
     /// Report the static plan, derived edges, and wiring of a Ritual root
     /// document.
@@ -1253,5 +1257,8 @@ mod tests {
         let cli = Cli::try_parse_from(["giwri", "check", "r.toml"]).unwrap();
         assert!(!cli.json);
         assert_eq!(shape(&cli.command), "check");
+        assert!(matches!(cli.command, Command::Check { strict: false, .. }));
+        let cli = Cli::try_parse_from(["giwri", "check", "--strict", "r.toml"]).unwrap();
+        assert!(matches!(cli.command, Command::Check { strict: true, .. }));
     }
 }

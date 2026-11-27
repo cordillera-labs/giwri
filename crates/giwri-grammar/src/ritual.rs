@@ -1911,6 +1911,8 @@ pub struct ConsumerRitual {
     pub expansions: BTreeMap<Name, ConsumerExpansion>,
     pub gathers: BTreeMap<Name, ConsumerGather>,
     pub groups: BTreeMap<Name, crate::ConsumerGroup>,
+    /// The §7.3 reports the author accepts, by node (`[ritual.acknowledge]`).
+    pub acknowledge: crate::Acknowledgements,
 }
 
 impl ConsumerRitual {
@@ -1980,6 +1982,11 @@ impl ConsumerRitual {
             &mut claimed,
             crate::ConsumerGroup::parse,
         )?;
+        let acknowledge = reader
+            .optional(crate::vocabulary::ritual_document::acknowledge::TABLE)
+            .map(|entry| crate::report_acknowledgement::parse_acknowledgements(&entry))
+            .transpose()?
+            .unwrap_or_default();
         reader.finish()?;
         Ok(Self {
             name,
@@ -1992,6 +1999,7 @@ impl ConsumerRitual {
             expansions,
             gathers,
             groups,
+            acknowledge,
         })
     }
 }

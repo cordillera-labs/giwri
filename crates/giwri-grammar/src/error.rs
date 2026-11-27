@@ -86,6 +86,8 @@ pub enum DefinitionErrorKind {
     InvalidAdmissionPredicate(String),
     /// A declared gate outcome has an invalid selector.
     InvalidGateOutcome(String),
+    /// A `[ritual.acknowledge]` entry is malformed.
+    InvalidAcknowledgement(String),
     /// A Summon used both the legacy output policy and authored route rules.
     ConflictingSummonRouting,
     /// A typed input has an invalid destination or conflicting source.
@@ -251,6 +253,9 @@ impl fmt::Display for DefinitionErrorKind {
             Self::InvalidRouteRule(message) => write!(f, "invalid route rule: {message}"),
             Self::InvalidAdmissionPredicate(message) => write!(f, "invalid admission predicate: {message}"),
             Self::InvalidGateOutcome(message) => write!(f, "invalid gate outcome: {message}"),
+            Self::InvalidAcknowledgement(message) => {
+                write!(f, "invalid acknowledgement: {message}")
+            }
             Self::ConflictingSummonRouting => {
                 f.write_str("a Summon cannot declare both policy and route")
             }

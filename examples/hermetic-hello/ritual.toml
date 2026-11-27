@@ -18,3 +18,9 @@ env = { GREETING = "hello from a hermetic runtime" }
 command = ["/bin/sh", "-c", "echo \"$GREETING\" > /dist/report.txt; ls -A / | sort | tr '\n' ' ' >> /dist/report.txt"]
 binding = [{ kind = "create", path = "/dist/" }]
 slots.report = { path = "/dist/report.txt", kind = "file" }
+
+# What this Ritual leaves unhandled on purpose: a failed Summon ends its
+# path as a failure leaf, and nothing repairs it. `giwri check` marks these
+# reports acknowledged, and `giwri check --strict` fails on any other.
+[ritual.acknowledge]
+greet = { unhandled_failure = ["contract_failed", "execution_failed"] }

@@ -98,3 +98,15 @@ input = [
   { from = "review.state.plan", target = "/in/plan", access = "read" },
   { from = "decide.assessment", target = "/in/assessment.json", access = "read" },
 ]
+
+# What this Ritual leaves unhandled on purpose: a failed Summon ends its
+# path as a failure leaf, and nothing repairs it. `giwri check` marks these
+# reports acknowledged, and `giwri check --strict` fails on any other.
+[ritual.acknowledge]
+check = { unhandled_failure = ["contract_failed", "execution_failed"] }
+decide = { unhandled_failure = ["contract_failed", "execution_failed"] }
+fold = { unhandled_failure = ["contract_failed", "execution_failed"] }
+prepare = { unhandled_failure = ["contract_failed", "execution_failed"] }
+report = { unhandled_failure = ["execution_failed"] }
+review = { unhandled_failure = ["contract_failed", "execution_failed"] }
+summarize = { unhandled_failure = ["contract_failed", "execution_failed"] }

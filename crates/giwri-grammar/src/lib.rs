@@ -48,6 +48,7 @@ mod path_overlap;
 mod project;
 mod reader;
 mod recurrence_annotation;
+mod report_acknowledgement;
 mod ritual;
 mod route_attempt;
 mod route_comparison;
@@ -97,6 +98,7 @@ pub use project::{
     UnmappedPolicy,
 };
 pub use recurrence_annotation::{CarryDeclaration, MaxVisitsDeclaration, StateDeclaration};
+pub use report_acknowledgement::{Acknowledged, Acknowledgements, ReportKind, ReportQualifier};
 pub use ritual::{
     AccessMode, Adapter, AmbiguousRetry, Binding, BindingKind, BoundarySummon, Capability,
     CapabilityClass, CaptureSummon, ConsumerExpansion, ConsumerGather, ConsumerRitual,

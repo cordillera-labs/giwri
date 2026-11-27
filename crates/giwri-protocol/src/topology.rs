@@ -245,6 +245,10 @@ pub struct TopologyDiagnostic {
     pub nodes: Vec<String>,
     /// Positions in [`StaticTopology::edges`].
     pub edges: Vec<usize>,
+    /// Whether the Ritual's `[ritual.acknowledge]` accepts it; absent when
+    /// it does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acknowledged: bool,
 }
 
 /// Worst-case work against the documented limits.
