@@ -1,4 +1,7 @@
-use giwri_grammar::{BoundarySummon, InputSource, Name, RitualDocument, SlotKind};
+use giwri_grammar::{
+    AdmissionValueSource, BoundarySummon, ConsumerInputSource, ConsumerRitualDocument, Name,
+    SlotKind,
+};
 
 fn name(value: &str) -> Name {
     Name::new(value).expect("example names are canonical")
@@ -6,10 +9,10 @@ fn name(value: &str) -> Name {
 
 #[test]
 fn causal_boundary_example_pins_the_admission_reobserve_vigil_publish_shape() {
-    let document = RitualDocument::parse(include_str!(
+    let document = ConsumerRitualDocument::parse(include_str!(
         "../../../examples/boundary-summons/ritual.toml"
     ))
-    .expect("the shipped Boundary Summons example parses at the current schema");
+    .expect("the shipped Boundary Summons example parses on the consumer-declared surface");
     let summons = &document.ritual.summons;
 
     let build = &summons[&name("build-report")];
@@ -17,13 +20,21 @@ fn causal_boundary_example_pins_the_admission_reobserve_vigil_publish_shape() {
         build.boundary.is_none(),
         "ordinary work remains a command Summon"
     );
-    assert_eq!(build.inputs.len(), 1);
+    let inputs = &build.control.inputs;
+    assert_eq!(inputs.len(), 1);
+    let ConsumerInputSource::Semantic(source) = &inputs[0].source else {
+        panic!("the first work reads a value, not retained evidence")
+    };
     assert_eq!(
-        build.inputs[0].source.slot_ref().to_string(),
+        source.to_string(),
         "project.capture",
         "GraphInstance admission state is the immutable input to the first work"
     );
-    assert!(matches!(build.inputs[0].source, InputSource::Resolution(_)));
+    assert!(matches!(
+        source.source,
+        AdmissionValueSource::ProjectCapture
+    ));
+    assert!(build.control.when.is_none() && build.control.after.is_empty());
     assert_eq!(build.slots[&name("report")].kind, SlotKind::File);
 
     let reobserve = &summons[&name("reobserve-source")];
@@ -31,7 +42,7 @@ fn causal_boundary_example_pins_the_admission_reobserve_vigil_publish_shape() {
         panic!("the later causal observation must remain an explicit Capture Summon")
     };
     assert_eq!(capture.source.to_authored(), "src");
-    assert_eq!(reobserve.after, vec![name("build-report")]);
+    assert_eq!(reobserve.control.after, vec![name("build-report")]);
     assert_eq!(reobserve.slots.len(), 1);
     assert_eq!(reobserve.slots[&name("snapshot")].kind, SlotKind::Tree);
 
@@ -40,12 +51,12 @@ fn causal_boundary_example_pins_the_admission_reobserve_vigil_publish_shape() {
         vigil.boundary.is_none(),
         "the Vigil remains ordinary graph work"
     );
-    assert_eq!(vigil.after, vec![name("reobserve-source")]);
-    assert_eq!(vigil.inputs.len(), 1);
-    assert_eq!(
-        vigil.inputs[0].source.slot_ref().to_string(),
-        "build-report.report"
-    );
+    assert_eq!(vigil.control.after, vec![name("reobserve-source")]);
+    assert_eq!(vigil.control.inputs.len(), 1);
+    let ConsumerInputSource::Semantic(source) = &vigil.control.inputs[0].source else {
+        panic!("the Vigil reads the build artifact itself")
+    };
+    assert_eq!(source.to_string(), "build-report.report");
 
     let publish = &summons[&name("publish-report")];
     let Some(BoundarySummon::Publish(boundary)) = publish.boundary.as_ref() else {
@@ -57,7 +68,7 @@ fn causal_boundary_example_pins_the_admission_reobserve_vigil_publish_shape() {
         "the gate passes through the artifact so publication follows the completed join"
     );
     assert_eq!(boundary.destination.to_authored(), "published/report.txt");
-    assert_eq!(publish.after, vec![name("vigil-report")]);
+    assert_eq!(publish.control.after, vec![name("vigil-report")]);
     assert!(
         publish.slots.is_empty(),
         "Publish is a no-value-slot dataflow sink"

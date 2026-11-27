@@ -1,0 +1,221 @@
+giwri_schema = "0.6.0"
+
+# The feature loop of the consumer-declared admission plan (§2.3): design and
+# implement a feature, with every decision made by a gate. Shell commands
+# stand in for the agents, and they are scripted to play one feature round
+# deterministically (see README.md).
+#
+# - Planning loops until `plan_check` says the plan is ready.
+# - Implementation must pass three test suites, run as one fail-fast group,
+#   and then two code reviews, run as a second group.
+# - The outer loop restarts at `prep` when the final review asks for another
+#   feature round. Every inner loop then restarts at visit 1 with a fresh
+#   budget, and its previous-visit inputs start absent again.
+#
+# The plan's specimen fans the code reviews out over a collection (`split`,
+# an Expansion and a Gather). Expansion is not implemented yet, so this
+# example reviews with a static group of two reviewers instead.
+
+[ritual]
+name = "feature-loop"
+entries = ["prep"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.argument.brief]
+kind = "json"
+shape = { type = "string", max_bytes = 4096 }
+default = "greet in two languages"
+
+[ritual.argument.feature_rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 5 }
+default = 3
+
+[ritual.argument.plan_rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 5 }
+default = 3
+
+[ritual.argument.impl_rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 10 }
+default = 5
+
+# The feature round on which the outer review first accepts. Above 1, the
+# review asks for another round with feedback, and `prep` restarts.
+[ritual.argument.accept_round]
+kind = "json"
+shape = { type = "integer", min = 1, max = 5 }
+default = 1
+
+# ── Outer loop: one feature round per visit ──────────────────────────
+[ritual.summon.prep]                   # outer loop entry
+command = ["/bin/sh", "-c", "mkdir -p out/brief; printf 'Feature round %s: ' \"$FEATURE_ROUND\" > out/brief/brief.md; cat in/feedback.json >> out/brief/brief.md; printf '\\n' >> out/brief/brief.md"]
+max_visits = { from = "invocation.feature_rounds" }
+again = { producer = "review", outcome = "revise" }
+# The brief on round 1; the outer review's feedback afterwards.
+state.feedback = { kind = "json", shape = { type = "string", max_bytes = 4096 }, initial = "invocation.brief", previous = "review.feedback" }
+input = [
+  { from = "prep.state.feedback", target = "/in/feedback.json", access = "read" },
+  { from = "prep.iteration.number", env = "FEATURE_ROUND" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.brief = { path = "/out/brief", kind = "tree" }
+
+# ── Planning loop (nested in each feature round) ─────────────────────
+[ritual.summon.plan]                   # inner loop entry
+command = ["/bin/sh", "-c", "mkdir -p out/draft; cat in/draft/*.md > out/draft/plan.md; printf 'Plan round %s\\n' \"$PLAN_ROUND\" >> out/draft/plan.md; if [ -f in/last-check.md ]; then cat in/last-check.md >> out/draft/plan.md; fi"]
+max_visits = { from = "invocation.plan_rounds" }
+again = { producer = "plan_check", outcome = "revise" }
+# `plan.state.draft` is the draft this visit starts from; `plan.draft` is the one it writes.
+state.draft = { kind = "tree", initial = "prep.brief", previous = "plan.draft" }
+input = [
+  { from = "plan.state.draft", target = "/in/draft", access = "read" },
+  # `plan_check` runs after `plan`, so this is the previous planning visit's
+  # notes: why this visit revises. Absent on visit 1 of every feature round.
+  { from = "plan_check.notes", target = "/in/last-check.md", access = "read", optional = true },
+  { from = "plan.iteration.number", env = "PLAN_ROUND" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.draft = { path = "/out/draft", kind = "tree" }
+
+[ritual.summon.plan_check]             # gate: "is the plan ready?"
+# Scripted: a first draft is sent back once; a second draft is ready.
+command = ["/bin/sh", "-c", "if grep -q '^Plan round [2-9]' in/draft/plan.md; then printf 'Ready.\\n' > out/notes.md; else printf 'Revise: name the tests.\\n' > out/notes.md; exit 10; fi"]
+input = [{ from = "plan.draft", target = "/in/draft", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.notes = { path = "/out/notes.md", kind = "file" }
+outcomes.ready = { exit = 0 }
+outcomes.revise = { exit = 10 }
+
+# ── Implementation loop (nested in each feature round) ───────────────
+[ritual.summon.implement]              # inner loop entry
+command = ["/bin/sh", "-c", "mkdir -p out/work; cp -R in/work/. out/work/; chmod -R u+w out/work; cp in/plan/plan.md out/work/PLAN.md; printf '%s\\n' \"$ATTEMPT\" > out/work/attempt"]
+max_visits = { from = "invocation.impl_rounds" }
+# Visit 1: planning said ready, or planning ran out of rounds (then `plan.draft` is the last draft).
+when = { any = [{ producer = "plan_check", outcome = "ready" }, { exhausted = "plan" }] }
+# Later visits: the tests failed, or the code reviews asked for changes.
+again = { any = [{ producer = "test_shards", outcome = "fail" }, { producer = "code_reviews", outcome = "changes" }] }
+# Each feature round re-implements from the captured project. Carrying work
+# across feature rounds would be a `prep` state.
+state.work = { kind = "tree", initial = "project.capture", previous = "implement.work" }
+input = [
+  { from = "implement.state.work", target = "/in/work", access = "read" },
+  { from = "plan.draft", target = "/in/plan", access = "read" },
+  # Why this visit is a retry. These producers run after `implement`, so each
+  # resolves to the most recent such fact in this feature round: usually the
+  # previous visit's, an earlier visit's if the previous one did not produce
+  # it, and absent on visit 1.
+  { from = "test_shards.disposition", target = "/in/last-tests.json", access = "read", optional = true },
+  { from = "unit_tests.report", target = "/in/last-unit.txt", access = "read", optional = true },
+  { from = "integration_tests.report", target = "/in/last-integration.txt", access = "read", optional = true },
+  { from = "e2e_tests.report", target = "/in/last-e2e.txt", access = "read", optional = true },
+  { from = "code_reviews.disposition", target = "/in/last-reviews.json", access = "read", optional = true },
+  { from = "implement.iteration.number", env = "ATTEMPT" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.work = { path = "/out/work", kind = "tree" }
+
+# A failing suite is an answer, not an execution failure: each suite claims
+# exit 1 as `fail`. Scripted: the integration suite fails on attempt 1.
+[ritual.summon.unit_tests]
+command = ["/bin/sh", "-c", "printf 'unit: pass\\n' > out/report.txt"]
+input = [{ from = "implement.work", target = "/in/work", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report.txt", kind = "file" }
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+
+[ritual.summon.integration_tests]
+command = ["/bin/sh", "-c", "if [ \"$(cat in/work/attempt)\" -lt 2 ]; then printf 'integration: fail\\n' > out/report.txt; exit 1; fi; printf 'integration: pass\\n' > out/report.txt"]
+input = [{ from = "implement.work", target = "/in/work", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report.txt", kind = "file" }
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+
+[ritual.summon.e2e_tests]              # expensive
+command = ["/bin/sh", "-c", "printf 'e2e: pass\\n' > out/report.txt"]
+input = [{ from = "implement.work", target = "/in/work", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report.txt", kind = "file" }
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+
+# A cohort gate with execution control. Consumers see only the group's
+# outcome, so cancellation timing never changes what is admitted next.
+[ritual.group.test_shards]
+members = ["unit_tests", "integration_tests", "e2e_tests"]
+fail-fast = { stop-on = ["fail", { disposition = ["execution_failed", "contract_failed"] }] }
+outcomes.pass = { all = "pass" }
+outcomes.fail = "stopped"
+
+# ── Code review: a static group until Expansion lands ────────────────
+# Scripted: the core reviewer asks for changes on attempt 2 and approves on
+# attempt 3.
+[ritual.summon.review_api]
+command = ["/bin/sh", "-c", "printf 'api: approve\\n' > out/notes.md"]
+when = { producer = "test_shards", outcome = "pass" }
+input = [{ from = "implement.work", target = "/in/work", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.notes = { path = "/out/notes.md", kind = "file" }
+outcomes.approve = { exit = 0 }
+outcomes.changes = { exit = 10 }
+
+[ritual.summon.review_core]
+command = ["/bin/sh", "-c", "if [ \"$(cat in/work/attempt)\" -lt 3 ]; then printf 'core: split the greeting from its translations\\n' > out/notes.md; exit 10; fi; printf 'core: approve\\n' > out/notes.md"]
+when = { producer = "test_shards", outcome = "pass" }
+input = [{ from = "implement.work", target = "/in/work", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.notes = { path = "/out/notes.md", kind = "file" }
+outcomes.approve = { exit = 0 }
+outcomes.changes = { exit = 10 }
+
+# A cohort gate without execution control: both reviews run to completion.
+[ritual.group.code_reviews]
+members = ["review_api", "review_core"]
+outcomes.approved = { all = "approve" }
+outcomes.changes = { fewer-than = "100%", of = "approve" }   # a crashed review counts as not approving
+
+# ── Outer gate ───────────────────────────────────────────────────────
+[ritual.summon.review]                 # gate: "is the feature acceptable?"
+command = ["/bin/sh", "-c", "if [ \"$FEATURE_ROUND\" -lt \"$ACCEPT_ROUND\" ]; then printf '\"round %s: also greet in a third language\"' \"$FEATURE_ROUND\" > out/feedback.json; printf '{\"accept\":false}' > out/decision.json; exit 10; fi; printf '{\"accept\":true}' > out/decision.json"]
+when = { producer = "code_reviews", outcome = "approved" }
+input = [
+  { from = "review_api.notes", target = "/in/reviews/api.md", access = "read" },
+  { from = "review_core.notes", target = "/in/reviews/core.md", access = "read" },
+  { from = "implement.work", target = "/in/work", access = "read" },
+  { from = "plan.draft", target = "/in/plan", access = "read" },
+  { from = "prep.iteration.number", env = "FEATURE_ROUND" },
+  { from = "invocation.accept_round", env = "ACCEPT_ROUND" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.decision = { path = "/out/decision.json", kind = "json", shape = { type = "object", fields = { accept = { type = "boolean" } } } }
+slots.feedback = { path = "/out/feedback.json", kind = "json", shape = { type = "string", max_bytes = 4096 } }
+outcomes.accept = { exit = 0 }
+# `feedback` is required only with `revise`: it is the next round's state.
+outcomes.revise = { exit = 10, slots = ["feedback"] }
+
+[ritual.summon.deliver]
+command = ["/bin/sh", "-c", "cat in/work/PLAN.md; printf 'Delivered attempt %s' \"$(cat in/work/attempt)\""]
+when = { producer = "review", outcome = "accept" }
+input = [{ from = "implement.work", target = "/in/work", access = "read" }]
+
+[ritual.summon.escalate]
+command = ["/bin/sh", "-c", "printf 'Implementation ran out of attempts.\\n'; cat in/tests.json"]
+when = { exhausted = "implement" }
+input = [
+  # The latest of each in this feature round: the final visit's if it ran
+  # there, or an earlier visit's if the final one never ran it.
+  { from = "implement.work", target = "/in/work", access = "read" },
+  { from = "test_shards.disposition", target = "/in/tests.json", access = "read" },
+  { from = "unit_tests.report", target = "/in/unit.txt", access = "read", optional = true },
+  { from = "integration_tests.report", target = "/in/integration.txt", access = "read", optional = true },
+  { from = "e2e_tests.report", target = "/in/e2e.txt", access = "read", optional = true },
+  { from = "review_api.notes", target = "/in/reviews/api.md", access = "read", optional = true },
+  { from = "review_core.notes", target = "/in/reviews/core.md", access = "read", optional = true },
+]
+# Outer exhaustion (`prep` out of feature rounds) is handled by nothing, so it
+# ends as an `exhausted` leaf.

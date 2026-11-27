@@ -19,6 +19,20 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** The owed reclamation change contradicts existing tests that may not be edited without the owner.
 - **Status:** Completed (2026-11-25): the owner approved typed reclamation for the three families, and the contradicting assertion now expects the concurrent run to succeed.
 
+## Examples waiting on 0.6 runtime features (2026-11-27)
+- **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` item 8.2; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-27 phase 8 entry).
+- **What remains:**
+  - *Value selectors.* `examples/bounded-review` (§2.2) and `examples/feature-loop` (§2.3) claim exit codes for their gate labels (`outcomes.done = { exit = 0 }`, `outcomes.revise = { exit = 10 }`), because `giwri awaken` refuses value-selector outcome contracts. When it runs them, select the labels from the gates' JSON verdicts as the specimens do, and drop the examples' notes about it.
+  - *Fan-out.* `examples/feature-loop` reviews with a static group (`review_api`, `review_core`, group `code_reviews`) where §2.3 has `split`, the `code_reviews` Expansion and the `code_review_results` Gather. Restore them when runtime Expansion/Gather lands.
+- **Why deferred:** Both are runtime features outside phase 8; the examples keep the specimens' control flow without them.
+- **Status:** Pending
+
+## `--events` and a GraphInstance handle for 0.6 runs (2026-11-27)
+- **Deferred from:** phase 8 of `agent-plans/2026-11-07-consumer-declared-admission.md` (found while migrating the examples); decision log 2026-11-27 phase 8 entry.
+- **What remains:** `giwri awaken --events` on a 0.6.0 Ritual writes no NDJSON events: the consumer driver (`awaken_command/consumer.rs`) never receives the events writer, so the flag is silently ignored. The awaken payload names no GraphInstance either. Every example README used `--events` to find Waking and GraphInstance ids; they now go through the `--json` outcome's leaves and `giwri why activation`, which names both. Decide whether 0.6 emits the 0.5.1 event kinds (`waking_terminal`, `boundary_terminal`) plus admission events, or refuses `--events` until it does. Separately, `why activation` takes a bare UUID while every outcome `fact` is a typed `activation:<uuid>` id, so a leaf cannot be pasted back as given.
+- **Why deferred:** It is a CLI-surface decision for the owner (plan item 7.1 territory), not an example migration.
+- **Status:** Pending
+
 ## IDE graph view of Ritual topology and runs (2026-11-07)
 - **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` §7.4, which defines the static topology document and the runtime overlay document as versioned `giwri-protocol` contracts.
 - **What remains:**
@@ -26,6 +40,7 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
   - The runtime overlay on that graph: the visit tree, live classes, resolved inputs, and leaves.
   - Layout belongs to the view.
   - Optionally, later: streaming overlay updates instead of re-reading a snapshot.
+  - *Added 2026-11-27 (phase 8):* the existing desktop viewer still renders the producer-routed static plan (`giwri_cli::load` + `inspect_payload`), which refuses a 0.6.0 Ritual. Since every shipped example is 0.6.0, `scripts/desktop-screenshot.sh` photographs the frozen 0.5.1 copy `crates/giwri-cli/tests/fixtures/legacy-0.5.1/boundary-summons.toml`. When the view renders the static topology document, point the screenshot back at `examples/boundary-summons/ritual.toml` (and the workflow's path filter with it).
 - **Why deferred:** The engine has to compute and publish the topology first, and that is what the admission plan does. The view is a consumer of the contract and adds no control semantics. Building it before the contract and the scheduler land would mean rendering a model that doesn't exist yet.
 - **Status:** Pending
 

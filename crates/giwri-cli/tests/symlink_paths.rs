@@ -10,6 +10,9 @@ mod unix {
     use std::fs;
     use tempfile::TempDir;
 
+    // A 0.5.1 Ritual: `ritual track` records only the producer-routed surface
+    // until a 0.6 normalized-definition identity exists (`schema_not_executable`
+    // otherwise). Move this to 0.6.0 when `ritual record` accepts it.
     const BASE: &str = concat!(
         "giwri_schema = \"0.5.1\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",

@@ -1,8 +1,12 @@
-giwri_schema = "0.5.1"
+giwri_schema = "0.6.0"
+
+# The review loop of the consumer-declared admission plan (§2.2). No Summon
+# names a successor: each one declares what it reads and, where it needs
+# one, the condition under which it runs. The scheduler computes the rest.
 
 [ritual]
 name = "bounded-review"
-entries = ["review"]
+entries = ["prepare"]
 default-runtime = "local"
 
 [ritual.runtime.local]
@@ -12,18 +16,36 @@ kind = "json"
 shape = { type = "integer", min = 1, max = 10 }
 default = 3
 
-[ritual.summon.review]
+# The round on which `decide` first says `done`. Set it above `max_rounds`
+# to run the loop out of rounds and watch `report` claim the exhaustion.
+[ritual.argument.approve_round]
+kind = "json"
+shape = { type = "integer", min = 1, max = 10 }
+default = 3
+
+[ritual.summon.prepare]
+command = ["/bin/sh", "-c", "mkdir -p out/plan; cp in/project/plan.md out/plan/plan.md"]
+input = [{ from = "project.capture", target = "/in/project", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.plan = { path = "/out/plan", kind = "tree" }
+
+[ritual.summon.review]                 # loop entry
 command = ["/bin/sh", "-c", "printf 'Review round %s\\n' \"$ROUND\" > out/notes.txt; cat in/plan/plan.md >> out/notes.txt"]
 max_visits = { from = "invocation.max_rounds" }
-carry.plan = { kind = "tree", first = "project.capture", next = "fold.plan" }
+# Visit 1 runs when its inputs resolve: here `prepare.plan`, through `initial`.
+# Visit n+1 runs when `again` held on visit n AND visit n's `fold.plan` exists.
+again = { producer = "decide", outcome = "revise" }
+# `review.state.plan` is the plan this visit RECEIVES. It is not an output of `review`.
+state.plan = { kind = "tree", initial = "prepare.plan", previous = "fold.plan" }
 input = [
-  { from = "visit.plan", target = "/in/plan", access = "read" },
-  { from = "visit.number", env = "ROUND" },
+  { from = "review.state.plan", target = "/in/plan", access = "read" },
+  { from = "review.iteration.number", env = "ROUND" },
 ]
 binding = [{ kind = "create", path = "/out/" }]
 slots.notes = { path = "/out/notes.txt", kind = "file" }
-policy.resolved = ["summarize", "check"]
 
+# `summarize` and `check` both read this visit's notes, so they run in
+# parallel. Neither names the other, and `review` names neither.
 [ritual.summon.summarize]
 command = ["/bin/sh", "-c", "sed -n '1,2p' in/notes.txt > out/summary.txt"]
 input = [{ from = "review.notes", target = "/in/notes.txt", access = "read" }]
@@ -36,35 +58,43 @@ input = [{ from = "review.notes", target = "/in/notes.txt", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.findings = { path = "/out/findings.txt", kind = "file" }
 
-[ritual.summon.decide]
-command = ["/bin/sh", "-c", "if [ \"$ROUND\" -lt \"$MAX_ROUNDS\" ]; then verdict=revise; else verdict=done; fi; printf '{\"verdict\":\"%s\",\"round\":%s}\\n' \"$verdict\" \"$ROUND\" > out/assessment.json"]
+[ritual.summon.decide]                 # gate: "is the plan done?"
+# A gate answers with an outcome label. The plan's §2.2 selects the label
+# from `assessment.verdict` with a value selector; the runtime does not run
+# value selectors yet, so this gate claims its exit code instead and still
+# writes the same assessment.
+command = ["/bin/sh", "-c", "if [ \"$ROUND\" -lt \"$APPROVE_ROUND\" ]; then verdict=revise; else verdict=done; fi; printf '{\"verdict\":\"%s\",\"round\":%s,\"of\":%s}\\n' \"$verdict\" \"$ROUND\" \"$MAX_ROUNDS\" > out/assessment.json; test \"$verdict\" = done || exit 10"]
 input = [
   { from = "summarize.summary", target = "/in/summary.txt", access = "read" },
   { from = "check.findings", target = "/in/findings.txt", access = "read" },
-  { from = "visit.number", env = "ROUND" },
-  { from = "visit.max_visits", env = "MAX_ROUNDS" },
+  { from = "review.iteration.number", env = "ROUND" },
+  { from = "review.iteration.max_visits", env = "MAX_ROUNDS" },
+  { from = "invocation.approve_round", env = "APPROVE_ROUND" },
 ]
 binding = [{ kind = "create", path = "/out/" }]
-slots.assessment = { path = "/out/assessment.json", kind = "json", shape = { type = "object", fields = { verdict = { type = "enum", values = ["revise", "done"] }, round = { type = "integer", min = 1, max = 100 } } } }
-route = [
-  { when = { output = "assessment.verdict", eq = "revise" }, to = ["fold"] },
-  { when = { output = "assessment.verdict", eq = "done" }, to = ["report"] },
-]
+slots.assessment = { path = "/out/assessment.json", kind = "json", shape = { type = "object", fields = { verdict = { type = "enum", values = ["revise", "done"] }, round = { type = "integer", min = 1, max = 10 }, of = { type = "integer", min = 1, max = 10 } } } }
+outcomes.revise = { exit = 10 }
+outcomes.done = { exit = 0 }
 
 [ritual.summon.fold]
 command = ["/bin/sh", "-c", "mkdir -p out/plan; cat in/plan/plan.md > out/plan/plan.md; printf '\\nRevision: round %s\\n' \"$ROUND\" >> out/plan/plan.md"]
+# Continuation-only: its output feeds only the next visit, so it is not
+# admitted on the final visit, even when `decide` says `revise`.
+when = { producer = "decide", outcome = "revise" }
 input = [
-  { from = "visit.plan", target = "/in/plan", access = "read" },
+  { from = "review.state.plan", target = "/in/plan", access = "read" },
   { from = "decide.assessment", target = "/in/assessment.json", access = "read" },
-  { from = "visit.number", env = "ROUND" },
+  { from = "review.iteration.number", env = "ROUND" },
 ]
 binding = [{ kind = "create", path = "/out/" }]
 slots.plan = { path = "/out/plan", kind = "tree" }
-policy.resolved = ["review"]
 
 [ritual.summon.report]
 command = ["/bin/sh", "-c", "printf '%s\\n' 'Final reviewed plan:'; cat in/plan/plan.md; cat in/assessment.json"]
+# The loop's exit: a `done` verdict, or the loop running out of rounds.
+when = { any = [{ producer = "decide", outcome = "done" }, { exhausted = "review" }] }
 input = [
-  { from = "visit.plan", target = "/in/plan", access = "read" },
+  # The plan the deciding visit reviewed. On exhaustion, the final visit's plan.
+  { from = "review.state.plan", target = "/in/plan", access = "read" },
   { from = "decide.assessment", target = "/in/assessment.json", access = "read" },
 ]

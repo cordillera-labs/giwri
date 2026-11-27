@@ -650,7 +650,7 @@ fn every_reference_in_a_document_resolves() {
 
 #[test]
 fn an_earlier_schema_has_no_topology() {
-    let source = include_str!("../../tests/fixtures/recurrence-exhaustion.toml");
+    let source = include_str!("../../tests/fixtures/legacy-0.5.1/recurrence-exhaustion.toml");
     let output = graph(source, &["--json"]);
     assert_eq!(output.code, ExitCode::from(1));
     let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();

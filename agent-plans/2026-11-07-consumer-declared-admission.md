@@ -1416,8 +1416,10 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 
 ### Phase 8 — Examples and migration
 
-- [ ] 8.1 Migrate every example Ritual and fixture, and the landed recurrence and exhaustion tests, including `recurrence_ceiling_closes_the_requested_back_edge_without_a_next_waking` as the unhandled-exhaustion case.
-- [ ] 8.2 Replace the bounded-review example with §2.2, and add §2.3 without its fan-out until Expansion lands.
+- [x] 8.1 Migrate every example Ritual and fixture, and the landed recurrence and exhaustion tests, including `recurrence_ceiling_closes_the_requested_back_edge_without_a_next_waking` as the unhandled-exhaustion case.
+  - Done (2026-11-27, PR 157 slice 3a): all six `examples/` Rituals are 0.6.0; `tests/fixtures/recurrence-exhaustion.toml` and the recurrence, exhaustion, fan-out/join/state, boundary and fractional-outcome CLI tests run on 0.6.0. The 0.5.1 integration coverage that reads routed histories is isolated in `giwri-cli/tests/legacy_routed_history.rs` over frozen copies in `tests/fixtures/legacy-0.5.1/`; the 0.5.1-path unit tests keep their inline Rituals and go with that path in 6.6. Per-test dispositions and the remaining 0.5.1 dependencies are in the decision log's 2026-11-27 phase 8 entry.
+- [x] 8.2 Replace the bounded-review example with §2.2, and add §2.3 without its fan-out until Expansion lands.
+  - Done (2026-11-27, PR 157 slice 3a): `examples/bounded-review` is §2.2 and `examples/feature-loop` is §2.3 with a static review group. Both gates claim exit codes because value selectors do not run yet (`DEFERRED.md`, "Examples waiting on 0.6 runtime features").
 
 ### Phase 9 — Validation
 

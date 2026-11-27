@@ -107,7 +107,7 @@ command = ["true"]
 #[test]
 fn next_loop_carries_refuses_missing_resolution_or_output_slot() {
     with_engine(
-        include_str!("../../../../examples/bounded-review/ritual.toml"),
+        include_str!("../../tests/fixtures/legacy-0.5.1/bounded-review.toml"),
         |engine| {
             let entry = Name::new("review").unwrap();
             let carry_name = Name::new("plan").unwrap();

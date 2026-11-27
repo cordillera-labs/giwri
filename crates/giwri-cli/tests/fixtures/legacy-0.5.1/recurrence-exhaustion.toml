@@ -1,0 +1,31 @@
+# Legacy 0.5.1 (producer-routed) Ritual, kept only for tests of the 0.5.1
+# path and of reading the histories it records. It is not a shipped example.
+# Plan item 6.6 removes it with that path; see the consumer-admission
+# decision log, 2026-11-27 phase 8 entry.
+
+giwri_schema = "0.5.1"
+
+[ritual]
+name = "recurrence-exhaustion"
+entries = ["iterate"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 2, max = 2 }
+default = 2
+
+# The back edge is deliberately always selected.  At visit two the scheduler
+# must retain that requested edge as an Exhausted terminal occurrence instead
+# of admitting a third iterate Activation.
+[ritual.summon.iterate]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+policy.resolved = ["again"]
+
+[ritual.summon.again]
+command = ["true"]
+after = ["iterate"]
+policy.resolved = ["iterate"]

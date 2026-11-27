@@ -18,6 +18,15 @@ a 0.6.0 document with `schema_not_executable`. `giwri validate` reports no `norm
 `elaborated_graph` identity for it, because the canonical records they name are
 not defined yet. `giwri.toml` is still a 0.5.1 document.
 
+The shipped examples (`examples/`) are written on the 0.6.0 surface, and
+`giwri awaken` runs each of them. `bounded-review` is the plan's §2.2 review
+loop and `feature-loop` its §2.3 feature loop. Because the runtime does not
+run value selectors yet, their gates claim exit codes for their outcome labels
+instead of selecting them from a JSON verdict, and `feature-loop` reviews with
+a static group where the specimen fans out through an Expansion. The 0.5.1
+sections and worked example below remain the description of the
+producer-routed surface until plan item 2.2 replaces them.
+
 In that surface, a consumer's required inputs and optional `when` predicate
 declare admission. A loop entry declares `max_visits`, `again`, and optional
 `state.<name>` with `initial` and `previous` sources. Previous-visit inputs
@@ -636,7 +645,7 @@ input = [
 
 ## Worked example
 
-The worked example below uses the latest accepted `0.5.1` / Ritual `0.3.2` mapping while illustrating the boundary shape the release surface exists for: a later explicit Capture re-observes mutable project state after the report is built, a Vigil inspects both immutable values, and only then does a safe Publish apply the report to the project's mutable `published/` destination. The Publish declares no slots, so nothing downstream reads the published files back as a graph value.
+The worked example below uses the producer-routed `0.5.1` / Ritual `0.3.2` mapping (the shipped `examples/boundary-summons` is the same boundary shape on the 0.6.0 surface) while illustrating the boundary shape the release surface exists for: a later explicit Capture re-observes mutable project state after the report is built, a Vigil inspects both immutable values, and only then does a safe Publish apply the report to the project's mutable `published/` destination. The Publish declares no slots, so nothing downstream reads the published files back as a graph value.
 
 ```toml
 giwri_schema = "0.5.1"

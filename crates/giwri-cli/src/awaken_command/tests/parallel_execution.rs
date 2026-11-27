@@ -289,27 +289,24 @@ fn bounded_recurrence_records_and_advances_an_invocation_seeded_carry() {
     ));
 }
 
+/// The producer-routed (0.5.1) bounded-review specimen: legacy-path
+/// coverage until plan item 6.6 removes that path.
 #[test]
-fn shipped_bounded_review_runs_through_the_instrumented_library_engine() {
+fn legacy_bounded_review_runs_through_the_instrumented_library_engine() {
     let project = project();
     fs::write(
         project.path().join("giwri.toml"),
-        include_str!("../../../../../examples/bounded-review/giwri.toml"),
+        "giwri_schema = \"0.5.1\"\n[project]\nid = \"0192b000-0000-7000-8000-00000000000b\"\nname = \"bounded-review\"\n[capture]\ninclude = [\"ritual.toml\", \"plan.md\"]\n",
     )
     .unwrap();
     fs::write(
         project.path().join("ritual.toml"),
-        include_str!("../../../../../examples/bounded-review/ritual.toml"),
-    )
-    .unwrap();
-    fs::write(
-        project.path().join("README.md"),
-        include_str!("../../../../../examples/bounded-review/README.md"),
+        include_str!("../../../tests/fixtures/legacy-0.5.1/bounded-review.toml"),
     )
     .unwrap();
     fs::write(
         project.path().join("plan.md"),
-        include_str!("../../../../../examples/bounded-review/plan.md"),
+        "# Initial plan\n\nRisk: the initial plan needs review before publication.\n",
     )
     .unwrap();
     let ritual_path = project.path().join("ritual.toml");
@@ -325,7 +322,7 @@ fn shipped_bounded_review_runs_through_the_instrumented_library_engine() {
         None,
         &mut Vec::new(),
     )
-    .expect("the shipped bounded-review example runs in-process");
+    .expect("the legacy bounded-review specimen runs in-process");
 
     assert!(success, "the example resolves through its terminal route");
     assert!(payload.visits.iter().any(|visit| visit.summon == "review"));

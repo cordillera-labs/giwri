@@ -5,10 +5,10 @@ from an OCI image, not from this host.
 
 ```sh
 cd examples/hermetic-hello
-giwri awaken ritual.toml
+giwri awaken ritual.toml --unlinked
 ```
 
-Expected: `awakened: 1/1 summon(s) resolved`. The first run pulls
+Expected: `ritual succeeded: 1 successes out of 1 terminal occurrences`. The first run pulls
 `busybox:latest`, records an authoritative `RuntimeResolution` before any
 registry traffic, verifies and materializes the rootfs into the local engine
 cache, and only then authorizes the Waking. Later runs reuse the materialized
@@ -29,7 +29,8 @@ The harvested `report.txt` (a `file-content` object under
 ## Ask the history
 
 ```sh
-giwri awaken ritual.toml --events   # note the waking id on the terminal line
+giwri --json awaken ritual.toml --unlinked   # the outcome's leaf names the Activation
+giwri why activation <activation-uuid>        # names the Waking that resolved it
 giwri why waking <waking-id>
 ```
 

@@ -405,7 +405,9 @@ mod tests {
     /// bump that regenerates every test fixture would otherwise rot them
     /// silently: nothing else in the workspace reads them. Every
     /// `examples/*/ritual.toml` must load — parse, carry canonical domain
-    /// identities, and validate as a graph — at the current schema.
+    /// identities, and validate as a graph — at the current schema, which
+    /// for an authored Ritual is the consumer-declared `0.6.0` surface: no
+    /// shipped example may demonstrate the producer-routed one.
     #[test]
     fn every_shipped_example_loads_at_the_current_schema() {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -421,12 +423,15 @@ mod tests {
             if !ritual.is_file() {
                 continue;
             }
-            let outcome = load(&ritual);
+            let outcome = load_for_validation(&ritual);
             let description = format!(
                 "{} must load at the current schema: {outcome:?}",
                 ritual.display()
             );
-            assert!(outcome.is_ok(), "{description}");
+            assert!(
+                matches!(outcome, Ok(Validated::ConsumerDeclared(_))),
+                "{description}"
+            );
             // Each example ships as an initialized project, and its marker
             // must stay a configuration the current schema accepts.
             let configuration = ritual.with_file_name("giwri.toml");
@@ -462,7 +467,7 @@ mod tests {
             loaded += 1;
         }
         assert!(
-            loaded >= 3,
+            loaded >= 6,
             "the shipped examples were found and loaded, not silently skipped: {loaded}"
         );
     }

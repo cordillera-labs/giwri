@@ -67,7 +67,11 @@ fixture_dir=''
 if [[ "$surface" == "viewer" || "$surface" == "viewer-subdued" || "$surface" == "viewer-deranged" || "$surface" == "viewer-inspector" || "$surface" == "viewer-static-plan" || "$surface" == "selection" || "$surface" == "selection-subdued" ]]; then
     fixture_dir="$runtime_dir/viewer-project"
     mkdir -p "$fixture_dir"
-    cp "$repo_root/examples/boundary-summons/ritual.toml" "$fixture_dir/ritual.toml"
+    # The viewer renders the producer-routed (0.5.1) static plan, and the
+    # shipped examples are consumer-declared (0.6.0) now, so it photographs
+    # the frozen 0.5.1 copy of the boundary example until the desktop view
+    # renders the 0.6 topology document (plan §7.4; DEFERRED.md).
+    cp "$repo_root/crates/giwri-cli/tests/fixtures/legacy-0.5.1/boundary-summons.toml" "$fixture_dir/ritual.toml"
     cat >"$fixture_dir/giwri.toml" <<'EOF'
 giwri_schema = "0.5.1"
 

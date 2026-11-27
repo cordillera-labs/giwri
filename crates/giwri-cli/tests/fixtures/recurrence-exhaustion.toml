@@ -1,4 +1,4 @@
-giwri_schema = "0.5.1"
+giwri_schema = "0.6.0"
 
 [ritual]
 name = "recurrence-exhaustion"
@@ -12,15 +12,16 @@ kind = "json"
 shape = { type = "integer", min = 2, max = 2 }
 default = 2
 
-# The back edge is deliberately always selected.  At visit two the scheduler
-# must retain that requested edge as an Exhausted terminal occurrence instead
-# of admitting a third iterate Activation.
+# `again` always holds. At visit two the budget is spent: the scheduler
+# records an `Exhaustion` when `request` settles instead of admitting a
+# third `iterate` visit, and nothing claims it, so the run ends in an
+# `exhausted` leaf.
 [ritual.summon.iterate]
 command = ["true"]
 max_visits = { from = "invocation.rounds" }
-policy.resolved = ["again"]
+again = { producer = "request", outcome = "again" }
 
-[ritual.summon.again]
+[ritual.summon.request]
 command = ["true"]
 after = ["iterate"]
-policy.resolved = ["iterate"]
+outcomes.again = { exit = 0 }

@@ -11,7 +11,7 @@ on:
     # that is accepted, not overlooked.
     paths:
       - 'apps/giwri-desktop/**'
-      - 'examples/boundary-summons/**'
+      - 'crates/giwri-cli/tests/fixtures/legacy-0.5.1/boundary-summons.toml'
       - 'scripts/desktop-screenshot.sh'
       - 'scripts/desktop-check.sh'
       - 'scripts/retire-superseded-artifacts.sh'

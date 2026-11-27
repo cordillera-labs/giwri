@@ -2,16 +2,19 @@
 
 Each directory holds one complete Ritual document and a README explaining what
 it demonstrates, how to run it, and which questions to ask the recorded history
-afterward. The walkthroughs that share project state are ordered; `bounded-review`
-is standalone.
+afterward. Every example is written on the consumer-declared `0.6.0` surface:
+a Summon declares what it reads and when it runs, and no Summon names its
+successors. The walkthroughs that share project state are ordered;
+`bounded-review` and `feature-loop` are standalone.
 
 | Example | Demonstrates |
 |---|---|
-| [`bounded-review/`](bounded-review/) | An invocation-bounded plan-review loop with parallel review branches, a typed join, evaluator routing, and visit-scoped carried state |
+| [`bounded-review/`](bounded-review/) | An invocation-bounded review loop: loop state selected by the engine, parallel branches joined by their consumer, a gate's outcome labels admitting the next visit or the exit, a continuation-only Summon, and a handled exhaustion |
+| [`feature-loop/`](feature-loop/) | Three nested loops with fresh budgets per outer round, a fail-fast test group, a review group with count outcomes, previous-visit inputs, and handled and unhandled exhaustion |
 | [`hermetic-hello/`](hermetic-hello/) | An OCI-realized Runtime executing under the real sandbox, with retained provenance |
 | [`secret-delivery/`](secret-delivery/) | A declared payload secret resolved through engine-private authority, and the truthful refusal when none is configured |
 | [`least-authority/`](least-authority/) | Three Runtimes with three authority envelopes: each Summon receives only what its own Runtime declares |
-| [`boundary-summons/`](boundary-summons/) | The 0.3.0 mutable/immutable boundary: instance `project.capture` feeds ordinary work, a later explicit Capture re-observes mutable state, a Vigil checks the selected immutable artifact, and Publish is a no-Waking sink |
+| [`boundary-summons/`](boundary-summons/) | The mutable/immutable boundary: instance `project.capture` feeds ordinary work, a later explicit Capture re-observes mutable state, a Vigil checks the selected immutable artifact, and Publish is a no-Waking sink |
 
 The Boundary Summons example is intentionally causal rather than merely a
 syntax sampler. The graph distinguishes the GraphInstance admission snapshot
@@ -45,17 +48,26 @@ version control finds its repository. Each example accumulates its own
 durable history in a local `.giwri/` you can inspect, and delete,
 independently.
 
+No example is a tracked Ritual, and a `0.6.0` Ritual cannot be recorded as a
+revision yet, so each run answers the history-association question with
+`--unlinked`. Run interactively without it, `giwri awaken` asks.
+
 ## Asking about what happened
 
 Every example ends with recorded history, and the point of GIWRI is that the
 history answers questions:
 
 ```sh
-giwri awaken ritual.toml --events        # one NDJSON line per authoritative fact
-giwri why waking <waking-id>             # everything one attempt's records say
-giwri why runtime-resolution <record-id> # what one provider operation recorded
+giwri --json awaken ritual.toml --unlinked        # the outcome names every leaf and the fact it is a leaf of
+giwri why activation <activation-uuid>            # how it was admitted, what it read, which Waking resolved it
+giwri report 'graph_instance:<uuid>'              # the recorded outcome, named by `why activation`
+giwri why graph-instance 'graph_instance:<uuid>'  # every Activation and Waking of the run
+giwri why waking <waking-id>                      # everything one attempt's records say
+giwri why runtime-resolution <record-id>          # what one provider operation recorded
 ```
 
-The Waking and resolution identities appear in the `--events` stream and in
-`why waking` output. Nothing in these reports is reconstructed from the live
-run: it is all read back from the durable records.
+`why activation` takes the bare UUID of an `activation:<uuid>` leaf. A
+`0.6.0` run does not write the `--events` stream yet, so the outcome's leaves
+and `why activation` are the way in. Nothing in these reports is
+reconstructed from the live run: it is all read back from the durable
+records.

@@ -10,11 +10,12 @@ Run it with no secret configured:
 
 ```sh
 cd examples/secret-delivery
-giwri awaken ritual.toml
+giwri awaken ritual.toml --unlinked
 ```
 
-Expected: `0/1 summon(s) resolved`, with the live reason inline —
-`greet (execution_failed: the required secret 'api' could not be delivered: …)`.
+Expected: `ritual failed: 0/1 terminal occurrences succeeded`, with the live
+reason inline — `greet (execution_failed: the required secret 'api' could not
+be delivered: …)`.
 This is a **known** result: the Waking exists, the payload never launched, and
 the durable record says so under the registered `secret_unresolved` detail
 code. No fabricated exit status, no ambiguity.
@@ -26,10 +27,10 @@ environment `giwri` itself was invoked with — an explicit selection, never an
 ambient search:
 
 ```sh
-EXAMPLE_TOKEN=open-sesame giwri awaken ritual.toml --secret api=EXAMPLE_TOKEN
+EXAMPLE_TOKEN=open-sesame giwri awaken ritual.toml --unlinked --secret api=EXAMPLE_TOKEN
 ```
 
-Expected: `1/1 summon(s) resolved`, and the harvested `witness.txt` reads
+Expected: `ritual succeeded: 1 successes out of 1 terminal occurrences`, and the harvested `witness.txt` reads
 `delivered` — the payload saw `$API_KEY`, and the value itself appears in no
 record, no environment provenance, and no artifact.
 
@@ -41,6 +42,7 @@ variable `GIWRI_SECRET_FILE_API`.
 ## Ask the history
 
 ```sh
+giwri why activation <activation-uuid>   # the leaf of `giwri --json awaken`; names its Waking
 giwri why waking <waking-id>
 ```
 

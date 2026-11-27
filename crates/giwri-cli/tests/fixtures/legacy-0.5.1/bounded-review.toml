@@ -1,0 +1,75 @@
+# Legacy 0.5.1 (producer-routed) Ritual, kept only for tests of the 0.5.1
+# path and of reading the histories it records. It is not a shipped example.
+# Plan item 6.6 removes it with that path; see the consumer-admission
+# decision log, 2026-11-27 phase 8 entry.
+
+giwri_schema = "0.5.1"
+
+[ritual]
+name = "bounded-review"
+entries = ["review"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.argument.max_rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 10 }
+default = 3
+
+[ritual.summon.review]
+command = ["/bin/sh", "-c", "printf 'Review round %s\\n' \"$ROUND\" > out/notes.txt; cat in/plan/plan.md >> out/notes.txt"]
+max_visits = { from = "invocation.max_rounds" }
+carry.plan = { kind = "tree", first = "project.capture", next = "fold.plan" }
+input = [
+  { from = "visit.plan", target = "/in/plan", access = "read" },
+  { from = "visit.number", env = "ROUND" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.notes = { path = "/out/notes.txt", kind = "file" }
+policy.resolved = ["summarize", "check"]
+
+[ritual.summon.summarize]
+command = ["/bin/sh", "-c", "sed -n '1,2p' in/notes.txt > out/summary.txt"]
+input = [{ from = "review.notes", target = "/in/notes.txt", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.summary = { path = "/out/summary.txt", kind = "file" }
+
+[ritual.summon.check]
+command = ["/bin/sh", "-c", "if grep -q '^Risk:' in/notes.txt; then printf 'risk found\\n' > out/findings.txt; else printf 'no risk recorded\\n' > out/findings.txt; fi"]
+input = [{ from = "review.notes", target = "/in/notes.txt", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.findings = { path = "/out/findings.txt", kind = "file" }
+
+[ritual.summon.decide]
+command = ["/bin/sh", "-c", "if [ \"$ROUND\" -lt \"$MAX_ROUNDS\" ]; then verdict=revise; else verdict=done; fi; printf '{\"verdict\":\"%s\",\"round\":%s}\\n' \"$verdict\" \"$ROUND\" > out/assessment.json"]
+input = [
+  { from = "summarize.summary", target = "/in/summary.txt", access = "read" },
+  { from = "check.findings", target = "/in/findings.txt", access = "read" },
+  { from = "visit.number", env = "ROUND" },
+  { from = "visit.max_visits", env = "MAX_ROUNDS" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.assessment = { path = "/out/assessment.json", kind = "json", shape = { type = "object", fields = { verdict = { type = "enum", values = ["revise", "done"] }, round = { type = "integer", min = 1, max = 100 } } } }
+route = [
+  { when = { output = "assessment.verdict", eq = "revise" }, to = ["fold"] },
+  { when = { output = "assessment.verdict", eq = "done" }, to = ["report"] },
+]
+
+[ritual.summon.fold]
+command = ["/bin/sh", "-c", "mkdir -p out/plan; cat in/plan/plan.md > out/plan/plan.md; printf '\\nRevision: round %s\\n' \"$ROUND\" >> out/plan/plan.md"]
+input = [
+  { from = "visit.plan", target = "/in/plan", access = "read" },
+  { from = "decide.assessment", target = "/in/assessment.json", access = "read" },
+  { from = "visit.number", env = "ROUND" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.plan = { path = "/out/plan", kind = "tree" }
+policy.resolved = ["review"]
+
+[ritual.summon.report]
+command = ["/bin/sh", "-c", "printf '%s\\n' 'Final reviewed plan:'; cat in/plan/plan.md; cat in/assessment.json"]
+input = [
+  { from = "visit.plan", target = "/in/plan", access = "read" },
+  { from = "decide.assessment", target = "/in/assessment.json", access = "read" },
+]

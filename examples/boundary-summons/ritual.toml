@@ -1,4 +1,4 @@
-giwri_schema = "0.5.1"
+giwri_schema = "0.6.0"
 
 [ritual]
 name = "boundary-summons"
