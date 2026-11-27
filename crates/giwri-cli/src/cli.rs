@@ -1247,4 +1247,11 @@ mod tests {
         assert!(cli.json);
         assert_eq!(shape(&cli.command), "graph");
     }
+
+    #[test]
+    fn check_parses_its_document() {
+        let cli = Cli::try_parse_from(["giwri", "check", "r.toml"]).unwrap();
+        assert!(!cli.json);
+        assert_eq!(shape(&cli.command), "check");
+    }
 }
