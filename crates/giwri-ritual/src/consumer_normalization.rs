@@ -43,8 +43,8 @@
 use crate::declaration_normalization::normalized_max_visits_record;
 use crate::document_normalization::{
     NormalizationError, NormalizationErrorKind, PathSpelling, ProcessContract, RitualHead,
-    canonical_set, member, names, process_contract_members, push_keyed_constructs,
-    push_unless_empty, ritual_head_members,
+    canonical_set, expansion_site_members, gather_members, member, names, process_contract_members,
+    push_keyed_constructs, push_unless_empty, ritual_head_members,
 };
 use crate::route_normalization::{attempt_record, detail_record, exact_comparison_record};
 use giwri_domain::CanonicalJson;
@@ -62,6 +62,7 @@ use giwri_grammar::{
 /// Returns [`NormalizationError`] locating a cohort count threshold outside
 /// the exactly representable integer range, the one authored value of this
 /// surface with no canonical JSON form.
+// clone-accepted: the two surfaces' Ritual types are distinct structs, so each record names the head fields they share in one literal; the members themselves are built once, by ritual_head_members.
 pub fn normalized_consumer_ritual_record(
     document: &ConsumerRitualDocument,
 ) -> Result<CanonicalJson, NormalizationError> {
@@ -299,47 +300,18 @@ fn gate_outcome_record(outcome: &GateOutcome) -> CanonicalJson {
 }
 
 fn expansion_record(expansion: &ConsumerExpansion) -> CanonicalJson {
-    CanonicalJson::object_of_distinct_members(vec![
-        member(
-            "template",
-            CanonicalJson::string(expansion.template.as_str()),
-        ),
-        member(
-            "collection",
-            CanonicalJson::string(expansion.collection.to_string()),
-        ),
-        member("key", CanonicalJson::string(expansion.key.as_str())),
-    ])
+    CanonicalJson::object_of_distinct_members(expansion_site_members(
+        &expansion.template,
+        &expansion.collection,
+        &expansion.key,
+    ))
 }
 
 fn gather_record(
     gather: &ConsumerGather,
     location: &str,
 ) -> Result<CanonicalJson, NormalizationError> {
-    let slots = gather
-        .slots
-        .iter()
-        .map(|(name, slot)| {
-            member(
-                name.as_str(),
-                CanonicalJson::object_of_distinct_members(vec![member(
-                    "kind",
-                    CanonicalJson::string(slot.kind.keyword()),
-                )]),
-            )
-        })
-        .collect();
-    let mut members = vec![
-        member(
-            "expansion",
-            CanonicalJson::string(gather.expansion.as_str()),
-        ),
-        member(
-            "member-slot",
-            CanonicalJson::string(gather.member_slot.as_str()),
-        ),
-        member("slots", CanonicalJson::object_of_distinct_members(slots)),
-    ];
+    let mut members = gather_members(&gather.expansion, &gather.member_slot, &gather.slots);
     if let Some(outcomes) = &gather.outcomes {
         members.push(member(
             "outcomes",

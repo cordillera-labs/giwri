@@ -43,7 +43,7 @@ fn track(root: &Path, text: &str) -> RecordId {
     assert_eq!(code, ExitCode::SUCCESS, "{tracked:#}");
     let payload = &tracked["payload"];
     assert_eq!(payload["identity"]["normalization_schema"], "0.6.0");
-    let manifest = root.join("giwri.toml");
+    let manifest = root.join(giwri_grammar::vocabulary::documents::PROJECT_MANIFEST);
     let declared = std::fs::read_to_string(&manifest).unwrap();
     let stanza = payload["binding"]["toml"].as_str().unwrap();
     std::fs::write(&manifest, format!("{declared}\n{stanza}\n")).unwrap();

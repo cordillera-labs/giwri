@@ -1,7 +1,7 @@
 //! `giwri validate`: parse and graph-validate one Ritual root document.
 
 use crate::document_loading::{ConsumerDeclared, Loaded};
-use crate::identity_payload::{IdentityPayload, identity_payload};
+use crate::identity_payload::{DocumentDigests, IdentityPayload, identity_payload};
 use giwri_grammar::CONSUMER_SCHEMA_VERSION;
 use serde::{Deserialize, Serialize};
 
@@ -52,10 +52,9 @@ pub fn summary_line(payload: &ValidatePayload) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConsumerValidatePayload {
     pub schema: String,
-    pub definition_text: String,
-    pub normalized_definition: String,
-    pub normalized_fault_overlay: Option<String>,
-    pub normalized_run_metadata: Option<String>,
+    /// The document's four identities, flattened into the payload.
+    #[serde(flatten)]
+    pub digests: DocumentDigests,
     pub summon_count: usize,
     pub edge_count: usize,
     pub entries: Vec<String>,
@@ -65,17 +64,9 @@ pub struct ConsumerValidatePayload {
 #[must_use]
 pub fn consumer_validate_payload(declared: &ConsumerDeclared) -> ConsumerValidatePayload {
     let ritual = declared.ritual.ritual();
-    let identity = &declared.identity;
     ConsumerValidatePayload {
         schema: CONSUMER_SCHEMA_VERSION.to_owned(),
-        definition_text: identity.definition_text().to_string(),
-        normalized_definition: identity.normalized_definition().to_string(),
-        normalized_fault_overlay: identity
-            .normalized_fault_overlay()
-            .map(|digest| digest.to_string()),
-        normalized_run_metadata: identity
-            .normalized_run_metadata()
-            .map(|digest| digest.to_string()),
+        digests: DocumentDigests::of(&declared.identity),
         summon_count: ritual.summons.len(),
         edge_count: declared.ritual.edges().len(),
         entries: ritual.entries.iter().map(ToString::to_string).collect(),
@@ -162,16 +153,21 @@ mod tests {
             consumer_summary_line(&payload),
             "valid: schema 0.6.0, 1 summon(s), 0 edge(s), 1 entry(ies)"
         );
-        assert!(payload.normalized_fault_overlay.is_some());
-        assert!(payload.normalized_run_metadata.is_some());
+        assert!(payload.digests.normalized_fault_overlay.is_some());
+        assert!(payload.digests.normalized_run_metadata.is_some());
         assert_eq!(payload.entries, vec!["only".to_owned()]);
         let json = serde_json::to_string(&payload).unwrap();
         assert!(
             payload
+                .digests
                 .normalized_definition
                 .starts_with("normalized-definition:b3:")
         );
         assert!(!json.contains("elaborated_graph"));
+        assert!(
+            json.contains("\"normalized_definition\":"),
+            "the digests are flattened: {json}"
+        );
         assert_eq!(
             serde_json::from_str::<ConsumerValidatePayload>(&json).unwrap(),
             payload

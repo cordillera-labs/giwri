@@ -169,6 +169,7 @@ impl std::error::Error for NormalizationError {}
 /// The whole document is read rather than its `[ritual]` table alone, because
 /// the record carries the Ritual domain's schema version, which the document
 /// selects through its authored `giwri_schema`.
+// clone-accepted: the two surfaces' Ritual types are distinct structs, so each record names the head fields they share in one literal; the members themselves are built once, by ritual_head_members.
 #[must_use]
 pub fn normalized_ritual_record(document: &RitualDocument) -> CanonicalJson {
     let ritual = &document.ritual;
@@ -758,36 +759,47 @@ fn policy_record(policy: &OutputPolicy) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(classes)
 }
 
-pub(crate) fn expansion_record(expansion: &Expansion, spelling: PathSpelling) -> CanonicalJson {
-    CanonicalJson::object_of_distinct_members(vec![
-        member(
-            "template",
-            CanonicalJson::string(expansion.template.as_str()),
-        ),
-        member(
-            "collection",
-            CanonicalJson::string(expansion.collection.to_string()),
-        ),
-        member("key", CanonicalJson::string(expansion.key.as_str())),
-        member(
-            "item",
-            CanonicalJson::object_of_distinct_members(vec![
-                member(
-                    "target",
-                    CanonicalJson::string(spelling.of(&expansion.item.target)),
-                ),
-                member(
-                    "access",
-                    CanonicalJson::string(expansion.item.access.keyword()),
-                ),
-            ]),
-        ),
-    ])
+/// The members an Expansion site has on both surfaces: what it expands,
+/// over which collection, keyed by which field.
+pub(crate) fn expansion_site_members(
+    template: &Name,
+    collection: &SlotRef,
+    key: &Name,
+) -> Vec<(String, CanonicalJson)> {
+    vec![
+        member("template", CanonicalJson::string(template.as_str())),
+        member("collection", CanonicalJson::string(collection.to_string())),
+        member("key", CanonicalJson::string(key.as_str())),
+    ]
 }
 
-pub(crate) fn gather_record(gather: &Gather) -> CanonicalJson {
-    let slots = gather
-        .slots
+pub(crate) fn expansion_record(expansion: &Expansion, spelling: PathSpelling) -> CanonicalJson {
+    let mut members =
+        expansion_site_members(&expansion.template, &expansion.collection, &expansion.key);
+    members.push(member(
+        "item",
+        CanonicalJson::object_of_distinct_members(vec![
+            member(
+                "target",
+                CanonicalJson::string(spelling.of(&expansion.item.target)),
+            ),
+            member(
+                "access",
+                CanonicalJson::string(expansion.item.access.keyword()),
+            ),
+        ]),
+    ));
+    CanonicalJson::object_of_distinct_members(members)
+}
+
+/// The members a Gather has on both surfaces: its Expansion, the member
+/// slot it gathers, and its population slots.
+pub(crate) fn gather_members(
+    expansion: &Name,
+    member_slot: &Name,
+    slots: &std::collections::BTreeMap<Name, giwri_grammar::GatherSlot>,
+) -> Vec<(String, CanonicalJson)> {
+    let slots = slots
         .iter()
         .map(|(name, slot)| {
             member(
@@ -799,17 +811,19 @@ pub(crate) fn gather_record(gather: &Gather) -> CanonicalJson {
             )
         })
         .collect();
-    CanonicalJson::object_of_distinct_members(vec![
-        member(
-            "expansion",
-            CanonicalJson::string(gather.expansion.as_str()),
-        ),
-        member(
-            "member-slot",
-            CanonicalJson::string(gather.member_slot.as_str()),
-        ),
+    vec![
+        member("expansion", CanonicalJson::string(expansion.as_str())),
+        member("member-slot", CanonicalJson::string(member_slot.as_str())),
         member("slots", CanonicalJson::object_of_distinct_members(slots)),
-    ])
+    ]
+}
+
+pub(crate) fn gather_record(gather: &Gather) -> CanonicalJson {
+    CanonicalJson::object_of_distinct_members(gather_members(
+        &gather.expansion,
+        &gather.member_slot,
+        &gather.slots,
+    ))
 }
 
 fn metadata_table(

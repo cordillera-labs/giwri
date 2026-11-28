@@ -20,18 +20,46 @@ pub struct IdentityPayload {
     pub elaborated_graph: String,
 }
 
+/// The four document identities alone, on either authored surface.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentDigests {
+    pub definition_text: String,
+    pub normalized_definition: String,
+    pub normalized_fault_overlay: Option<String>,
+    pub normalized_run_metadata: Option<String>,
+}
+
+impl DocumentDigests {
+    /// Renders `identity`'s four digests.
+    #[must_use]
+    pub fn of(identity: &DocumentIdentity) -> Self {
+        Self {
+            definition_text: identity.definition_text().to_string(),
+            normalized_definition: identity.normalized_definition().to_string(),
+            normalized_fault_overlay: identity
+                .normalized_fault_overlay()
+                .map(|digest| digest.to_string()),
+            normalized_run_metadata: identity
+                .normalized_run_metadata()
+                .map(|digest| digest.to_string()),
+        }
+    }
+}
+
 /// Renders `identity` and the elaborated graph digest `graph` describes.
 #[must_use]
 pub fn identity_payload(identity: &DocumentIdentity, graph: &ValidatedRitual) -> IdentityPayload {
+    let DocumentDigests {
+        definition_text,
+        normalized_definition,
+        normalized_fault_overlay,
+        normalized_run_metadata,
+    } = DocumentDigests::of(identity);
     IdentityPayload {
-        definition_text: identity.definition_text().to_string(),
-        normalized_definition: identity.normalized_definition().to_string(),
-        normalized_fault_overlay: identity
-            .normalized_fault_overlay()
-            .map(|digest| digest.to_string()),
-        normalized_run_metadata: identity
-            .normalized_run_metadata()
-            .map(|digest| digest.to_string()),
+        definition_text,
+        normalized_definition,
+        normalized_fault_overlay,
+        normalized_run_metadata,
         elaborated_graph: elaborated_graph_digest(graph).to_string(),
     }
 }
