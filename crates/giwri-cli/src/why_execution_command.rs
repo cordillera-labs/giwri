@@ -6392,6 +6392,194 @@ mod tests {
         );
     }
 
+    /// Every typed identity in `text`, and a failure for any UUID that is not
+    /// the body of one: a `<kind>:<uuid>` that parses as a [`RecordId`] of the
+    /// kind it spells. `exempt` names UUIDs that identify no record at all
+    /// (an executor instance), which have no typed form.
+    fn typed_identities_in(what: &str, text: &str, exempt: &[String]) -> Vec<RecordId> {
+        const SHAPE: usize = 36;
+        let is_uuid = |candidate: &str| {
+            candidate.char_indices().all(|(at, c)| match at {
+                8 | 13 | 18 | 23 => c == '-',
+                _ => c.is_ascii_hexdigit(),
+            })
+        };
+        let mut found = Vec::new();
+        let mut at = 0;
+        while let Some(candidate) = text.get(at..at + SHAPE) {
+            let preceded_by_hex = text[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_hexdigit() || c == '-');
+            if preceded_by_hex || !is_uuid(candidate) {
+                at += text[at..].chars().next().map_or(1, char::len_utf8);
+                continue;
+            }
+            if !exempt.iter().any(|uuid| uuid == candidate) {
+                let kind = text[..at]
+                    .strip_suffix(':')
+                    .map(|before| {
+                        let start = before
+                            .rfind(|c: char| !(c.is_ascii_lowercase() || c == '_'))
+                            .map_or(0, |end| end + 1);
+                        &before[start..]
+                    })
+                    .unwrap_or_default();
+                let typed = format!("{kind}:{candidate}");
+                let id = typed.parse::<RecordId>().unwrap_or_else(|_| {
+                    panic!("{what} prints the bare identity {candidate}: {text}")
+                });
+                found.push(id);
+            }
+            at += SHAPE;
+        }
+        found
+    }
+
+    /// §3.6: `why activation` and `why waking` print every record identity in
+    /// the typed `<kind>:<uuid>` form — in their JSON fields and in the
+    /// statements and text they render — so each printed Activation or Waking
+    /// identity pastes back into the question about it.
+    #[test]
+    fn why_activation_and_why_waking_print_only_typed_identities() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let first = reopen(root.path());
+        let built = first
+            .wakings
+            .iter()
+            .find(|waking| waking.summon().as_str() == "build")
+            .unwrap()
+            .activation();
+        let previous = waking_of(&first, "build");
+        let retried = record_further_waking(
+            root.path(),
+            &ritual,
+            "build",
+            built,
+            AttemptCoordinates::after(1, previous),
+        );
+        let unreported = ActivationId::generate();
+        let lost = record_further_waking(
+            root.path(),
+            &ritual,
+            "build",
+            unreported,
+            AttemptCoordinates::first(),
+        );
+        let recorded = reopen(root.path());
+        let executors = recorded
+            .wakings
+            .iter()
+            .map(|waking| waking.executor().to_string())
+            .collect::<Vec<_>>();
+
+        let typed_activation = |id: ActivationId| {
+            RecordId::new(RecordKind::Activation, id.as_uuid())
+                .unwrap()
+                .to_string()
+        };
+        let typed_waking = |id: WakingId| {
+            RecordId::new(RecordKind::Waking, id.as_uuid())
+                .unwrap()
+                .to_string()
+        };
+
+        // An ambiguous attempt: the statement names its attempt and Activation.
+        let held = explain_activation(&recorded, &unreported.to_string()).unwrap();
+        assert_eq!(held.state, "ambiguous");
+        assert_eq!(held.activation, typed_activation(unreported));
+        assert_eq!(held.attempts[0].waking, typed_waking(lost));
+        assert!(
+            held.statement.contains(&typed_waking(lost))
+                && held.statement.contains(&typed_activation(unreported)),
+            "{}",
+            held.statement
+        );
+        let ambiguous = explain_waking(&recorded, &lost.to_string()).unwrap();
+        assert_eq!(ambiguous.waking, typed_waking(lost));
+        assert_eq!(ambiguous.activation, typed_activation(unreported));
+        let statement = &ambiguous.ambiguity.as_ref().unwrap().statement;
+        assert!(statement.contains(&typed_waking(lost)), "{statement}");
+
+        // A resolved Activation retried once: its basis is the attempt that
+        // resolved it, and the retry names the attempt it follows.
+        let resolved = explain_activation(&recorded, &built.to_string()).unwrap();
+        assert_eq!(resolved.state, "resolved");
+        assert_eq!(resolved.activation, typed_activation(built));
+        assert_eq!(resolved.attempts[0].waking, typed_waking(previous));
+        assert_eq!(resolved.attempts[1].waking, typed_waking(retried));
+        assert_eq!(
+            resolved.attempts[1].previous_waking,
+            Some(typed_waking(previous))
+        );
+        let basis = resolved.resolution.as_ref().unwrap();
+        assert_eq!(basis.basis, typed_waking(previous));
+        assert!(
+            resolved.statement.contains(&basis.basis),
+            "{}",
+            resolved.statement
+        );
+        let later = explain_waking(&recorded, &retried.to_string()).unwrap();
+        assert_eq!(later.waking, typed_waking(retried));
+        assert_eq!(later.activation, typed_activation(built));
+        assert_eq!(later.previous_waking, Some(typed_waking(previous)));
+        let report =
+            explain_waking(&recorded, &waking_of(&recorded, "report").to_string()).unwrap();
+        assert!(
+            report.continuation.starts_with("execution_continuation:"),
+            "{}",
+            report.continuation
+        );
+
+        for (what, json, text) in [
+            (
+                "why activation (ambiguous)",
+                serde_json::to_string(&held).unwrap(),
+                render_activation(&held),
+            ),
+            (
+                "why activation (resolved)",
+                serde_json::to_string(&resolved).unwrap(),
+                render_activation(&resolved),
+            ),
+            (
+                "why waking (ambiguous)",
+                serde_json::to_string(&ambiguous).unwrap(),
+                render_waking(&ambiguous),
+            ),
+            (
+                "why waking (retry)",
+                serde_json::to_string(&later).unwrap(),
+                render_waking(&later),
+            ),
+            (
+                "why waking (resolved)",
+                serde_json::to_string(&report).unwrap(),
+                render_waking(&report),
+            ),
+        ] {
+            for printed in [json, text] {
+                let ids = typed_identities_in(what, &printed, &executors);
+                assert!(!ids.is_empty(), "{what}: {printed}");
+                for id in ids {
+                    match id.kind() {
+                        RecordKind::Activation => {
+                            explain_activation(&recorded, &id.to_string()).unwrap();
+                        }
+                        RecordKind::Waking => {
+                            explain_waking(&recorded, &id.to_string()).unwrap();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
     /// Recording a value and publishing it are separate facts with separate
     /// identities, and a Waking's explanation is only ever about the first.
     #[test]

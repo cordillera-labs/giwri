@@ -3096,22 +3096,50 @@ mod tests {
             assert!(!project.path().join(".giwri").exists());
         }
 
-        let wrong_family = "bloodline:01920000-0000-7000-8000-000000000099";
-        let (wrong, _, status) = run_args_with_status(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "why",
-            "grimoire",
-            wrong_family,
-        ]);
-        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&wrong).unwrap()["error"]["code"],
-            "record_kind_mismatch"
-        );
-        assert!(!project.path().join(".giwri").exists());
+        // A typed identity of another family is refused by the one parser
+        // every `why` question shares, with the code every other question
+        // uses, before any store is opened.
+        for (entity, wrong_family, found, asked) in [
+            (
+                "grimoire",
+                "bloodline:01920000-0000-7000-8000-000000000099",
+                "bloodline",
+                "a Grimoire",
+            ),
+            (
+                "ritual-revision",
+                "grimoire:01920000-0000-7000-8000-000000000099",
+                "grimoire",
+                "a RitualRevision",
+            ),
+            (
+                "bloodline",
+                "activation:01920000-0000-7000-8000-000000000099",
+                "activation",
+                "a Bloodline",
+            ),
+        ] {
+            let (wrong, _, status) = run_args_with_status(&[
+                "giwri",
+                "--json",
+                "--project",
+                root,
+                "why",
+                entity,
+                wrong_family,
+            ]);
+            assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+            let error = &serde_json::from_str::<serde_json::Value>(&wrong).unwrap()["error"];
+            assert_eq!(error["code"], "id_kind_mismatch", "{wrong}");
+            assert!(
+                error["message"].as_str().unwrap().contains(&format!(
+                    "'{wrong_family}' spells the {found} family, and this question is about \
+                     {asked}"
+                )),
+                "{wrong}"
+            );
+            assert!(!project.path().join(".giwri").exists());
+        }
 
         let (absent, _, status) = run_args_with_status(&[
             "giwri",
