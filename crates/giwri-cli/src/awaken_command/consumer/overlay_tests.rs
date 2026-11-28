@@ -1063,3 +1063,64 @@ fn sibling_resumes_are_two_branches_that_share_only_their_ancestry() {
         );
     }
 }
+
+/// A retry loop whose every attempt asks for another, so it exhausts.
+const EXHAUSTING: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "exhausting"
+entries = ["attempt"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.limit]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 2
+[ritual.summon.attempt]
+command = ["sh", "-c", ": > '__MARKER__'; exit 75"]
+max_visits = { from = "invocation.limit" }
+again = { producer = "attempt", outcome = "retry" }
+outcomes.retry = { exit = 75 }
+"#;
+
+/// Y1 for the loop families: two sibling resumes of a loop interrupted in
+/// its first visit each mint their own visit 2 and record their own
+/// `Exhaustion`, under keys naming the same root, and each branch holds
+/// only its own.
+#[test]
+fn sibling_resumes_mint_their_own_visits_and_exhaustions() {
+    use super::resume_tests::resume_at;
+    let project = project();
+    let marker = project.path().join("attempted");
+    let text = EXHAUSTING.replace("__MARKER__", &marker.display().to_string());
+    interrupted(project.path(), &text, &marker, &[]);
+    for sibling in siblings(project.path()) {
+        resume_at(project.path(), sibling).unwrap();
+    }
+    let exhaustions = records(
+        project.path(),
+        giwri_domain::RecordKind::Exhaustion,
+        giwri_engine::ExhaustionRecord::decode,
+    );
+    assert_eq!(exhaustions.len(), 2, "one exhaustion per sibling lineage");
+    let payload = agrees(project.path(), &text);
+    let branches = payload["branches"].as_array().unwrap();
+    assert_eq!(branches.len(), 2);
+    let mut seen = BTreeSet::new();
+    for branch in branches {
+        let [leaf] = branch["leaves"].as_array().unwrap().as_slice() else {
+            panic!("one leaf per branch: {branch:#}");
+        };
+        assert_eq!(leaf["class"], "exhausted");
+        assert_eq!(leaf["scope"], "attempt#2");
+        assert!(seen.insert(leaf["fact"].as_str().unwrap().to_owned()));
+        let visits: Vec<&str> = branch["visits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|visit| visit["visit"].as_str().unwrap())
+            .collect();
+        assert_eq!(visits.len(), 2, "{branch:#}");
+        assert!(seen.insert(visits[1].to_owned()), "visit 2 is its own");
+    }
+}
