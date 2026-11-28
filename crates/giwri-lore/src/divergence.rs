@@ -153,12 +153,6 @@ pub enum RitualStatus {
         /// The Scion this divergence was taken against.
         scion: Box<RitualRevision>,
         divergence: Divergence,
-        /// The normalization schema of the working definition. When it is
-        /// not the Scion's, the file is on another authored schema than the
-        /// revision it would advance from: a lineage may span that change,
-        /// and the divergence is then necessarily semantic, because
-        /// normalized identities are schema-scoped.
-        working_schema: &'static str,
     },
     /// A binding tracks this path and its Bloodline has recorded no selection.
     Unselected {
@@ -341,7 +335,6 @@ mod tests {
             bound: bound.clone(),
             scion: Box::new(scion.clone()),
             divergence: Divergence::Clean,
-            working_schema: "0.5.1",
         };
         let unselected = RitualStatus::Unselected {
             bound: bound.clone(),

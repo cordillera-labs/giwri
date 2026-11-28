@@ -20,7 +20,9 @@ use tempfile::TempDir;
 /// The identity of one working document, which every divergence comparison is
 /// taken against.
 pub(crate) fn identity(text: &str) -> DocumentIdentity {
-    DocumentIdentity::of_declared_surface(text).expect("the probe's fixtures are documents")
+    DocumentIdentity::compute(text)
+        .expect("the probe's fixtures are documents")
+        .0
 }
 
 /// An ordinary direct-invocation authority context.
@@ -60,7 +62,7 @@ pub(crate) struct Probe {
 impl Probe {
     /// A minimal Ritual root document.
     pub(crate) const BASE: &'static str = concat!(
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
