@@ -49,7 +49,6 @@ Examples:
 - Activation
 - Waking
 - ResolvedInputSet
-- InputConflict
 - ReuseDecision
 - ActivationResolution
 - Capture

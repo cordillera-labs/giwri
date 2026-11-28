@@ -8,7 +8,7 @@
 
 **Disposition is an engine-defined, singular terminal fact. Outcomes are ritual-authored semantic labels forming a set.** They answer different questions:
 
-- A terminal **disposition** describes what GIWRI knows happened to an Activation: `resolved`, `execution_failed`, `contract_failed`, `input_conflicted`, or another disposition legal for the producer kind. A record carries **one** disposition, not several.
+- A terminal **disposition** describes what GIWRI knows happened to an Activation: `resolved`, `execution_failed`, `contract_failed`, or another disposition legal for the producer kind. A record carries **one** disposition, not several.
 - On an authoritative **resolved** Activation, the engine records a finite, canonical **set of named outcomes** derived from the pinned Ritual's declared contract and the completed result. Multiple labels may hold; the empty set is valid where the completed result contract permits it. They are not competing choices or execution dispositions.
 - A failed, conflicted, pending, or never-admitted Activation supplies **no authoritative outcome set**. In particular, classifier failure is *not* `outcomes = {}`.
 - An Activation resolved by **exact reuse** gets a current-run resolution with the same authoritative outcomes as the compatible source, pinned to the current causal position and subject to verified reuse-contract compatibility. A reused resolved result is not a new physical Waking.

@@ -140,16 +140,15 @@ reference, and a rename that orphans an entry here is a documentation defect.
 - **Owner:** `state-transition-and-dataflow-semantics.md`;
   `control-execution-semantics.md` (Activation input resolution).
 - **Evidence:** `crates/giwri-engine/src/input_resolution.rs` —
-  `coherent_projections_become_one_resolved_input_set`,
-  `contradictory_projections_never_produce_a_resolved_input_set`,
+  `disjoint_projections_become_one_resolved_input_set`,
+  `overlapping_targets_never_produce_a_resolved_input_set`,
   `a_retry_executes_against_the_recorded_set_not_a_fresh_resolution`,
   `a_binding_only_accepts_the_value_it_declares`,
   `a_value_must_arrive_through_the_source_class_that_can_supply_it`,
   `a_resolved_input_set_body_is_pinned_to_exactly_these_bytes`;
-  `crates/giwri-engine/src/input_conflict.rs` —
-  `a_conflict_and_its_disposition_finalize_together_or_not_at_all`,
-  `a_group_that_would_not_be_one_truthful_fact_is_refused_before_anything_is_preserved`,
-  `a_witness_is_byte_identical_across_independent_runs`;
+  `crates/giwri-ritual/src/admission_conformance/refused_rituals.rs` —
+  `two_inputs_may_not_share_or_nest_a_target`,
+  `overlap_is_refused_whatever_alternative_or_optionality_selects`;
   `crates/giwri-engine/src/slot_observation.rs` —
   `a_file_slot_resolves_to_the_canonical_value_of_its_bytes`,
   `a_collection_slot_resolves_to_the_canonical_array_rather_than_its_bytes`;

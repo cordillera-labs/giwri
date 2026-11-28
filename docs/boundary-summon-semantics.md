@@ -384,7 +384,7 @@ The parser, normalizer, and elaboration of this surface landed at `0.3.0`, toget
 Two consequences are worth stating explicitly, because they are what a boundary Activation has *instead* of a Waking's machinery:
 
 - A resolved Capture records no separate terminal disposition. The durably recorded observation is the operation, so the `CaptureRecord` caused by the Activation is its resolution fact, and restart derives the Activation's resolved state from that record's own cause. No `ActivationResolution` is minted — its basis names a Waking, and there is none.
-- Every other boundary disposition records an ordinary `TerminalDisposition` with no Waking behind it, through the same preserve-then-admit sequence an input conflict is recorded by.
+- Every other boundary disposition records an ordinary `TerminalDisposition` with no Waking behind it, through the one preserve-then-admit sequence every Waking-free terminal disposition is recorded by.
 
 On the consumer-declared surface (`giwri_schema = "0.6.0"`, the only accepted schema) a boundary Summon is admitted by an ordinary `AdmissionDecision` (a Publish's input set pins the source fact it publishes), crosses in the engine with none of a Waking's machinery, and settles exactly as above. A boundary Summon may not be a fail-fast group member there, because group settlement arbitration stages and stops Wakings and a crossing has none.
 

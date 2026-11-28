@@ -284,6 +284,16 @@ class and contradict the settled lifecycle. **[Settled 2026-08-25]** Its
 evidence lists every conflicting binding (source and target), because there is
 no stable ordering rule for choosing one side without reporting both.
 
+**[Amended 2026-11-27]** No admission path produces `input_conflicted` any
+more: validation refuses two inputs of one Summon whose targets are identical
+or nested (`overlapping_input_targets`), so a member's inputs never conflict,
+and the engine's input-conflict fact, its `input_conflicted` disposition, and
+the in-memory `input_conflicted` detail code are removed. Schema 1 keeps the
+spelling, its detail row, and the rules below as frozen vocabulary, exactly as
+it keeps `skipped`; the population encoder has not been implemented, and
+whether its first implementation drops both retired classes is an open owner
+question (consumer-admission decision log, 2026-11-27).
+
 **[Derived]** `terminal_evidence` must not restate a declared-slot candidate
 value that already appears in `evidence`, merely because that value informed
 the classification. Candidate-slot evidence and terminal-detail evidence are

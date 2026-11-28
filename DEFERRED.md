@@ -39,12 +39,6 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** No released history exists under another schema, and the owner chose fail-closed over keeping the 0.5.1 normalizer alive.
 - **Status:** Pending
 
-## `input_conflicted` settlement in the consumer-declared driver (2026-11-27)
-- **Deferred from:** the push-model removal (plan item 6.6 of `agent-plans/2026-11-07-consumer-declared-admission.md`), found while porting its input-conflict tests.
-- **What remains:** Validation admits overlapping input targets, because only their values can say whether they cohere, but the consumer driver (`crates/giwri-cli/src/awaken_command/consumer.rs`) assumed resolution could never contradict and `expect`ed a coherent set, so contradicting values panicked (also true of the base revision). It now refuses the run, located at the consumer, as `input_resolution_failed`. What the model calls for instead is the push driver's behaviour: record the `InputConflictFact` and its `input_conflicted` disposition through `giwri_engine::record_input_conflict`, settle the fact as a terminal result with no Waking, and let consumers that declare `input_conflicted` claim it. The engine recording, the frontier's `InputConflicted` state, and `giwri why input-conflict` all remain and are covered against engine-recorded facts; only the driver's settlement is missing.
-- **Why deferred:** It is a new settlement path through the admission projection (a fate that is neither a Waking nor a boundary crossing), not a removal; the fail-closed refusal is safe until it is built.
-- **Status:** Pending
-
 ## IDE graph view of Ritual topology and runs (2026-11-07)
 - **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` §7.4, which defines the static topology document and the runtime overlay document as versioned `giwri-protocol` contracts.
 - **What remains:**
@@ -522,7 +516,7 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 
 ## Per-question readers for recorded execution history (2026-09-04)
 - **Deferred from:** PR #65's round-3 review finding BSC-M2; full context in `agent-plans/2026-09-04-pr65-residual-review-fixes.md`.
-- **What was decided:** `why_execution_command::Recorded::read` keeps loading every record family — Waking, WakingResult, ActivationResolution, InputConflict, ResolvedInputSet, RuntimeResolution, RuntimeResolutionResult, Capture, PublishAttempt, TerminalDisposition, BoundaryFailure — and reconstructing the frontier, before it dispatches to the question actually asked. A decode failure in any family therefore refuses every question.
+- **What was decided:** `why_execution_command::Recorded::read` keeps loading every record family — Waking, WakingResult, ActivationResolution, ResolvedInputSet, RuntimeResolution, RuntimeResolutionResult, Capture, PublishAttempt, TerminalDisposition, BoundaryFailure — and reconstructing the frontier, before it dispatches to the question actually asked. A decode failure in any family therefore refuses every question.
 - **What remains:** Query-specific read models, so `why activation` is not blocked by an unrelated family this build cannot decode, and so the aggregate stops growing with every new record family.
 - **Why deferred:** The whole-history read is deliberate rather than accidental: a `why` answer is a statement about history, and answering one question out of a history that does not decode whole would present a partial reading as an authoritative one. Narrowing that has to decide which questions may be answered from an unverified history and which may not, which is a semantic decision about what a recorded explanation asserts — not a refactor. Making it now would settle that question by implementation convenience.
 - **Prerequisite:** A stated rule for which recorded-history answers survive an undecodable neighbouring family, in `docs/` rather than in the reader.
