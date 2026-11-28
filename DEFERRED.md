@@ -33,6 +33,12 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** It is a CLI-surface contract the plan does not define; refusing is the fail-closed answer until it does.
 - **Status:** Pending
 
+## Drop the retired GatherPopulation schema-1 classes (2026-11-28)
+- **Deferred from:** PR 157 slice 9 (static overlap refusal); owner decision 2026-11-28 in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-27 slice 9 entry, "Owner answers").
+- **What remains:** When the schema-1 population encoder is first implemented, remove `input_conflicted` (its detail row, the `null`-slot rule and conformance obligation 4) and `skipped` (`upstream_not_activated`) from `docs/gather-population-record-encoding.md`, replace the worked example's `skipped` member, and recompute its canonical bytes and digest.
+- **Why deferred:** No encoder exists yet; editing the frozen byte example without an encoder to check it against would risk an unverified pin.
+- **Status:** Pending
+
 ## Cross-schema Ritual lineage and explicit schema migration (2026-11-27)
 - **Deferred from:** the push-model removal (plan item 6.6 of `agent-plans/2026-11-07-consumer-declared-admission.md`), owner decision 2026-11-27.
 - **What remains:** Each `RitualRevision` records the normalization schema that produced it, and this build has one normalizer (`giwri_ritual::NORMALIZATION_SCHEMA`, `0.6.0`), so a revision recorded under any other schema fails `verify` closed (`unsupported_normalization_schema`). Two things are hypothetical and not built: (1) a build that keeps more than one normalizer, so a Bloodline can span a schema change and each revision verifies under its own schema; (2) an explicit, recorded schema-migration operation that records a *new* revision of an old one under the newer schema, linked to the original by an ancestry edge, and never rewrites the original record.

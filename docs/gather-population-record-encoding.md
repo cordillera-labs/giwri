@@ -290,9 +290,18 @@ or nested (`overlapping_input_targets`), so a member's inputs never conflict,
 and the engine's input-conflict fact, its `input_conflicted` disposition, and
 the in-memory `input_conflicted` detail code are removed. Schema 1 keeps the
 spelling, its detail row, and the rules below as frozen vocabulary, exactly as
-it keeps `skipped`; the population encoder has not been implemented, and
-whether its first implementation drops both retired classes is an open owner
-question (consumer-admission decision log, 2026-11-27).
+it keeps `skipped`; the population encoder has not been implemented.
+
+**[Amended 2026-11-28, owner decision]** The first implementation of the
+schema-1 population encoder **drops both retired classes**: `input_conflicted`
+(with its detail row, its `null`-slot rule and conformance obligation 4) and
+`skipped` (with `upstream_not_activated`). No runtime can produce either, and no
+population record using them was ever written, so removing them breaks no
+history. That change is made together with the encoder, in one reviewed
+revision of this document that also replaces the worked example's `skipped`
+member and recomputes its bytes and digest; until then the rows below stay as
+written, and this amendment is the binding instruction (`DEFERRED.md`, "Drop
+the retired GatherPopulation schema-1 classes").
 
 **[Derived]** `terminal_evidence` must not restate a declared-slot candidate
 value that already appears in `evidence`, merely because that value informed
