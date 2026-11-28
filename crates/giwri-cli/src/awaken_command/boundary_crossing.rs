@@ -31,8 +31,8 @@ pub(super) struct BoundaryProgress {
 
 impl BoundaryProgress {
     /// The progress of a crossing that established nothing: refused before
-    /// touching the filesystem, or one that produced no immutable value to
-    /// route on. Named rather than written out at each of its call sites,
+    /// touching the filesystem, or one that produced no immutable value for
+    /// a consumer to read. Named rather than written out at each of its call sites,
     /// which used to state `created: 0` as though they were independent
     /// facts rather than one recurring one.
     pub(super) const NONE: Self = Self { created: 0 };
@@ -183,7 +183,7 @@ impl Crossings<'_> {
             // A Capture that did not observe established nothing: it either
             // refused before touching the filesystem or produced no immutable
             // value, and in neither case is there a path at a destination for
-            // anyone to route on.
+            // anyone to diagnose.
             Err(failure) => (
                 Crossed::execution_failed(capture.source.to_authored(), failure.to_string()),
                 None,
@@ -225,7 +225,7 @@ impl Crossings<'_> {
         //
         // A displaced root is its own decision: nothing has been attempted,
         // nothing was established, and the honest disposition is the ordinary
-        // one a graph routes on rather than any kind of ambiguity.
+        // one a consumer may declare rather than any kind of ambiguity.
         if let Err(displaced) = self.anchor.confirm() {
             return Crossed::execution_failed(aimed, displaced.to_string());
         }

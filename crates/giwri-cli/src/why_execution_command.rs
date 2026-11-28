@@ -8319,8 +8319,7 @@ mod tests {
 
     /// An ambiguous Publish is the one crossing whose failure can have
     /// established something. Whatever it established is the
-    /// `docs/boundary-summon-semantics.md` §6 progress facts an operator routes
-    /// diagnosis on, so the record keeps exactly the attempt's list — neither a
+    /// `docs/boundary-summon-semantics.md` §6 progress facts a diagnosis reads, so the record keeps exactly the attempt's list — neither a
     /// summary of it nor a second walk's idea of it.
     #[test]
     fn an_ambiguous_publish_records_exactly_the_paths_it_established() {
