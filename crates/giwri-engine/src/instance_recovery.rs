@@ -310,6 +310,8 @@ impl FrontierState {
     }
 }
 
+/// The operator-facing statement of a row. Identities are spelled typed
+/// (`waking:<uuid>`, `activation:<uuid>`), so each pastes into `why`.
 impl fmt::Display for FrontierState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -320,10 +322,11 @@ impl fmt::Display for FrontierState {
                 disposition,
             } => write!(
                 f,
-                "{waking} ended '{}' and left the Activation unresolved",
+                "{} ended '{}' and left the Activation unresolved",
+                waking.typed(),
                 disposition.key()
             ),
-            Self::Resolved { basis } => write!(f, "resolved by {basis}"),
+            Self::Resolved { basis } => write!(f, "resolved by {}", basis.typed()),
             Self::SubstitutionResolved { source } => {
                 write!(f, "resolved by exact substitution from {source}")
             }

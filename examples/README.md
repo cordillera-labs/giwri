@@ -70,12 +70,12 @@ history answers questions:
 
 ```sh
 giwri --json awaken ritual.toml --unlinked        # the outcome names every leaf and the fact it is a leaf of
-giwri why activation <activation-uuid>            # how it was admitted, what it read, which Waking resolved it
+giwri why activation 'activation:<uuid>'         # how it was admitted, what it read, which Waking resolved it
 giwri report 'graph_instance:<uuid>'              # the recorded outcome, named by `why activation`
 giwri graph 'graph_instance:<uuid>'               # the run overlaid on the definition it pinned
 giwri graph 'definition-text:b3:<hex>'            # that definition's static topology, from the store
 giwri why graph-instance 'graph_instance:<uuid>'  # every Activation and Waking of the run
-giwri why waking <waking-id>                      # everything one attempt's records say
+giwri why waking 'waking:<uuid>'                 # everything one attempt's records say
 giwri why runtime-resolution <record-id>          # what one provider operation recorded
 ```
 
@@ -83,7 +83,10 @@ An interrupted run is not quiescent until `giwri resume` finishes it: its
 outcome lists a settled fact that a waiting Summon may still consume as
 `unclaimed`, not as a leaf, and classifies it once nothing more can run.
 
-`why activation` takes the bare UUID of an `activation:<uuid>` leaf. No
+`why activation` takes an outcome leaf's `activation:<uuid>` as printed (a
+bare UUID is still accepted), and it and `why waking` print every identity
+typed, so the Waking and GraphInstance they name paste straight into the
+next question. No
 event stream is defined for this surface (`awaken --events` is refused with a
 usage error), so the `--json` outcome's leaves and `why activation` are the
 way in. Nothing in these reports is

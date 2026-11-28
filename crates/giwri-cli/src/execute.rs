@@ -2543,8 +2543,8 @@ mod tests {
             run_args_with_status(&["giwri", "--project", root, "why", "activation", &activation]);
         assert!(stderr.is_empty(), "stderr was {stderr:?}");
         assert!(
-            stdout.starts_with(&format!("activation {activation}:")),
-            "{stdout}"
+            stdout.starts_with(&format!("activation activation:{activation}:")),
+            "a bare UUID is accepted and the answer prints it typed: {stdout}"
         );
         assert!(stdout.contains("frontier state 'resolved'"), "{stdout}");
         assert_eq!(

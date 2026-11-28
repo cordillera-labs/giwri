@@ -1790,11 +1790,11 @@ pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, Giw
         observation_timestamp_parts(input_set_observed_at);
     let authorized_at = waking.authorized_at();
     Ok(WhyWaking {
-        waking: id.to_string(),
+        waking: id.typed().to_string(),
         record: waking.id().to_string(),
-        activation: waking.activation().to_string(),
+        activation: waking.activation().typed().to_string(),
         summon: waking.summon().as_str().to_owned(),
-        continuation: waking.continuation().to_string(),
+        continuation: waking.continuation().typed().to_string(),
         executor: waking.executor().to_string(),
         authorized_at_utc_ms: Some(authorized_at.utc_ms()),
         authorization_clock_quality: Some(clock_quality_keyword(authorized_at.clock()).to_owned()),
@@ -1804,7 +1804,7 @@ pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, Giw
         previous_waking: waking
             .coordinates()
             .previous()
-            .map(|previous| previous.to_string()),
+            .map(|previous| previous.typed().to_string()),
         resolved_input_set: resolved.to_string(),
         resolved_input_set_observed_at_utc_ms,
         resolved_input_set_clock_quality,
@@ -1852,7 +1852,7 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
         .map(|activation| activation_provenance(recorded, activation))
         .transpose()?;
     Ok(WhyActivation {
-        activation: id.to_string(),
+        activation: id.typed().to_string(),
         observed_at_utc_ms: observed_at.map(ObservationTimestamp::utc_ms),
         clock_quality: observed_at.map(|time| clock_quality_keyword(time.clock()).to_owned()),
         terminal_observed_at_utc_ms,
@@ -1866,7 +1866,7 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
             .into_iter()
             .map(|waking| WhyAttempt {
                 ordinal: waking.coordinates().ordinal(),
-                waking: waking.waking().to_string(),
+                waking: waking.waking().typed().to_string(),
                 authorized_at_utc_ms: Some(waking.authorized_at().utc_ms()),
                 authorization_clock_quality: Some(
                     clock_quality_keyword(waking.authorized_at().clock()).to_owned(),
@@ -1880,7 +1880,7 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
                 previous_waking: waking
                     .coordinates()
                     .previous()
-                    .map(|previous| previous.to_string()),
+                    .map(|previous| previous.typed().to_string()),
                 disposition: recorded
                     .evidence_of(waking.waking())
                     .map(|evidence| evidence.disposition().key().to_owned()),
@@ -1896,7 +1896,10 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
                 WhyResolution {
                     record: resolution.id().to_string(),
                     basis_kind: resolution.basis().keyword().to_owned(),
-                    basis: resolution.basis().to_string(),
+                    basis: match resolution.basis() {
+                        giwri_engine::Basis::Waking(waking) => waking.typed().to_string(),
+                        giwri_engine::Basis::Substitution(source) => source.to_string(),
+                    },
                     observed_at_utc_ms,
                     clock_quality,
                 }
@@ -6371,7 +6374,7 @@ mod tests {
         assert_eq!(answer.attempts[0].previous_waking, None);
         assert_eq!(
             answer.attempts[1].previous_waking,
-            Some(previous.to_string())
+            Some(previous.typed().to_string())
         );
         assert_eq!(answer.attempts[1].disposition, None);
         let machine = serde_json::to_value(&answer).unwrap();
@@ -6384,7 +6387,7 @@ mod tests {
 
         let later = explain_waking(&recorded, &second.to_string()).unwrap();
         assert_eq!(later.attempt_ordinal, 1);
-        assert_eq!(later.previous_waking, Some(previous.to_string()));
+        assert_eq!(later.previous_waking, Some(previous.typed().to_string()));
         let rendered = render_waking(&later);
         assert!(
             rendered.contains("attempt 1, following waking "),
@@ -6436,12 +6439,41 @@ mod tests {
         found
     }
 
-    /// §3.6: `why activation` and `why waking` print every record identity in
-    /// the typed `<kind>:<uuid>` form — in their JSON fields and in the
-    /// statements and text they render — so each printed Activation or Waking
-    /// identity pastes back into the question about it.
-    #[test]
-    fn why_activation_and_why_waking_print_only_typed_identities() {
+    /// Every identity `printed` holds is typed ([`typed_identities_in`]),
+    /// and each Activation or Waking among them answers its own question.
+    fn assert_identities_paste_back(
+        recorded: &Recorded,
+        what: &str,
+        printed: &str,
+        exempt: &[String],
+    ) {
+        let ids = typed_identities_in(what, printed, exempt);
+        assert!(!ids.is_empty(), "{what}: {printed}");
+        for id in ids {
+            match id.kind() {
+                RecordKind::Activation => {
+                    explain_activation(recorded, &id.to_string()).unwrap();
+                }
+                RecordKind::Waking => {
+                    explain_waking(recorded, &id.to_string()).unwrap();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// A linear run whose `build` Activation is retried once after it
+    /// resolved, beside an Activation whose one attempt never reported:
+    /// `(root, recorded, built, previous, retried, unreported, lost)`.
+    fn retried_and_ambiguous_attempts() -> (
+        TempDir,
+        Reopened,
+        ActivationId,
+        WakingId,
+        WakingId,
+        ActivationId,
+        WakingId,
+    ) {
         let (root, ritual) = project(LINEAR);
         assert!(
             awaken(root.path(), &ritual, &[]),
@@ -6471,6 +6503,17 @@ mod tests {
             AttemptCoordinates::first(),
         );
         let recorded = reopen(root.path());
+        (root, recorded, built, previous, retried, unreported, lost)
+    }
+
+    /// §3.6: `why activation` and `why waking` print every record identity in
+    /// the typed `<kind>:<uuid>` form — in their JSON fields and in the
+    /// statements and text they render — so each printed Activation or Waking
+    /// identity pastes back into the question about it.
+    #[test]
+    fn why_activation_and_why_waking_print_only_typed_identities() {
+        let (_root, recorded, built, previous, retried, unreported, lost) =
+            retried_and_ambiguous_attempts();
         let executors = recorded
             .wakings
             .iter()
@@ -6563,19 +6606,7 @@ mod tests {
             ),
         ] {
             for printed in [json, text] {
-                let ids = typed_identities_in(what, &printed, &executors);
-                assert!(!ids.is_empty(), "{what}: {printed}");
-                for id in ids {
-                    match id.kind() {
-                        RecordKind::Activation => {
-                            explain_activation(&recorded, &id.to_string()).unwrap();
-                        }
-                        RecordKind::Waking => {
-                            explain_waking(&recorded, &id.to_string()).unwrap();
-                        }
-                        _ => {}
-                    }
-                }
+                assert_identities_paste_back(&recorded, what, &printed, &executors);
             }
         }
     }

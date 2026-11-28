@@ -42,8 +42,8 @@ variable `GIWRI_SECRET_FILE_API`.
 ## Ask the history
 
 ```sh
-giwri why activation <activation-uuid>   # the leaf of `giwri --json awaken`; names its Waking
-giwri why waking <waking-id>
+giwri why activation 'activation:<uuid>' # the leaf of `giwri --json awaken`; names its Waking
+giwri why waking 'waking:<uuid>'
 ```
 
 Both attempts are retained: the never-launched one with its `secret_unresolved`

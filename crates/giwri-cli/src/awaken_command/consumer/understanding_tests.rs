@@ -1490,13 +1490,13 @@ fn typed_ids_refuse_a_kind_mismatch_and_bare_uuids_still_work() {
         &["why", "activation", &seed.as_uuid().to_string(), "--trace"],
     );
     assert_eq!(trace_typed, trace_bare);
+    // The attempt is printed typed; its bare UUID is still accepted.
     let waking = typed["attempts"][0]["waking"].as_str().unwrap().to_owned();
-    let by_bare = answer(project.path(), &["why", "waking", &waking]).0;
-    let by_typed = answer(
-        project.path(),
-        &["why", "waking", &format!("waking:{waking}")],
-    )
-    .0;
+    let bare_waking = waking
+        .strip_prefix("waking:")
+        .expect("why activation prints the attempt typed");
+    let by_bare = answer(project.path(), &["why", "waking", bare_waking]).0;
+    let by_typed = answer(project.path(), &["why", "waking", &waking]).0;
     assert_eq!(by_bare, by_typed);
     let record = by_bare["record"].as_str().unwrap().to_owned();
     assert_eq!(

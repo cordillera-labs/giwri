@@ -39,9 +39,9 @@ equivalent ambient credentials on the host by its own means.
 ## Ask the history
 
 ```sh
-giwri why activation <activation-uuid>              # the `publish` leaf of the --json outcome
+giwri why activation 'activation:<uuid>'           # the `publish` leaf of the --json outcome
 giwri why graph-instance 'graph_instance:<uuid>'    # named by `why activation`: all three Wakings
-giwri why waking <waking-id>
+giwri why waking 'waking:<uuid>'
 ```
 
 Each Waking names the exact Runtime definition it was pinned to (three

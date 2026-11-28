@@ -30,8 +30,8 @@ The harvested `report.txt` (a `file-content` object under
 
 ```sh
 giwri --json awaken ritual.toml --unlinked   # the outcome's leaf names the Activation
-giwri why activation <activation-uuid>        # names the Waking that resolved it
-giwri why waking <waking-id>
+giwri why activation 'activation:<uuid>'     # names the Waking that resolved it
+giwri why waking 'waking:<uuid>'
 ```
 
 `why waking` reports the pinned Runtime-definition identity, the resolution

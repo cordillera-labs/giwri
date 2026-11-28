@@ -44,9 +44,9 @@ demonstrates the first; `ci-pipeline` demonstrates the second.
 
 ```sh
 giwri --json awaken ritual.toml --unlinked   # the outcome's leaf is the Publish Activation
-giwri why activation <activation-uuid>        # its admission and the GraphInstance it belongs to
+giwri why activation 'activation:<uuid>'     # its admission and the GraphInstance it belongs to
 giwri why graph-instance 'graph_instance:<uuid>'   # every Activation and Waking of the run
-giwri why waking <waking-id>
+giwri why waking 'waking:<uuid>'
 ```
 
 `why waking` reports the resolved inputs each command Summon's Waking ran

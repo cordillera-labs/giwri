@@ -52,7 +52,7 @@ visit, and `review`'s next visit closed by its budget). Ask the history about
 any leaf:
 
 ```sh
-giwri why activation <uuid-of-the-leaf-activation>   # its AdmissionDecision, alternative and pinned inputs
+giwri why activation 'activation:<uuid>'             # its AdmissionDecision, alternative and pinned inputs
 giwri report 'graph_instance:<uuid>'                  # named by `why activation`
 giwri why graph-instance 'graph_instance:<uuid>'
 ```

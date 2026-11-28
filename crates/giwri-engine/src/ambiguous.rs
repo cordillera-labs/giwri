@@ -223,7 +223,8 @@ impl ReplayDecision {
 
 impl fmt::Display for ReplayDecision {
     /// The operator-facing diagnostic, which states the attempt, the policy,
-    /// and what follows from it.
+    /// and what follows from it. Identities are spelled typed
+    /// (`waking:<uuid>`, `activation:<uuid>`), so each pastes into `why`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let consequence = match self.permission {
             ReplayPermission::Fenced(coordinates) => format!(
@@ -239,8 +240,8 @@ impl fmt::Display for ReplayDecision {
             f,
             "{} of {} recorded no result and may have executed; ambiguous_retry is {}: \
              {consequence}",
-            self.ambiguous.waking,
-            self.ambiguous.activation,
+            self.ambiguous.waking.typed(),
+            self.ambiguous.activation.typed(),
             self.policy().keyword()
         )
     }

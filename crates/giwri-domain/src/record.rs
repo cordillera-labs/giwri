@@ -265,6 +265,12 @@ impl RecordId {
         Ok(Self { kind, uuid })
     }
 
+    /// The identity of `kind` over the UUID of an observation identity, which
+    /// its own constructor already validated as a `UUIDv7`.
+    pub(crate) const fn of_observation(kind: RecordKind, uuid: Uuid) -> Self {
+        Self { kind, uuid }
+    }
+
     #[must_use]
     pub const fn kind(&self) -> RecordKind {
         self.kind
