@@ -299,22 +299,16 @@ fn reads_of<'r>(name: &'r Name, summon: &'r ConsumerSummon, position: usize) -> 
             }
         };
     }
-    let mut rest = position - control.inputs.len();
-    if let Some(stdin) = &control.stdin {
-        if rest == 0 {
-            return Reads::Path(&stdin.source);
-        }
-        rest -= 1;
-    }
-    let (state, _) = control
-        .state
+    control
+        .stdin
         .iter()
-        .nth(rest)
-        .expect("a pinned position is an input, stdin, or a declared state");
-    Reads::State {
-        entry: name,
-        name: state,
-    }
+        .map(|stdin| Reads::Path(&stdin.source))
+        .chain(control.state.keys().map(|state| Reads::State {
+            entry: name,
+            name: state,
+        }))
+        .nth(position - control.inputs.len())
+        .expect("a pinned position is an input, stdin, or a declared state")
 }
 
 /// One position's authored source, the loop state it selects, its root,
