@@ -760,6 +760,107 @@ fn a_nested_guard_is_qualified_by_the_whole_parent_visit_path() {
     ));
 }
 
+/// Plan §2.5 with a test gate before the review (exit-selected, since
+/// value selectors do not run yet): `code` reads its own previous work and
+/// the most recent review, through the walk of §5.4.
+const CODING_AGENT: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "coding-agent"
+entries = ["attempt"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.attempts]
+kind = "json"
+shape = { type = "integer", min = 1, max = 5 }
+default = 3
+[ritual.summon.attempt]
+command = ["true"]
+max_visits = { from = "invocation.attempts" }
+again = { any = [{ producer = "review", outcome = "changes" }, { producer = "test", outcome = "fail" }] }
+binding = [{ kind = "create", path = "/out/" }]
+slots.context = { path = "/out/context", kind = "tree" }
+[ritual.summon.code]
+command = ["true"]
+input = [
+  { from = "attempt.context", target = "/in/context", access = "read" },
+  { from = "code.work", target = "/in/last-work", access = "read", optional = true },
+  { from = "review.notes", target = "/in/last-review.md", access = "read", optional = true },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.work = { path = "/out/work", kind = "tree" }
+[ritual.summon.test]
+command = ["true"]
+input = [{ from = "code.work", target = "/in/work", access = "read" }]
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+[ritual.summon.review]
+command = ["true"]
+when = { producer = "test", outcome = "pass" }
+input = [{ from = "code.work", target = "/in/work", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.notes = { path = "/out/notes.md", kind = "file" }
+outcomes.done = { exit = 0 }
+outcomes.changes = { exit = 10 }
+[ritual.summon.ship]
+command = ["true"]
+when = { producer = "review", outcome = "done" }
+input = [{ from = "code.work", target = "/in/work", access = "read" }]
+"#;
+
+/// §5.4's table, rows "`code` reads `review.notes`", "…when attempt n−1
+/// never reviewed" (U1) and "`code` reads its own `code.work`": attempt 1
+/// reads nothing, attempt 2 reads attempt 1's code and review, and attempt
+/// 3, after attempt 2 failed its tests and was never reviewed, reads
+/// attempt 2's code and attempt 1's review — the most recent one.
+#[test]
+fn a_member_reads_the_most_recent_review_not_merely_the_previous_visits() {
+    let run = run(CODING_AGENT, &[3], |node, ordinal| match (node, ordinal) {
+        ("attempt", _) => resolved(&[], &["context"]),
+        ("code", _) => resolved(&[], &["work"]),
+        ("test", 2) => resolved(&["fail"], &[]),
+        ("test", _) => resolved(&["pass"], &[]),
+        ("review", 1) => resolved(&["changes"], &["notes"]),
+        ("review", _) => resolved(&["done"], &["notes"]),
+        _ => resolved(&[], &[]),
+    });
+    for (node, count) in [
+        ("attempt", 3),
+        ("code", 3),
+        ("test", 3),
+        ("review", 2),
+        ("ship", 1),
+    ] {
+        assert_eq!(run.count(node), count, "{node}");
+    }
+    let pinned =
+        |visit: u32, position: usize| run.of("code", visit).admission.inputs[position].clone();
+    assert_eq!(pinned(1, 1), PinnedInput::Absent { guard: None });
+    assert_eq!(pinned(1, 2), PinnedInput::Absent { guard: None });
+    let previous = |fact: RecordId| PinnedInput::Fact {
+        fact,
+        resolution: InputResolution::PreviousVisit,
+        guard: None,
+    };
+    assert_eq!(pinned(2, 1), previous(run.of("code", 1).id));
+    assert_eq!(pinned(2, 2), previous(run.of("review", 1).id));
+    assert_eq!(pinned(3, 1), previous(run.of("code", 2).id));
+    assert_eq!(
+        pinned(3, 2),
+        previous(run.of("review", 1).id),
+        "attempt 2 was never reviewed, so the most recent review is attempt 1's"
+    );
+    // `review` reads this attempt's code, which ran before it.
+    assert_eq!(
+        run.of("review", 3).admission.inputs[0],
+        PinnedInput::Fact {
+            fact: run.of("code", 3).id,
+            resolution: InputResolution::SameVisit,
+            guard: None,
+        }
+    );
+}
+
 #[test]
 fn unsupported_plans_and_budgets_are_refused_before_any_decision() {
     let retry = plan(RETRY);
