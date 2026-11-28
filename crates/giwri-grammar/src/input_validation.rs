@@ -110,8 +110,9 @@ impl std::error::Error for TypedInputDeliveryError {}
 ///
 /// Materialized targets may not name the same canonical view node. Equality is
 /// determined through the shared path-overlap algebra, so `/in` and `/in/` are
-/// equal. Ancestor/descendant overlap remains a runtime value-coherence
-/// question, as it is for existing immutable input bindings.
+/// equal. Ancestor/descendant overlap is refused by Ritual validation
+/// (`overlapping_input_targets`), which sees every input of a Summon together
+/// with its location; this delivery-level check guards only equality.
 ///
 /// # Errors
 ///
@@ -335,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn materialized_targets_reject_equal_nodes_and_defer_nested_value_coherence() {
+    fn materialized_targets_reject_equal_nodes_and_leave_nesting_to_ritual_validation() {
         let equal = [input(materialized("/in/")), input(materialized("/in"))];
         assert!(matches!(
             validate_consumer_input_deliveries(&equal, &RuntimeDefinition::default(), &[]),
@@ -363,7 +364,7 @@ mod tests {
         assert_eq!(
             validate_consumer_input_deliveries(&nested, &RuntimeDefinition::default(), &[]),
             Ok(()),
-            "overlapping immutable values are resolved by runtime value coherence"
+            "nested targets are refused by Ritual validation, not by this delivery check"
         );
 
         let neighbors = [input(materialized("/in")), input(materialized("/inside"))];

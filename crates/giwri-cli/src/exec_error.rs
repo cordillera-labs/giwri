@@ -36,8 +36,8 @@ pub enum ExecErrorKind {
     RitualRevisionAssociationChoiceRequired(String),
     /// An interactive operator cancelled the required association choice.
     RitualRevisionAssociationCancelled,
-    /// The declared inputs of one Activation could not be composed into one
-    /// coherent execution view.
+    /// The declared inputs of one Activation could not be resolved, for
+    /// example because a caller handed it overlapping targets.
     InputResolution(String),
     /// A boundary Activation's terminal disposition could not be recorded.
     ///
