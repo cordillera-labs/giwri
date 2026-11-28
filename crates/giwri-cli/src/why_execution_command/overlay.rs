@@ -12,7 +12,7 @@
 //! the current Ritual file.
 
 use super::{Recorded, continuation_record_id, instance_branches, map_record_storage};
-use crate::awaken_command::{consumer_branch_overlay, path_key, pinned_definition};
+use crate::awaken_command::{PinnedRun, consumer_branch_overlay, path_key, pinned_definition};
 use crate::cli_error::GiwriError;
 use giwri_domain::{CanonicalJson, ContentDigest, DigestDomain, RecordId};
 use giwri_engine::ProjectAnchor;
@@ -77,8 +77,36 @@ fn runtime_overlay(
     value: &str,
     project_root: &std::path::Path,
 ) -> Result<(RuntimeOverlay, StaticTopology), GiwriError> {
-    let (id, instance, branches) = instance_branches(recorded, value, LOCATION)?;
+    let view = instance_view(recorded, value, LOCATION, project_root)?;
+    Ok((view.overlay, view.topology))
+}
+
+/// One recorded `GraphInstance` as every question about its execution
+/// reads it: its runtime overlay, the static document of its pinned
+/// definition, and beside each overlay branch, at the same position, the
+/// branch's recovery and the members that fired each of its stops.
+pub(super) struct InstanceView {
+    pub(super) id: RecordId,
+    pub(super) overlay: RuntimeOverlay,
+    pub(super) topology: StaticTopology,
+    pub(super) branches: Vec<giwri_engine::BranchRecovery>,
+    pub(super) stopping: Vec<Vec<(RecordId, Vec<RecordId>)>>,
+    /// The run the instance pinned, as its first branch derived it.
+    pub(super) pinned: PinnedRun,
+}
+
+/// The [`InstanceView`] of the `GraphInstance` `value` names, located at
+/// `location`.
+pub(super) fn instance_view(
+    recorded: &Recorded,
+    value: &str,
+    location: &str,
+    project_root: &std::path::Path,
+) -> Result<InstanceView, GiwriError> {
+    let (id, instance, branches) = instance_branches(recorded, value, location)?;
     let mut topology = None;
+    let mut pinned = None;
+    let mut stopping = Vec::with_capacity(branches.len());
     let mut records = BTreeSet::new();
     let mut overlays = Vec::with_capacity(branches.len());
     for branch in &branches {
@@ -137,6 +165,8 @@ fn runtime_overlay(
         let mut unclaimed = derived.outcome.unclaimed;
         by_place(&mut unclaimed, |item| (&item.scope, &item.node));
         topology.get_or_insert(derived.topology);
+        pinned.get_or_insert(derived.pinned);
+        stopping.push(derived.stopping);
         overlays.push(OverlayBranch {
             leaf_continuation: continuation_record_id(branch.continuation()).to_string(),
             quiescent,
@@ -159,7 +189,14 @@ fn runtime_overlay(
         ritual_revision: instance.ritual_revision().as_ref().map(ToString::to_string),
         branches: overlays,
     };
-    Ok((overlay, topology))
+    Ok(InstanceView {
+        id,
+        overlay,
+        topology,
+        branches,
+        stopping,
+        pinned: pinned.expect("a GraphInstance has at least its root branch"),
+    })
 }
 
 /// Sorts one list of an overlay branch by visit path (numeric ordinals),

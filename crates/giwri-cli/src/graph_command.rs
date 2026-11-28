@@ -30,13 +30,227 @@ pub(crate) fn graph(
     path: &Path,
     json: bool,
     warnings: Vec<MachineWarning>,
+    summon: Option<&str>,
 ) -> Result<String, GiwriError> {
     let document = topology_of(path)?;
+    let Some(summon) = summon else {
+        return Ok(if json {
+            canonical(&MachineEnvelope::with_warnings(document, warnings))
+        } else {
+            text_view(&document)
+        });
+    };
+    let part = neighbourhood(&document, summon)?;
     Ok(if json {
-        canonical(&MachineEnvelope::with_warnings(document, warnings))
+        canonical(&MachineEnvelope::with_warnings(part, warnings))
     } else {
-        text_view(&document)
+        neighbourhood_text(&part, summon)
     })
+}
+
+/// One Summon's static neighbourhood (plan 2026-11-28 §3.5): the document
+/// filtered to every dependency touching it or its loop's exhaustion, the
+/// claimants of each of their cases, the loops it is in or enters, the
+/// groups it is a member of, and the reports that name it, with every node
+/// those name. The types and node ids are the document's; an edge position
+/// is renumbered into the filtered list, and a report's edges with it.
+///
+/// # Errors
+///
+/// `summon` is not a Summon of the document.
+fn neighbourhood(document: &StaticTopology, summon: &str) -> Result<StaticTopology, GiwriError> {
+    if !document
+        .nodes
+        .iter()
+        .any(|node| node.id == summon && node.kind == "summon")
+    {
+        return Err(GiwriError::from(crate::exec_error::ExecError::new(
+            "graph.summon",
+            crate::exec_error::ExecErrorKind::UnknownSummon {
+                summon: summon.to_owned(),
+                definition: document.normalized_definition.clone(),
+            },
+        )));
+    }
+    let exhaustion = format!("{summon}.exhaustion");
+    let names = |node: &str| node == summon || node == exhaustion;
+    let kept: Vec<usize> = document
+        .edges
+        .iter()
+        .enumerate()
+        .filter(|(_, edge)| names(&edge.source) || names(&edge.target))
+        .map(|(position, _)| position)
+        .collect();
+    let edges: Vec<TopologyEdge> = kept
+        .iter()
+        .map(|position| document.edges[*position].clone())
+        .collect();
+    let claimants: Vec<TopologyProducer> = document
+        .claimants
+        .iter()
+        .filter(|producer| names(&producer.producer))
+        .cloned()
+        .collect();
+    let loops: Vec<TopologyLoop> = document
+        .loops
+        .iter()
+        .filter(|item| item.entry == summon || item.members.iter().any(|member| member == summon))
+        .cloned()
+        .collect();
+    let cohorts: Vec<TopologyCohort> = document
+        .cohorts
+        .iter()
+        .filter(|cohort| cohort.members.iter().any(|member| member == summon))
+        .cloned()
+        .collect();
+    let diagnostics: Vec<TopologyDiagnostic> = document
+        .diagnostics
+        .iter()
+        .filter(|found| found.nodes.iter().any(|node| names(node)))
+        .map(|found| TopologyDiagnostic {
+            edges: found
+                .edges
+                .iter()
+                .filter_map(|edge| kept.iter().position(|position| position == edge))
+                .collect(),
+            ..found.clone()
+        })
+        .collect();
+    let referenced = referenced_nodes(summon, &edges, &claimants, &loops, &cohorts, &diagnostics);
+    let nodes = document
+        .nodes
+        .iter()
+        .filter(|node| referenced.contains(node.id.as_str()))
+        .cloned()
+        .collect();
+    let mut ceilings = document.ceilings.clone();
+    ceilings
+        .activations
+        .nodes
+        .retain(|count| count.id == summon);
+    Ok(StaticTopology {
+        topology_schema: document.topology_schema,
+        normalized_definition: document.normalized_definition.clone(),
+        giwri_schema: document.giwri_schema.clone(),
+        ritual: document.ritual.clone(),
+        nodes,
+        edges,
+        loops,
+        cohorts,
+        claimants,
+        diagnostics,
+        ceilings,
+    })
+}
+
+/// Every node a neighbourhood's parts name, its Summon included.
+fn referenced_nodes<'d>(
+    summon: &'d str,
+    edges: &'d [TopologyEdge],
+    claimants: &'d [TopologyProducer],
+    loops: &'d [TopologyLoop],
+    cohorts: &'d [TopologyCohort],
+    diagnostics: &'d [TopologyDiagnostic],
+) -> std::collections::BTreeSet<&'d str> {
+    let mut referenced: std::collections::BTreeSet<&str> =
+        std::collections::BTreeSet::from([summon]);
+    for edge in edges {
+        referenced.extend([edge.source.as_str(), edge.target.as_str()]);
+    }
+    for producer in claimants {
+        referenced.insert(&producer.producer);
+        for case in &producer.cases {
+            referenced.extend(case.claimants.iter().map(|claim| claim.claimant.as_str()));
+        }
+    }
+    for item in loops {
+        referenced.insert(&item.entry);
+        referenced.extend(item.parent.as_deref());
+        referenced.extend(item.members.iter().map(String::as_str));
+        referenced.extend(item.exits.iter().map(|exit| exit.claimant.as_str()));
+    }
+    for cohort in cohorts {
+        referenced.insert(&cohort.id);
+        referenced.extend(cohort.members.iter().map(String::as_str));
+    }
+    for found in diagnostics {
+        referenced.extend(found.nodes.iter().map(String::as_str));
+    }
+    referenced
+}
+
+/// A neighbourhood's text view: what the Summon needs (inputs and
+/// conditions) and what needs it,
+/// each case's potential claimants, its loops and groups, and its reports.
+fn neighbourhood_text(part: &StaticTopology, summon: &str) -> String {
+    let node = part
+        .nodes
+        .iter()
+        .find(|node| node.id == summon)
+        .expect("a neighbourhood holds its Summon");
+    let mut view = format!(
+        "summon {summon} of ritual {} (topology schema {})",
+        part.ritual, part.topology_schema
+    );
+    if let Some(scope) = &node.scope {
+        let _ = write!(view, " in {scope}");
+    }
+    if !node.roles.is_empty() {
+        let _ = write!(view, " [{}]", node.roles.join(", "));
+    }
+    let dependency = |dependency: &TopologyEdge, other: &str| {
+        let mut line = format!("  {}", dependency.reads.as_deref().unwrap_or(other));
+        let _ = write!(line, " ({}", dependency.kind);
+        if let Some(condition) = &dependency.condition {
+            let _ = write!(line, " if {}", condition_text(condition));
+        }
+        line.push(')');
+        line
+    };
+    view.push_str("\n\nneeds:\n");
+    for read in part.edges.iter().filter(|edge| edge.target == summon) {
+        let _ = writeln!(view, "{}", dependency(read, &read.source));
+    }
+    view.push_str("\nneeded by:\n");
+    for read in part.edges.iter().filter(|edge| edge.target != summon) {
+        let _ = writeln!(
+            view,
+            "{} by {}",
+            dependency(read, &read.source),
+            read.target
+        );
+    }
+    view.push_str("\ncases:\n");
+    for producer in &part.claimants {
+        for case in &producer.cases {
+            let _ = write!(
+                view,
+                "  {} {}: claimed by {}",
+                producer.producer,
+                case.name,
+                listed(case.claimants.iter().map(|claim| match claim.alternative {
+                    Some(position) => format!("{} ({} {position})", claim.claimant, claim.by),
+                    None => format!("{} ({})", claim.claimant, claim.by),
+                })),
+            );
+            if let Some(ends) = &case.ends {
+                let _ = write!(view, "; otherwise ends {ends}");
+            }
+            view.push('\n');
+        }
+    }
+    control_view(&mut view, part);
+    if !part.diagnostics.is_empty() {
+        view.push_str(
+            "
+reports:
+",
+        );
+    }
+    for found in &part.diagnostics {
+        let _ = writeln!(view, "{}", diagnostic_line(found));
+    }
+    view.trim_end().to_owned()
 }
 
 /// `giwri check`: validates the Ritual at `path` and reports the §7.3

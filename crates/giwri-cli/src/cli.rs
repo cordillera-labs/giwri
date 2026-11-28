@@ -8,7 +8,7 @@
 //! spawning a process.
 
 use crate::document_loading::FileArgs;
-use crate::why_execution_command::RecordedQuestion;
+use crate::why_execution_command::{ExplainedQuestion, RecordedQuestion};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -80,6 +80,11 @@ pub enum Command {
     Graph {
         #[command(flatten)]
         file: FileArgs,
+        /// Render only one Summon's neighbourhood of a document: its
+        /// inputs and their producers, its cases and their potential
+        /// claimants, its loops and groups, and the reports that name it.
+        #[arg(long)]
+        summon: Option<String>,
     },
     /// Validate a 0.6.0 Ritual and list the reports that do not refuse it:
     /// unhandled outcomes and failures, cohort coverage gaps, timing-dependent
@@ -421,8 +426,45 @@ pub enum RitualCommand {
 pub enum WhyQuestion {
     /// What the recorded facts of one physical attempt say.
     Waking { id: String },
-    /// Where the recorded facts leave one Activation.
-    Activation { id: String },
+    /// Where the recorded facts leave one Activation. With `--trace`, where
+    /// its inputs came from: its pins followed back through each pinned
+    /// fact's producer to invocation values, the admission Capture, state
+    /// seeds and visit counters.
+    Activation {
+        id: String,
+        #[arg(long)]
+        trace: bool,
+    },
+    /// Why one Summon was admitted, or not, in each scope of each selected
+    /// branch of a recorded run: its recorded admissions, and the
+    /// frontier's first failed check for each claimant not admitted.
+    Summon {
+        /// The Summon, by its name in the run's pinned definition.
+        name: String,
+        /// The typed `GraphInstance` record id of the run.
+        #[arg(long)]
+        instance: String,
+    },
+    /// Which consumers used one fact (an Activation, `Exhaustion` or
+    /// `GroupResult`, or `<activation>.<slot>` for one slot's pins), read
+    /// off what they recorded: so far, before the branch is quiescent.
+    Fact {
+        id: String,
+        /// The typed `GraphInstance` record id the fact must belong to.
+        #[arg(long)]
+        instance: Option<String>,
+    },
+    /// Why one loop exhausted: its final visit, the decision point at the
+    /// budget, and who claimed the `Exhaustion`.
+    Exhaustion { id: String },
+    /// Why one group occurrence resolved as it did: its members' final
+    /// records, each declared outcome and whether it held, its claimants.
+    #[command(name = "group-result")]
+    GroupResult { id: String },
+    /// Why one fail-fast group stopped: the member that fired it, the
+    /// members it cancelled or left unsettled, and the result it led to.
+    #[command(name = "group-stop")]
+    GroupStop { id: String },
     /// What one engine-side boundary Activation did at the mutable
     /// filesystem: which direction it crossed, what it observed or created,
     /// and — for an ambiguous Publish — what may be done about it.
@@ -456,6 +498,8 @@ pub enum WhyTarget<'a> {
     Recorded(RecordedQuestion, &'a str),
     /// Answered from the project's immutable Ritual workflow history.
     Workflow(WorkflowQuestion, &'a str),
+    /// An execution-understanding question about a recorded run.
+    Explained(ExplainedQuestion<'a>),
 }
 
 /// A query over immutable Grimoire, `RitualRevision`, and Bloodline facts.
@@ -475,7 +519,22 @@ impl WhyQuestion {
     pub fn target(&self) -> WhyTarget<'_> {
         match self {
             Self::Waking { id } => WhyTarget::Recorded(RecordedQuestion::Waking, id),
-            Self::Activation { id } => WhyTarget::Recorded(RecordedQuestion::Activation, id),
+            Self::Activation { id, trace: false } => {
+                WhyTarget::Recorded(RecordedQuestion::Activation, id)
+            }
+            Self::Activation { id, trace: true } => {
+                WhyTarget::Explained(ExplainedQuestion::Trace(id))
+            }
+            Self::Summon { name, instance } => {
+                WhyTarget::Explained(ExplainedQuestion::Summon { name, instance })
+            }
+            Self::Fact { id, instance } => WhyTarget::Explained(ExplainedQuestion::Fact {
+                fact: id,
+                instance: instance.as_deref(),
+            }),
+            Self::Exhaustion { id } => WhyTarget::Explained(ExplainedQuestion::Exhaustion(id)),
+            Self::GroupResult { id } => WhyTarget::Explained(ExplainedQuestion::GroupResult(id)),
+            Self::GroupStop { id } => WhyTarget::Explained(ExplainedQuestion::GroupStop(id)),
             Self::Boundary { id } => WhyTarget::Recorded(RecordedQuestion::Boundary, id),
             Self::RuntimeResolution { id } => {
                 WhyTarget::Recorded(RecordedQuestion::RuntimeResolution, id)
@@ -512,6 +571,11 @@ mod tests {
                 match question {
                     WhyQuestion::Waking { .. } => "waking",
                     WhyQuestion::Activation { .. } => "activation",
+                    WhyQuestion::Summon { .. } => "summon",
+                    WhyQuestion::Fact { .. } => "fact",
+                    WhyQuestion::Exhaustion { .. } => "exhaustion",
+                    WhyQuestion::GroupResult { .. } => "group-result",
+                    WhyQuestion::GroupStop { .. } => "group-stop",
                     WhyQuestion::Boundary { .. } => "boundary",
                     WhyQuestion::RuntimeResolution { .. } => "runtime-resolution",
                     WhyQuestion::GraphInstance { .. } => "graph-instance",
@@ -689,6 +753,9 @@ mod tests {
                 format!("recorded {} {id}", recorded.location())
             }
             WhyTarget::Workflow(question, id) => format!("workflow {question:?} {id}"),
+            WhyTarget::Explained(question) => {
+                format!("explained {} {question:?}", question.location())
+            }
         }
     }
 
@@ -703,8 +770,44 @@ mod tests {
                 "recorded why.waking i",
             ),
             (
-                WhyQuestion::Activation { id: named("i") },
+                WhyQuestion::Activation {
+                    id: named("i"),
+                    trace: false,
+                },
                 "recorded why.activation i",
+            ),
+            (
+                WhyQuestion::Activation {
+                    id: named("i"),
+                    trace: true,
+                },
+                "explained why.activation Trace(\"i\")",
+            ),
+            (
+                WhyQuestion::Summon {
+                    name: named("s"),
+                    instance: named("g"),
+                },
+                "explained why.summon Summon { name: \"s\", instance: \"g\" }",
+            ),
+            (
+                WhyQuestion::Fact {
+                    id: named("f"),
+                    instance: None,
+                },
+                "explained why.fact Fact { fact: \"f\", instance: None }",
+            ),
+            (
+                WhyQuestion::Exhaustion { id: named("i") },
+                "explained why.exhaustion Exhaustion(\"i\")",
+            ),
+            (
+                WhyQuestion::GroupResult { id: named("i") },
+                "explained why.group-result GroupResult(\"i\")",
+            ),
+            (
+                WhyQuestion::GroupStop { id: named("i") },
+                "explained why.group-stop GroupStop(\"i\")",
             ),
             (
                 WhyQuestion::Boundary { id: named("i") },
@@ -743,6 +846,10 @@ mod tests {
         for (argument, shape_name) in [
             ("waking", "why.waking"),
             ("activation", "why.activation"),
+            ("fact", "why.fact"),
+            ("exhaustion", "why.exhaustion"),
+            ("group-result", "why.group-result"),
+            ("group-stop", "why.group-stop"),
             ("boundary", "why.boundary"),
             ("runtime-resolution", "why.runtime-resolution"),
             ("graph-instance", "why.graph-instance"),

@@ -175,6 +175,51 @@ pub enum ExecErrorKind {
         /// The kind the recorded facts say it actually is.
         found: &'static str,
     },
+    /// A typed `kind:uuid` identity of a family the question is not about:
+    /// the family it spells, not a family the recorded facts say it is.
+    IdKindMismatch {
+        /// The identity that was given.
+        value: String,
+        /// What the question is about.
+        asked: &'static str,
+        /// The family the identity spells.
+        found: String,
+    },
+    /// The value is not a family-tagged durable record identity.
+    MalformedRecordId {
+        /// What was given.
+        value: String,
+        /// The identity parser's diagnosis.
+        detail: String,
+    },
+    /// No admitted record of the family has this identity.
+    UnknownRecord {
+        /// The family asked about.
+        family: &'static str,
+        /// The identity that was given.
+        value: String,
+    },
+    /// The name is not a Summon of the definition the question is about.
+    UnknownSummon {
+        /// The name that was given.
+        summon: String,
+        /// The definition, by its digest.
+        definition: String,
+    },
+    /// The Summon of the fact asked about declares no such slot.
+    UnknownSlot {
+        /// The slot that was given.
+        slot: String,
+        /// The fact's Summon.
+        summon: String,
+    },
+    /// The fact is in no selected branch of the named `GraphInstance`.
+    FactOutsideBranches {
+        /// The fact that was given.
+        fact: String,
+        /// The `GraphInstance` it was asked about.
+        graph_instance: String,
+    },
     /// The Activation asked about crossed no filesystem boundary — no Capture
     /// observation and no Publish attempt names it.
     ActivationNotBoundary {
@@ -315,7 +360,8 @@ impl fmt::Display for ExecErrorKind {
                  version 7 UUIDs"
             ),
             Self::MalformedRuntimeResolutionId { value, detail }
-            | Self::MalformedGraphInstanceId { value, detail } => write!(
+            | Self::MalformedGraphInstanceId { value, detail }
+            | Self::MalformedRecordId { value, detail } => write!(
                 f,
                 "'{value}' does not name a durable record identity: {detail}"
             ),
@@ -347,6 +393,31 @@ impl fmt::Display for ExecErrorKind {
                 f,
                 "'{value}' identifies a recorded fact of the {found} family, and this question \
                  is about the {asked} family"
+            ),
+            Self::IdKindMismatch {
+                value,
+                asked,
+                found,
+            } => write!(
+                f,
+                "'{value}' spells the {found} family, and this question is about {asked}"
+            ),
+            Self::UnknownRecord { family, value } => {
+                write!(f, "no recorded {family} is identified by '{value}'")
+            }
+            Self::UnknownSummon { summon, definition } => write!(
+                f,
+                "'{summon}' is not a Summon of the definition {definition}"
+            ),
+            Self::UnknownSlot { slot, summon } => {
+                write!(f, "Summon '{summon}' declares no slot '{slot}'")
+            }
+            Self::FactOutsideBranches {
+                fact,
+                graph_instance,
+            } => write!(
+                f,
+                "'{fact}' is a fact of no selected branch of {graph_instance}"
             ),
             Self::ActivationNotBoundary { activation, state } => write!(
                 f,
@@ -625,6 +696,61 @@ mod tests {
             (
                 ExecErrorKind::UnreadableRecordedHistory("bad".to_owned()),
                 "recorded history could not be read: bad",
+            ),
+        ];
+        for (kind, message) in cases {
+            assert_eq!(kind.to_string(), message);
+        }
+    }
+
+    /// The execution-understanding questions' rejections (plan 2026-11-28
+    /// §3.6) each say what was given and what the question is about.
+    #[test]
+    fn every_execution_understanding_exec_error_kind_has_a_stable_message() {
+        let cases: Vec<(ExecErrorKind, &str)> = vec![
+            (
+                ExecErrorKind::IdKindMismatch {
+                    value: "exhaustion:018f".to_owned(),
+                    asked: "an Activation",
+                    found: "exhaustion".to_owned(),
+                },
+                "'exhaustion:018f' spells the exhaustion family, and this question is about an \
+                 Activation",
+            ),
+            (
+                ExecErrorKind::MalformedRecordId {
+                    value: "nope".to_owned(),
+                    detail: "bad".to_owned(),
+                },
+                "'nope' does not name a durable record identity: bad",
+            ),
+            (
+                ExecErrorKind::UnknownRecord {
+                    family: "Exhaustion",
+                    value: "exhaustion:018f".to_owned(),
+                },
+                "no recorded Exhaustion is identified by 'exhaustion:018f'",
+            ),
+            (
+                ExecErrorKind::UnknownSummon {
+                    summon: "x".to_owned(),
+                    definition: "d".to_owned(),
+                },
+                "'x' is not a Summon of the definition d",
+            ),
+            (
+                ExecErrorKind::UnknownSlot {
+                    slot: "s".to_owned(),
+                    summon: "x".to_owned(),
+                },
+                "Summon 'x' declares no slot 's'",
+            ),
+            (
+                ExecErrorKind::FactOutsideBranches {
+                    fact: "activation:018f".to_owned(),
+                    graph_instance: "graph_instance:018f".to_owned(),
+                },
+                "'activation:018f' is a fact of no selected branch of graph_instance:018f",
             ),
         ];
         for (kind, message) in cases {

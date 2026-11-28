@@ -24,14 +24,14 @@ use std::process::ExitCode;
 
 /// One command line against the project: its exit code, stdout and stderr.
 fn cli(root: &Path, json: bool, args: &[&str]) -> (ExitCode, String, String) {
-    let mut argv = vec!["giwri"];
+    let mut command = vec!["giwri"];
     if json {
-        argv.push("--json");
+        command.push("--json");
     }
-    argv.extend(["--project", root.to_str().unwrap()]);
-    argv.extend(args);
+    command.extend(["--project", root.to_str().unwrap()]);
+    command.extend(args);
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    let code = crate::execute(&argv, &mut stdout, &mut stderr);
+    let code = crate::execute(&command, &mut stdout, &mut stderr);
     (
         code,
         String::from_utf8(stdout).unwrap(),
@@ -142,7 +142,10 @@ fn why_summon_explains_one_admission_by_its_recorded_decision() {
     assert_eq!(admitted["activation"], activation.to_string());
     assert_eq!(admitted["result"]["disposition"], "resolved");
     let (recorded, why_text) = why(project.path(), activation);
-    assert_eq!(admitted["admission"], recorded, "why activation's admission");
+    assert_eq!(
+        admitted["admission"], recorded,
+        "why activation's admission"
+    );
     assert!(admitted.get("misses").is_none(), "{admitted:#}");
     assert!(
         text.contains(&format!(
@@ -172,7 +175,11 @@ fn why_summon_explains_each_visit_and_the_budget() {
     let first = scope(branch, "review#1");
     assert_eq!(
         (&first["admitted"], &first["kind"], &first["class"]),
-        (&Value::from(true), &Value::from("first_visit"), &Value::from("settled"))
+        (
+            &Value::from(true),
+            &Value::from("first_visit"),
+            &Value::from("settled")
+        )
     );
     let second = scope(branch, "review#2");
     assert_eq!(second["kind"], "again");
@@ -215,7 +222,10 @@ fn why_summon_names_the_first_failed_check_of_each_claimant() {
     let miss = &scope(only_branch(&on_go), "")["misses"][0];
     assert_eq!(miss["kind"], "condition_false");
     assert_eq!(miss["fact"], gate);
-    assert!(text.contains("condition_false: the condition on 'gate' is false"), "{text}");
+    assert!(
+        text.contains("condition_false: the condition on 'gate' is false"),
+        "{text}"
+    );
     let (join, text) = why_summon(project.path(), "join");
     let miss = &scope(only_branch(&join), "")["misses"][0];
     assert_eq!(miss["kind"], "input_unavailable");
@@ -223,7 +233,10 @@ fn why_summon_names_the_first_failed_check_of_each_claimant() {
         miss["statement"],
         "required input 1 from 'broken' cannot be pinned"
     );
-    assert!(text.contains("input_unavailable: required input 1"), "{text}");
+    assert!(
+        text.contains("input_unavailable: required input 1"),
+        "{text}"
+    );
     let (spare, _) = why_summon(project.path(), "spare");
     assert_eq!(
         scope(only_branch(&spare), "")["misses"][0]["kind"],
@@ -256,7 +269,10 @@ fn why_summon_names_the_producer_a_claimant_waits_on() {
         waiting["misses"][0]["statement"],
         "no settled 'second' this claimant can anchor on or reach"
     );
-    assert!(text.contains("join at root: not admitted (when), waiting"), "{text}");
+    assert!(
+        text.contains("join at root: not admitted (when), waiting"),
+        "{text}"
+    );
     let (second, _) = why_summon(project.path(), "second");
     let active = scope(only_branch(&second), "");
     assert_eq!(
@@ -311,7 +327,10 @@ fn why_summon_reports_a_held_admission() {
         held["activation"],
         activations(project.path(), "first")[0].to_string()
     );
-    assert!(text.contains("first at root: admitted (when), held as activation:"), "{text}");
+    assert!(
+        text.contains("first at root: admitted (when), held as activation:"),
+        "{text}"
+    );
 }
 
 /// Every claimant `report` lists is the `why summon` scope of the same
@@ -397,7 +416,8 @@ fn why_summon_refuses_a_name_the_pinned_definition_does_not_declare() {
     let project = project();
     decisions(project.path());
     let instance = graph_instance(project.path());
-    let edited = format!("{DECISIONS}[ritual.summon.added]\ncommand = [\"true\"]\nafter = [\"seed\"]\n");
+    let edited =
+        format!("{DECISIONS}[ritual.summon.added]\ncommand = [\"true\"]\nafter = [\"seed\"]\n");
     std::fs::write(project.path().join("r.toml"), edited).unwrap();
     assert_eq!(
         refusal(
@@ -427,7 +447,13 @@ fn why_summon_refuses_a_name_the_pinned_definition_does_not_declare() {
     let (code, _, stderr) = cli(
         project.path(),
         false,
-        &["why", "summon", "added", "--instance", &graph_instance(project.path())],
+        &[
+            "why",
+            "summon",
+            "added",
+            "--instance",
+            &graph_instance(project.path()),
+        ],
     );
     assert_eq!(code, ExitCode::from(1));
     assert!(stderr.contains("'added'"), "{stderr}");
@@ -438,7 +464,10 @@ fn project_with(text: &str, entries: &[&str]) -> super::super::tests::Project {
     awaken_with(
         project.path(),
         text,
-        &entries.iter().map(|entry| (*entry).to_owned()).collect::<Vec<_>>(),
+        &entries
+            .iter()
+            .map(|entry| (*entry).to_owned())
+            .collect::<Vec<_>>(),
         &[],
         AssociationRequest::Unlinked,
     )
@@ -454,7 +483,10 @@ fn why_summon_text_and_json_agree() {
     awaken(project.path(), &review("2", "*", "1", "revise")).expect("the loop exhausts");
     for summon in ["review", "fold", "report", "decide"] {
         let (payload, text) = why_summon(project.path(), summon);
-        assert!(text.starts_with(&format!("summon '{summon}' of graph instance ")), "{text}");
+        assert!(
+            text.starts_with(&format!("summon '{summon}' of graph instance ")),
+            "{text}"
+        );
         for branch in payload["branches"].as_array().unwrap() {
             assert!(
                 text.contains(branch["leaf_continuation"].as_str().unwrap()),
@@ -488,17 +520,20 @@ fn why_summon_text_and_json_agree() {
 // ── 1.2 why activation --trace ──────────────────────────────────────────
 
 fn trace(root: &Path, activation: RecordId) -> (Value, String) {
-    answer(root, &["why", "activation", &activation.to_string(), "--trace"])
+    answer(
+        root,
+        &["why", "activation", &activation.to_string(), "--trace"],
+    )
 }
 
 /// The trace's node for one Activation.
-fn node<'v>(trace: &'v Value, activation: RecordId) -> &'v Value {
+fn node(trace: &Value, activation: RecordId) -> &Value {
     let id = activation.to_string();
     trace["nodes"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|node| node["activation"] == id.as_str())
+        .find(|node| node["fact"] == id.as_str())
         .unwrap_or_else(|| panic!("no node {id} in {trace:#}"))
 }
 
@@ -535,10 +570,15 @@ fn a_trace_reaches_every_root_source_kind() {
     assert_eq!(steps[1]["root"], "invocation");
     assert!(roots(&payload).contains("invocation"));
     assert!(
-        text.contains(&format!("input 0 seed.value: same_visit {seed} (seed at root)")),
+        text.contains(&format!(
+            "input 0 seed.value: same_visit {seed} (seed at root)"
+        )),
         "{text}"
     );
-    assert!(text.contains("input 1 invocation.label: given, from invocation"), "{text}");
+    assert!(
+        text.contains("input 1 invocation.label: given, from invocation"),
+        "{text}"
+    );
 
     let looped = super::super::tests::project();
     awaken(looped.path(), &review("2", "*", "1", "revise")).expect("the loop exhausts");
@@ -642,11 +682,14 @@ fn a_trace_is_a_dag_that_follows_loop_state_to_its_seed() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|node| node["activation"].as_str().unwrap())
+        .map(|node| node["fact"].as_str().unwrap())
         .collect();
     let unique: BTreeSet<&str> = ids.iter().copied().collect();
     assert_eq!(ids.len(), unique.len(), "each fact once: {ids:?}");
-    assert!(unique.contains(reviews[0].to_string().as_str()), "review#1 is shared by summarize and check");
+    assert!(
+        unique.contains(reviews[0].to_string().as_str()),
+        "review#1 is shared by summarize and check"
+    );
 
     let (payload, text) = trace(project.path(), reviews[1]);
     let state = node(&payload, reviews[1])["steps"]
@@ -705,8 +748,14 @@ fn a_trace_crosses_the_continuation_boundary_and_is_deterministic() {
     assert_eq!(node(&payload, seed)["summon"], "seed");
     let id = join.to_string();
     let args = ["why", "activation", id.as_str(), "--trace"];
-    assert_eq!(cli(project.path(), true, &args).1, cli(project.path(), true, &args).1);
-    assert_eq!(cli(project.path(), false, &args).1, cli(project.path(), false, &args).1);
+    assert_eq!(
+        cli(project.path(), true, &args).1,
+        cli(project.path(), true, &args).1
+    );
+    assert_eq!(
+        cli(project.path(), false, &args).1,
+        cli(project.path(), false, &args).1
+    );
     assert!(text.contains(&format!("trace of {join}")), "{text}");
 }
 
@@ -733,7 +782,11 @@ fn scanned_uses(root: &Path, fact: RecordId) -> BTreeSet<(String, String, Option
         }
         for (position, evidence) in decision.evidence().iter().enumerate() {
             if evidence.fact() == fact {
-                uses.insert((consumer.clone(), "evidence".to_owned(), Some(position as u64)));
+                uses.insert((
+                    consumer.clone(),
+                    "evidence".to_owned(),
+                    Some(position as u64),
+                ));
             }
         }
         let set = sets
@@ -742,7 +795,9 @@ fn scanned_uses(root: &Path, fact: RecordId) -> BTreeSet<(String, String, Option
             .unwrap();
         for (position, pin) in set.admission().unwrap().iter().enumerate() {
             let (value, guard) = match pin {
-                giwri_engine::AdmittedInput::Value { fact, guard, .. } => (Some(*fact), guard.as_ref()),
+                giwri_engine::AdmittedInput::Value { fact, guard, .. } => {
+                    (Some(*fact), guard.as_ref())
+                }
                 giwri_engine::AdmittedInput::Absent { guard } => (None, guard.as_ref()),
                 _ => (None, None),
             };
@@ -806,14 +861,21 @@ fn why_fact_lists_exactly_the_recorded_anchors_evidence_and_pins() {
         assert_eq!(payload["fact_schema"], 1);
         assert_eq!(payload["of"], summon);
         let branch = only_branch(&payload);
-        assert_eq!(uses_of(branch), scanned_uses(project.path(), fact), "{summon}");
+        assert_eq!(
+            uses_of(branch),
+            scanned_uses(project.path(), fact),
+            "{summon}"
+        );
         checked += uses_of(branch).len();
         for item in branch["uses"].as_array().unwrap() {
             assert!(text.contains(item["consumer"].as_str().unwrap()), "{text}");
         }
         assert_pull_wording(&text);
     }
-    assert!(checked >= 4, "the fixture exercises anchors, evidence and pins");
+    assert!(
+        checked >= 4,
+        "the fixture exercises anchors, evidence and pins"
+    );
     let (gate, _) = why_fact(
         project.path(),
         &activations(project.path(), "gate")[0].to_string(),
@@ -822,14 +884,20 @@ fn why_fact_lists_exactly_the_recorded_anchors_evidence_and_pins() {
         .into_iter()
         .map(|(_, by, _)| by)
         .collect();
-    assert_eq!(kinds, BTreeSet::from(["anchor".to_owned(), "evidence".to_owned()]));
+    assert_eq!(
+        kinds,
+        BTreeSet::from(["anchor".to_owned(), "evidence".to_owned()])
+    );
 
     // A group member is counted by its result; an exhaustion's decision
     // point anchors it.
     let quorum = project_with(QUORUM, &["one", "two"]);
     let one = activations(quorum.path(), "one")[0];
     let (payload, _) = why_fact(quorum.path(), &one.to_string());
-    assert_eq!(uses_of(only_branch(&payload)), scanned_uses(quorum.path(), one));
+    assert_eq!(
+        uses_of(only_branch(&payload)),
+        scanned_uses(quorum.path(), one)
+    );
     let looped = super::super::tests::project();
     awaken(looped.path(), &review("2", "*", "1", "revise")).expect("the loop exhausts");
     for summon in ["decide", "review", "fold", "prepare"] {
@@ -870,7 +938,10 @@ fn why_fact_says_so_far_before_quiescence() {
         .collect();
     assert_eq!(live, ["join"]);
     assert!(text.contains("so far: branch not quiescent"), "{text}");
-    assert!(text.contains("could still be claimed by join (waiting) at root"), "{text}");
+    assert!(
+        text.contains("could still be claimed by join (waiting) at root"),
+        "{text}"
+    );
 }
 
 /// At quiescence an unused fact is the leaf `report` classifies it as.
@@ -946,10 +1017,16 @@ fn why_fact_refuses_a_fact_outside_the_selected_branches() {
     .collect();
     let second = instances.iter().find(|id| **id != first).unwrap();
     assert_eq!(
-        refusal(project.path(), &["why", "fact", &fact, "--instance", second]),
+        refusal(
+            project.path(),
+            &["why", "fact", &fact, "--instance", second]
+        ),
         "fact_outside_branches"
     );
-    let (payload, _) = answer(project.path(), &["why", "fact", &fact, "--instance", &first]);
+    let (payload, _) = answer(
+        project.path(),
+        &["why", "fact", &fact, "--instance", &first],
+    );
     assert_eq!(payload["graph_instance"], first);
 }
 
@@ -999,8 +1076,14 @@ fn why_exhaustion_names_the_budget_and_who_claimed_it() {
     assert_eq!(branch["claimed_by"][0]["consumer"], report);
     assert_eq!(branch["claimed_by"][0]["by"], "anchor");
     assert!(branch.get("leaf").is_none());
-    assert!(text.contains("loop 'review' exhausted at review#2 (budget 2)"), "{text}");
-    assert!(text.contains(&format!("claimed by {report} (report at root, anchor)")), "{text}");
+    assert!(
+        text.contains("loop 'review' exhausted at review#2 (budget 2)"),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("claimed by {report} (report at root, anchor)")),
+        "{text}"
+    );
     assert_pull_wording(&text);
 
     let retry = super::super::tests::project();
@@ -1013,7 +1096,8 @@ fn why_exhaustion_names_the_budget_and_who_claimed_it() {
     assert!(text.contains("exhausted leaf"), "{text}");
 }
 
-/// Every count form, `vacuous` included, with whether it held; the
+/// Every count form, `vacuous` included, with whether it held (spelled by
+/// the static document's `form` keywords); the
 /// members' final records; and the result's claimant.
 const COUNTED: &str = r#"
 giwri_schema = "0.6.0"
@@ -1052,7 +1136,10 @@ fn why_group_result_names_each_count_form_and_its_claimant() {
     )
     .try_into()
     .unwrap_or_else(|_| panic!("one GroupResult"));
-    let (payload, text) = answer(project.path(), &["why", "group-result", &result.id().to_string()]);
+    let (payload, text) = answer(
+        project.path(),
+        &["why", "group-result", &result.id().to_string()],
+    );
     assert_eq!(payload["group_result_schema"], 1);
     assert_eq!(payload["group"], "reviewers");
     let branch = only_branch(&payload);
@@ -1075,9 +1162,9 @@ fn why_group_result_names_each_count_form_and_its_claimant() {
     assert_eq!(
         held,
         [
-            ("few".to_owned(), "fewer-than".to_owned(), false),
+            ("few".to_owned(), "fewer_than".to_owned(), false),
             ("none".to_owned(), "vacuous".to_owned(), false),
-            ("quorum".to_owned(), "at-least".to_owned(), true),
+            ("quorum".to_owned(), "at_least".to_owned(), true),
             ("some".to_owned(), "any".to_owned(), true),
             ("unanimous".to_owned(), "all".to_owned(), true),
         ]
@@ -1100,7 +1187,10 @@ fn why_group_result_names_each_count_form_and_its_claimant() {
     }
     let ship = activations(project.path(), "ship")[0].to_string();
     assert_eq!(branch["claimed_by"][0]["consumer"], ship);
-    assert!(text.contains("quorum (at-least 2 of approve): held"), "{text}");
+    assert!(
+        text.contains("quorum (at_least 2 of approve): held"),
+        "{text}"
+    );
     assert!(text.contains("none (vacuous): not held"), "{text}");
     assert_pull_wording(&text);
 }
@@ -1126,7 +1216,10 @@ fn why_group_stop_names_the_stopping_and_cancelled_members() {
     )
     .try_into()
     .unwrap_or_else(|_| panic!("one GroupStop"));
-    let (payload, text) = answer(project.path(), &["why", "group-stop", &stop.id().to_string()]);
+    let (payload, text) = answer(
+        project.path(),
+        &["why", "group-stop", &stop.id().to_string()],
+    );
     assert_eq!(payload["group_stop_schema"], 1);
     assert_eq!(payload["group"], "suites");
     let branch = only_branch(&payload);
@@ -1140,13 +1233,19 @@ fn why_group_stop_names_the_stopping_and_cancelled_members() {
     };
     let a = activations(project.path(), "a")[0].to_string();
     let b = activations(project.path(), "b")[0].to_string();
-    assert_eq!(ids("stopping"), [a.clone()]);
-    assert_eq!(ids("cancelled"), [b.clone()]);
+    assert_eq!(ids("stopping"), std::slice::from_ref(&a));
+    assert_eq!(ids("cancelled"), std::slice::from_ref(&b));
     assert_eq!(ids("unsettled"), Vec::<String>::new());
     assert_eq!(branch["result"]["outcomes"], serde_json::json!(["stopped"]));
     assert_eq!(branch["result"]["stop"], stop.id().to_string());
-    assert!(text.contains(&format!("stopped by {a} (a at root): resolved [fail]")), "{text}");
-    assert!(text.contains(&format!("cancelled {b} (b at root)")), "{text}");
+    assert!(
+        text.contains(&format!("stopped by {a} (a at root): resolved [fail]")),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("cancelled {b} (b at root)")),
+        "{text}"
+    );
     assert_pull_wording(&text);
 }
 
@@ -1163,7 +1262,10 @@ fn why_group_stop_lists_a_member_still_unsettled() {
     )
     .try_into()
     .unwrap_or_else(|_| panic!("one GroupStop"));
-    let (payload, text) = answer(project.path(), &["why", "group-stop", &stop.id().to_string()]);
+    let (payload, text) = answer(
+        project.path(),
+        &["why", "group-stop", &stop.id().to_string()],
+    );
     let branch = only_branch(&payload);
     let slow = activations(project.path(), "slow")[0].to_string();
     let unsettled = branch["unsettled"].as_array().unwrap();
@@ -1175,7 +1277,10 @@ fn why_group_stop_lists_a_member_still_unsettled() {
         branch["stopping"][0]["activation"],
         activations(project.path(), "fail")[0].to_string()
     );
-    assert!(text.contains(&format!("unsettled {slow} (slow at root): active")), "{text}");
+    assert!(
+        text.contains(&format!("unsettled {slow} (slow at root): active")),
+        "{text}"
+    );
     assert!(text.contains("no GroupResult yet"), "{text}");
 }
 
@@ -1206,7 +1311,10 @@ fn group_and_exhaustion_questions_refuse_wrong_kinds_and_unknown_ids() {
         );
     }
     assert_eq!(
-        refusal(project.path(), &["why", "fact", &fresh(RecordKind::GroupStop)]),
+        refusal(
+            project.path(),
+            &["why", "fact", &fresh(RecordKind::GroupStop)]
+        ),
         "id_kind_mismatch"
     );
     assert_eq!(
@@ -1221,7 +1329,10 @@ fn group_and_exhaustion_questions_refuse_wrong_kinds_and_unknown_ids() {
 fn typed_ids(rendered: &str) -> Vec<RecordId> {
     let spelled: BTreeSet<&str> = rendered
         .split(|character: char| {
-            !(character.is_ascii_alphanumeric() || character == '_' || character == ':' || character == '-')
+            !(character.is_ascii_alphanumeric()
+                || character == '_'
+                || character == ':'
+                || character == '-')
         })
         .map(|word| word.trim_end_matches(':'))
         .collect();
@@ -1269,7 +1380,11 @@ fn every_printed_identity_round_trips_into_its_question() {
         }
         for summon in ["a", "report", "review", "decide"] {
             for json in [true, false] {
-                let (code, out, _) = cli(root, json, &["why", "summon", summon, "--instance", &instance]);
+                let (code, out, _) = cli(
+                    root,
+                    json,
+                    &["why", "summon", summon, "--instance", &instance],
+                );
                 if code == ExitCode::SUCCESS {
                     printed.push_str(&out);
                 }
@@ -1277,9 +1392,13 @@ fn every_printed_identity_round_trips_into_its_question() {
         }
         let ids = typed_ids(&printed);
         for id in &ids {
-            if let Some(kind) = [RecordKind::Activation, RecordKind::Exhaustion, RecordKind::GroupResult]
-                .iter()
-                .find(|kind| **kind == id.kind())
+            if let Some(kind) = [
+                RecordKind::Activation,
+                RecordKind::Exhaustion,
+                RecordKind::GroupResult,
+            ]
+            .iter()
+            .find(|kind| **kind == id.kind())
             {
                 let (_, text) = why_fact(root, &id.to_string());
                 printed.push_str(&text);
@@ -1291,13 +1410,23 @@ fn every_printed_identity_round_trips_into_its_question() {
                 continue;
             };
             let (code, out, stderr) = cli(root, true, &["why", question, &id.to_string()]);
-            assert_eq!(code, ExitCode::SUCCESS, "why {question} {id}: {out}{stderr}");
+            assert_eq!(
+                code,
+                ExitCode::SUCCESS,
+                "why {question} {id}: {out}{stderr}"
+            );
             asked.insert(question);
         }
     }
     assert_eq!(
         asked,
-        BTreeSet::from(["activation", "exhaustion", "graph-instance", "group-result", "group-stop"])
+        BTreeSet::from([
+            "activation",
+            "exhaustion",
+            "graph-instance",
+            "group-result",
+            "group-stop"
+        ])
     );
 }
 
@@ -1314,7 +1443,10 @@ fn typed_ids_refuse_a_kind_mismatch_and_bare_uuids_still_work() {
         "id_kind_mismatch"
     );
     assert_eq!(
-        refusal(project.path(), &["why", "graph-instance", &seed.to_string()]),
+        refusal(
+            project.path(),
+            &["why", "graph-instance", &seed.to_string()]
+        ),
         "id_kind_mismatch"
     );
     assert_eq!(
@@ -1325,7 +1457,11 @@ fn typed_ids_refuse_a_kind_mismatch_and_bare_uuids_still_work() {
         "id_kind_mismatch"
     );
     let typed = answer(project.path(), &["why", "activation", &seed.to_string()]).0;
-    let bare = answer(project.path(), &["why", "activation", &seed.as_uuid().to_string()]).0;
+    let bare = answer(
+        project.path(),
+        &["why", "activation", &seed.as_uuid().to_string()],
+    )
+    .0;
     assert_eq!(typed, bare);
     let (trace_typed, _) = trace(project.path(), seed);
     let (trace_bare, _) = answer(
@@ -1335,16 +1471,27 @@ fn typed_ids_refuse_a_kind_mismatch_and_bare_uuids_still_work() {
     assert_eq!(trace_typed, trace_bare);
     let waking = typed["attempts"][0]["waking"].as_str().unwrap().to_owned();
     let by_bare = answer(project.path(), &["why", "waking", &waking]).0;
-    let by_typed = answer(project.path(), &["why", "waking", &format!("waking:{waking}")]).0;
+    let by_typed = answer(
+        project.path(),
+        &["why", "waking", &format!("waking:{waking}")],
+    )
+    .0;
     assert_eq!(by_bare, by_typed);
     let record = by_bare["record"].as_str().unwrap().to_owned();
-    assert_eq!(answer(project.path(), &["why", "waking", &record]).0, by_bare);
+    assert_eq!(
+        answer(project.path(), &["why", "waking", &record]).0,
+        by_bare
+    );
     assert_eq!(
         refusal(project.path(), &["why", "waking", &seed.to_string()]),
         "id_kind_mismatch"
     );
     let (fact, _) = why_fact(project.path(), &seed.as_uuid().to_string());
-    assert_eq!(fact["fact"], seed.to_string(), "a bare UUID names an Activation");
+    assert_eq!(
+        fact["fact"],
+        seed.to_string(),
+        "a bare UUID names an Activation"
+    );
 }
 
 // ── 1.7 pull invariants ─────────────────────────────────────────────────
@@ -1355,7 +1502,18 @@ fn no_new_answer_uses_push_vocabulary() {
     let project = project();
     decisions(project.path());
     let instance = graph_instance(project.path());
-    for summon in ["seed", "gate", "on_go", "on_stop", "spare", "broken", "join", "pair", "lonely", "after_broken"] {
+    for summon in [
+        "seed",
+        "gate",
+        "on_go",
+        "on_stop",
+        "spare",
+        "broken",
+        "join",
+        "pair",
+        "lonely",
+        "after_broken",
+    ] {
         let (_, text) = why_summon(project.path(), summon);
         assert_pull_wording(&text);
         for activation in activations(project.path(), summon) {
@@ -1364,4 +1522,58 @@ fn no_new_answer_uses_push_vocabulary() {
         }
     }
     let _ = instance;
+}
+
+/// A position that reads a group's disposition pins its `GroupResult`,
+/// which the trace follows to the members it counted.
+#[test]
+fn a_trace_reads_through_a_group_result_to_its_members() {
+    let text = format!(
+        "{QUORUM}[ritual.summon.after]\ncommand = [\"true\"]\ninput = [{{ from = \"reviewers.disposition\", target = \"/in/reviewers.json\", access = \"read\" }}]\n"
+    );
+    let project = project_with(&text, &["one", "two"]);
+    let after = activations(project.path(), "after")[0];
+    let (payload, text) = trace(project.path(), after);
+    let [result] = records(
+        project.path(),
+        RecordKind::GroupResult,
+        giwri_engine::GroupResultRecord::decode,
+    )
+    .try_into()
+    .unwrap_or_else(|_| panic!("one GroupResult"));
+    let step = &node(&payload, after)["steps"][0];
+    assert_eq!(step["source"], "reviewers.disposition");
+    assert_eq!(step["fact"], result.id().to_string());
+    let group = payload["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["fact"] == result.id().to_string().as_str())
+        .unwrap();
+    assert_eq!(group["summon"], "reviewers");
+    let members: BTreeSet<String> = group["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| {
+            assert_eq!(step["resolution"], "member");
+            step["fact"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(
+        members,
+        ["one", "two"]
+            .iter()
+            .map(|summon| activations(project.path(), summon)[0].to_string())
+            .collect()
+    );
+    let one = activations(project.path(), "one")[0];
+    assert!(node(&payload, one)["steps"].as_array().unwrap().is_empty());
+    assert!(text.contains("reviewers.members: member"), "{text}");
+    let (fact, _) = why_fact(project.path(), &result.id().to_string());
+    assert_eq!(fact["of"], "reviewers");
+    assert_eq!(
+        uses_of(only_branch(&fact)),
+        scanned_uses(project.path(), result.id())
+    );
 }

@@ -2529,6 +2529,11 @@ impl PinnedRun {
         })
     }
 
+    /// The validated Ritual the run pinned.
+    pub(crate) const fn validated(&self) -> &ValidatedConsumerRitual {
+        &self.validated
+    }
+
     /// The scheduler of the pinned plan, budgets and entry selection.
     fn scheduler(&self) -> Result<ConsumerScheduler<'_>, String> {
         let plan = self.validated.execution_plan();

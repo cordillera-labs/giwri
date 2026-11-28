@@ -52,7 +52,9 @@ use boundary_crossing::{Crossed, Crossings};
 mod consumer;
 
 pub(crate) use consumer::consumer_branch_outcome;
-pub(crate) use consumer::{consumer_branch_overlay, path_key, pinned_definition, pinned_document};
+pub(crate) use consumer::{
+    PinnedRun, consumer_branch_overlay, path_key, pinned_definition, pinned_document,
+};
 #[allow(unused_imports)]
 pub use report::AwakenVisit;
 #[cfg(test)]

@@ -178,10 +178,14 @@ impl DerivedFrontier {
     }
 
     /// The potential claimant of Summon `node` in `scope` (a loop entry's
-    /// scope ends with the visit it would open), if it is one.
+    /// scope ends with the visit it would open), if it is one. A claimant
+    /// is one Summon in one scope: an unsettled Activation, or a scope with
+    /// no fact of that Summon yet, never both.
     #[must_use]
-    pub fn claimant(&self, _node: usize, _scope: &[(usize, u32)]) -> Option<&Claimant> {
-        None
+    pub fn claimant(&self, node: usize, scope: &[(usize, u32)]) -> Option<&Claimant> {
+        self.claimants
+            .iter()
+            .find(|claimant| claimant.node == node && claimant.scope == scope)
     }
 
     /// How many claimants have this class.

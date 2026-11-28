@@ -292,6 +292,12 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::MalformedSecretSelection(_) => "malformed_secret_selection",
         ExecErrorKind::InvocationArgument(_) => "invocation_argument_refused",
         ExecErrorKind::RecordKindMismatch { .. } => "record_kind_mismatch",
+        ExecErrorKind::IdKindMismatch { .. } => "id_kind_mismatch",
+        ExecErrorKind::MalformedRecordId { .. } => "malformed_record_id",
+        ExecErrorKind::UnknownRecord { .. } => "unknown_record",
+        ExecErrorKind::UnknownSummon { .. } => "unknown_summon",
+        ExecErrorKind::UnknownSlot { .. } => "unknown_slot",
+        ExecErrorKind::FactOutsideBranches { .. } => "fact_outside_branches",
         ExecErrorKind::ActivationNotBoundary { .. } => "activation_not_boundary",
         ExecErrorKind::UnreadableRecordedHistory(_) => "unreadable_recorded_history",
         ExecErrorKind::Storage(_) => "unwritable_engine_substrate",
@@ -1331,6 +1337,64 @@ mod tests {
             (
                 ExecErrorKind::UnreadableRecordedHistory(String::new()),
                 "unreadable_recorded_history",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Exec(ExecError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
+    /// The execution-understanding questions' rejections (plan 2026-11-28
+    /// §3.6): a typed identity of the wrong family, a malformed or unknown
+    /// one, and a Summon, slot or instance the recorded facts do not hold.
+    #[test]
+    fn every_execution_understanding_exec_error_kind_has_a_stable_code() {
+        use crate::exec_error::ExecError;
+
+        let cases: &[(ExecErrorKind, &str)] = &[
+            (
+                ExecErrorKind::IdKindMismatch {
+                    value: String::new(),
+                    asked: "an Activation",
+                    found: String::new(),
+                },
+                "id_kind_mismatch",
+            ),
+            (
+                ExecErrorKind::MalformedRecordId {
+                    value: String::new(),
+                    detail: String::new(),
+                },
+                "malformed_record_id",
+            ),
+            (
+                ExecErrorKind::UnknownRecord {
+                    family: "Exhaustion",
+                    value: String::new(),
+                },
+                "unknown_record",
+            ),
+            (
+                ExecErrorKind::UnknownSummon {
+                    summon: String::new(),
+                    definition: String::new(),
+                },
+                "unknown_summon",
+            ),
+            (
+                ExecErrorKind::UnknownSlot {
+                    slot: String::new(),
+                    summon: String::new(),
+                },
+                "unknown_slot",
+            ),
+            (
+                ExecErrorKind::FactOutsideBranches {
+                    fact: String::new(),
+                    graph_instance: String::new(),
+                },
+                "fact_outside_branches",
             ),
         ];
         for (kind, expected) in cases {

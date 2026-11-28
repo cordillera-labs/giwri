@@ -140,21 +140,21 @@ The JSON is a filtered view of the static document: the same types, with the sam
   - Forward use never consults any producer-side record.
 
 ### Phase 2 — Shared derivation
-- [ ] 2.1 Expose per-scope claimant assessment from `ConsumerScheduler::frontier` keyed by (scope, Summon) without changing its results.
-- [ ] 2.2 One branch-level pin walker used by both `--trace` (backward) and `why fact` (forward), over the recovered projection's admissions.
-- [ ] 2.3 A typed-id parser shared by all `why` questions; `report`/overlay printers use the same formatter.
+- [x] 2.1 Expose per-scope claimant assessment from `ConsumerScheduler::frontier` keyed by (scope, Summon) without changing its results.
+- [x] 2.2 One branch-level pin walker used by both `--trace` (backward) and `why fact` (forward), over the recovered projection's admissions.
+- [x] 2.3 A typed-id parser shared by all `why` questions; `report`/overlay printers use the same formatter.
 
 ### Phase 3 — Questions
-- [ ] 3.1 `why summon` (text + JSON protocol type, schema 1).
-- [ ] 3.2 `why activation --trace`.
-- [ ] 3.3 `why fact`.
-- [ ] 3.4 `why exhaustion`, `why group-result`, `why group-stop`.
-- [ ] 3.5 `graph --summon`.
+- [x] 3.1 `why summon` (text + JSON protocol type, schema 1).
+- [x] 3.2 `why activation --trace`.
+- [x] 3.3 `why fact`.
+- [x] 3.4 `why exhaustion`, `why group-result`, `why group-stop`.
+- [x] 3.5 `graph --summon`.
 
 ### Phase 4 — Docs
-- [ ] 4.1 Document each question in the CLI docs and `docs/authored-surface-schema.md` (or the doc that owns CLI explanation surfaces), with the pull rule for forward use.
-- [ ] 4.2 `examples/README.md`: a walkthrough of debugging the `feature-loop` example with `report` → `why summon` → `--trace` → `why fact`.
-- [ ] 4.3 Decision-log entry recording format choices and any scan-cost note.
+- [x] 4.1 Document each question in the CLI docs and `docs/authored-surface-schema.md` (or the doc that owns CLI explanation surfaces), with the pull rule for forward use.
+- [x] 4.2 `examples/README.md`: a walkthrough of debugging the `feature-loop` example with `report` → `why summon` → `--trace` → `why fact`.
+- [x] 4.3 Decision-log entry recording format choices and any scan-cost note.
 
 ### Phase 5 — Validation
 - [ ] 5.1 Run the repository gate:

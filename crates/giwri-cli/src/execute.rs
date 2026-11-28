@@ -72,6 +72,7 @@ const EXIT_UNACKNOWLEDGED: u8 = 3;
 /// non-UTF-8 argument is rejected gracefully here, before [`execute`] or
 /// clap ever sees it: a located message on stderr and exit 2, the same
 /// usage-error shape clap itself uses for a bad flag.
+#[must_use]
 pub fn run() -> ExitCode {
     run_os(
         std::env::args_os(),
@@ -221,22 +222,17 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
             action: StoreCommand::Stats,
         } => return dispatch_store_stats(&cli, out, err),
         Command::Validate { file } => (file, DocumentCommand::Validate),
-        Command::Graph { file } => match file.record_id() {
-            Some(graph_instance) => return dispatch_overlay(&cli, graph_instance, out, err),
-            None => (file, DocumentCommand::Graph),
+        Command::Graph { file, summon } => match file.record_id() {
+            Some(recorded) => {
+                return dispatch_overlay_or_refuse(&cli, recorded, summon.as_ref(), out, err);
+            }
+            None => (file, DocumentCommand::Graph(summon.clone())),
         },
         Command::Check { file, strict } => (file, DocumentCommand::Check { strict: *strict }),
         // Every `why` question names no Ritual document and reads
         // `--project` as the project root the engine substrate lives beneath,
         // exactly as `awaken`/`capture`/`publish` do.
-        Command::Why { question } => match question.target() {
-            WhyTarget::Recorded(recorded, id) => {
-                return dispatch_recorded_why(&cli, recorded, id, out, err);
-            }
-            WhyTarget::Workflow(workflow, id) => {
-                return dispatch_workflow_why(&cli, workflow, id, out, err);
-            }
-        },
+        Command::Why { question } => return dispatch_why(&cli, question, out, err),
     };
 
     dispatch_document_command(&cli, file, &document_command, out, err)
@@ -290,8 +286,11 @@ fn dispatch_document_command(
 /// `Ritual` should not have to match it again.
 enum DocumentCommand {
     Validate,
-    Graph,
-    Check { strict: bool },
+    /// With `--summon`, one Summon's neighbourhood.
+    Graph(Option<String>),
+    Check {
+        strict: bool,
+    },
 }
 
 /// Executes a Ritual and reports it.
@@ -443,6 +442,60 @@ fn dispatch_recorded_why(
         Err(reported) => return reported,
     };
     report_recorded_why(cli.json, &anchored, recorded, id, out, err)
+}
+
+/// Narrows a `why` question to the half of the family that answers it.
+fn dispatch_why(
+    cli: &Cli,
+    question: &crate::cli::WhyQuestion,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    match question.target() {
+        WhyTarget::Recorded(recorded, id) => dispatch_recorded_why(cli, recorded, id, out, err),
+        WhyTarget::Workflow(workflow, id) => dispatch_workflow_why(cli, workflow, id, out, err),
+        WhyTarget::Explained(question) => dispatch_explained_why(cli, question, out, err),
+    }
+}
+
+/// `graph` of a recorded identity or digest renders its runtime overlay;
+/// `--summon` renders one Summon of a Ritual document, so it is refused
+/// with one.
+fn dispatch_overlay_or_refuse(
+    cli: &Cli,
+    graph_instance: &str,
+    summon: Option<&String>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    if summon.is_some() {
+        let _ = writeln!(
+            err,
+            "error: '--summon' renders one Summon of a Ritual document; \
+             name the document, not a recorded identity or digest"
+        );
+        return ExitCode::from(EXIT_USAGE);
+    }
+    dispatch_overlay(cli, graph_instance, out, err)
+}
+
+/// Answers one execution-understanding `why` question about a recorded run.
+fn dispatch_explained_why(
+    cli: &Cli,
+    question: crate::why_execution_command::ExplainedQuestion<'_>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let anchored = match resolved_project(cli, out, err) {
+        Ok(anchored) => anchored,
+        Err(reported) => return reported,
+    };
+    report_rendered(
+        crate::why_execution_command::run_explained_anchored(cli.json, &anchored, question),
+        cli.json,
+        out,
+        err,
+    )
 }
 
 /// Answers one immutable Ritual workflow-history `why` question.
@@ -985,7 +1038,9 @@ fn run_command(
             let payload = validate_payload(&load(path)?);
             Ok(render_success(json, warnings, payload, summary_line))
         }
-        DocumentCommand::Graph => crate::graph_command::graph(path, json, warnings),
+        DocumentCommand::Graph(summon) => {
+            crate::graph_command::graph(path, json, warnings, summon.as_deref())
+        }
     };
     rendered.map(|report| (report, true))
 }

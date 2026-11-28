@@ -679,9 +679,15 @@ fn each_claimant_is_found_by_its_summon_and_scope() {
     let looped = run(RETRY, &[2], |_, _| resolved(&["retry"], &[]));
     let frontier = frontier_of(&looped, &[]);
     let attempt = node_of(&looped.plan, "attempt");
-    assert_eq!(frontier.claimant(attempt, &[(0, 2)]), None, "a settled visit is no claimant");
     assert_eq!(
-        frontier.claimant(attempt, &[(0, 3)]).map(|claimant| claimant.class),
+        frontier.claimant(attempt, &[(0, 2)]),
+        None,
+        "a settled visit is no claimant"
+    );
+    assert_eq!(
+        frontier
+            .claimant(attempt, &[(0, 3)])
+            .map(|claimant| claimant.class),
         Some(ClaimantClass::Closed)
     );
 }

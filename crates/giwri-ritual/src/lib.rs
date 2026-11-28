@@ -77,7 +77,7 @@ pub use admission_results::{
 };
 pub use cohort_validation::{
     CohortAnalysis, CohortGap, MemberResult, analyze_cohort_outcomes, fail_fast_fires,
-    settle_cohort,
+    matches_stop_on, settle_cohort,
 };
 pub use consumer_budget::{
     ConsumerWorkCeiling, ConsumerWorkError, LoopBudgetError, MAX_CONSUMER_ACTIVATIONS,

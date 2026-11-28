@@ -23,7 +23,7 @@ pub use giwri_protocol::{
 impl Recorded {
     /// What a recorded fact is a fact of: an Activation's Summon, a
     /// `GroupResult`'s group, or an `Exhaustion`'s loop entry.
-    fn fact_of(&self, fact: RecordId) -> WhyAdmittedFact {
+    pub(super) fn fact_of(&self, fact: RecordId) -> WhyAdmittedFact {
         let of = match fact.kind() {
             RecordKind::Activation => self
                 .activations

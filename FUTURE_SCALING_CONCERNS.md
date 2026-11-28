@@ -222,6 +222,25 @@ The invariant that must survive it: **a miss is always safe and always answered 
 
 ---
 
+## Forward use is a scan: No Consumer Index → Rebuildable Reverse-Pin Projection
+
+**Current approach:**
+`giwri why fact` and the `claimed_by` lists of `why exhaustion` and `why group-result` answer "what used this fact" by scanning what consumers recorded (`crates/giwri-cli/src/why_execution_command/pins.rs`, `BranchPins`): every admitted Activation's `AdmissionDecision` anchors and evidence and its `ResolvedInputSet` pins, every `GroupResult`'s members, and every `Exhaustion`'s decision-point anchors in one selected branch. No fact names its consumers and no reverse index is stored ([execution-understanding plan](agent-plans/2026-11-28-execution-understanding-commands.md) §4). `--trace` walks the same pins backward, visiting each fact once.
+
+The cost of one question is that of the overlay it filters: one read and decode of the recorded families the `why` family already reads, and one recovery and frontier derivation per selected branch of the instance. On top of that the walker is linear in the branch's recorded uses (anchors + evidence + pinned positions + counted members + exhaustion anchors). Placing each use (its consumer's Summon and scope, and its pinned position's authored source) and each trace node is a linear lookup over the branch's Activations, so the answer is `O(uses × activations)` for `why fact` and `O(facts × activations)` for `--trace`, at worst quadratic in one branch's facts. Measured on a default feature-loop run (about thirty Activations, debug build): `why fact` and `--trace` take about 1.0 s, the same as `report` on that instance, so the walk itself is invisible next to the recovery both share.
+
+**Why this was chosen:**
+The pull model is the point: a consumer's admission is the only place a use is recorded, so a reverse index would be a second statement of the same facts that could disagree with them. At present branch sizes the scan is invisible next to recovery itself, and computing it on demand keeps it a projection that cannot go stale.
+
+**Trigger conditions:**
+- A single branch holds enough Activations (thousands, from long loops or wide fan-out once Expansion runs) that `why fact` or `--trace` is user-visibly slower than `report` on the same instance.
+- An interactive surface (the desktop viewer, a service) asks forward-use questions repeatedly against one instance, so the same scan is paid per click.
+
+**Migration path:**
+First the cheap step: index the branch's Activations and cohorts by identity once per question (a `HashMap` beside `BranchPins`), which makes both walks linear. If repeated questions still dominate, build the whole `fact → uses` map once per opened instance and keep it as an in-memory or rebuildable on-disk projection keyed by fields already in the consumers' records. The invariants that must survive it: the projection is derived only from consumers' recorded admissions, group results and exhaustions, never from the producer's records or the current Ritual file; it is scoped to one selected branch, so sibling continuations never see each other's uses; losing it costs a rescan and never an answer; and before quiescence it is still reported as the use so far.
+
+---
+
 ## General rule for future entries
 
 A scaling concern belongs here when all of the following are true:

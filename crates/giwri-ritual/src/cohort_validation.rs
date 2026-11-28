@@ -434,6 +434,13 @@ pub fn settle_cohort(
     outcome_set(outcomes, &member_tally(results), None)
 }
 
+/// Whether one member's final result matches its group's `stop-on`
+/// criterion: what makes it count toward the fail-fast stop.
+#[must_use]
+pub fn matches_stop_on(fail_fast: &FailFast, result: &MemberResult) -> bool {
+    stops(Some(fail_fast), result)
+}
+
 /// Whether the members settled so far fire the fail-fast stop of a group
 /// of `members` members.
 #[must_use]
@@ -589,6 +596,10 @@ mod runtime_tests {
         };
         assert!(fail_fast_fires(&fail_fast, &members[2..], 3));
         assert!(!fail_fast_fires(&fail_fast, &members[..2], 3));
+        // One member's result counts toward the stop exactly when it
+        // matches `stop-on`, whatever the tolerance.
+        assert!(matches_stop_on(&fail_fast, &members[2]));
+        assert!(!matches_stop_on(&fail_fast, &members[0]));
     }
 
     #[test]

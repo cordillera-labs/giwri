@@ -251,6 +251,11 @@ pub(crate) struct BranchOverlay {
     pub(crate) outcome: OutcomeReport,
     pub(crate) visits: Vec<OverlayVisit>,
     pub(crate) activations: Vec<OverlayActivation>,
+    /// The run the branch was derived under.
+    pub(crate) pinned: PinnedRun,
+    /// Each recorded `GroupStop`'s settled members whose result matches
+    /// the group's `stop-on`: what fired it.
+    pub(crate) stopping: Vec<(RecordId, Vec<RecordId>)>,
 }
 
 /// The runtime overlay's derivation of one recorded branch, under the same
@@ -319,6 +324,7 @@ pub(crate) fn branch_overlay(
                 .cmp(&path_key(&right.scope))
                 .then_with(|| left.node.cmp(&right.node))
         });
+        let stopping = stopping_members(plan, &recovered);
         Ok(BranchOverlay {
             topology: crate::graph_command::static_topology(
                 pinned.validated.topology(),
@@ -327,8 +333,53 @@ pub(crate) fn branch_overlay(
             outcome,
             visits,
             activations,
+            pinned,
+            stopping,
         })
     })
+}
+
+/// Each recorded stop's members whose settled, uncancelled result matches
+/// the group's `stop-on` ([`giwri_ritual::matches_stop_on`], the validator's
+/// own criterion), in recorded order: the members that fired it.
+fn stopping_members(
+    plan: &ConsumerExecutionPlan,
+    recovered: &super::Recovered,
+) -> Vec<(RecordId, Vec<RecordId>)> {
+    let facts = &recovered.facts;
+    let mut stopping: Vec<(RecordId, Vec<RecordId>)> = recovered
+        .stops
+        .iter()
+        .map(|((node, scope, anchors), stop)| {
+            let cohort = plan.nodes()[*node]
+                .cohort
+                .as_ref()
+                .expect("a stop is recorded for a group");
+            let rule = cohort
+                .fail_fast
+                .as_ref()
+                .expect("a stopped group declares fail-fast");
+            let members = facts
+                .ids()
+                .iter()
+                .filter(|id| {
+                    let fact = facts.fact(**id).expect("a projection lists only its facts");
+                    fact.family == FactFamily::Activation
+                        && cohort.members.contains(&fact.node)
+                        && fact.scope == *scope
+                        && fact.anchors == *anchors
+                        && fact.result.as_ref().is_some_and(|result| {
+                            result.disposition != giwri_domain::Disposition::Cancelled
+                                && giwri_ritual::matches_stop_on(rule, &result.member_result())
+                        })
+                })
+                .copied()
+                .collect();
+            (*stop, members)
+        })
+        .collect();
+    stopping.sort_by_key(|(stop, _)| stop.to_string());
+    stopping
 }
 
 /// A rendered visit path as a sortable key: each step's entry and ordinal,

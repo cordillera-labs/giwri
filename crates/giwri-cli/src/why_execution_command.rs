@@ -882,6 +882,7 @@ pub struct Recorded {
     exhaustions: Vec<ExhaustionRecord>,
     group_results: Vec<GroupResultRecord>,
     member_claims: Vec<MemberClaimRecord>,
+    group_stops: Vec<giwri_engine::GroupStopRecord>,
     snapshot: Vec<RegisteredRecord>,
     frontier: ExecutionFrontier,
     definition_history: HistoryClosure,
@@ -1056,6 +1057,8 @@ impl Recorded {
         let exhaustions = reads.family(RecordKind::Exhaustion, ExhaustionRecord::decode)?;
         let group_results = reads.family(RecordKind::GroupResult, GroupResultRecord::decode)?;
         let member_claims = reads.family(RecordKind::MemberClaim, MemberClaimRecord::decode)?;
+        let group_stops =
+            reads.family(RecordKind::GroupStop, giwri_engine::GroupStopRecord::decode)?;
         let definition_history = giwri_history::load_history(reads.content, &registry)
             .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
         Ok(Self {
@@ -1081,6 +1084,7 @@ impl Recorded {
             exhaustions,
             group_results,
             member_claims,
+            group_stops,
             snapshot,
             frontier,
             definition_history,
@@ -1148,26 +1152,42 @@ impl Recorded {
 /// One durable observation identity, read as both of the families a `why`
 /// question can be asked about.
 ///
-/// A durable observation is a `UUIDv7` and nothing else — the identity does
-/// not say which family admitted it — so text naming one names a candidate of
-/// every family, and only the recorded facts can say which family it actually
-/// belongs to. That is what makes a family mismatch answerable at all rather
-/// than indistinguishable from an unrecorded identity.
-fn observation(value: &str) -> Option<(WakingId, ActivationId)> {
-    let waking: WakingId = value.parse().ok()?;
-    let activation = ActivationId::from_uuid(waking.as_uuid()).ok()?;
-    Some((waking, activation))
+/// A bare durable observation is a `UUIDv7` and nothing else — the identity
+/// does not say which family admitted it — so text naming one names a
+/// candidate of every family, and only the recorded facts can say which
+/// family it actually belongs to. That is what makes a family mismatch
+/// answerable at all rather than indistinguishable from an unrecorded
+/// identity. A typed `kind:uuid` identity of another family is refused
+/// before that, by the shared parser ([`typed_id`]).
+fn observation(
+    accepts: &typed_id::Accepts,
+    location: &str,
+    expected: &'static str,
+    value: &str,
+) -> Result<(RecordId, WakingId, ActivationId), GiwriError> {
+    let id = accepts.parse(value).map_err(|refused| match refused {
+        typed_id::Refused::Malformed(_) => malformed(location, expected, value),
+        typed_id::Refused::Mismatch(found) => accepts.mismatch(location, value, found),
+    })?;
+    let uuid = id.as_uuid();
+    Ok((
+        id,
+        WakingId::from_uuid(uuid).expect("a record identity is a UUIDv7"),
+        ActivationId::from_uuid(uuid).expect("a record identity is a UUIDv7"),
+    ))
 }
 
 /// The attempt `value` names, or a located rejection saying whether it is
 /// unreadable, unrecorded, or a fact of the family the question is not about.
+/// A typed `waking:<uuid>` names the attempt or its `Waking` record.
 fn resolve_waking(recorded: &Recorded, value: &str) -> Result<WakingId, GiwriError> {
     let location = RecordedQuestion::Waking.location();
-    let Some((waking, activation)) = observation(value) else {
-        return Err(malformed(location, "Waking", value));
-    };
+    let (id, waking, activation) = observation(&typed_id::WAKING, location, "Waking", value)?;
     if recorded.names_waking(waking) {
         return Ok(waking);
+    }
+    if let Some(record) = recorded.wakings.iter().find(|record| record.id() == id) {
+        return Ok(record.waking());
     }
     if recorded.names_activation(activation) {
         return Err(mismatched(location, value, "Waking", "Activation"));
@@ -1178,15 +1198,14 @@ fn resolve_waking(recorded: &Recorded, value: &str) -> Result<WakingId, GiwriErr
     )))
 }
 
-/// As [`resolve_waking`], for the two questions asked about an Activation.
+/// As [`resolve_waking`], for the questions asked about an Activation.
 fn resolve_activation(
     recorded: &Recorded,
     location: &'static str,
     value: &str,
 ) -> Result<ActivationId, GiwriError> {
-    let Some((waking, activation)) = observation(value) else {
-        return Err(malformed(location, "Activation", value));
-    };
+    let (_, waking, activation) =
+        observation(&typed_id::ACTIVATION, location, "Activation", value)?;
     if recorded.names_activation(activation) {
         return Ok(activation);
     }
@@ -1258,12 +1277,15 @@ fn resolve_runtime_resolution<'a>(
                 .ok_or_else(unknown)?;
             Ok((resolution, Some(result)))
         }
-        other => Err(mismatched(
-            location,
-            value,
-            "RuntimeResolution",
-            other.keyword(),
-        )),
+        other => Err(typed_id::Accepts {
+            kinds: &[
+                RecordKind::RuntimeResolution,
+                RecordKind::RuntimeResolutionResult,
+            ],
+            bare: None,
+            asked: "a RuntimeResolution",
+        }
+        .mismatch(location, value, other)),
     }
 }
 
@@ -2170,7 +2192,11 @@ fn load_graph_instance_invocation_arguments(
 mod admission;
 mod overlay;
 mod pins;
+mod typed_id;
+mod understanding;
 pub(crate) use overlay::run_graph_overlay_anchored;
+pub use understanding::ExplainedQuestion;
+pub(crate) use understanding::run_explained_anchored;
 
 #[expect(
     clippy::manual_map,
@@ -2188,23 +2214,20 @@ fn resolve_graph_instance<'a>(
     value: &str,
     location: &str,
 ) -> Result<(RecordId, &'a GraphInstanceRecord), GiwriError> {
-    let id = value.parse::<RecordId>().map_err(|error| {
-        GiwriError::from(ExecError::new(
-            location,
-            ExecErrorKind::MalformedGraphInstanceId {
-                value: value.to_owned(),
-                detail: error.to_string(),
-            },
-        ))
-    })?;
-    if id.kind() != RecordKind::GraphInstance {
-        return Err(mismatched(
-            location,
-            value,
-            "GraphInstance",
-            id.kind().keyword(),
-        ));
-    }
+    let id = typed_id::GRAPH_INSTANCE
+        .parse(value)
+        .map_err(|refused| match refused {
+            typed_id::Refused::Malformed(detail) => GiwriError::from(ExecError::new(
+                location,
+                ExecErrorKind::MalformedGraphInstanceId {
+                    value: value.to_owned(),
+                    detail,
+                },
+            )),
+            typed_id::Refused::Mismatch(found) => {
+                typed_id::GRAPH_INSTANCE.mismatch(location, value, found)
+            }
+        })?;
     let instance = recorded
         .graph_instances
         .iter()
@@ -5906,13 +5929,13 @@ mod tests {
             "unknown_runtime_resolution"
         );
 
+        // A typed identity of another family is refused by the family it
+        // spells (plan 2026-11-28 §3.6), before anything is looked up.
         let real_waking = recorded.wakings.first().expect("a real Waking exists");
         let wrong_family =
             explain_runtime_resolution(&recorded, &real_waking.id().to_string()).unwrap_err();
-        assert_eq!(
-            crate::error_code::code(&wrong_family),
-            "record_kind_mismatch"
-        );
+        assert_eq!(crate::error_code::code(&wrong_family), "id_kind_mismatch");
+        assert!(wrong_family.to_string().contains("waking family"));
     }
 
     /// An attempt that recorded no result is potentially executed, and is
@@ -7865,12 +7888,11 @@ mod tests {
         let unknown = explain_graph_instance(&recorded, &unknown).unwrap_err();
         assert_eq!(crate::error_code::code(&unknown), "unknown_graph_instance");
 
+        // A typed identity of another family is refused by the family it
+        // spells (plan 2026-11-28 §3.6).
         let capture = recorded.captures[0].id().to_string();
         let wrong_family = explain_graph_instance(&recorded, &capture).unwrap_err();
-        assert_eq!(
-            crate::error_code::code(&wrong_family),
-            "record_kind_mismatch"
-        );
+        assert_eq!(crate::error_code::code(&wrong_family), "id_kind_mismatch");
         assert!(wrong_family.to_string().contains("capture family"));
     }
 
