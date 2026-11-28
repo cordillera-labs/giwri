@@ -1086,3 +1086,181 @@ fn a_stale_acknowledgement_refuses_the_ritual() {
     let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(envelope["error"]["code"], "invalid_acknowledgement");
 }
+
+/// `giwri graph <document> --summon <name>` with `flags` before `graph`.
+fn neighbourhood(source: &str, summon: &str, flags: &[&str]) -> Output {
+    let directory = TempDir::new().unwrap();
+    let ritual = directory.path().join("ritual.toml");
+    fs::write(&ritual, source).unwrap();
+    let mut args = vec!["giwri"];
+    args.extend(flags);
+    args.extend(["graph", ritual.to_str().unwrap(), "--summon", summon]);
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let code = crate::execute(&args, &mut stdout, &mut stderr);
+    Output {
+        code,
+        stdout,
+        stderr,
+    }
+}
+
+fn neighbourhood_document(source: &str, summon: &str) -> Value {
+    let output = neighbourhood(source, summon, &["--json"]);
+    assert!(
+        output.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+    envelope["payload"].clone()
+}
+
+fn summons(document: &Value) -> Vec<String> {
+    document["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|node| node["kind"] == "summon")
+        .map(|node| text(&node["id"]))
+        .collect()
+}
+
+fn items<'v>(document: &'v Value, list: &str) -> &'v Vec<Value> {
+    document[list].as_array().unwrap()
+}
+
+/// Whether `node` names `summon` or its loop's exhaustion.
+fn names(item: &Value, summon: &str) -> bool {
+    item == summon || *item == format!("{summon}.exhaustion").as_str()
+}
+
+/// The neighbourhood is the full document filtered to one Summon: the same
+/// types and node ids, every dependency touching it, its loops and groups,
+/// the claimants of each of its cases, and the reports that name it.
+#[test]
+fn a_summons_neighbourhood_is_a_filtered_view_of_the_document() {
+    for source in [REVIEW, FEATURE, REPAIR] {
+        let full = document(source);
+        for summon in summons(&full) {
+            let part = neighbourhood_document(source, &summon);
+            for field in ["topology_schema", "normalized_definition", "giwri_schema", "ritual"] {
+                assert_eq!(part[field], full[field], "{field}");
+            }
+            let ids: BTreeSet<String> =
+                items(&part, "nodes").iter().map(|node| text(&node["id"])).collect();
+            assert!(ids.contains(&summon), "{summon}: {ids:?}");
+            for node in items(&part, "nodes") {
+                assert!(items(&full, "nodes").contains(node), "{node}");
+            }
+            let touching: Vec<&Value> = items(&full, "edges")
+                .iter()
+                .filter(|edge| names(&edge["source"], &summon) || names(&edge["target"], &summon))
+                .collect();
+            assert_eq!(
+                items(&part, "edges").iter().collect::<Vec<_>>(),
+                touching,
+                "{summon}"
+            );
+            for edge in items(&part, "edges") {
+                assert!(ids.contains(&text(&edge["source"])), "{edge}");
+                assert!(ids.contains(&text(&edge["target"])), "{edge}");
+            }
+            let claimants: Vec<&Value> = items(&full, "claimants")
+                .iter()
+                .filter(|producer| names(&producer["producer"], &summon))
+                .collect();
+            assert_eq!(items(&part, "claimants").iter().collect::<Vec<_>>(), claimants);
+            let loops: Vec<&Value> = items(&full, "loops")
+                .iter()
+                .filter(|item| item["entry"] == summon.as_str() || list(&item["members"]).contains(&summon))
+                .collect();
+            assert_eq!(items(&part, "loops").iter().collect::<Vec<_>>(), loops);
+            let cohorts: Vec<&Value> = items(&full, "cohorts")
+                .iter()
+                .filter(|item| list(&item["members"]).contains(&summon))
+                .collect();
+            assert_eq!(items(&part, "cohorts").iter().collect::<Vec<_>>(), cohorts);
+            let reports: Vec<&Value> = items(&full, "diagnostics")
+                .iter()
+                .filter(|found| found["nodes"].as_array().unwrap().iter().any(|node| names(node, &summon)))
+                .collect();
+            let kept = items(&part, "diagnostics");
+            assert_eq!(kept.len(), reports.len(), "{summon}");
+            for (kept, original) in kept.iter().zip(&reports) {
+                for field in ["code", "location", "message", "nodes"] {
+                    assert_eq!(kept[field], original[field]);
+                }
+                // An edge position names the same dependency in both.
+                let original_edges: Vec<&Value> = original["edges"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|position| &items(&full, "edges")[usize::try_from(position.as_u64().unwrap()).unwrap()])
+                    .filter(|edge| touching.contains(edge))
+                    .collect();
+                let kept_edges: Vec<&Value> = kept["edges"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|position| &items(&part, "edges")[usize::try_from(position.as_u64().unwrap()).unwrap()])
+                    .collect();
+                assert_eq!(kept_edges, original_edges);
+            }
+            for found in kept {
+                for node in list(&found["nodes"]) {
+                    assert!(ids.contains(&node), "{found}");
+                }
+            }
+            let ceilings = &part["ceilings"]["activations"];
+            assert_eq!(ceilings["total"], full["ceilings"]["activations"]["total"]);
+            assert_eq!(
+                list(&ceilings["nodes"].as_array().unwrap().iter().map(|count| count["id"].clone()).collect()),
+                vec![summon.clone()]
+            );
+        }
+    }
+}
+
+/// The review loop's `decide` and the reports that name it, as text.
+#[test]
+fn a_summons_neighbourhood_text_names_its_inputs_cases_and_reports() {
+    let part = neighbourhood_document(REVIEW, "decide");
+    assert!(!items(&part, "diagnostics").is_empty(), "every Summon has a report");
+    let output = neighbourhood(REVIEW, "decide", &[]);
+    assert!(output.success());
+    let view = String::from_utf8(output.stdout).unwrap();
+    assert!(view.starts_with("summon decide of ritual "), "{view}");
+    assert!(view.contains("\nreads:\n"), "{view}");
+    assert!(view.contains("summarize.summary"), "{view}");
+    assert!(view.contains("\ncases:\n"), "{view}");
+    for producer in items(&part, "claimants") {
+        for case in producer["cases"].as_array().unwrap() {
+            assert!(view.contains(&format!("  {} {}:", text(&producer["producer"]), text(&case["name"]))), "{view}");
+        }
+    }
+    for found in items(&part, "diagnostics") {
+        assert!(view.contains(&text(&found["message"])), "{view}");
+    }
+    assert!(view.contains("\nloops:\n  review"), "{view}");
+    for word in view.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
+        assert!(
+            !["edge", "edges", "route", "routes", "skipped", "successor"].contains(&word),
+            "push vocabulary '{word}' in {view}"
+        );
+    }
+}
+
+/// An unknown name, and a node that is not a Summon, are refused.
+#[test]
+fn a_neighbourhood_refuses_what_is_not_a_summon() {
+    for name in ["nope", "review.exhaustion"] {
+        let output = neighbourhood(REVIEW, name, &["--json"]);
+        assert_eq!(output.code, ExitCode::from(1), "{name}");
+        let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(envelope["error"]["code"], "unknown_summon", "{name}");
+    }
+    let group = neighbourhood(FEATURE, "test_shards", &["--json"]);
+    assert_eq!(group.code, ExitCode::from(1), "a group is not a Summon");
+    let output = neighbourhood(REVIEW, "nope", &[]);
+    assert!(String::from_utf8(output.stderr).unwrap().contains("'nope'"));
+}

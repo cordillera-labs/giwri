@@ -2169,6 +2169,7 @@ fn load_graph_instance_invocation_arguments(
 
 mod admission;
 mod overlay;
+mod pins;
 pub(crate) use overlay::run_graph_overlay_anchored;
 
 #[expect(

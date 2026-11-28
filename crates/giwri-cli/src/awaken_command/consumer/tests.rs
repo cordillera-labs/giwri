@@ -659,22 +659,15 @@ fn a_running_member_whose_stop_wins_is_cancelled_for_real() {
     );
 }
 
-/// Two members in flight: `fail` fails once `slow` has written its partial
-/// slot, the group stops, and `slow` is terminated for real. The payload's
-/// TERM handler marks that it was stopped; from then on the registry
-/// refuses everything, so the crash lands after the stop transaction and
-/// before the coordinator closed `slow`. Resume recovers exactly the fate
-/// the stop claim named, the partial slot never reaches the CAS, and the
-/// stopped member is never settled any other way.
-#[test]
-fn a_crash_after_a_stop_is_recovered_with_the_fate_its_claim_named() {
-    let project = project();
-    let (ritual, stopped) = stoppable_ritual(project.path());
-    let path = write_ritual(project.path(), &ritual);
+/// Runs [`stoppable_ritual`] two members in flight and cuts it after the
+/// stop transaction, before the coordinator closed the stopped member.
+pub(super) fn crashed_after_a_stop(root: &Path) {
+    let (ritual, stopped) = stoppable_ritual(root);
+    let path = write_ritual(root, &ritual);
     let search = crate::local_config::LocalConfigSearch::of_this_process();
     let mut choose = unlinked_association_answer;
     let crashed = super::super::run_observed_with_local_config(
-        &held(project.path()),
+        &held(root),
         &path,
         &[],
         &[],
@@ -692,6 +685,19 @@ fn a_crash_after_a_stop_is_recovered_with_the_fate_its_claim_named() {
     );
     assert!(crashed.is_err(), "the cut stops the run");
     assert!(stopped.exists(), "the running member was stopped for real");
+}
+
+/// Two members in flight: `fail` fails once `slow` has written its partial
+/// slot, the group stops, and `slow` is terminated for real. The payload's
+/// TERM handler marks that it was stopped; from then on the registry
+/// refuses everything, so the crash lands after the stop transaction and
+/// before the coordinator closed `slow`. Resume recovers exactly the fate
+/// the stop claim named, the partial slot never reaches the CAS, and the
+/// stopped member is never settled any other way.
+#[test]
+fn a_crash_after_a_stop_is_recovered_with_the_fate_its_claim_named() {
+    let project = project();
+    crashed_after_a_stop(project.path());
 
     let objects = LocalObjectStore::open_existing(project.path())
         .unwrap()

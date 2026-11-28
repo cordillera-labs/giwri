@@ -1,7 +1,7 @@
 # Plan: Execution-understanding commands for the pull model
 
 **Date:** 2026-11-28
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** Read-only CLI questions that explain a recorded 0.6 run in the terms a Ritual author thinks in: Summon names, visit paths and facts. The questions are:
 - why a Summon ran, or did not run, in each scope;
 - where an Activation's inputs came from, transitively;
@@ -101,7 +101,7 @@ The JSON is a filtered view of the static document: the same types, with the sam
 ## 5. Implementation checklist
 
 ### Phase 1 — Tests first (red)
-- [ ] 1.1 **`why summon`.** Over real in-process `awaken` runs, each test must fail before the implementation:
+- [x] 1.1 **`why summon`.** Over real in-process `awaken` runs, each test must fail before the implementation:
   - admitted once;
   - admitted per visit (`review#1`, `review#2`);
   - not admitted for each frontier reason (`condition_false` naming the fact, `input_unavailable` naming the input, `visit_budget`, `unselected`, waiting on a named producer);
@@ -109,33 +109,33 @@ The JSON is a filtered view of the static document: the same types, with the sam
   - the reason equals `report`'s claimant miss for the same scope;
   - an unknown name refused against the pinned definition after the file is edited;
   - text and JSON agree.
-- [ ] 1.2 **`--trace`.**
+- [x] 1.2 **`--trace`.**
   - Reaches every root source kind (invocation, Capture, state seed, visit counter).
   - Shared ancestors appear once.
   - Loop state traces through `previous` across visits and ends at the `initial` seed.
   - A resumed branch traces across the continuation boundary.
   - The trace is deterministic (two reads byte-identical).
-- [ ] 1.3 **`why fact`.**
+- [x] 1.3 **`why fact`.**
   - Forward use lists exactly the anchors, evidence and pins recorded by consumers; compare against a brute-force scan in the test.
   - Before quiescence, the "so far" header and the live claimants appear.
   - At quiescence, an unused fact is reported as `report`'s leaf class.
   - A slot reference filters to that slot.
   - A fact outside the selected branches is refused.
-- [ ] 1.4 **`why exhaustion` / `group-result` / `group-stop`.**
+- [x] 1.4 **`why exhaustion` / `group-result` / `group-stop`.**
   - The exhausted loop is handled, and is unhandled at quiescence.
   - A counted group covers all, any, at-least and fewer-than, plus vacuous.
   - A stopped fail-fast group shows its cancelled and held members.
   - Wrong-kind and unknown ids are refused.
-- [ ] 1.5 **`graph --summon`.**
+- [x] 1.5 **`graph --summon`.**
   - The neighbourhood is a subset of the full document with identical node ids.
   - The claimants per outcome match the full document.
   - The `check` reports naming the Summon are included.
   - Unknown names are refused.
-- [ ] 1.6 **Typed ids.**
+- [x] 1.6 **Typed ids.**
   - Every id printed by `report`, the overlay and each new question round-trips as input to the matching `why` question.
   - A kind mismatch is refused with the new code.
   - Bare UUIDs are still accepted.
-- [ ] 1.7 **Pull invariants.**
+- [x] 1.7 **Pull invariants.**
   - No output of any new question contains push vocabulary (a test greps rendered text for the §4 word list).
   - Forward use never consults any producer-side record.
 

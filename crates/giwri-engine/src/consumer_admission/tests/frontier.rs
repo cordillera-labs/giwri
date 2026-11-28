@@ -647,3 +647,41 @@ fn a_branch_whose_only_open_claimant_is_held_is_quiescent() {
     assert!(!held.quiescent());
     assert_eq!(held.unclaimed, vec![join.of("left", 0).id]);
 }
+
+/// Each potential claimant is one Summon in one scope: the frontier is
+/// keyed by (node, scope), and looking a claimant up by that key returns
+/// the very claimant the list holds, for every class.
+#[test]
+fn each_claimant_is_found_by_its_summon_and_scope() {
+    let interrupted = run_until(JOIN, &[], |node, _| match node {
+        "seed" => Some(resolved(&[], &["value"])),
+        _ => None,
+    });
+    let looped = run(RETRY, &[2], |_, _| resolved(&["retry"], &[]));
+    for run in [interrupted, looped] {
+        let frontier = frontier_of(&run, &[]);
+        assert!(!frontier.claimants.is_empty());
+        for claimant in &frontier.claimants {
+            assert_eq!(
+                frontier.claimant(claimant.node, &claimant.scope),
+                Some(claimant),
+                "{claimant:?}"
+            );
+        }
+        let keys: HashSet<(usize, VisitPath)> = frontier
+            .claimants
+            .iter()
+            .map(|claimant| (claimant.node, claimant.scope.clone()))
+            .collect();
+        assert_eq!(keys.len(), frontier.claimants.len(), "one claimant per key");
+        assert_eq!(frontier.claimant(usize::MAX, &[]), None);
+    }
+    let looped = run(RETRY, &[2], |_, _| resolved(&["retry"], &[]));
+    let frontier = frontier_of(&looped, &[]);
+    let attempt = node_of(&looped.plan, "attempt");
+    assert_eq!(frontier.claimant(attempt, &[(0, 2)]), None, "a settled visit is no claimant");
+    assert_eq!(
+        frontier.claimant(attempt, &[(0, 3)]).map(|claimant| claimant.class),
+        Some(ClaimantClass::Closed)
+    );
+}

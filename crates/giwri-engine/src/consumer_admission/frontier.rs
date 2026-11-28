@@ -177,6 +177,13 @@ impl DerivedFrontier {
             .count()
     }
 
+    /// The potential claimant of Summon `node` in `scope` (a loop entry's
+    /// scope ends with the visit it would open), if it is one.
+    #[must_use]
+    pub fn claimant(&self, _node: usize, _scope: &[(usize, u32)]) -> Option<&Claimant> {
+        None
+    }
+
     /// How many claimants have this class.
     #[must_use]
     pub fn claimants_of(&self, class: ClaimantClass) -> usize {
