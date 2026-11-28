@@ -4,12 +4,15 @@
 //! Project resolution calls `giwri_cli::resolve_project`, the same library
 //! operation used by the CLI. The Ritual catalog reads the resolved project's
 //! canonical `giwri.toml` grammar, and the definition probe runs a selected
-//! tracked document through the CLI's canonical `load` + `inspect_payload`
-//! pipeline. These commands are intentionally read-only and provisional until
-//! the GUI protocol is designed.
+//! tracked document through the CLI's canonical `load` and reads the static
+//! topology document (`giwri graph --json`) the validator computed for it.
+//! These commands are intentionally read-only and provisional until the GUI
+//! protocol is designed.
 
 use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
+use giwri_protocol::StaticTopology;
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 /// Current implicit project-resolution state as observed by the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -37,7 +40,8 @@ pub struct RitualCatalogProbe {
     pub message: Option<String>,
 }
 
-/// One validated Summon in canonical static-plan order.
+/// One node of the static topology, with its layout rank: the length of
+/// the longest dependency path that reaches it, back edges excluded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RitualDefinitionNode {
     pub name: String,
@@ -46,7 +50,8 @@ pub struct RitualDefinitionNode {
     pub is_template: bool,
 }
 
-/// One canonical derived producer-to-consumer edge.
+/// One dependency of the static topology. `order_only` is a dependency
+/// that carries no value: an admission condition rather than an input.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RitualDefinitionEdge {
     pub producer: String,
@@ -54,7 +59,7 @@ pub struct RitualDefinitionEdge {
     pub order_only: bool,
 }
 
-/// One canonical expansion-wiring structural relation.
+/// One expansion- or gather-wiring structural relation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RitualDefinitionRelation {
     pub producer: String,
@@ -147,13 +152,9 @@ pub fn ritual_catalog_facts() -> RitualCatalogProbe {
 }
 
 /// Load one tracked Ritual through the same parse/validate/static-plan pipeline
-/// as `giwri inspect` and expose only the graph facts that command already
+/// as `giwri graph` and expose only the topology facts that command already
 /// derives canonically.
 #[must_use]
-#[expect(
-    clippy::too_many_lines,
-    reason = "this read-only boundary adapter stays linear so every refusal maps visibly to one probe shape"
-)]
 pub fn ritual_definition_facts(alias: &str) -> RitualDefinitionProbe {
     let root = match giwri_cli::resolve_project(None) {
         Ok(root) => root,
@@ -230,49 +231,96 @@ pub fn ritual_definition_facts(alias: &str) -> RitualDefinitionProbe {
             };
         }
     };
-    let payload = giwri_cli::inspect_payload(&loaded);
+    let topology = giwri_cli::static_topology(
+        loaded.ritual.topology(),
+        loaded.identity.normalized_definition(),
+    );
+    definition_of(alias, relative_path, &topology)
+}
 
+/// The edge kinds that wire an expansion or a Gather rather than carrying a
+/// dependency of one Summon on another.
+const RELATION_KINDS: [&str; 4] = ["collection", "template", "gather", "cohort_member"];
+
+/// The edge kinds that carry no value: what admits a node, not what it reads.
+const ORDER_KINDS: [&str; 5] = ["when", "again", "initial", "previous", "exhaustion"];
+
+/// The probe of one topology document.
+fn definition_of(alias: &str, path: String, topology: &StaticTopology) -> RitualDefinitionProbe {
+    let (relations, edges): (Vec<_>, Vec<_>) = topology
+        .edges
+        .iter()
+        .partition(|edge| RELATION_KINDS.contains(&edge.kind.as_str()));
+    let ranks = ranks(topology);
+    let of_kind = |kind: &str| {
+        topology
+            .nodes
+            .iter()
+            .filter(|node| node.kind == kind)
+            .map(|node| node.id.clone())
+            .collect()
+    };
     RitualDefinitionProbe {
         available: true,
         alias: alias.to_owned(),
-        path: Some(relative_path),
-        nodes: payload
-            .plan
-            .into_iter()
-            .map(|summon| RitualDefinitionNode {
-                name: summon.name,
-                rank: summon.rank,
-                is_entry: summon.is_entry,
-                is_template: summon.is_template,
+        path: Some(path),
+        nodes: topology
+            .nodes
+            .iter()
+            .map(|node| RitualDefinitionNode {
+                name: node.id.clone(),
+                rank: ranks[node.id.as_str()],
+                is_entry: node.roles.iter().any(|role| role == "ritual_entry"),
+                is_template: node.roles.iter().any(|role| role == "template"),
             })
             .collect(),
-        edges: payload
-            .edges
+        edges: edges
             .into_iter()
             .map(|edge| RitualDefinitionEdge {
-                producer: edge.producer,
-                consumer: edge.consumer,
-                order_only: edge.order_only,
+                producer: edge.source.clone(),
+                consumer: edge.target.clone(),
+                order_only: ORDER_KINDS.contains(&edge.kind.as_str()),
             })
             .collect(),
-        relations: payload
-            .relations
+        relations: relations
             .into_iter()
             .map(|relation| RitualDefinitionRelation {
-                producer: relation.producer,
-                consumer: relation.consumer,
-                kind: relation.kind,
+                producer: relation.source.clone(),
+                consumer: relation.target.clone(),
+                kind: relation.kind.clone(),
             })
             .collect(),
-        expansions: payload
-            .expansions
-            .into_iter()
-            .map(|item| item.name)
-            .collect(),
-        gathers: payload.gathers.into_iter().map(|item| item.name).collect(),
+        expansions: of_kind("expansion"),
+        gathers: of_kind("gather"),
         location: None,
         message: None,
     }
+}
+
+/// Each node's longest-path depth over the topology's forward edges. A
+/// validated Ritual's only cycles are its loops' back edges, so relaxing
+/// once per node reaches the fixed point; an edge naming a node outside the
+/// document is ignored.
+fn ranks(topology: &StaticTopology) -> BTreeMap<&str, usize> {
+    let mut ranks: BTreeMap<&str, usize> = topology
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), 0))
+        .collect();
+    for _ in 0..topology.nodes.len() {
+        for edge in topology.edges.iter().filter(|edge| !edge.back_edge) {
+            let (Some(&source), Some(&target)) = (
+                ranks.get(edge.source.as_str()),
+                ranks.get(edge.target.as_str()),
+            ) else {
+                continue;
+            };
+            if target <= source {
+                ranks.insert(edge.target.as_str(), source + 1);
+            }
+        }
+    }
+    ranks
 }
 
 #[tauri::command]
@@ -343,6 +391,52 @@ mod tests {
                 "rituals"
             ]
         );
+    }
+
+    /// The shipped boundary example ranks as one chain, its entry first,
+    /// and its `after` dependencies carry no value while its inputs do.
+    #[test]
+    fn a_topology_document_becomes_ranked_nodes_and_typed_edges() {
+        let loaded = giwri_cli::load(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../examples/boundary-summons/ritual.toml"
+        )))
+        .expect("the shipped example validates");
+        let topology = giwri_cli::static_topology(
+            loaded.ritual.topology(),
+            loaded.identity.normalized_definition(),
+        );
+        let probe = definition_of("viewer", "ritual.toml".to_owned(), &topology);
+        let ranked: Vec<(&str, usize, bool)> = probe
+            .nodes
+            .iter()
+            .map(|node| (node.name.as_str(), node.rank, node.is_entry))
+            .collect();
+        for expected in [
+            ("build-report", 0, true),
+            ("reobserve-source", 1, false),
+            ("vigil-report", 2, false),
+            ("publish-report", 3, false),
+        ] {
+            assert!(ranked.contains(&expected), "{ranked:?}");
+        }
+        assert!(
+            probe
+                .edges
+                .iter()
+                .any(|edge| edge.producer == "build-report"
+                    && edge.consumer == "vigil-report"
+                    && !edge.order_only)
+        );
+        assert!(
+            probe
+                .edges
+                .iter()
+                .any(|edge| edge.producer == "vigil-report"
+                    && edge.consumer == "publish-report"
+                    && edge.order_only)
+        );
+        assert!(probe.relations.is_empty() && probe.expansions.is_empty());
     }
 
     #[test]

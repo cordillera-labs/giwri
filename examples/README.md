@@ -83,8 +83,9 @@ An interrupted run is not quiescent until `giwri resume` finishes it: its
 outcome lists a settled fact that a waiting Summon may still consume as
 `unclaimed`, not as a leaf, and classifies it once nothing more can run.
 
-`why activation` takes the bare UUID of an `activation:<uuid>` leaf. A
-`0.6.0` run does not write the `--events` stream yet, so the outcome's leaves
-and `why activation` are the way in. Nothing in these reports is
+`why activation` takes the bare UUID of an `activation:<uuid>` leaf. No
+event stream is defined for this surface (`awaken --events` is refused with a
+usage error), so the `--json` outcome's leaves and `why activation` are the
+way in. Nothing in these reports is
 reconstructed from the live run: it is all read back from the durable
 records.
