@@ -2,10 +2,8 @@
 //! observation and a safe Publish's application, and the terminal facts a
 //! crossing that did not resolve records.
 //!
-//! One implementation, used by both `awaken` traversals: the 0.5.1
-//! producer-routed decider and the 0.6 consumer-declared driver differ in how
-//! they decide *that* a boundary Activation runs and where its Publish source
-//! comes from, never in what the crossing itself does
+//! The traversal decides *that* a boundary Activation runs and where its
+//! Publish source comes from; this module is what the crossing itself does
 //! (`docs/boundary-summon-semantics.md` §§4–6).
 
 use crate::exec_error::{ExecError, ExecErrorKind};
@@ -21,29 +19,23 @@ use giwri_store::{ContentStore, DurableRecordRegistry, LocalObjectStore};
 use std::path::Path;
 
 /// What one boundary Activation actually did at the mutable filesystem, for
-/// the operator-facing report and the `--events` stream.
+/// the operator-facing report.
 ///
 /// `created` is a count rather than the paths themselves because the paths are
-/// already exact in the recorded `PublishAttempt`; what a stream consumer needs
-/// is the anchor and the magnitude. `ambiguous` is carried beside the
-/// disposition rather than derived from it, so a consumer never has to know
-/// which disposition keyword means "the destination may have moved".
+/// already exact in the recorded `PublishAttempt`; what a report needs is the
+/// magnitude.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct BoundaryProgress {
     pub(super) created: usize,
-    pub(super) ambiguous: bool,
 }
 
 impl BoundaryProgress {
     /// The progress of a crossing that established nothing: refused before
     /// touching the filesystem, or one that produced no immutable value to
     /// route on. Named rather than written out at each of its call sites,
-    /// which used to state `created: 0, ambiguous: false` as though they were
-    /// three independent facts rather than one recurring one.
-    pub(super) const NONE: Self = Self {
-        created: 0,
-        ambiguous: false,
-    };
+    /// which used to state `created: 0` as though they were independent
+    /// facts rather than one recurring one.
+    pub(super) const NONE: Self = Self { created: 0 };
 }
 
 /// What one engine-side crossing reached, and — when it did not resolve — the
@@ -275,7 +267,6 @@ impl Crossings<'_> {
                     disposition,
                     progress: BoundaryProgress {
                         created: outcome.outcome().created().len(),
-                        ambiguous: disposition == Disposition::PublishAmbiguous,
                     },
                     failure,
                 }
@@ -319,7 +310,6 @@ impl Crossings<'_> {
                     },
                     progress: BoundaryProgress {
                         created: established.len(),
-                        ambiguous,
                     },
                     failure: Some(CrossingFailure {
                         location: aimed,

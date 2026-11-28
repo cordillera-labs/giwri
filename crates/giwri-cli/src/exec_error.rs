@@ -21,47 +21,13 @@ pub enum ExecErrorKind {
     NoEntrySelected(Vec<String>),
     /// `--entry` was given a value that is not a valid authored name.
     InvalidEntryName(String),
-    /// The graph declares a producer this traversal cannot route through: V1
-    /// has no runtime expansion, so a Gather ends an `awaken` invocation here
-    /// rather than mid-execution.
-    UndecidableProducer(String),
     /// The selected branch declares typed control or value semantics this
     /// executor cannot honor, so admission must stop before Capture.
     UnsupportedExecution(String),
-    /// The derived edges admit no order to walk. Validation rejects cycles,
-    /// so reaching this from a validated graph would itself be a bug.
-    GraphUnorderable(String),
-    /// An `evidence-from` input binding was routed. Recovery dataflow from
-    /// retained failure evidence is not implemented by this slice; only
-    /// ordinary `from` (`resolved`) inputs are.
-    UnsupportedEvidenceInput { producer: String, consumer: String },
-    /// A `collection` slot was routed into a downstream input. This slice
-    /// resolves `file`/`tree` dataflow only.
-    UnsupportedCollectionInput { producer: String, slot: String },
-    /// A consumer was activated for a value its producer never produced.
-    ///
-    /// Static validation proves a `from` names a declared Summon and a declared
-    /// slot; it does not — and cannot — prove that the producer *resolved*. A
-    /// routing policy may activate a successor for any disposition its producer
-    /// reaches, `execution_failed` included, so a graph is free to route a
-    /// failed producer into a consumer that wants its value. The value is not
-    /// there, and that is a truthful runtime outcome of this Activation rather
-    /// than a contradiction in the definition.
-    UnavailableSourceValue {
-        /// The producer whose value was wanted.
-        producer: String,
-        /// The slot of it that was wanted.
-        slot: String,
-        /// What the producer did instead of producing it.
-        instead: String,
-    },
     /// The admission Capture and `GraphInstance`/root-continuation boundary
     /// could not be completed, so graph execution never began. This is an
     /// instance-admission failure, not a failed Activation or Waking outcome.
     GraphInstanceAdmission(String),
-    /// A `GraphInstance`, continuation, or Activation provenance fact could not
-    /// be made durable, so execution cannot safely continue.
-    ExecutionProvenance(String),
     /// The bound history could not associate a valid matching `RitualRevision`
     /// with this execution definition.
     RitualRevisionAssociation(String),
@@ -73,35 +39,12 @@ pub enum ExecErrorKind {
     /// The declared inputs of one Activation could not be composed into one
     /// coherent execution view.
     InputResolution(String),
-    /// The declared inputs of one Activation contradict each other.
-    InputConflicted(String),
     /// A boundary Activation's terminal disposition could not be recorded.
     ///
     /// Distinct from the disposition itself: a Capture that could not observe
     /// its source and a Publish that refused a collision both *reached* a
     /// disposition, and this is the record path for that disposition failing.
     BoundaryTerminal(String),
-    /// The private execution view could not be staged.
-    ExecutionStaging(String),
-    /// The bootstrap Runtime an unsandboxed attempt would run under (R3)
-    /// could not be durably resolved.
-    ExecutionRuntimeUnavailable(String),
-    /// The recorded histories could not be read, so exact-reuse planning
-    /// reached no answer. Deliberately not a miss: no Waking was authorized
-    /// and nothing was recorded about a search that did not happen.
-    ExecutionReuseLookup(String),
-    /// A Waking could not be made authoritative.
-    ExecutionAuthorization(String),
-    /// A substitution group could not be made authoritative. Nothing ran and
-    /// the Activation is exactly as unresolved as it was.
-    ExecutionSubstitution(String),
-    /// An authorized Waking's outcome could not be observed.
-    ExecutionUnobserved(String),
-    /// The `--events` stream could not be written. The stream is a machine
-    /// contract: a consumer must be able to distinguish a complete stream
-    /// from one truncated by a broken pipe, so a failed write fails the
-    /// command rather than silently producing success over a partial stream.
-    EventStream(String),
     /// Kernel-enforced isolation is unavailable on this host and
     /// `--unsandboxed` was not given.
     SandboxUnavailable(String),
@@ -276,7 +219,6 @@ pub enum ExecErrorKind {
     ReclaimObjectsRefused(String),
 }
 
-// clone-accepted: owner-decision: the entry-selection messages (UndeclaredEntry, NoEntrySelected) are worded identically to giwri-engine's TraversalError; should the CLI's ExecErrorKind wrap or delegate to TraversalError's Display instead of restating it, or is the CLI wording meant to drift independently of the engine's?
 impl fmt::Display for ExecErrorKind {
     #[allow(clippy::too_many_lines)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -293,44 +235,13 @@ impl fmt::Display for ExecErrorKind {
             Self::InvalidEntryName(message) => {
                 write!(f, "'--entry' is not a valid name: {message}")
             }
-            Self::UndecidableProducer(name) => write!(
-                f,
-                "'{name}' is not a Summon, and only a Summon reaches a terminal disposition \
-                 awaken can route on"
-            ),
             Self::UnsupportedExecution(message) | Self::InvocationArgument(message) => {
                 f.write_str(message)
             }
-            Self::GraphUnorderable(remaining) => {
-                write!(f, "the derived edges admit no order over {remaining}")
-            }
-            Self::UnsupportedEvidenceInput { producer, consumer } => write!(
-                f,
-                "'{consumer}' routes an evidence-from input from '{producer}', which this slice \
-                 does not resolve"
-            ),
-            Self::UnsupportedCollectionInput { producer, slot } => write!(
-                f,
-                "'{producer}.{slot}' is a collection slot, which this slice does not route into \
-                 a downstream input"
-            ),
-            Self::UnavailableSourceValue {
-                producer,
-                slot,
-                instead,
-            } => write!(
-                f,
-                "'{producer}.{slot}' has no value to route: '{producer}' {instead} rather than \
-                 producing one"
-            ),
             Self::GraphInstanceAdmission(message) => write!(
                 f,
                 "GraphInstance admission did not complete, so no entry ran: \
                  {message}"
-            ),
-            Self::ExecutionProvenance(message) => write!(
-                f,
-                "execution provenance could not be made durable, so no later work may proceed: {message}"
             ),
             Self::RitualRevisionAssociation(message) => write!(
                 f,
@@ -345,17 +256,9 @@ impl fmt::Display for ExecErrorKind {
                 "RitualRevision association was cancelled; no Capture or execution history was written"
             ),
             Self::InputResolution(message) => write!(f, "input resolution failed: {message}"),
-            Self::InputConflicted(message) => {
-                write!(f, "the declared inputs contradict: {message}")
-            }
             Self::BoundaryTerminal(message) => write!(
                 f,
                 "the boundary Activation's terminal disposition could not be recorded: {message}"
-            ),
-            Self::EventStream(message) => write!(
-                f,
-                "the --events stream could not be written: {message}; the emitted lines are \
-                 not the complete event stream"
             ),
             Self::SandboxUnavailable(message) => write!(
                 f,
@@ -382,17 +285,11 @@ impl fmt::Display for ExecErrorKind {
                  deliberately and let the Waking record that it ran without one"
             ),
             // Every one of these wraps a foreign crate's own, already
-            // located `Display` rendering (the executor, sandbox, Capture,
+            // located `Display` rendering (the sandbox, Capture,
             // and Publish infrastructure failures this module composes),
             // and this module adds nothing beyond `ExecError`'s own
             // location prefix, so one rendering serves all of them.
-            Self::ExecutionStaging(message)
-            | Self::ExecutionRuntimeUnavailable(message)
-            | Self::ExecutionReuseLookup(message)
-            | Self::ExecutionAuthorization(message)
-            | Self::ExecutionSubstitution(message)
-            | Self::ExecutionUnobserved(message)
-            | Self::CaptureRefinement(message)
+            Self::CaptureRefinement(message)
             | Self::CaptureObservation(message)
             | Self::CaptureEncoding(message)
             | Self::CaptureStorage(message)
@@ -553,39 +450,9 @@ mod tests {
                 "'--entry' is not a valid name: empty",
             ),
             (
-                ExecErrorKind::UndecidableProducer("gather".to_owned()),
-                "'gather' is not a Summon, and only a Summon reaches a terminal disposition \
-                 awaken can route on",
-            ),
-            (
-                ExecErrorKind::GraphUnorderable("a, b".to_owned()),
-                "the derived edges admit no order over a, b",
-            ),
-            (
-                ExecErrorKind::UnsupportedEvidenceInput {
-                    producer: "build".to_owned(),
-                    consumer: "diagnose".to_owned(),
-                },
-                "'diagnose' routes an evidence-from input from 'build', which this slice does \
-                 not resolve",
-            ),
-            (
-                ExecErrorKind::UnsupportedCollectionInput {
-                    producer: "list".to_owned(),
-                    slot: "items".to_owned(),
-                },
-                "'list.items' is a collection slot, which this slice does not route into a \
-                 downstream input",
-            ),
-            (
                 ExecErrorKind::GraphInstanceAdmission("the root is unreadable".to_owned()),
                 "GraphInstance admission did not complete, so no entry ran: the \
                  root is unreadable",
-            ),
-            (
-                ExecErrorKind::ExecutionProvenance("the Activation record failed".to_owned()),
-                "execution provenance could not be made durable, so no later work may proceed: \
-                 the Activation record failed",
             ),
             (
                 ExecErrorKind::RitualRevisionAssociation("wrong Grimoire".to_owned()),
@@ -606,32 +473,8 @@ mod tests {
                 "input resolution failed: bad",
             ),
             (
-                ExecErrorKind::InputConflicted("bad".to_owned()),
-                "the declared inputs contradict: bad",
-            ),
-            (
                 ExecErrorKind::BoundaryTerminal("bad".to_owned()),
                 "the boundary Activation's terminal disposition could not be recorded: bad",
-            ),
-            (ExecErrorKind::ExecutionStaging("bad".to_owned()), "bad"),
-            (
-                ExecErrorKind::ExecutionRuntimeUnavailable("bad".to_owned()),
-                "bad",
-            ),
-            (ExecErrorKind::ExecutionReuseLookup("bad".to_owned()), "bad"),
-            (
-                ExecErrorKind::ExecutionAuthorization("bad".to_owned()),
-                "bad",
-            ),
-            (
-                ExecErrorKind::ExecutionSubstitution("bad".to_owned()),
-                "bad",
-            ),
-            (ExecErrorKind::ExecutionUnobserved("bad".to_owned()), "bad"),
-            (
-                ExecErrorKind::EventStream("broken pipe".to_owned()),
-                "the --events stream could not be written: broken pipe; the emitted lines \
-                 are not the complete event stream",
             ),
             (
                 ExecErrorKind::SandboxUnavailable("no landlock".to_owned()),
@@ -695,15 +538,6 @@ mod tests {
             (ExecErrorKind::PublishStorage("bad".to_owned()), "bad"),
             (ExecErrorKind::PublishUnrecorded("bad".to_owned()), "bad"),
             (ExecErrorKind::PublishModeUsage("bad".to_owned()), "bad"),
-            (
-                ExecErrorKind::UnavailableSourceValue {
-                    producer: "build".to_owned(),
-                    slot: "artifacts".to_owned(),
-                    instead: "did not resolve".to_owned(),
-                },
-                "'build.artifacts' has no value to route: 'build' did not resolve rather than \
-                 producing one",
-            ),
             (
                 ExecErrorKind::UnpublishableContentKind(
                     "'aa' resolved to record content".to_owned(),
@@ -846,31 +680,12 @@ mod tests {
             ExecErrorKind::UndeclaredEntry("x".to_owned()),
             ExecErrorKind::NoEntrySelected(vec!["a".to_owned()]),
             ExecErrorKind::InvalidEntryName("bad".to_owned()),
-            ExecErrorKind::UndecidableProducer("gather".to_owned()),
-            ExecErrorKind::GraphUnorderable("a, b".to_owned()),
-            ExecErrorKind::UnsupportedEvidenceInput {
-                producer: "build".to_owned(),
-                consumer: "diagnose".to_owned(),
-            },
-            ExecErrorKind::UnsupportedCollectionInput {
-                producer: "list".to_owned(),
-                slot: "items".to_owned(),
-            },
             ExecErrorKind::GraphInstanceAdmission("bad".to_owned()),
-            ExecErrorKind::ExecutionProvenance("bad".to_owned()),
             ExecErrorKind::RitualRevisionAssociation("bad".to_owned()),
             ExecErrorKind::RitualRevisionAssociationChoiceRequired("bad".to_owned()),
             ExecErrorKind::RitualRevisionAssociationCancelled,
             ExecErrorKind::InputResolution("bad".to_owned()),
-            ExecErrorKind::InputConflicted("bad".to_owned()),
             ExecErrorKind::BoundaryTerminal("bad".to_owned()),
-            ExecErrorKind::ExecutionStaging("bad".to_owned()),
-            ExecErrorKind::ExecutionRuntimeUnavailable("bad".to_owned()),
-            ExecErrorKind::ExecutionReuseLookup("bad".to_owned()),
-            ExecErrorKind::ExecutionAuthorization("bad".to_owned()),
-            ExecErrorKind::ExecutionSubstitution("bad".to_owned()),
-            ExecErrorKind::ExecutionUnobserved("bad".to_owned()),
-            ExecErrorKind::EventStream("bad".to_owned()),
             ExecErrorKind::SandboxUnavailable("no landlock".to_owned()),
             ExecErrorKind::SandboxHelperUnauthenticated("world-writable".to_owned()),
             ExecErrorKind::SandboxHelperUnconfined {

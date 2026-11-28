@@ -9,7 +9,7 @@
 use crate::exec_error::ExecError;
 use giwri_domain::{LogicalPathError, OperationMessageError, RecordIdError};
 use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
-use giwri_grammar::{CONSUMER_SCHEMA_VERSION, DefinitionError, NameError};
+use giwri_grammar::{DefinitionError, NameError};
 use giwri_lore::LoreError;
 use giwri_ritual::{ConsumerRefusal, GraphError, IdentityError, NormalizationError};
 use std::fmt;
@@ -26,16 +26,6 @@ pub enum CliErrorKind {
     MissingFileArgument,
     /// The named file could not be read from disk.
     UnreadableFile(String),
-    /// `why edge`: the named producer is not a declared Summon, expansion
-    /// site, or gather.
-    UnknownProducer(String),
-    /// `why edge`: the named consumer is not a declared Summon.
-    UnknownConsumer(String),
-    /// `why edge`: both names are declared, but no derived edge connects
-    /// them.
-    NoSuchEdge { producer: String, consumer: String },
-    /// `why summon` / `why skipped-if`: the named Summon is not declared.
-    UnknownSummon(String),
     /// An OS-level process argument is not valid UTF-8.
     NonUtf8Argument,
     /// `ritual --project`: the named project root is not an existing
@@ -87,9 +77,6 @@ pub enum CliErrorKind {
     /// vocabulary does not admit. Located at the file itself, because the
     /// operator's next action is to edit it.
     MalformedLocalConfig(String),
-    /// `graph`: the document is on the executable 0.5 surface, which has no
-    /// static topology document. Located at its `giwri_schema` key.
-    SchemaHasNoTopology,
 }
 
 impl fmt::Display for CliErrorKind {
@@ -102,18 +89,6 @@ impl fmt::Display for CliErrorKind {
                 f.write_str("no Ritual document was named; pass it positionally or with --file")
             }
             Self::UnreadableFile(message) => write!(f, "could not read the file: {message}"),
-            Self::UnknownProducer(name) => write!(
-                f,
-                "no Summon, expansion site, or gather named '{name}' is declared"
-            ),
-            Self::UnknownConsumer(name) => {
-                write!(f, "no Summon named '{name}' is declared")
-            }
-            Self::NoSuchEdge { producer, consumer } => write!(
-                f,
-                "'{producer}' and '{consumer}' are both declared, but no derived edge connects them"
-            ),
-            Self::UnknownSummon(name) => write!(f, "no Summon named '{name}' is declared"),
             Self::NonUtf8Argument => f.write_str("the argument is not valid UTF-8"),
             Self::ProjectRootMissing => {
                 f.write_str("the project root is not an existing directory")
@@ -169,10 +144,6 @@ impl fmt::Display for CliErrorKind {
             Self::MalformedLocalConfig(message) => write!(
                 f,
                 "this machine-local configuration cannot be read: {message}"
-            ),
-            Self::SchemaHasNoTopology => write!(
-                f,
-                "only a giwri_schema \"{CONSUMER_SCHEMA_VERSION}\" Ritual has a static topology"
             ),
         }
     }
@@ -337,7 +308,7 @@ mod tests {
     /// JSON form, rejected while its document's identity is computed.
     fn normalization_error() -> GiwriError {
         let text = concat!(
-            "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
@@ -348,16 +319,13 @@ mod tests {
 
     #[test]
     fn cli_errors_render_their_location_and_kind() {
-        let error = CliError::new(
-            "why.edge.producer",
-            CliErrorKind::UnknownProducer("x".to_owned()),
-        );
-        assert_eq!(error.location(), "why.edge.producer");
-        assert_eq!(error.kind(), &CliErrorKind::UnknownProducer("x".to_owned()));
+        let error = CliError::new("file", CliErrorKind::UnreadableFile("gone".to_owned()));
+        assert_eq!(error.location(), "file");
         assert_eq!(
-            error.to_string(),
-            "why.edge.producer: no Summon, expansion site, or gather named 'x' is declared"
+            error.kind(),
+            &CliErrorKind::UnreadableFile("gone".to_owned())
         );
+        assert!(error.to_string().starts_with("file: "), "{error}");
     }
 
     #[test]
@@ -374,25 +342,6 @@ mod tests {
             (
                 CliErrorKind::UnreadableFile("not found".to_owned()),
                 "could not read the file: not found".to_owned(),
-            ),
-            (
-                CliErrorKind::UnknownProducer("build".to_owned()),
-                "no Summon, expansion site, or gather named 'build' is declared".to_owned(),
-            ),
-            (
-                CliErrorKind::UnknownConsumer("build".to_owned()),
-                "no Summon named 'build' is declared".to_owned(),
-            ),
-            (
-                CliErrorKind::NoSuchEdge {
-                    producer: "a".to_owned(),
-                    consumer: "b".to_owned(),
-                },
-                "'a' and 'b' are both declared, but no derived edge connects them".to_owned(),
-            ),
-            (
-                CliErrorKind::UnknownSummon("report".to_owned()),
-                "no Summon named 'report' is declared".to_owned(),
             ),
             (
                 CliErrorKind::NonUtf8Argument,

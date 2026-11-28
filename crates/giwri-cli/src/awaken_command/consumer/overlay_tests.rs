@@ -816,9 +816,9 @@ fn the_overlay_names_the_pinned_definition() {
 }
 
 /// A name that is not a recorded `GraphInstance` is refused as `report`
-/// refuses it; a producer-routed instance has no topology.
+/// refuses it.
 #[test]
-fn the_overlay_refuses_what_is_not_a_consumer_declared_instance() {
+fn the_overlay_refuses_what_is_not_a_recorded_instance() {
     let project = project();
     awaken(project.path(), RETRY).expect("the loop exhausts");
     let code = |instance: &str| {
@@ -839,24 +839,6 @@ fn the_overlay_refuses_what_is_not_a_consumer_declared_instance() {
         crate::why_execution_command::run_report_anchored(true, &held(project.path()), unknown)
             .expect_err("report refuses it too");
     assert_eq!(unknown_code, crate::error_code::code(&report));
-
-    let legacy = super::super::tests::project();
-    let text = include_str!("../../../tests/fixtures/legacy-0.5.1/recurrence-exhaustion.toml");
-    let ritual = write_ritual(legacy.path(), text);
-    super::super::run(
-        legacy.path(),
-        &ritual,
-        &[],
-        true,
-        &[],
-        None,
-        &mut Vec::new(),
-    )
-    .expect("the 0.5.1 run executes");
-    let (code, bytes) = overlay_bytes(legacy.path(), &graph_instance(legacy.path()));
-    assert_eq!(code, ExitCode::from(1));
-    let envelope: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(envelope["error"]["code"], "schema_has_no_topology");
 }
 
 const TWO_STOPS: &str = r#"

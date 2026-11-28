@@ -24,7 +24,7 @@ use std::sync::Arc;
 use tempfile::TempDir;
 
 const MANIFEST: &str = concat!(
-    "giwri_schema = \"0.5.1\"\n",
+    "giwri_schema = \"0.6.0\"\n",
     "[project]\n",
     "id = \"01920000-0000-7000-8000-000000000001\"\n",
     "name = \"resume-failure-paths\"\n",
@@ -53,8 +53,7 @@ fn pending_root() -> (TempDir, ExecutionContinuationId) {
     fs::write(&ritual_path, RITUAL).expect("the Ritual is written");
 
     let config = ProjectConfig::parse(MANIFEST).expect("the manifest parses");
-    let (identity, document) =
-        DocumentIdentity::compute_consumer(RITUAL).expect("the Ritual parses");
+    let (identity, document) = DocumentIdentity::compute(RITUAL).expect("the Ritual parses");
     ValidatedConsumerRitual::validate(document.ritual).expect("the Ritual validates");
     let name = Name::new("work").expect("the selected entry is a valid name");
     let values = InvocationValues::from_pinned(&BTreeMap::new(), &BTreeMap::new())
@@ -104,9 +103,10 @@ fn pending_root() -> (TempDir, ExecutionContinuationId) {
         .expect("the admission Capture is recorded");
 
     let instance_id = RecordId::generate(RecordKind::GraphInstance);
-    let instance = GraphInstanceRecord::consumer_declared(
+    let instance = GraphInstanceRecord::new(
         instance_id,
         identity.definition_text(),
+        identity.normalized_definition(),
         identity.normalized_fault_overlay(),
         identity.normalized_run_metadata(),
         effective.digest(),

@@ -45,7 +45,7 @@ fn real_ritual_changes_selected_branches_across_three_visits_and_reopens_history
     let root = project.path();
     fs::write(
         root.join("giwri.toml"),
-        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"conditional-revenance\"\n[capture]\ninclude = []\n",
+        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"conditional-revenance\"\n[capture]\ninclude = []\n",
     ).unwrap();
     fs::write(
         root.join("ritual.toml"),

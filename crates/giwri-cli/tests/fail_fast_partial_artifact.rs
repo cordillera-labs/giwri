@@ -10,7 +10,7 @@ fn stopped_member_does_not_publish_partial_slot() {
     let root = TempDir::new().expect("temporary project");
     fs::write(
         root.path().join("giwri.toml"),
-        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fail-fast-partial\"\n[capture]\ninclude = []\n",
+        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fail-fast-partial\"\n[capture]\ninclude = []\n",
     )
     .expect("write project configuration");
     // This test explicitly uses `--unsandboxed`, so the marker is an external

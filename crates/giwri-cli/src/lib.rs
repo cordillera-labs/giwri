@@ -2,7 +2,7 @@
 //!
 //! Library-first, CLI-thin: `giwri-cli`'s `main` is a one-line delegation to
 //! [`run`]. Every command's actual behavior — reading a file, parsing and
-//! validating it, deriving what `inspect` and `why` report — lives in a
+//! validating it, deriving what `graph` and `why` report — lives in a
 //! small, independently testable library function that returns `Result`
 //! rather than printing or exiting. [`execute`] is the seam: it decides exit
 //! codes and where output goes, and is itself tested by capturing writers
@@ -17,22 +17,12 @@
 //! machine error codes [`error_code::code`] assigns — a caller scripting
 //! against `--json` should match on those codes, not on prose.
 //!
-//! - `giwri validate <file>` — parse and graph-validate a Ritual root
-//!   document. Success prints a one-line summary; `--json` prints a
+//! - `giwri validate <file>` — parse and validate a Ritual root document.
+//!   Success prints a one-line summary; `--json` prints a
 //!   [`giwri_protocol::MachineEnvelope`] around
-//!   [`validate_command::ValidatePayload`], or around
-//!   [`validate_command::ConsumerValidatePayload`] for a consumer-declared
-//!   Ritual, which no other command accepts.
-//! - `giwri inspect <file>` — the full static plan, derived edges, and
-//!   expansion/gather wiring. `--json` prints
-//!   [`giwri_protocol::MachineEnvelope`] around
-//!   [`inspect_command::InspectPayload`].
-//! - `giwri why <file> edge <producer> <consumer>` /
-//!   `giwri why <file> summon <name>` /
-//!   `giwri why <file> skipped-if <name>` — a static explanation of one fact.
-//!   `--json` prints [`giwri_protocol::MachineEnvelope`] around
-//!   [`why_command::WhyEdge`], [`why_command::WhySummon`], or
-//!   [`why_command::WhySkippedIf`] respectively.
+//!   [`validate_command::ValidatePayload`].
+//! - `giwri graph <file>` / `giwri check <file>` — the static topology
+//!   document of a validated Ritual, and its coverage reports.
 //! - `giwri why graph-instance <graph-instance-id>` — the exact definition,
 //!   effective selection/configuration, admission Capture, optional semantic
 //!   `RitualRevision` association, continuation tree, branch-scoped Activation
@@ -124,7 +114,6 @@ mod graph_command;
 mod history_association;
 mod identity_payload;
 mod init_command;
-mod inspect_command;
 mod local_cas_reclamation_command;
 mod local_config;
 mod project_resolution;
@@ -137,7 +126,6 @@ mod sandbox_warning_report;
 mod status_command;
 mod store_stats_command;
 mod validate_command;
-mod why_command;
 mod why_execution_command;
 mod why_history_command;
 
@@ -146,25 +134,14 @@ pub use cli::{Cli, Command, RitualCommand, WhyQuestion, WorkflowQuestion};
 pub use cli_error::{CliError, CliErrorKind, GiwriError};
 pub use document_loading::{FileArgs, Loaded, load, load_project};
 pub use execute::{execute, run};
-pub use identity_payload::{IdentityPayload, identity_payload};
-pub use inspect_command::{
-    BindingPayload, EdgePayload, ExpansionPayload, GatherPayload, InspectPayload, RelationPayload,
-    SlotPayload, SummonPayload, inspect_payload, render_table,
-};
+pub use graph_command::{static_topology, text_view};
+pub use identity_payload::DocumentDigests;
 pub use project_resolution::resolve_project;
 pub use ritual_command::{
     DivergencePayload, RevisionIdentityPayload, RitualImportPayload, RitualRecordPayload,
     RitualSnapshotPayload, RitualStatusPayload, RitualTrackPayload, run as run_ritual,
 };
-pub use validate_command::{
-    ConsumerValidatePayload, ValidatePayload, consumer_summary_line, consumer_validate_payload,
-    summary_line, validate_payload,
-};
-pub use why_command::{
-    ExpansionActivation, PredecessorRouting, WhyBinding, WhyEdge, WhySkippedIf, WhySummon,
-    explain_edge, explain_skipped_if, explain_summon, render_edge, render_skipped_if,
-    render_summon,
-};
+pub use validate_command::{ValidatePayload, summary_line, validate_payload};
 pub use why_history_command::{
     WhyBloodline, WhyGrimoire, WhyRitualRevision, WorkflowAdvance, WorkflowAuthorship,
     WorkflowBloodline, WorkflowDerivation, WorkflowRevision, WorkflowSelection,

@@ -67,11 +67,9 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::MalformedSchemaVersion(_) => "malformed_schema_version",
         DefinitionErrorKind::MalformedProjectIdentity(_) => "malformed_project_identity",
         DefinitionErrorKind::UnsupportedSchemaVersion(_) => "unsupported_schema_version",
-        DefinitionErrorKind::SchemaNotExecutable => "schema_not_executable",
         DefinitionErrorKind::EmptyList => "empty_list",
         DefinitionErrorKind::InvalidName(_) => "invalid_name",
-        DefinitionErrorKind::ReservedProducerName
-        | DefinitionErrorKind::ReservedConsumerName(_) => "reserved_producer_name",
+        DefinitionErrorKind::ReservedConsumerName(_) => "reserved_producer_name",
         DefinitionErrorKind::ReservedConsumerSlot(_) => "reserved_slot_name",
         DefinitionErrorKind::DuplicateProducerName => "duplicate_producer_name",
         DefinitionErrorKind::InvalidSlotReference(_) => "invalid_slot_reference",
@@ -85,18 +83,14 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::InvalidArgumentDefault(_) => "invalid_argument_default",
         DefinitionErrorKind::InvalidValueSource(_) => "invalid_value_source",
         DefinitionErrorKind::InvalidRecurrenceAnnotation(_) => "invalid_recurrence_annotation",
-        DefinitionErrorKind::InvalidRouteComparison(_) => "invalid_route_comparison",
-        DefinitionErrorKind::InvalidRouteAttempt(_) => "invalid_route_attempt",
-        DefinitionErrorKind::InvalidRouteDetail(_) => "invalid_route_detail",
-        DefinitionErrorKind::InvalidRouteRule(_) => "invalid_route_rule",
+        DefinitionErrorKind::InvalidValueComparison(_) => "invalid_value_comparison",
+        DefinitionErrorKind::InvalidAttemptTest(_) => "invalid_attempt_test",
+        DefinitionErrorKind::InvalidDetailTest(_) => "invalid_detail_test",
         DefinitionErrorKind::InvalidAdmissionPredicate(_) => "invalid_admission_predicate",
         DefinitionErrorKind::InvalidGateOutcome(_) => "invalid_gate_outcome",
         DefinitionErrorKind::InvalidAcknowledgement(_) => "invalid_acknowledgement",
-        DefinitionErrorKind::ConflictingSummonRouting => "conflicting_summon_routing",
         DefinitionErrorKind::InvalidTypedInput(_) => "invalid_typed_input",
         DefinitionErrorKind::ShapeOnNonJsonSlot => "shape_on_non_json_slot",
-        DefinitionErrorKind::ConflictingInputSource => "conflicting_input_source",
-        DefinitionErrorKind::MissingInputSource => "missing_input_source",
         DefinitionErrorKind::UnexpectedSlotPath => "unexpected_slot_path",
         DefinitionErrorKind::InvalidTimeout(_) => "invalid_timeout",
         DefinitionErrorKind::CapabilitiesOnSummon => "capabilities_on_summon",
@@ -141,49 +135,13 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
 
 fn graph_code(kind: &GraphErrorKind) -> &'static str {
     match kind {
-        GraphErrorKind::DuplicateInputEntry { .. } => "duplicate_input_entry",
         GraphErrorKind::UndeclaredRuntime(_) => "undeclared_runtime",
         GraphErrorKind::UnselectedRuntime(_) => "unselected_runtime",
         GraphErrorKind::EffectfulExactReuse { .. } => "effectful_exact_reuse",
-        GraphErrorKind::UndeclaredProducer(_) => "undeclared_producer",
-        GraphErrorKind::UndeclaredSlot(_) => "undeclared_slot",
-        GraphErrorKind::UndeclaredProjectSlot(_) => "undeclared_project_slot",
-        GraphErrorKind::ExpansionIsNotAValueProducer(_) => "expansion_is_not_a_value_producer",
-        GraphErrorKind::EvidenceProducerIsNotASummon(_) => "evidence_producer_is_not_a_summon",
-        GraphErrorKind::InputEdgeNeverActivated { .. } => "input_edge_never_activated",
-        GraphErrorKind::ResolutionInputUnavailable { .. } => "resolution_input_unavailable",
-        GraphErrorKind::EvidenceInputUnavailable { .. } => "evidence_input_unavailable",
-        GraphErrorKind::CollectionProducerIsNotASummon(_) => "collection_producer_is_not_a_summon",
-        GraphErrorKind::CollectionSlotIsNotACollection { .. } => {
-            "collection_slot_is_not_a_collection"
-        }
-        GraphErrorKind::TemplateIsNotASummon(_) => "template_is_not_a_summon",
-        GraphErrorKind::TemplateIsABoundarySummon(_) => "template_is_a_boundary_summon",
-        GraphErrorKind::UndeclaredExpansion(_) => "undeclared_expansion",
-        GraphErrorKind::UndeclaredMemberSlot { .. } => "undeclared_member_slot",
-        GraphErrorKind::UndeclaredSuccessor(_) => "undeclared_successor",
-        GraphErrorKind::SuccessorIsAnExpansionTemplate(_) => "successor_is_an_expansion_template",
-        GraphErrorKind::UndeclaredPredecessor(_) => "undeclared_predecessor",
         GraphErrorKind::UndeclaredEntry(_) => "undeclared_entry",
-        GraphErrorKind::EntryIsAnExpansionTemplate(_) => "entry_is_an_expansion_template",
-        GraphErrorKind::EntryHasIncomingEdge { .. } => "entry_has_incoming_edge",
-        GraphErrorKind::TemplateHasIncomingEdge { .. } => "template_has_incoming_edge",
-        GraphErrorKind::SilentRoot(_) => "silent_root",
-        GraphErrorKind::UnreachableSummon(_) => "unreachable_summon",
         GraphErrorKind::ChantCircle(_) => "chant_circle",
-        GraphErrorKind::OverlappingInputTargets { .. } => "overlapping_input_targets",
         GraphErrorKind::ContradictoryScopes { .. } => "contradictory_scopes",
         GraphErrorKind::IncoherentRefinement { .. } => "incoherent_refinement",
-        GraphErrorKind::EvidenceProducerIsNotAWaking(_) => "evidence_producer_is_not_a_waking",
-        GraphErrorKind::CollectionCannotBePublished(_) => "collection_cannot_be_published",
-        GraphErrorKind::StdinSourceKind { .. } => "stdin_source_kind",
-        GraphErrorKind::PublishAmbiguousOnNonPublishSummon => {
-            "publish_ambiguous_on_non_publish_summon"
-        }
-        GraphErrorKind::AutomaticPublishRecovery(_) => "automatic_publish_recovery",
-        GraphErrorKind::InvalidTypedControl { .. } => "invalid_typed_control",
-        GraphErrorKind::RouteTargetHasNoDerivedEdge { .. } => "route_target_has_no_derived_edge",
-        GraphErrorKind::InvalidRecurrence { .. } => "invalid_recurrence",
     }
 }
 
@@ -280,10 +238,6 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::ConflictingFileArguments => "conflicting_file_arguments",
         CliErrorKind::MissingFileArgument => "missing_file_argument",
         CliErrorKind::UnreadableFile(_) => "unreadable_file",
-        CliErrorKind::UnknownProducer(_) => "unknown_producer",
-        CliErrorKind::UnknownConsumer(_) => "unknown_consumer",
-        CliErrorKind::NoSuchEdge { .. } => "no_such_edge",
-        CliErrorKind::UnknownSummon(_) => "unknown_summon",
         CliErrorKind::NonUtf8Argument => "non_utf8_argument",
         CliErrorKind::ProjectRootMissing => "project_root_missing",
         CliErrorKind::ProjectRootUnreadable(_) => "project_root_unreadable",
@@ -298,7 +252,6 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::ProjectNotInitialized => "project_not_initialized",
         CliErrorKind::NoEnclosingProject => "no_enclosing_project",
         CliErrorKind::MalformedLocalConfig(_) => "malformed_local_config",
-        CliErrorKind::SchemaHasNoTopology => "schema_has_no_topology",
     }
 }
 
@@ -313,14 +266,8 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::UndeclaredEntry(_) => "undeclared_entry",
         ExecErrorKind::NoEntrySelected(_) => "no_entry_selected",
         ExecErrorKind::InvalidEntryName(_) => "invalid_entry_name",
-        ExecErrorKind::UndecidableProducer(_) => "undecidable_producer",
         ExecErrorKind::UnsupportedExecution(_) => "unsupported_execution",
-        ExecErrorKind::GraphUnorderable(_) => "graph_unorderable",
-        ExecErrorKind::UnsupportedEvidenceInput { .. } => "unsupported_evidence_input",
-        ExecErrorKind::UnsupportedCollectionInput { .. } => "unsupported_collection_input",
-        ExecErrorKind::UnavailableSourceValue { .. } => "unavailable_source_value",
         ExecErrorKind::GraphInstanceAdmission(_) => "graph_instance_admission",
-        ExecErrorKind::ExecutionProvenance(_) => "execution_provenance_failed",
         ExecErrorKind::RitualRevisionAssociation(_) => "ritual_revision_association_failed",
         ExecErrorKind::RitualRevisionAssociationChoiceRequired(_) => {
             "ritual_revision_association_choice_required"
@@ -329,15 +276,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
             "ritual_revision_association_cancelled"
         }
         ExecErrorKind::InputResolution(_) => "input_resolution_failed",
-        ExecErrorKind::InputConflicted(_) => "input_conflicted",
         ExecErrorKind::BoundaryTerminal(_) => "boundary_terminal_unrecorded",
-        ExecErrorKind::ExecutionStaging(_) => "execution_staging_failed",
-        ExecErrorKind::ExecutionRuntimeUnavailable(_) => "execution_runtime_unavailable",
-        ExecErrorKind::ExecutionReuseLookup(_) => "execution_reuse_lookup_failed",
-        ExecErrorKind::ExecutionAuthorization(_) => "execution_authorization_failed",
-        ExecErrorKind::ExecutionSubstitution(_) => "execution_substitution_failed",
-        ExecErrorKind::ExecutionUnobserved(_) => "execution_unobserved",
-        ExecErrorKind::EventStream(_) => "event_stream_unwritable",
         ExecErrorKind::SandboxUnavailable(_) => "sandbox_unavailable",
         ExecErrorKind::SandboxHelperUnauthenticated(_) => "sandbox_helper_unauthenticated",
         ExecErrorKind::SandboxHelperUnconfined { .. } => "sandbox_helper_unconfined",
@@ -476,15 +415,6 @@ mod tests {
             let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
             assert_eq!((kind, code(&error)), (kind, *expected));
         }
-
-        let unroutable = GiwriError::Graph(GraphError::new(
-            "ritual.summon.b.stdin.from",
-            giwri_ritual::GraphErrorKind::StdinSourceKind {
-                reference: giwri_grammar::SlotRef::parse("a.out").unwrap(),
-                kind: giwri_grammar::SlotKind::Tree,
-            },
-        ));
-        assert_eq!(code(&unroutable), "stdin_source_kind");
     }
 
     #[test]
@@ -537,10 +467,6 @@ mod tests {
                 "malformed_project_identity",
             ),
             (
-                DefinitionErrorKind::SchemaNotExecutable,
-                "schema_not_executable",
-            ),
-            (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
                 "unsupported_schema_version",
             ),
@@ -548,10 +474,6 @@ mod tests {
             (
                 DefinitionErrorKind::InvalidName(giwri_grammar::NameError::Empty),
                 "invalid_name",
-            ),
-            (
-                DefinitionErrorKind::ReservedProducerName,
-                "reserved_producer_name",
             ),
             (
                 DefinitionErrorKind::ReservedConsumerName(
@@ -613,20 +535,16 @@ mod tests {
                 "invalid_recurrence_annotation",
             ),
             (
-                DefinitionErrorKind::InvalidRouteComparison(String::new()),
-                "invalid_route_comparison",
+                DefinitionErrorKind::InvalidValueComparison(String::new()),
+                "invalid_value_comparison",
             ),
             (
-                DefinitionErrorKind::InvalidRouteAttempt(String::new()),
-                "invalid_route_attempt",
+                DefinitionErrorKind::InvalidAttemptTest(String::new()),
+                "invalid_attempt_test",
             ),
             (
-                DefinitionErrorKind::InvalidRouteDetail(String::new()),
-                "invalid_route_detail",
-            ),
-            (
-                DefinitionErrorKind::InvalidRouteRule(String::new()),
-                "invalid_route_rule",
+                DefinitionErrorKind::InvalidDetailTest(String::new()),
+                "invalid_detail_test",
             ),
             (
                 DefinitionErrorKind::InvalidAdmissionPredicate(String::new()),
@@ -641,24 +559,12 @@ mod tests {
                 "invalid_acknowledgement",
             ),
             (
-                DefinitionErrorKind::ConflictingSummonRouting,
-                "conflicting_summon_routing",
-            ),
-            (
                 DefinitionErrorKind::InvalidTypedInput(String::new()),
                 "invalid_typed_input",
             ),
             (
                 DefinitionErrorKind::ShapeOnNonJsonSlot,
                 "shape_on_non_json_slot",
-            ),
-            (
-                DefinitionErrorKind::ConflictingInputSource,
-                "conflicting_input_source",
-            ),
-            (
-                DefinitionErrorKind::MissingInputSource,
-                "missing_input_source",
             ),
             (
                 DefinitionErrorKind::UnexpectedSlotPath,
@@ -798,26 +704,7 @@ mod tests {
     /// The two graph-level refusals boundary Summons add.
     #[test]
     fn every_boundary_summon_graph_error_kind_has_a_stable_code() {
-        let cases: &[(GraphErrorKind, &str)] = &[
-            (
-                GraphErrorKind::EvidenceProducerIsNotAWaking(name("snapshot")),
-                "evidence_producer_is_not_a_waking",
-            ),
-            (
-                GraphErrorKind::CollectionCannotBePublished(
-                    giwri_grammar::SlotRef::parse("a.b").unwrap(),
-                ),
-                "collection_cannot_be_published",
-            ),
-            (
-                GraphErrorKind::PublishAmbiguousOnNonPublishSummon,
-                "publish_ambiguous_on_non_publish_summon",
-            ),
-            (
-                GraphErrorKind::AutomaticPublishRecovery(name("retry")),
-                "automatic_publish_recovery",
-            ),
-        ];
+        let cases: &[(GraphErrorKind, &str)] = &[];
         for (kind, expected) in cases {
             let error = GiwriError::Graph(GraphError::new("x", kind.clone()));
             assert_eq!((kind, code(&error)), (kind, *expected));
@@ -849,14 +736,7 @@ mod tests {
 
     #[test]
     fn every_reference_resolution_graph_error_kind_has_a_stable_code() {
-        let reference = giwri_grammar::SlotRef::parse("a.b").unwrap();
         let cases: &[(GraphErrorKind, &str)] = &[
-            (
-                GraphErrorKind::DuplicateInputEntry {
-                    declared_at: String::new(),
-                },
-                "duplicate_input_entry",
-            ),
             (
                 GraphErrorKind::UndeclaredRuntime(name("agent")),
                 "undeclared_runtime",
@@ -872,75 +752,6 @@ mod tests {
                 },
                 "effectful_exact_reuse",
             ),
-            (
-                GraphErrorKind::UndeclaredProducer(name("a")),
-                "undeclared_producer",
-            ),
-            (
-                GraphErrorKind::UndeclaredSlot(reference.clone()),
-                "undeclared_slot",
-            ),
-            (
-                GraphErrorKind::UndeclaredProjectSlot(name("a")),
-                "undeclared_project_slot",
-            ),
-            (
-                GraphErrorKind::ExpansionIsNotAValueProducer(reference.clone()),
-                "expansion_is_not_a_value_producer",
-            ),
-            (
-                GraphErrorKind::EvidenceProducerIsNotASummon(name("a")),
-                "evidence_producer_is_not_a_summon",
-            ),
-            (
-                GraphErrorKind::CollectionProducerIsNotASummon(name("a")),
-                "collection_producer_is_not_a_summon",
-            ),
-            (
-                GraphErrorKind::CollectionSlotIsNotACollection {
-                    reference: reference.clone(),
-                    kind: giwri_grammar::SlotKind::File,
-                },
-                "collection_slot_is_not_a_collection",
-            ),
-            (
-                GraphErrorKind::TemplateIsNotASummon(name("a")),
-                "template_is_not_a_summon",
-            ),
-            (
-                GraphErrorKind::TemplateIsABoundarySummon(name("a")),
-                "template_is_a_boundary_summon",
-            ),
-            (
-                GraphErrorKind::UndeclaredExpansion(name("a")),
-                "undeclared_expansion",
-            ),
-            (
-                GraphErrorKind::UndeclaredMemberSlot {
-                    template: name("a"),
-                    slot: name("b"),
-                },
-                "undeclared_member_slot",
-            ),
-            (
-                GraphErrorKind::InvalidTypedControl {
-                    reason: "test".to_owned(),
-                },
-                "invalid_typed_control",
-            ),
-            (
-                GraphErrorKind::RouteTargetHasNoDerivedEdge {
-                    source: name("a"),
-                    target: name("b"),
-                },
-                "route_target_has_no_derived_edge",
-            ),
-            (
-                GraphErrorKind::InvalidRecurrence {
-                    reason: "test".to_owned(),
-                },
-                "invalid_recurrence",
-            ),
         ];
         for (kind, expected) in cases {
             let error = GiwriError::Graph(GraphError::new("x", kind.clone()));
@@ -950,76 +761,12 @@ mod tests {
 
     #[test]
     fn every_graph_shape_error_kind_has_a_stable_code() {
-        let reference = giwri_grammar::SlotRef::parse("a.b").unwrap();
         let cases: &[(GraphErrorKind, &str)] = &[
-            (
-                GraphErrorKind::UndeclaredSuccessor(name("a")),
-                "undeclared_successor",
-            ),
-            (
-                GraphErrorKind::SuccessorIsAnExpansionTemplate(name("a")),
-                "successor_is_an_expansion_template",
-            ),
-            (
-                GraphErrorKind::UndeclaredPredecessor(name("a")),
-                "undeclared_predecessor",
-            ),
             (
                 GraphErrorKind::UndeclaredEntry(name("a")),
                 "undeclared_entry",
             ),
-            (
-                GraphErrorKind::EntryIsAnExpansionTemplate(name("a")),
-                "entry_is_an_expansion_template",
-            ),
-            (
-                GraphErrorKind::EntryHasIncomingEdge {
-                    entry: name("a"),
-                    producer: name("b"),
-                },
-                "entry_has_incoming_edge",
-            ),
-            (
-                GraphErrorKind::TemplateHasIncomingEdge {
-                    template: name("a"),
-                    producer: name("b"),
-                },
-                "template_has_incoming_edge",
-            ),
-            (GraphErrorKind::SilentRoot(name("a")), "silent_root"),
-            (
-                GraphErrorKind::UnreachableSummon(name("a")),
-                "unreachable_summon",
-            ),
             (GraphErrorKind::ChantCircle(vec![]), "chant_circle"),
-            (
-                GraphErrorKind::InputEdgeNeverActivated {
-                    producer: name("a"),
-                    consumer: name("b"),
-                },
-                "input_edge_never_activated",
-            ),
-            (
-                GraphErrorKind::ResolutionInputUnavailable {
-                    reference: reference.clone(),
-                    disposition: giwri_grammar::Disposition::ContractFailed,
-                },
-                "resolution_input_unavailable",
-            ),
-            (
-                GraphErrorKind::EvidenceInputUnavailable {
-                    reference,
-                    disposition: giwri_grammar::Disposition::Resolved,
-                },
-                "evidence_input_unavailable",
-            ),
-            (
-                GraphErrorKind::OverlappingInputTargets {
-                    first: giwri_grammar::ViewPath::new("/a").unwrap(),
-                    second: giwri_grammar::ViewPath::new("/b").unwrap(),
-                },
-                "overlapping_input_targets",
-            ),
             (
                 GraphErrorKind::ContradictoryScopes {
                     path: giwri_grammar::ViewPath::new("/a").unwrap(),
@@ -1286,7 +1033,7 @@ mod tests {
             ),
         ];
         let text = concat!(
-            "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
@@ -1312,22 +1059,6 @@ mod tests {
                 CliErrorKind::UnreadableFile(String::new()),
                 "unreadable_file",
             ),
-            (
-                CliErrorKind::UnknownProducer(String::new()),
-                "unknown_producer",
-            ),
-            (
-                CliErrorKind::UnknownConsumer(String::new()),
-                "unknown_consumer",
-            ),
-            (
-                CliErrorKind::NoSuchEdge {
-                    producer: String::new(),
-                    consumer: String::new(),
-                },
-                "no_such_edge",
-            ),
-            (CliErrorKind::UnknownSummon(String::new()), "unknown_summon"),
             (CliErrorKind::NonUtf8Argument, "non_utf8_argument"),
             (CliErrorKind::ProjectRootMissing, "project_root_missing"),
             (
@@ -1470,46 +1201,12 @@ mod tests {
                 "invalid_entry_name",
             ),
             (
-                ExecErrorKind::UndecidableProducer(String::new()),
-                "undecidable_producer",
-            ),
-            (
                 ExecErrorKind::UnsupportedExecution(String::new()),
                 "unsupported_execution",
             ),
             (
-                ExecErrorKind::GraphUnorderable(String::new()),
-                "graph_unorderable",
-            ),
-            (
-                ExecErrorKind::UnsupportedEvidenceInput {
-                    producer: String::new(),
-                    consumer: String::new(),
-                },
-                "unsupported_evidence_input",
-            ),
-            (
-                ExecErrorKind::UnsupportedCollectionInput {
-                    producer: String::new(),
-                    slot: String::new(),
-                },
-                "unsupported_collection_input",
-            ),
-            (
-                ExecErrorKind::UnavailableSourceValue {
-                    producer: String::new(),
-                    slot: String::new(),
-                    instead: String::new(),
-                },
-                "unavailable_source_value",
-            ),
-            (
                 ExecErrorKind::GraphInstanceAdmission(String::new()),
                 "graph_instance_admission",
-            ),
-            (
-                ExecErrorKind::ExecutionProvenance(String::new()),
-                "execution_provenance_failed",
             ),
             (
                 ExecErrorKind::RitualRevisionAssociation(String::new()),
@@ -1528,10 +1225,6 @@ mod tests {
                 "input_resolution_failed",
             ),
             (
-                ExecErrorKind::InputConflicted(String::new()),
-                "input_conflicted",
-            ),
-            (
                 ExecErrorKind::BoundaryTerminal(String::new()),
                 "boundary_terminal_unrecorded",
             ),
@@ -1545,34 +1238,6 @@ mod tests {
     #[test]
     fn every_execution_capture_and_publish_infrastructure_exec_error_kind_has_a_stable_code() {
         let cases: &[(ExecErrorKind, &str)] = &[
-            (
-                ExecErrorKind::ExecutionStaging(String::new()),
-                "execution_staging_failed",
-            ),
-            (
-                ExecErrorKind::ExecutionRuntimeUnavailable(String::new()),
-                "execution_runtime_unavailable",
-            ),
-            (
-                ExecErrorKind::ExecutionReuseLookup(String::new()),
-                "execution_reuse_lookup_failed",
-            ),
-            (
-                ExecErrorKind::ExecutionAuthorization(String::new()),
-                "execution_authorization_failed",
-            ),
-            (
-                ExecErrorKind::ExecutionSubstitution(String::new()),
-                "execution_substitution_failed",
-            ),
-            (
-                ExecErrorKind::ExecutionUnobserved(String::new()),
-                "execution_unobserved",
-            ),
-            (
-                ExecErrorKind::EventStream(String::new()),
-                "event_stream_unwritable",
-            ),
             (
                 ExecErrorKind::SandboxUnavailable(String::new()),
                 "sandbox_unavailable",
@@ -1786,10 +1451,7 @@ mod tests {
     }
 
     #[test]
-    fn a_schema_without_a_topology_and_every_topology_report_have_stable_codes() {
-        let refusal: GiwriError =
-            CliError::new("giwri_schema", CliErrorKind::SchemaHasNoTopology).into();
-        assert_eq!(code(&refusal), "schema_has_no_topology");
+    fn every_topology_report_has_a_stable_code() {
         let reports = [
             (TopologyReport::CohortCoverageGap, "cohort_coverage_gap"),
             (

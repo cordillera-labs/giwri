@@ -50,10 +50,8 @@ pub(crate) enum AssociationAnswer {
 /// Resolve a revision link without mutating history. A bound store is fully
 /// opened and verified before the resolver offers an unlinked continuation.
 ///
-/// Either surface's identity is accepted. Normalized identities are scoped to
-/// the schema they were taken under, so a revision matches only a document of
-/// its own schema: a 0.6 document never silently links to a 0.5.1 revision of
-/// "the same" Ritual, even in one Bloodline (owner decision 2026-11-27).
+/// Normalized identities are scoped to the schema they were taken under, so
+/// a revision matches only a document of the schema this build normalizes.
 pub(crate) fn resolve(
     project_root: &Path,
     ritual_path: &Path,
@@ -339,20 +337,20 @@ mod tests {
     use tempfile::TempDir;
 
     const SOURCE: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\n",
         "default-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"true\"]\n",
     );
     const BYTE_DIFFERENT_SOURCE: &str = concat!(
         "# same normalized Ritual\n",
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\n",
         "default-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"true\"]\n",
     );
     const OTHER_SOURCE: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\n",
         "default-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"false\"]\n",
@@ -447,7 +445,7 @@ mod tests {
         bloodline: Option<RecordId>,
     ) {
         let mut text = format!(
-            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"{project_id}\"\nname = \"fixture\"\n[capture]\ninclude = [\"r.toml\"]\n"
+            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"{project_id}\"\nname = \"fixture\"\n[capture]\ninclude = [\"r.toml\"]\n"
         );
         if let Some(grimoire) = grimoire {
             use std::fmt::Write as _;
@@ -551,138 +549,6 @@ mod tests {
             "ritual_revision_association_failed"
         );
         assert!(unexpected_question(&AssociationQuestion::NoBinding).is_err());
-    }
-
-    /// The fixture's Ritual on the consumer-declared (0.6) surface.
-    const CONSUMER_SOURCE: &str = concat!(
-        "giwri_schema = \"0.6.0\"\n\n",
-        "[ritual]\nruntime.local.capabilities = []\n",
-        "default-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
-        "[ritual.summon.build]\ncommand = [\"true\"]\n",
-    );
-
-    fn consumer_identity(text: &str) -> DocumentIdentity {
-        DocumentIdentity::compute_consumer(text).unwrap().0
-    }
-
-    /// Normalized identities are schema-scoped: a 0.6 document of the
-    /// Ritual the bound Grimoire recorded on 0.5.1 is not a semantic match,
-    /// so an explicit revision is refused, `--unlinked` is honoured, and the
-    /// automatic request asks the no-match question, each after the bound
-    /// store verified.
-    #[test]
-    fn a_document_of_another_schema_never_matches_a_bound_revision() {
-        let fixture = Fixture::new();
-        let (project, ritual) = project_path(&fixture);
-        let config = fixture.config(true);
-        let source_identity = consumer_identity(CONSUMER_SOURCE);
-        let refused = resolve(
-            project,
-            &ritual,
-            &config,
-            &source_identity,
-            AssociationRequest::Revision(fixture.root_revision),
-            &mut unexpected_question,
-        )
-        .unwrap_err();
-        assert!(
-            refused
-                .to_string()
-                .contains("is not a semantically matching member"),
-            "{refused}"
-        );
-        assert_eq!(
-            resolve(
-                project,
-                &ritual,
-                &config,
-                &source_identity,
-                AssociationRequest::Unlinked,
-                &mut unexpected_question,
-            )
-            .unwrap(),
-            None
-        );
-        let mut asked = Vec::new();
-        assert_eq!(
-            resolve(
-                project,
-                &ritual,
-                &config,
-                &source_identity,
-                AssociationRequest::Automatic,
-                &mut |question| {
-                    asked.push(question.clone());
-                    Ok(AssociationAnswer::Unlinked)
-                },
-            )
-            .unwrap(),
-            None
-        );
-        assert!(
-            matches!(
-                asked.as_slice(),
-                [AssociationQuestion::NoMatchingRevision { grimoire, .. }] if *grimoire == fixture.grimoire
-            ),
-            "{asked:?}"
-        );
-    }
-
-    /// A recorded 0.6 revision is matched by a semantically identical 0.6
-    /// document, automatically or when named, and its comment-only variant
-    /// still matches.
-    #[test]
-    fn a_consumer_declared_revision_is_matched_by_its_own_schema() {
-        let fixture = Fixture::new();
-        let (project, ritual) = project_path(&fixture);
-        let config = fixture.config(true);
-        let consumer_revision = fixture.add_matching_revision(CONSUMER_SOURCE);
-        for text in [
-            CONSUMER_SOURCE.to_owned(),
-            format!("# reworded\n{CONSUMER_SOURCE}"),
-        ] {
-            let identity = consumer_identity(&text);
-            for request in [
-                AssociationRequest::Automatic,
-                AssociationRequest::Revision(consumer_revision),
-            ] {
-                assert_eq!(
-                    resolve(
-                        project,
-                        &ritual,
-                        &config,
-                        &identity,
-                        request,
-                        &mut unexpected_question
-                    )
-                    .unwrap(),
-                    Some(consumer_revision)
-                );
-            }
-            let refused = resolve(
-                project,
-                &ritual,
-                &config,
-                &identity,
-                AssociationRequest::Revision(fixture.root_revision),
-                &mut unexpected_question,
-            )
-            .unwrap_err();
-            assert!(refused.to_string().contains("does not match"), "{refused}");
-        }
-        // The 0.5.1 document still matches only the 0.5.1 Root.
-        assert_eq!(
-            resolve(
-                project,
-                &ritual,
-                &config,
-                &identity(SOURCE),
-                AssociationRequest::Automatic,
-                &mut unexpected_question
-            )
-            .unwrap(),
-            Some(fixture.root_revision)
-        );
     }
 
     #[test]
@@ -845,7 +711,6 @@ mod tests {
             &[],
             AssociationRequest::Automatic,
             &mut unexpected_question,
-            None,
             &mut warnings,
         )
         .unwrap();

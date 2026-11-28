@@ -31,7 +31,7 @@ fn project(source: &str) -> TempDir {
     let root = TempDir::new().expect("temporary project");
     fs::write(
         root.path().join("giwri.toml"),
-        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fanout\"\n[capture]\ninclude = [\"input.txt\"]\n",
+        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fanout\"\n[capture]\ninclude = [\"input.txt\"]\n",
     )
     .expect("write project configuration");
     fs::write(root.path().join("input.txt"), "fixture").expect("write captured file");

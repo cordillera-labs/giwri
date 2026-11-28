@@ -209,7 +209,7 @@ fn report_explains_every_leaf_and_every_claimant_not_admitted() {
     assert_eq!(outcome["blocked"], 1);
     // The run reports what `report` derives from the same facts.
     assert_eq!(
-        serde_json::to_value(payload.outcome.as_ref().unwrap()).unwrap(),
+        serde_json::to_value(payload.outcome).unwrap(),
         report["branches"][0]["outcome"]
     );
     assert_eq!(report["branches"][0]["outcome"], *outcome);
@@ -563,7 +563,7 @@ fn an_unhandled_exhaustion_is_an_exhausted_leaf() {
     let (payload, sound) = awaken(project.path(), RETRY).expect("the loop exhausts");
     assert!(!sound);
     assert_eq!(leaves(&payload), (0, 1, 0));
-    let outcome = payload.outcome.as_ref().unwrap();
+    let outcome = payload.outcome;
     assert_eq!((outcome.exhausted, outcome.blocked), (1, 0));
     assert_eq!(outcome.leaves[0].class, "exhausted");
     assert_eq!(outcome.leaves[0].node, "attempt");
@@ -825,7 +825,7 @@ input = [
     assert_eq!(report["outcome"]["frontier"], "closed");
     assert_eq!(report["outcome"]["leaves"][0]["node"], "join");
     assert_eq!(
-        serde_json::to_value(again.outcome.as_ref().unwrap()).unwrap(),
+        serde_json::to_value(again.outcome).unwrap(),
         report["outcome"]
     );
 }
@@ -923,8 +923,8 @@ fn leaves_are_classified_at_quiescence_and_only_final_ones_before() {
 
     let root = root_continuation(project.path());
     let (resumed, _) = resume_at(project.path(), root).expect("the frontier resumes");
-    let outcome = resumed.outcome.as_ref().unwrap();
-    assert_eq!(outcome.quiescent, Some(true));
+    let outcome = resumed.outcome;
+    assert!(outcome.quiescent);
     assert_eq!(outcome.unclaimed, Vec::new());
     let (report, text) = reported(project.path());
     let outcome = &report["outcome"];

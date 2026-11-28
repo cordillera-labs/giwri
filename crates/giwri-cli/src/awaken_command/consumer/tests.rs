@@ -41,7 +41,6 @@ pub(super) fn awaken_in_flight(
         arguments,
         true,
         &[],
-        None,
         DurabilityObservation::unobserved(),
         &default_workspace_root(),
         &mut Vec::new(),
@@ -72,10 +71,7 @@ pub(super) fn attempted(payload: &AwakenPayload, summon: &str) -> Vec<String> {
 }
 
 pub(super) fn leaves(payload: &AwakenPayload) -> (usize, usize, usize) {
-    let outcome = payload
-        .outcome
-        .as_ref()
-        .expect("a 0.6 run reports its leaves");
+    let outcome = &payload.outcome;
     (outcome.successes, outcome.failures, outcome.pending)
 }
 
@@ -99,7 +95,6 @@ pub(super) fn resume(root: &Path) -> Result<(AwakenPayload, bool), GiwriError> {
         &held(root),
         root_continuation(root),
         &[],
-        None,
         &mut Vec::new(),
         DurabilityObservation::unobserved(),
     )
@@ -375,7 +370,7 @@ fn unsupported_surfaces_are_refused_before_anything_runs() {
         ),
         (
             "[ritual.summon.a]\ncommand = [\"true\"]\nnot-a-key = 1\n",
-            "GraphInstanceAdmission",
+            "UnknownKey",
         ),
         (
             "[ritual.summon.a]\ncommand = [\"true\"]\nslots.c = { stream = \"stdout\", limit = \"1MiB\", kind = \"collection\" }\n[ritual.summon.b]\ncommand = [\"true\"]\nafter = [\"a\"]\ninput = [{ evidence-from = \"a.c\", target = \"/in/c\", access = \"read\", optional = true }]\n",
@@ -383,7 +378,7 @@ fn unsupported_surfaces_are_refused_before_anything_runs() {
         ),
         (
             "[ritual.summon.a]\ncommand = [\"true\"]\nwhen = { producer = \"missing\", outcome = \"x\" }\n",
-            "GraphInstanceAdmission",
+            "InvalidPredicate",
         ),
     ] {
         let project = project();
@@ -685,7 +680,6 @@ fn a_crash_after_a_stop_is_recovered_with_the_fate_its_claim_named() {
         &[],
         true,
         &[],
-        None,
         DurabilityObservation::by(Arc::new(CrashOnceMarked {
             marker: stopped.clone(),
         })),
@@ -840,7 +834,7 @@ fn an_unmapped_node_under_refuse_stops_a_0_6_instance_before_any_activation() {
     std::fs::write(
         project.path().join("giwri.toml"),
         concat!(
-            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             "[capture]\ninclude = [\"r.toml\"]\nunmapped = \"refuse\"\n"
         ),
     )
@@ -872,9 +866,10 @@ fn admit_forged_consumer_root(root: &Path) -> ExecutionContinuationId {
         &content.load(&original.effective_configuration()).unwrap(),
     )
     .unwrap();
-    let forged = giwri_engine::GraphInstanceRecord::consumer_declared(
+    let forged = giwri_engine::GraphInstanceRecord::new(
         giwri_domain::RecordId::generate(RecordKind::GraphInstance),
         original.definition_text(),
+        original.normalized_ritual(),
         original.normalized_fault_overlay(),
         Some(giwri_domain::ContentDigest::compute(
             giwri_domain::DigestDomain::NormalizedRunMetadata,
@@ -938,7 +933,6 @@ fn resume_refuses_a_consumer_instance_its_pinned_text_does_not_reproduce() {
         &held(project.path()),
         forged,
         &[],
-        None,
         &mut Vec::new(),
         DurabilityObservation::unobserved(),
     )
@@ -969,14 +963,14 @@ fn a_recorded_visit_path_must_stay_inside_the_pinned_plan() {
         giwri_engine::GraphInstanceRecord::decode(&load(RecordKind::GraphInstance)).unwrap();
     let continuation =
         ExecutionContinuationRecord::decode(&load(RecordKind::ExecutionContinuation)).unwrap();
-    let visit = giwri_engine::LoopVisitRecord::first_at_with_parent(
+    let visit = giwri_engine::LoopVisitRecord::first(
         giwri_domain::RecordId::generate(RecordKind::LoopVisit),
         &instance,
         &continuation,
+        continuation.id(),
         giwri_grammar::Name::new("seed").unwrap(),
         None,
         2,
-        Vec::new(),
         giwri_domain::ObservationTimestamp::new(
             1_724_700_000_000,
             giwri_domain::ClockQuality::Unknown,

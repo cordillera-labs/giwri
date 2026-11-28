@@ -1,9 +1,5 @@
 //! Execute the shipped bounded-review example, and the loop-exhaustion
-//! fixtures, through the actual CLI binary on the consumer-declared surface.
-//!
-//! The producer-routed versions of these tests, and the questions `report`
-//! and `why` answer about the 0.5.1 histories they record, are in
-//! `legacy_routed_history.rs`.
+//! fixtures, through the actual CLI binary.
 
 #![cfg(unix)]
 
@@ -361,7 +357,7 @@ fn recurrence_ceiling_closes_the_requested_back_edge_without_a_next_waking() {
     let root = project.path();
     fs::write(
         root.join("giwri.toml"),
-        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000002\"\nname = \"recurrence-exhaustion\"\n[capture]\ninclude = []\n",
+        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000002\"\nname = \"recurrence-exhaustion\"\n[capture]\ninclude = []\n",
     )
     .expect("the project configuration is written");
     fs::write(
@@ -454,7 +450,7 @@ after = ["fork"]
     let root = project.path();
     fs::write(
         root.join("giwri.toml"),
-        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fractional-terminal-outcome\"\n[capture]\ninclude = []\n",
+        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fractional-terminal-outcome\"\n[capture]\ninclude = []\n",
     )
     .expect("the project configuration is written");
     fs::write(root.join("ritual.toml"), RITUAL).expect("the Ritual is written");

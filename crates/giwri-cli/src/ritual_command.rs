@@ -50,14 +50,14 @@ use giwri_domain::{
 };
 use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
 use giwri_grammar::vocabulary::project_config::ritual_binding;
-use giwri_grammar::{ConsumerRitualDocument, Name, ProjectConfig, RitualBinding};
+use giwri_grammar::{Name, ProjectConfig, RitualBinding};
 use giwri_history::{HistoryIdentity, RitualRevision, RitualRevisionId};
 use giwri_lore::{
     AdvanceOutcome, BoundRitual, DivergedDomain, Divergence, IdenticalContentPolicy, ImportOutcome,
     ImportPlan, LoreError, LoreErrorKind, LoreStore, RecordIntent, RitualRegistration,
     RitualStatus, RivalPolicy, StoreAudit,
 };
-use giwri_ritual::{DocumentIdentity, ValidatedConsumerRitual, ValidatedRitual};
+use giwri_ritual::{DocumentIdentity, ValidatedConsumerRitual};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::fs;
@@ -254,27 +254,6 @@ pub struct RitualStatusPayload {
     /// Equality is correspondence only and does not claim provenance.
     pub content_matches: Vec<String>,
     pub definition_text: Option<String>,
-    /// The Scion's and the working definition's normalization schemas,
-    /// present only when they differ: the file is on another authored
-    /// schema than the revision it would advance from.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schema_change: Option<SchemaChangePayload>,
-}
-
-/// A working definition on another authored schema than its Scion.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SchemaChangePayload {
-    pub scion: String,
-    pub working: String,
-}
-
-/// The schema change between a Scion and its working definition, if any.
-fn schema_change(scion: &RitualRevision, working: &str) -> Option<SchemaChangePayload> {
-    let recorded = scion.normalization_schema().to_string();
-    (recorded != working).then(|| SchemaChangePayload {
-        scion: recorded,
-        working: working.to_owned(),
-    })
 }
 
 fn status_payload(status: &RitualStatus) -> RitualStatusPayload {
@@ -289,20 +268,17 @@ fn status_payload(status: &RitualStatus) -> RitualStatusPayload {
         divergence: None,
         content_matches: Vec::new(),
         definition_text: None,
-        schema_change: None,
     };
     match status {
         RitualStatus::Tracked {
             bound,
             scion,
             divergence,
-            working_schema,
         } => RitualStatusPayload {
             selection: Some("scion".to_owned()),
             scion: Some(scion.id().to_string()),
             divergence: Some(divergence_payload(divergence)),
             definition_text: Some(scion.document_snapshot().to_string()),
-            schema_change: schema_change(scion, working_schema),
             ..bound_fields(bound, empty)
         },
         RitualStatus::Unselected {
@@ -342,19 +318,9 @@ fn bound_fields(bound: &BoundRitual, payload: RitualStatusPayload) -> RitualStat
 fn status_summary_line(status: &RitualStatus) -> String {
     match status {
         RitualStatus::Tracked {
-            bound,
-            divergence,
-            scion,
-            working_schema,
+            bound, divergence, ..
         } => {
-            let mut base = format!("tracked: {} ({})", bound.alias, bound.grimoire);
-            if let Some(change) = schema_change(scion, working_schema) {
-                let _ = write!(
-                    base,
-                    " -- schema {} -> {}: identities are per schema, so the workflow is compared by recording it",
-                    change.scion, change.working
-                );
-            }
+            let base = format!("tracked: {} ({})", bound.alias, bound.grimoire);
             match divergence {
                 Divergence::Clean => format!("{base} -- clean"),
                 Divergence::TextuallyDiverged => {
@@ -663,18 +629,12 @@ fn read_text(path: &Path) -> Result<String, GiwriError> {
         .map_err(GiwriError::from)
 }
 
-/// Reads `path` and validates it on whichever surface it declares, so
-/// history records only Rituals that would run (both surfaces are tracked;
-/// owner decision 2026-11-27).
+/// Reads `path` and validates it, so history records only Rituals that
+/// would run.
 fn read_and_validate(path: &Path) -> Result<String, GiwriError> {
     let text = read_text(path)?;
-    if ConsumerRitualDocument::is_declared_by(&text) {
-        let (_, document) = DocumentIdentity::compute_consumer(&text)?;
-        ValidatedConsumerRitual::validate(document.ritual)?;
-    } else {
-        let (_, document) = DocumentIdentity::compute(&text)?;
-        ValidatedRitual::validate(document.ritual)?;
-    }
+    let (_, document) = DocumentIdentity::compute(&text)?;
+    ValidatedConsumerRitual::validate(document.ritual)?;
     Ok(text)
 }
 
@@ -1007,17 +967,17 @@ mod tests {
     use tempfile::TempDir;
 
     const BASE: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
     const EDITED: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\", \"release\"]\n",
     );
     const INVALID_GRAPH: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
+        "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
         "[ritual.summon.a]\ncommand = [\"true\"]\n",
         "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
         "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -1064,7 +1024,7 @@ mod tests {
             write(
                 directory.path(),
                 "giwri.toml",
-                "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
+                "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
             );
             Self { directory }
         }
@@ -1112,7 +1072,7 @@ mod tests {
                 self.directory.path(),
                 "giwri.toml",
                 &format!(
-                    "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n\n{stanza}"
+                    "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n\n{stanza}"
                 ),
             );
         }
@@ -1413,7 +1373,7 @@ mod tests {
         write(
             project.directory.path(),
             "giwri.toml",
-            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
+            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
         );
         for action in [
             vec!["record", file.as_str()],
@@ -1611,7 +1571,7 @@ mod tests {
         write(
             bare.path(),
             "giwri.toml",
-            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
+            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
         );
         for action in ["status", "verify"] {
             let mut args = vec![
@@ -1674,7 +1634,7 @@ mod tests {
         project.edit(INVALID_GRAPH);
         assert_eq!(
             project.ritual_json(&["record", &file])["error"]["code"],
-            "entry_has_incoming_edge"
+            "invalid_entry"
         );
 
         let broken = Project::new();
@@ -1682,50 +1642,8 @@ mod tests {
         let broken_file = broken.file();
         assert_eq!(
             broken.ritual_json(&["track", &broken_file, "--name", "ci"])["error"]["code"],
-            "entry_has_incoming_edge"
+            "invalid_entry"
         );
-    }
-
-    /// Owner decision 2026-11-27: a Ritual's lineage spans its schema
-    /// change. A 0.6 edit of a 0.5.1-tracked Ritual is reported as an
-    /// unrecorded workflow change on another schema, is recorded onto the
-    /// same Bloodline from the 0.5.1 Scion, and each revision names its own
-    /// schema; a 0.6 graph that does not validate is refused like a 0.5.1 one.
-    #[test]
-    fn a_ritual_is_recorded_across_a_schema_change_onto_its_own_bloodline() {
-        let project = Project::new();
-        let file = project.file();
-        let tracked = project.track();
-        assert_eq!(tracked["identity"]["normalization_schema"], "0.5.1");
-        let migrated = BASE.replace("giwri_schema = \"0.5.1\"", "giwri_schema = \"0.6.0\"");
-        project.edit(&migrated);
-        let (status, _) = project.ritual(&["status", &file]);
-        assert!(
-            status.contains("schema 0.5.1 -> 0.6.0")
-                && status.contains("unrecorded workflow changes: ritual"),
-            "{status}"
-        );
-        let payload = project.ritual_json(&["status", &file])["payload"].clone();
-        assert_eq!(payload["schema_change"]["scion"], "0.5.1");
-        assert_eq!(payload["schema_change"]["working"], "0.6.0");
-        let recorded = project.ritual_json(&["record", &file])["payload"].clone();
-        assert_eq!(recorded["identity"]["normalization_schema"], "0.6.0");
-        assert_eq!(
-            recorded["parents"],
-            serde_json::json!([tracked["root_revision"]]),
-            "the 0.6 revision descends from the 0.5.1 Root"
-        );
-        let (status, _) = project.ritual(&["status", &file]);
-        assert!(
-            status.contains("-- clean") && !status.contains("schema"),
-            "{status}"
-        );
-        assert_eq!(project.ritual_json(&["verify"])["payload"]["sound"], true);
-
-        project.edit(&format!("{migrated}[ritual.summon.orphan]\ncommand = [\"true\"]\ninput = [{{ from = \"missing.out\", target = \"/in\", access = \"read\" }}]\n"));
-        let refused = project.ritual_json(&["record", &file]);
-        assert!(refused["error"]["code"].is_string(), "{refused:#}");
-        assert!(refused.get("payload").is_none(), "{refused:#}");
     }
 
     #[test]
@@ -1736,7 +1654,7 @@ mod tests {
         write(
             project.directory.path(),
             "giwri.toml",
-            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n\n[ritual.ci]\npath = 3\n",
+            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n\n[ritual.ci]\npath = 3\n",
         );
         assert_eq!(
             project.ritual_json(&["status", &file])["error"]["code"],
@@ -1823,7 +1741,6 @@ mod tests {
             bound: probe_bound,
             scion: Box::new(scion_fixture()),
             divergence: Divergence::SemanticallyDiverged(vec![DivergedDomain::FaultOverlay]),
-            working_schema: "0.5.1",
         };
         assert!(
             status_summary_line(&overlay_only).contains("recorded identity changed: fault_overlay"),

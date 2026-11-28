@@ -1,13 +1,10 @@
-//! `giwri awaken` for a consumer-declared (0.6) Ritual.
+//! `giwri awaken`: the one traversal of a Ritual.
 //!
-//! The 0.5.1 producer-routed traversal is untouched; this path is taken only
-//! for a document that declares `giwri_schema = "0.6.0"`. It admits the run
-//! root exactly as 0.5.1 does (project Capture first, then the
-//! `GraphInstance`, root continuation and invocation values in one
-//! transaction), then drives [`ConsumerScheduler`] to quiescence: each step's
-//! decisions are recorded atomically before anything they admit is launched,
-//! so the projection the next step reads is always a projection of durable
-//! facts.
+//! It admits the run root (project Capture first, then the `GraphInstance`,
+//! root continuation and invocation values in one transaction), then drives
+//! [`ConsumerScheduler`] to quiescence: each step's decisions are recorded
+//! atomically before anything they admit is launched, so the projection the
+//! next step reads is always a projection of durable facts.
 
 use super::{
     AnySandbox, admit_graph_instance, graph_instance_admission_error,
@@ -28,17 +25,17 @@ use giwri_engine::consumer_admission::{
 use giwri_engine::{
     ActivationOutcome, ActivationPlan, ActivationRecord, AdmissionKind, AdmissionParts,
     AdmissionRecord, AdmissionRecordKey, AdmittedCondition, AdmittedEvidence, AdmittedInput,
-    BoundaryCrossing, ConsumerAdmissionWrite, ConsumerFactWrite, EffectiveConfigurationSnapshot,
-    ExecutionContinuationRecord, Executor, ExhaustionRecord, GraphInstanceRecord,
-    GroupResultRecord, GroupStopKey, GroupStopRecord, ImmutableValue, InputGuardProof,
-    InvocationValues, InvocationValuesRecord, LoopVisitRecord, MaterializationCache,
-    OutcomeContract, PredecessorValue, ProjectAnchor, RoutedInput, record_consumer_admission,
-    record_consumer_fact, resolve_inputs,
+    BoundInput, BoundaryCrossing, ConsumerAdmissionWrite, ConsumerFactWrite,
+    EffectiveConfigurationSnapshot, ExecutionContinuationRecord, Executor, ExhaustionRecord,
+    GraphInstanceRecord, GroupResultRecord, GroupStopKey, GroupStopRecord, ImmutableValue,
+    InputGuardProof, InvocationValues, InvocationValuesRecord, LoopVisitRecord,
+    MaterializationCache, OutcomeContract, PredecessorValue, ProjectAnchor,
+    record_consumer_admission, record_consumer_fact, resolve_inputs,
 };
 use giwri_grammar::{
-    AdmissionValueSource, BoundarySummon, ConsumerInputSource, ConsumerRitual,
-    ConsumerRitualDocument, ConsumerSummon, InputDelivery, InputValueSource, Name, ProjectConfig,
-    SlotKind, TypedInput, ValueSource as SemanticValueSource, VisitValue,
+    AdmissionValueSource, BoundarySummon, ConsumerInputSource, ConsumerRitual, ConsumerSummon,
+    InputDelivery, InputValueSource, Name, ProjectConfig, SlotKind, TypedInput,
+    ValueSource as SemanticValueSource, VisitValue,
 };
 use giwri_protocol::MachineWarning;
 use giwri_ritual::{ConsumerExecutionPlan, DocumentIdentity, ValidatedConsumerRitual};
@@ -162,23 +159,27 @@ fn refuse_unsupported(ritual: &ConsumerRitual) -> Result<(), GiwriError> {
 /// Run one consumer-declared Ritual.
 #[expect(
     clippy::too_many_lines,
-    reason = "the root admission keeps its ordered refusal and durability boundaries visible in one place, as the 0.5.1 path does"
+    reason = "the root admission keeps its ordered refusal and durability boundaries visible in one place"
 )]
 pub(super) fn run(
     invocation: ConsumerInvocation<'_>,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     let location = invocation.ritual_path.display().to_string();
-    let (identity, document) =
-        DocumentIdentity::compute_consumer(&invocation.text).admitted_at(invocation.ritual_path)?;
-    let validated =
-        ValidatedConsumerRitual::validate(document.ritual).admitted_at(invocation.ritual_path)?;
+    // The canonical loader, so a document that does not parse or validate
+    // is refused with its own definition or graph code, before anything is
+    // captured.
+    let crate::document_loading::Loaded {
+        ritual: validated,
+        identity,
+        ..
+    } = crate::document_loading::load_text(invocation.text.clone())?;
     let ritual = validated.ritual();
     let plan = validated.execution_plan();
     refuse_unsupported(ritual)?;
     let selected = super::parse_entry_selection(invocation.entry)?;
     let declared: BTreeSet<Name> = ritual.entries.iter().cloned().collect();
-    let entries = giwri_engine::resolve_declared_entry_selection(&declared, &selected)
+    let entries = giwri_engine::resolve_entry_selection(&declared, &selected)
         .map_err(super::entry_selection_error)?;
     let invocation_values =
         resolve_invocation_arguments(&ritual.arguments, invocation.argument_selections)?;
@@ -202,7 +203,9 @@ pub(super) fn run(
     let workspace = tempfile::Builder::new()
         .prefix(&format!("giwri-awaken-{executor_instance}-"))
         .tempdir_in(invocation.workspace_root)
-        .at(&location)?;
+        .map_err(|error| {
+            crate::content_substrate::storage_error(invocation.workspace_root, &error)
+        })?;
     crate::project_resolution::still_anchored(invocation.anchored)?;
     let (content, index) =
         open_content_substrate_anchored(invocation.anchored, &invocation.observation)?;
@@ -254,9 +257,10 @@ pub(super) fn run(
         content.as_ref(),
     );
     let source = graph_instance_admission_result(invocation.ritual_path, source)?;
-    let instance = GraphInstanceRecord::consumer_declared(
+    let instance = GraphInstanceRecord::new(
         RecordId::generate(RecordKind::GraphInstance),
         identity.definition_text(),
+        identity.normalized_definition(),
         identity.normalized_fault_overlay(),
         identity.normalized_run_metadata(),
         configuration.digest(),
@@ -341,7 +345,7 @@ pub(super) fn run(
         entries: entries.iter().map(ToString::to_string).collect(),
         sandbox: sandbox_kind.keyword().to_owned(),
         visits: driver.visits_report,
-        outcome: Some(outcome),
+        outcome,
         resume: None,
     };
     let sound = super::report::is_sound(&payload);
@@ -907,7 +911,7 @@ impl<'r> Driver<'r, '_> {
             (RecordKind::Activation, true) => AdmittedEvidence::observed(
                 fact,
                 self.fates[&fact].0,
-                self.attempts[&fact].routing.id(),
+                self.attempts[&fact].conditions.id(),
             ),
             (RecordKind::Activation, false) => AdmittedEvidence::settled(fact, self.fates[&fact].0),
             _ => AdmittedEvidence::recorded(fact),
@@ -937,20 +941,23 @@ impl<'r> Driver<'r, '_> {
                 .1;
             let parent = &admission.scope[..admission.scope.len() - 1];
             let record = if ordinal == 1 {
-                LoopVisitRecord::first_at_with_parent(
+                // Keyed under the lineage root, not the continuation that
+                // happens to mint it: a first visit minted after a resume is
+                // the same causal visit it would have been uninterrupted.
+                LoopVisitRecord::first(
                     RecordId::generate(RecordKind::LoopVisit),
                     self.instance,
                     self.continuation_record,
+                    self.scope,
                     node.name.clone(),
                     (!parent.is_empty()).then(|| self.visits[parent].id()),
                     self.scheduler.budget(loop_index),
-                    Vec::new(),
                     now,
                 )
             } else {
                 let mut previous = admission.scope.clone();
                 previous.last_mut().expect("a visit path is not empty").1 = ordinal - 1;
-                LoopVisitRecord::next_admitted(
+                LoopVisitRecord::next(
                     RecordId::generate(RecordKind::LoopVisit),
                     self.continuation_record.id(),
                     &self.visits[&previous],
@@ -1043,7 +1050,7 @@ impl<'r> Driver<'r, '_> {
             activation_id,
             &pinned,
             &set,
-            plan_values,
+            &plan_values,
             giwri_engine::AttemptCoordinates::first(),
         );
         self.queue.push_back(job?);
@@ -1057,7 +1064,7 @@ impl<'r> Driver<'r, '_> {
         activation_id: RecordId,
         pinned: &Pinned<'_>,
         set: &giwri_engine::ResolvedInputSet,
-        plan_values: PlanValues,
+        plan_values: &PlanValues,
         coordinates: giwri_engine::AttemptCoordinates,
     ) -> Result<Job<'r>, GiwriError> {
         let node = &self.plan.nodes()[pinned.node];
@@ -1082,7 +1089,7 @@ impl<'r> Driver<'r, '_> {
                     .last()
                     .and_then(PinnedInput::fact)
                     .expect("a Publish pins its source fact as its last position");
-                let source = self.routed_slot(&location, source, &publish.from)?;
+                let source = self.pinned_slot(&location, source, &publish.from)?;
                 return Ok(Job {
                     fact: activation_id,
                     work: Work::Publish(publish, source.value()),
@@ -1091,19 +1098,14 @@ impl<'r> Driver<'r, '_> {
             None => {}
         }
 
-        let runtime = giwri_ritual::consumer_effective_runtime(self.ritual, &node.name)
+        let runtime = giwri_ritual::effective_runtime(self.ritual, &node.name)
             .expect("consumer validation resolves every Summon's Runtime");
-        let legacy = routed_summon(summon, plan_values.typed_declarations);
-        let view = super::Engine::<'_, '_, super::AnySandbox>::view_spec(
-            &legacy,
-            set,
-            plan_values.typed.view_scopes(),
-        );
+        let view = view_spec(summon, set, plan_values.typed.view_scopes());
         let mut plan = ActivationPlan::of_summon(
             activation,
             self.continuation,
             node.name.clone(),
-            &legacy,
+            summon,
             runtime.definition(),
             self.ritual.diagnostic_capture,
             set.id(),
@@ -1150,7 +1152,7 @@ impl<'r> Driver<'r, '_> {
             item.activation,
             &pinned,
             &item.set,
-            plan_values,
+            &plan_values,
             coordinates,
         );
         self.queue.push_back(job?);
@@ -1163,7 +1165,7 @@ impl<'r> Driver<'r, '_> {
     /// authored order, then stdin).
     #[expect(
         clippy::too_many_lines,
-        reason = "each input position's pin, value and delivery route is read in one pass"
+        reason = "each input position's pin, value and delivery is read in one pass"
     )]
     fn inputs(
         &self,
@@ -1174,11 +1176,9 @@ impl<'r> Driver<'r, '_> {
     ) -> Result<(giwri_engine::ResolvedInputSet, PlanValues), GiwriError> {
         let location = self.location(admission.node);
         // A boundary Summon has no Runtime, and no typed input to need one.
-        let environment = giwri_ritual::consumer_effective_runtime(
-            self.ritual,
-            &self.plan.nodes()[admission.node].name,
-        )
-        .map(|runtime| runtime.definition().env.clone());
+        let environment =
+            giwri_ritual::effective_runtime(self.ritual, &self.plan.nodes()[admission.node].name)
+                .map(|runtime| runtime.definition().env.clone());
         let positions = summon
             .control
             .inputs
@@ -1190,7 +1190,7 @@ impl<'r> Driver<'r, '_> {
                     None,
                 )
             }));
-        let mut routed = Vec::new();
+        let mut bound = Vec::new();
         let mut stdin = None;
         let mut pins = Vec::with_capacity(admission.inputs.len());
         let mut typed = Vec::new();
@@ -1203,19 +1203,19 @@ impl<'r> Driver<'r, '_> {
                 continue;
             };
             match (value, delivery) {
-                (Supplied::Routed(supply), None) => {
+                (Supplied::Value(supply), None) => {
                     stdin = Some(
                         giwri_engine::ResolvedStdin::new(supply.slot().clone(), &supply)
                             .expect("the declaration and its supply name one slot"),
                     );
                 }
-                (Supplied::Routed(supply), Some(delivery)) => {
+                (Supplied::Value(supply), Some(delivery)) => {
                     let (target, access) = delivery.materialized().expect(
                         "validation delivers only a constrained JSON scalar by environment, which is typed",
                     );
                     targets.push(target.clone());
-                    routed.push(
-                        RoutedInput::new(
+                    bound.push(
+                        BoundInput::new(
                             giwri_ritual::EdgeBinding {
                                 slot: supply.slot().clone(),
                                 source: supply.source(),
@@ -1249,13 +1249,11 @@ impl<'r> Driver<'r, '_> {
         // values here (the visit ordinals of two loops, two fields of one
         // slot), and validation has already refused colliding destinations.
         let mut prepared = giwri_engine::PreparedTypedInputs::default();
-        let mut typed_declarations = Vec::with_capacity(typed.len());
         for (declaration, value) in typed {
             prepared.absorb(
                 giwri_engine::prepare_typed_inputs(
                     self.content,
                     std::slice::from_ref(&declaration),
-                    None,
                     &[value],
                     environment
                         .as_ref()
@@ -1265,12 +1263,31 @@ impl<'r> Driver<'r, '_> {
                 )
                 .at(&location)?,
             );
-            typed_declarations.push(declaration);
         }
-        let set = resolve_inputs(self.content, activation, &routed, stdin)
-            .at(&location)?
-            .coherent()
-            .expect("validation refuses inputs whose targets overlap, so none can contradict");
+        // Validation admits overlapping inputs, since only their values can
+        // say whether they cohere. Settling a contradiction as an
+        // `input_conflicted` fact is not built for this runtime yet
+        // (DEFERRED.md), so it refuses the run, located here, rather than
+        // assume the contradiction away.
+        let set = match resolve_inputs(self.content, activation, &bound, stdin).at(&location)? {
+            giwri_engine::Resolution::Coherent(set) => set,
+            giwri_engine::Resolution::Conflicted(conflict) => {
+                let targets: BTreeSet<String> = conflict
+                    .witness()
+                    .overlaps()
+                    .iter()
+                    .map(|overlap| overlap.second().target().to_string())
+                    .collect();
+                return Err(GiwriError::from(ExecError::new(
+                    location,
+                    ExecErrorKind::InputResolution(format!(
+                        "the declared inputs contradict at {}, and this runtime does not yet \
+                         settle an Activation as input_conflicted",
+                        targets.into_iter().collect::<Vec<_>>().join(", ")
+                    )),
+                )));
+            }
+        };
         pins.extend(
             admission
                 .states
@@ -1282,13 +1299,7 @@ impl<'r> Driver<'r, '_> {
             .in_continuation(self.continuation)
             .with_admission(pins)
             .at(&location)?;
-        Ok((
-            set,
-            PlanValues {
-                typed: prepared,
-                typed_declarations,
-            },
-        ))
+        Ok((set, PlanValues { typed: prepared }))
     }
 
     /// The durable pin of one position.
@@ -1398,7 +1409,7 @@ impl<'r> Driver<'r, '_> {
             }
             // The scheduler refuses expansions, so the other given value is
             // the project Capture.
-            (PinnedInput::Given, _) => Supplied::Routed(self.admission_capture()),
+            (PinnedInput::Given, _) => Supplied::Value(self.admission_capture()),
             (PinnedInput::VisitNumber { number, visit }, _) => Supplied::Typed(Self::visit_value(
                 VisitValue::Number,
                 *number,
@@ -1438,10 +1449,10 @@ impl<'r> Driver<'r, '_> {
             // Validation refuses collection evidence before the run.
             _ => json_file_projection(self.content, digest).at(location)?,
         };
-        Ok(Supplied::Routed(
+        Ok(Supplied::Value(
             PredecessorValue::new(
                 giwri_ritual::ValueSource::Evidence,
-                governing.routing.id(),
+                governing.conditions.id(),
                 reference.slot.clone(),
                 value,
             )
@@ -1482,7 +1493,7 @@ impl<'r> Driver<'r, '_> {
     /// One resolved slot delivered whole, as a tree, a file, or a JSON file:
     /// a boundary Capture's tree by its observation, any other slot by its
     /// resolution.
-    fn routed_slot(
+    fn pinned_slot(
         &self,
         location: &str,
         fact: RecordId,
@@ -1536,8 +1547,8 @@ impl<'r> Driver<'r, '_> {
             (declared.kind, whole),
             (SlotKind::Tree | SlotKind::File, _) | (SlotKind::Json, true)
         ) {
-            return Ok(Supplied::Routed(
-                self.routed_slot(location, fact, reference)?,
+            return Ok(Supplied::Value(
+                self.pinned_slot(location, fact, reference)?,
             ));
         }
         let resolution = self.fates[&fact]
@@ -1678,7 +1689,7 @@ impl<'r> Driver<'r, '_> {
             let detail = self
                 .attempts
                 .get(&fact)
-                .and_then(|governing| governing.routing.classification().detail())
+                .and_then(|governing| governing.conditions.classification().detail())
                 .map_or_else(
                     CanonicalJson::null,
                     giwri_engine::DispositionDetail::to_canonical_value,
@@ -1854,20 +1865,19 @@ impl<'r> Driver<'r, '_> {
 
 struct PlanValues {
     typed: giwri_engine::PreparedTypedInputs,
-    typed_declarations: Vec<TypedInput>,
 }
 
 /// What one settled Activation's governing `WakingResult` states, read from
 /// its recorded body the same way live and on recovery.
 struct Governing {
-    routing: giwri_engine::WakingResultRoutingFacts,
+    conditions: giwri_engine::WakingResultConditionFacts,
     evidence: giwri_engine::WakingResultEvidence,
 }
 
 impl Governing {
     fn decode(bytes: &[u8]) -> Result<Self, String> {
         Ok(Self {
-            routing: giwri_engine::WakingResultRoutingFacts::decode(bytes).text()?,
+            conditions: giwri_engine::WakingResultConditionFacts::decode(bytes).text()?,
             evidence: giwri_engine::WakingResultEvidence::decode(bytes).text()?,
         })
     }
@@ -1925,12 +1935,16 @@ fn settled_result(
             }
         }
     }
-    let output = giwri_engine::SuccessfulJsonOutput::new(outputs);
-    let output = resolution.is_some().then_some(&output);
-    let routing = governing.map(|governing| &governing.routing);
+    let output = resolution.is_some().then_some(&outputs);
+    let conditions = governing.map(|governing| &governing.conditions);
     result.tests = (0..node.tests.len())
         .filter(|test| {
-            giwri_engine::observed_condition_holds(&node.tests[*test], disposition, output, routing)
+            giwri_engine::observed_condition_holds(
+                &node.tests[*test],
+                disposition,
+                output,
+                conditions,
+            )
         })
         .collect();
     if matches!(
@@ -1958,7 +1972,7 @@ fn settled_result(
 enum Supplied {
     /// A whole tree, file or JSON file, or the project Capture: an ordinary
     /// input (or stdin) of the set, materialized at its target.
-    Routed(PredecessorValue),
+    Value(PredecessorValue),
     /// Anything else: a typed delivery, by view or environment.
     Typed(giwri_engine::VerifiedTypedValue),
 }
@@ -1984,36 +1998,40 @@ fn activation_of(fact: RecordId) -> ActivationId {
     ActivationId::from_uuid(fact.as_uuid()).expect("an Activation id is an ActivationId")
 }
 
-/// The producer-routed `Summon` the executor plans from: the same command,
-/// Runtime, bindings, slots and typed deliveries, with no routing. The
-/// consumer's ordinary inputs reach the view through its `ResolvedInputSet`.
-fn routed_summon(summon: &ConsumerSummon, typed_inputs: Vec<TypedInput>) -> giwri_grammar::Summon {
-    giwri_grammar::Summon {
-        command: summon.command.clone(),
-        boundary: None,
-        reuse: summon.reuse,
-        ambiguous_retry: summon.ambiguous_retry,
-        runtime: summon.runtime.clone(),
-        timeout: summon.timeout,
-        stdin: None,
-        diagnostic_capture: summon.diagnostic_capture,
-        typed_inputs,
-        typed_stdin: None,
-        inputs: Vec::new(),
-        bindings: summon.bindings.clone(),
-        slots: summon.slots.clone(),
-        policy: None,
-        route: None,
-        max_visits: None,
-        carry: std::collections::BTreeMap::new(),
-        after: Vec::new(),
+/// The view one Waking runs in: each ordinary input materialized read-only
+/// at its target, the typed deliveries' scopes, and a fresh scope per
+/// declared binding.
+fn view_spec(
+    summon: &ConsumerSummon,
+    resolved: &giwri_engine::ResolvedInputSet,
+    typed_scopes: &[giwri_engine::BoundScope],
+) -> giwri_engine::ViewSpec {
+    let mut scopes = Vec::new();
+    for input in resolved.inputs() {
+        // Every resolved value is a tree or a file: typed JSON is projected
+        // to canonical file bytes before it reaches an input set.
+        let source = if matches!(input.value().kind(), giwri_domain::TreeEntryKind::Directory) {
+            giwri_engine::MaterializationSource::Tree(input.value().content())
+        } else {
+            giwri_engine::MaterializationSource::File {
+                content: input.value().content(),
+                executable: false,
+            }
+        };
+        scopes.push(giwri_engine::BoundScope::inheriting(
+            giwri_grammar::BindingKind::Read,
+            input.target().clone(),
+            source,
+        ));
     }
-}
-
-/// Whether `text` declares the consumer surface, which only `awaken` (and
-/// what it needs) executes.
-pub(super) fn declares_consumer_surface(text: &str) -> bool {
-    ConsumerRitualDocument::is_declared_by(text)
+    scopes.extend_from_slice(typed_scopes);
+    for binding in &summon.bindings {
+        scopes.push(giwri_engine::BoundScope::fresh(
+            binding.kind,
+            binding.path.clone(),
+        ));
+    }
+    giwri_engine::ViewSpec::new(scopes)
 }
 
 /// The pinned plan's visit path of one recorded `LoopVisit`, outermost first.
@@ -2034,7 +2052,7 @@ fn visit_path(
         path.push((loop_index, record.ordinal()));
         match record.parent() {
             giwri_engine::LoopVisitParent::Visit(parent) => visit = parent,
-            _ => break,
+            giwri_engine::LoopVisitParent::Root => break,
         }
     }
     path.reverse();
@@ -2143,8 +2161,11 @@ fn recovered_projection(
     let mut attempts: HashMap<RecordId, Governing> = HashMap::new();
     for bytes in load(RecordKind::WakingResult)? {
         let read = Governing::decode(&bytes)?;
-        let activation = RecordId::new(RecordKind::Activation, read.routing.activation().as_uuid())
-            .expect("an ActivationId is a UUIDv7");
+        let activation = RecordId::new(
+            RecordKind::Activation,
+            read.conditions.activation().as_uuid(),
+        )
+        .expect("an ActivationId is a UUIDv7");
         attempts.insert(activation, read);
     }
     // Each settled Activation's fate, read beside its admission below.
@@ -2472,7 +2493,7 @@ pub(crate) fn pinned_document(
 ) -> Result<(DocumentIdentity, giwri_grammar::ConsumerRitualDocument), String> {
     let bytes = content.load(&digest).text()?;
     let text = String::from_utf8(bytes).text()?;
-    DocumentIdentity::compute_consumer(&text).text()
+    DocumentIdentity::compute(&text).text()
 }
 
 /// What a recorded consumer-declared run pinned: its validated Ritual,
@@ -2500,7 +2521,8 @@ impl PinnedRun {
         let instance = branch.graph_instance_record();
         let (identity, validated) =
             pinned_definition(content, instance.definition_text(), project_root)?;
-        if identity.normalized_fault_overlay() != instance.normalized_fault_overlay()
+        if identity.normalized_definition() != instance.normalized_ritual()
+            || identity.normalized_fault_overlay() != instance.normalized_fault_overlay()
             || identity.normalized_run_metadata() != instance.normalized_run_metadata()
         {
             return Err(refuse(
@@ -2636,9 +2658,7 @@ pub(super) fn resume(
             entries,
             sandbox: instance.executor_profile().to_owned(),
             visits: Vec::new(),
-            outcome: Some(
-                outcome.expect("the resumed projection was just decided without a fault"),
-            ),
+            outcome: outcome.expect("the resumed projection was just decided without a fault"),
             resume: Some(super::report::ResumeReport {
                 parent: parent.to_string(),
                 child: None,
@@ -2761,7 +2781,7 @@ pub(super) fn resume(
         entries,
         sandbox: sandbox_kind.keyword().to_owned(),
         visits: driver.visits_report,
-        outcome: Some(outcome),
+        outcome,
         resume: Some(super::report::ResumeReport {
             parent: parent.to_string(),
             child: Some(child.id().to_string()),

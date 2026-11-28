@@ -59,7 +59,6 @@ pub(super) fn interrupted_with(
         &[],
         true,
         &[],
-        None,
         DurabilityObservation::by(Arc::new(CrashOnceMarked {
             marker: marker.to_path_buf(),
         })),
@@ -83,7 +82,6 @@ pub(super) fn resume_at(
         &held(root),
         continuation,
         &[],
-        None,
         &mut Vec::new(),
         DurabilityObservation::unobserved(),
     )
@@ -453,7 +451,6 @@ pub(super) fn awaken_choosing(
         &[],
         true,
         &[],
-        None,
         DurabilityObservation::unobserved(),
         &default_workspace_root(),
         &mut Vec::new(),
@@ -464,8 +461,7 @@ pub(super) fn awaken_choosing(
     )
 }
 
-/// A 0.6 run answers the association question as a 0.5.1 run does, before
-/// anything is captured: with no bound history the automatic request asks,
+/// A run answers the association question before anything is captured: with no bound history the automatic request asks,
 /// a cancelled answer admits nothing, an explicit revision is refused, and
 /// an unlinked answer runs and records no revision.
 #[test]

@@ -1,14 +1,13 @@
-//! `giwri graph`: the static topology document of one consumer-declared
-//! Ritual (plan §7.4).
+//! `giwri graph`: the static topology document of one Ritual (plan §7.4).
 //!
 //! The document is read off `ValidatedConsumerRitual::topology`, which is
 //! what validation itself computed; this module only spells it in the
 //! protocol's types, encodes it canonically, and renders a text view of it.
 
-use crate::cli_error::{CliError, CliErrorKind, GiwriError};
-use crate::document_loading::{Validated, load_for_validation};
+use crate::cli_error::GiwriError;
+use crate::document_loading::load;
 use giwri_domain::CanonicalJson;
-use giwri_grammar::CONSUMER_SCHEMA_VERSION;
+use giwri_grammar::SCHEMA_VERSION;
 use giwri_protocol::{
     MachineEnvelope, MachineWarning, RuntimeOverlay, STATIC_TOPOLOGY_SCHEMA, StaticTopology,
     TopologyActivations, TopologyAlternative, TopologyAnchor, TopologyBudget, TopologyCase,
@@ -26,8 +25,7 @@ use std::path::Path;
 ///
 /// # Errors
 ///
-/// Returns the validation refusal, or `schema_has_no_topology` for a
-/// document on the executable 0.5 surface.
+/// Returns the validation refusal.
 pub(crate) fn graph(
     path: &Path,
     json: bool,
@@ -50,8 +48,7 @@ pub(crate) fn graph(
 ///
 /// # Errors
 ///
-/// Returns the validation refusal, or `schema_has_no_topology` for a
-/// document on the executable 0.5 surface.
+/// Returns the validation refusal.
 pub(crate) fn check(
     path: &Path,
     json: bool,
@@ -80,17 +77,13 @@ pub(crate) fn check(
     Ok((rendered, !failed))
 }
 
-/// The validated 0.6.0 Ritual's static topology document.
+/// The validated Ritual's static topology document.
 fn topology_of(path: &Path) -> Result<StaticTopology, GiwriError> {
-    match load_for_validation(path)? {
-        Validated::ConsumerDeclared(declared) => Ok(static_topology(
-            declared.ritual.topology(),
-            declared.identity.normalized_definition(),
-        )),
-        Validated::Executable(_) => {
-            Err(CliError::new("giwri_schema", CliErrorKind::SchemaHasNoTopology).into())
-        }
-    }
+    let loaded = load(path)?;
+    Ok(static_topology(
+        loaded.ritual.topology(),
+        loaded.identity.normalized_definition(),
+    ))
 }
 
 /// `check`'s text: the verdict, then one line per report. Every accepted
@@ -149,7 +142,7 @@ pub fn static_topology(
     StaticTopology {
         topology_schema: STATIC_TOPOLOGY_SCHEMA,
         normalized_definition: normalized_definition.to_string(),
-        giwri_schema: CONSUMER_SCHEMA_VERSION.to_owned(),
+        giwri_schema: SCHEMA_VERSION.to_owned(),
         ritual: topology.ritual.to_string(),
         nodes: topology.nodes.iter().map(node).collect(),
         edges: topology.edges.iter().map(edge).collect(),

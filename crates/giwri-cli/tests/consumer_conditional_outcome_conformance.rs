@@ -12,7 +12,7 @@ fn run_ritual(source: &str) -> Value {
     let root = TempDir::new().expect("temporary project");
     fs::write(
         root.path().join("giwri.toml"),
-        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"conditional-conformance\"\n[capture]\ninclude = []\n",
+        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"conditional-conformance\"\n[capture]\ninclude = []\n",
     )
     .expect("project manifest");
     let ritual = root.path().join("ritual.toml");

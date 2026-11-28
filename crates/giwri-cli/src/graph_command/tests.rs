@@ -653,12 +653,13 @@ fn every_reference_in_a_document_resolves() {
 }
 
 #[test]
-fn an_earlier_schema_has_no_topology() {
-    let source = include_str!("../../tests/fixtures/legacy-0.5.1/recurrence-exhaustion.toml");
+fn an_earlier_schema_is_unsupported() {
+    let source = ONE.replace("0.6.0", "0.5.1");
+    let source = source.as_str();
     let output = graph(source, &["--json"]);
     assert_eq!(output.code, ExitCode::from(1));
     let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(envelope["error"]["code"], "schema_has_no_topology");
+    assert_eq!(envelope["error"]["code"], "unsupported_schema_version");
     let output = graph(source, &[]);
     assert_eq!(output.code, ExitCode::from(1));
     assert_eq!(output.stdout, b"");
@@ -896,7 +897,7 @@ fn check_counts_a_single_report_in_the_singular() {
 }
 
 /// A refused Ritual fails `check` with its refusal and no document, exactly
-/// as `validate` and `graph` refuse it; a 0.5.1 document has no topology.
+/// as `validate` and `graph` refuse it; a 0.5.1 document is unsupported.
 #[test]
 fn check_fails_on_a_refusal_and_an_earlier_schema() {
     let refused = REPAIR.replace("entries = [\"a\"]", "entries = [\"b\"]");
@@ -912,11 +913,11 @@ fn check_fails_on_a_refusal_and_an_earlier_schema() {
     assert_eq!(output.stdout, b"");
     assert_eq!(output.stderr, run("validate", &refused, &[]).stderr);
 
-    let earlier = include_str!("../../tests/fixtures/legacy-0.5.1/recurrence-exhaustion.toml");
-    let output = run("check", earlier, &["--json"]);
+    let earlier = ONE.replace("0.6.0", "0.5.1");
+    let output = run("check", &earlier, &["--json"]);
     assert_eq!(output.code, ExitCode::from(1));
     let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(envelope["error"]["code"], "schema_has_no_topology");
+    assert_eq!(envelope["error"]["code"], "unsupported_schema_version");
 }
 
 /// `--file` always names a document, so a file whose name parses as a

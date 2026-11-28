@@ -13,7 +13,7 @@
 
 use super::{Recorded, continuation_record_id, instance_branches, map_record_storage};
 use crate::awaken_command::{consumer_branch_overlay, path_key, pinned_definition};
-use crate::cli_error::{CliError, CliErrorKind, GiwriError};
+use crate::cli_error::GiwriError;
 use giwri_domain::{CanonicalJson, ContentDigest, DigestDomain, RecordId};
 use giwri_engine::ProjectAnchor;
 use giwri_protocol::{
@@ -78,9 +78,6 @@ fn runtime_overlay(
     project_root: &std::path::Path,
 ) -> Result<(RuntimeOverlay, StaticTopology), GiwriError> {
     let (id, instance, branches) = instance_branches(recorded, value, LOCATION)?;
-    if !instance.is_consumer_declared() {
-        return Err(CliError::new(LOCATION, CliErrorKind::SchemaHasNoTopology).into());
-    }
     let mut topology = None;
     let mut records = BTreeSet::new();
     let mut overlays = Vec::with_capacity(branches.len());
@@ -129,10 +126,7 @@ fn runtime_overlay(
             })
             .collect();
         by_place(&mut stops, |item| (&item.scope, &item.group));
-        let quiescent = derived
-            .outcome
-            .quiescent
-            .expect("a consumer-declared outcome states its quiescence");
+        let quiescent = derived.outcome.quiescent;
         let mut claimants = derived.outcome.claimants;
         // A claimant is one Summon in one scope (a loop entry's scope ends
         // with the visit it would open), so scope and Summon order them.
