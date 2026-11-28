@@ -1,0 +1,1069 @@
+{
+  "ceilings": {
+    "activations": {
+      "limit": 100000,
+      "nodes": [
+        {
+          "count": 1,
+          "id": "api_review"
+        },
+        {
+          "count": 1,
+          "id": "merge"
+        },
+        {
+          "count": 1,
+          "id": "perf_review"
+        },
+        {
+          "count": 1,
+          "id": "prepare"
+        },
+        {
+          "count": 1,
+          "id": "security_review"
+        },
+        {
+          "count": 1000,
+          "id": "shard"
+        },
+        {
+          "count": 1000,
+          "id": "voter"
+        }
+      ],
+      "total": 2005
+    },
+    "expansion_population": {
+      "limit": 1000
+    },
+    "loop_depth": {
+      "deepest": 0,
+      "limit": 8
+    }
+  },
+  "claimants": [
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "reviewers",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "approve"
+        },
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "reviewers",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "execution_failed"
+        }
+      ],
+      "producer": "api_review"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "success",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        }
+      ],
+      "producer": "merge"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "reviewers",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "approve"
+        },
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "reviewers",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "execution_failed"
+        }
+      ],
+      "producer": "perf_review"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "api_review",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "perf_review",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "security_review",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "shard_runs",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "voters",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "prepare"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "merge",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "approve"
+        },
+        {
+          "case": "outcome",
+          "claimants": [],
+          "claimed": "some",
+          "ends": "success",
+          "name": "broken"
+        },
+        {
+          "case": "outcome",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "success",
+          "name": "changes"
+        }
+      ],
+      "producer": "reviewers"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "reviewers",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "approve"
+        },
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "reviewers",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "execution_failed"
+        }
+      ],
+      "producer": "security_review"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "shards",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "fail"
+        },
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "shards",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "pass"
+        },
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "shards",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "execution_failed"
+        }
+      ],
+      "producer": "shard"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "success",
+          "name": "fail"
+        },
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "merge",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "pass"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "success",
+          "name": "resolved"
+        }
+      ],
+      "producer": "shards"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "votes",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "no"
+        },
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "votes",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "yes"
+        },
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "votes",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "votes",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "voter"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "merge",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "accept"
+        },
+        {
+          "case": "outcome",
+          "claimants": [],
+          "claimed": "some",
+          "ends": "success",
+          "name": "broken"
+        },
+        {
+          "case": "outcome",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "success",
+          "name": "none"
+        },
+        {
+          "case": "outcome",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "success",
+          "name": "reject"
+        }
+      ],
+      "producer": "votes"
+    }
+  ],
+  "cohorts": [
+    {
+      "id": "reviewers",
+      "kind": "group",
+      "members": [
+        "api_review",
+        "perf_review",
+        "security_review"
+      ],
+      "outcomes": [
+        {
+          "form": "at_least",
+          "label": "approve",
+          "of": [
+            "approve"
+          ],
+          "threshold": {
+            "count": 2
+          }
+        },
+        {
+          "form": "any",
+          "label": "broken",
+          "of": [
+            "contract_failed",
+            "execution_failed"
+          ]
+        },
+        {
+          "form": "fewer_than",
+          "label": "changes",
+          "of": [
+            "approve"
+          ],
+          "threshold": {
+            "count": 2
+          }
+        }
+      ],
+      "population": {
+        "max": 3,
+        "min": 3
+      }
+    },
+    {
+      "expansion": "shard_runs",
+      "fail_fast": {
+        "stop_on": [
+          "contract_failed",
+          "execution_failed",
+          "fail"
+        ],
+        "tolerate": {
+          "percent": "2%"
+        }
+      },
+      "id": "shards",
+      "kind": "group",
+      "members": [],
+      "outcomes": [
+        {
+          "form": "stopped",
+          "label": "fail"
+        },
+        {
+          "form": "at_least",
+          "label": "pass",
+          "of": [
+            "pass"
+          ],
+          "threshold": {
+            "percent": "98%"
+          }
+        }
+      ],
+      "population": {
+        "max": 1000,
+        "min": 0
+      },
+      "template": "shard"
+    },
+    {
+      "expansion": "voters",
+      "id": "votes",
+      "kind": "gather",
+      "members": [],
+      "outcomes": [
+        {
+          "form": "at_least",
+          "label": "accept",
+          "of": [
+            "yes"
+          ],
+          "threshold": {
+            "percent": "75%"
+          }
+        },
+        {
+          "form": "any",
+          "label": "broken",
+          "of": [
+            "contract_failed",
+            "execution_failed"
+          ]
+        },
+        {
+          "form": "vacuous",
+          "label": "none"
+        },
+        {
+          "form": "fewer_than",
+          "label": "reject",
+          "of": [
+            "yes"
+          ],
+          "threshold": {
+            "percent": "75%"
+          }
+        }
+      ],
+      "population": {
+        "max": 1000,
+        "min": 0
+      },
+      "template": "voter"
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "cohort_coverage_gap",
+      "edges": [],
+      "location": "ritual.group.shards.outcomes",
+      "message": "no declared outcome of 'shards' holds when 0 members: , so the cohort resolves with no label",
+      "nodes": [
+        "shards"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.merge",
+      "message": "results of 'merge' ending execution_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "merge"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.prepare",
+      "message": "results of 'prepare' ending contract_failed are handled by nothing and end as a failure leaf; api_review, perf_review, security_review, shard_runs, voters required it",
+      "nodes": [
+        "prepare"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.prepare",
+      "message": "results of 'prepare' ending execution_failed are handled by nothing and end as a failure leaf; api_review, perf_review, security_review, shard_runs, voters required it",
+      "nodes": [
+        "prepare"
+      ]
+    },
+    {
+      "code": "unhandled_outcome",
+      "edges": [],
+      "location": "ritual.gather.votes.outcomes.broken",
+      "message": "some results of 'votes' resolving 'broken' are claimed by nothing and end as a success leaf",
+      "nodes": [
+        "votes"
+      ]
+    },
+    {
+      "code": "unhandled_outcome",
+      "edges": [],
+      "location": "ritual.gather.votes.outcomes.none",
+      "message": "results of 'votes' resolving 'none' are claimed by nothing and end as a success leaf",
+      "nodes": [
+        "votes"
+      ]
+    },
+    {
+      "code": "unhandled_outcome",
+      "edges": [],
+      "location": "ritual.gather.votes.outcomes.reject",
+      "message": "results of 'votes' resolving 'reject' are claimed by nothing and end as a success leaf",
+      "nodes": [
+        "votes"
+      ]
+    },
+    {
+      "code": "unhandled_outcome",
+      "edges": [],
+      "location": "ritual.group.reviewers.outcomes.broken",
+      "message": "some results of 'reviewers' resolving 'broken' are claimed by nothing and end as a success leaf",
+      "nodes": [
+        "reviewers"
+      ]
+    },
+    {
+      "code": "unhandled_outcome",
+      "edges": [],
+      "location": "ritual.group.reviewers.outcomes.changes",
+      "message": "results of 'reviewers' resolving 'changes' are claimed by nothing and end as a success leaf",
+      "nodes": [
+        "reviewers"
+      ]
+    },
+    {
+      "code": "unhandled_outcome",
+      "edges": [],
+      "location": "ritual.group.shards.outcomes.fail",
+      "message": "results of 'shards' resolving 'fail' are claimed by nothing and end as a success leaf",
+      "nodes": [
+        "shards"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "back_edge": false,
+      "kind": "cohort_member",
+      "source": "api_review",
+      "target": "reviewers"
+    },
+    {
+      "back_edge": false,
+      "kind": "cohort_member",
+      "source": "perf_review",
+      "target": "reviewers"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "prepare.change",
+      "source": "prepare",
+      "target": "api_review"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "prepare.change",
+      "source": "prepare",
+      "target": "perf_review"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "prepare.change",
+      "source": "prepare",
+      "target": "security_review"
+    },
+    {
+      "back_edge": false,
+      "kind": "collection",
+      "reads": "prepare.shards",
+      "source": "prepare",
+      "target": "shard_runs"
+    },
+    {
+      "back_edge": false,
+      "kind": "collection",
+      "reads": "prepare.voters",
+      "source": "prepare",
+      "target": "voters"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "approve"
+        ],
+        "producer": "reviewers",
+        "test": "outcome"
+      },
+      "kind": "when",
+      "source": "reviewers",
+      "target": "merge"
+    },
+    {
+      "back_edge": false,
+      "kind": "cohort_member",
+      "source": "security_review",
+      "target": "reviewers"
+    },
+    {
+      "back_edge": false,
+      "kind": "cohort_member",
+      "source": "shard",
+      "target": "shards"
+    },
+    {
+      "back_edge": false,
+      "kind": "template",
+      "source": "shard_runs",
+      "target": "shard"
+    },
+    {
+      "back_edge": false,
+      "kind": "cohort_member",
+      "source": "shard_runs",
+      "target": "shards"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "pass"
+        ],
+        "producer": "shards",
+        "test": "outcome"
+      },
+      "kind": "when",
+      "source": "shards",
+      "target": "merge"
+    },
+    {
+      "back_edge": false,
+      "kind": "cohort_member",
+      "source": "voter",
+      "target": "votes"
+    },
+    {
+      "back_edge": false,
+      "kind": "template",
+      "source": "voters",
+      "target": "voter"
+    },
+    {
+      "back_edge": false,
+      "kind": "gather",
+      "source": "voters",
+      "target": "votes"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "votes.population",
+      "source": "votes",
+      "target": "merge"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "accept"
+        ],
+        "producer": "votes",
+        "test": "outcome"
+      },
+      "kind": "when",
+      "source": "votes",
+      "target": "merge"
+    }
+  ],
+  "giwri_schema": "0.6.0",
+  "loops": [],
+  "nodes": [
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "prepare"
+          ]
+        }
+      ],
+      "id": "api_review",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "approve"
+          ]
+        ],
+        "labels": [
+          "approve"
+        ]
+      },
+      "roles": [],
+      "scope": null
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "accept"
+              ],
+              "producer": "votes",
+              "test": "outcome"
+            },
+            {
+              "any_of": [
+                "approve"
+              ],
+              "producer": "reviewers",
+              "test": "outcome"
+            },
+            {
+              "any_of": [
+                "pass"
+              ],
+              "producer": "shards",
+              "test": "outcome"
+            }
+          ],
+          "frontier": [
+            "reviewers",
+            "shards",
+            "votes"
+          ]
+        }
+      ],
+      "id": "merge",
+      "kind": "summon",
+      "roles": [],
+      "scope": null
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "prepare"
+          ]
+        }
+      ],
+      "id": "perf_review",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "approve"
+          ]
+        ],
+        "labels": [
+          "approve"
+        ]
+      },
+      "roles": [],
+      "scope": null
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": []
+        }
+      ],
+      "id": "prepare",
+      "kind": "summon",
+      "roles": [
+        "ritual_entry"
+      ],
+      "scope": null
+    },
+    {
+      "alternatives": [],
+      "id": "reviewers",
+      "kind": "group",
+      "outcomes": {
+        "label_sets": [
+          [
+            "approve"
+          ],
+          [
+            "approve",
+            "broken"
+          ],
+          [
+            "broken",
+            "changes"
+          ]
+        ],
+        "labels": [
+          "approve",
+          "broken",
+          "changes"
+        ]
+      },
+      "roles": [
+        "cohort_gate"
+      ],
+      "scope": null
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "prepare"
+          ]
+        }
+      ],
+      "id": "security_review",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "approve"
+          ]
+        ],
+        "labels": [
+          "approve"
+        ]
+      },
+      "roles": [],
+      "scope": null
+    },
+    {
+      "alternatives": [],
+      "id": "shard",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "fail"
+          ],
+          [
+            "pass"
+          ]
+        ],
+        "labels": [
+          "fail",
+          "pass"
+        ]
+      },
+      "roles": [
+        "template"
+      ],
+      "scope": null
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "prepare"
+          ]
+        }
+      ],
+      "id": "shard_runs",
+      "kind": "expansion",
+      "roles": [],
+      "scope": null
+    },
+    {
+      "alternatives": [],
+      "id": "shards",
+      "kind": "group",
+      "outcomes": {
+        "label_sets": [
+          [],
+          [
+            "fail"
+          ],
+          [
+            "pass"
+          ]
+        ],
+        "labels": [
+          "fail",
+          "pass"
+        ]
+      },
+      "roles": [
+        "cohort_gate"
+      ],
+      "scope": null
+    },
+    {
+      "alternatives": [],
+      "id": "voter",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "no"
+          ],
+          [
+            "yes"
+          ]
+        ],
+        "labels": [
+          "no",
+          "yes"
+        ]
+      },
+      "roles": [
+        "template"
+      ],
+      "scope": null
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "prepare"
+          ]
+        }
+      ],
+      "id": "voters",
+      "kind": "expansion",
+      "roles": [],
+      "scope": null
+    },
+    {
+      "alternatives": [],
+      "id": "votes",
+      "kind": "gather",
+      "outcomes": {
+        "label_sets": [
+          [
+            "accept"
+          ],
+          [
+            "accept",
+            "broken"
+          ],
+          [
+            "broken"
+          ],
+          [
+            "broken",
+            "reject"
+          ],
+          [
+            "none",
+            "reject"
+          ],
+          [
+            "reject"
+          ]
+        ],
+        "labels": [
+          "accept",
+          "broken",
+          "none",
+          "reject"
+        ]
+      },
+      "roles": [
+        "cohort_gate"
+      ],
+      "scope": null
+    }
+  ],
+  "normalized_definition": "normalized-definition:b3:3b69a881a77cff680e8c77defb5dbcb6d5674ab8cb7ac1a696acfd4938b9dcaa",
+  "ritual": "cohort-gates",
+  "topology_schema": 1
+}

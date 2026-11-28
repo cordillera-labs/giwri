@@ -15,6 +15,9 @@ const REVIEW: &str = include_str!("../../tests/fixtures/admission-review-loop.to
 const FEATURE: &str = include_str!("../../tests/fixtures/admission-feature-loop.toml");
 const REVENANCE: &str = include_str!("../../tests/fixtures/admission-conditional-revenance.toml");
 const EXACT: &str = include_str!("../../tests/fixtures/admission-exact-reuse.toml");
+/// Plan §2.4 and §2.5, each made a complete Ritual.
+const COHORT_GATES: &str = include_str!("../../tests/fixtures/admission-cohort-gates.toml");
+const CODING_AGENT: &str = include_str!("../../tests/fixtures/admission-coding-agent.toml");
 
 /// What one in-process run of the CLI printed.
 struct Output {
@@ -610,7 +613,15 @@ fn reverse(value: &mut toml::Value) {
 
 #[test]
 fn authored_order_changes_no_byte_of_the_document() {
-    for source in [REPAIR, REVIEW, FEATURE, REVENANCE, EXACT] {
+    for source in [
+        REPAIR,
+        REVIEW,
+        FEATURE,
+        REVENANCE,
+        EXACT,
+        COHORT_GATES,
+        CODING_AGENT,
+    ] {
         assert_eq!(bytes(source), bytes(&reordered(source)));
         let spaced = source.replace('\n', "\n\n# a comment\n");
         assert_eq!(bytes(source), bytes(&spaced));
@@ -627,7 +638,15 @@ fn output_is_canonical_json() {
 
 #[test]
 fn every_reference_in_a_document_resolves() {
-    for source in [REPAIR, REVIEW, FEATURE, REVENANCE, EXACT] {
+    for source in [
+        REPAIR,
+        REVIEW,
+        FEATURE,
+        REVENANCE,
+        EXACT,
+        COHORT_GATES,
+        CODING_AGENT,
+    ] {
         let document = document(source);
         let ids: BTreeSet<String> = document["nodes"]
             .as_array()
@@ -702,6 +721,14 @@ fn the_fixtures_match_their_hand_checked_goldens() {
             include_str!("goldens/admission-conditional-revenance.json"),
         ),
         (EXACT, include_str!("goldens/admission-exact-reuse.json")),
+        (
+            COHORT_GATES,
+            include_str!("goldens/admission-cohort-gates.json"),
+        ),
+        (
+            CODING_AGENT,
+            include_str!("goldens/admission-coding-agent.json"),
+        ),
     ] {
         let golden: Value = serde_json::from_str(golden).unwrap();
         let envelope = serde_json::json!({ "protocol_version": 1, "payload": golden });
@@ -794,7 +821,15 @@ const EXAMPLES: [(&str, &str); 6] = [
 /// for byte, so the reports and the topology they name travel together.
 #[test]
 fn check_lists_the_reports_of_every_accepted_ritual() {
-    let fixtures = [REPAIR, REVIEW, FEATURE, REVENANCE, EXACT];
+    let fixtures = [
+        REPAIR,
+        REVIEW,
+        FEATURE,
+        REVENANCE,
+        EXACT,
+        COHORT_GATES,
+        CODING_AGENT,
+    ];
     for source in EXAMPLES.iter().map(|(_, source)| *source).chain(fixtures) {
         let output = run("check", source, &[]);
         assert!(
