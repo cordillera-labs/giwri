@@ -1041,7 +1041,8 @@ mod tests {
     fn disjoint_projections_become_one_resolved_input_set() {
         let (store, _) = fixture::store();
         let config = fixture::file(&store, b"{}");
-        let workspace = fixture::tree(&store, &[("config.json", config)]);
+        let assets = fixture::tree(&store, &[("logo.svg", config)]);
+        let workspace = fixture::tree(&store, &[("config.json", config), ("assets", assets)]);
 
         let set = fixture::resolved_set(&[
             fixture::bound("workspace", "/app", fixture::tree_value(workspace)),

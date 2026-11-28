@@ -145,11 +145,7 @@ fn check_scope_pair(earlier: &DeclaredScope, later: &DeclaredScope) -> Result<()
         // Two incoming values may not describe one node of the view, whatever
         // their sources, guards, or optionality: overlap is decided from the
         // declared targets alone, so no value can turn it into a runtime
-        // event. The witness is the narrower target, the node both describe.
-        let witness = match overlap {
-            Containment::Equal | Containment::Contains => &later.path,
-            Containment::ContainedBy => &earlier.path,
-        };
+        // event.
         return Err(GraphError::new(
             later.location.clone(),
             GraphErrorKind::OverlappingInputTargets {
@@ -157,7 +153,6 @@ fn check_scope_pair(earlier: &DeclaredScope, later: &DeclaredScope) -> Result<()
                 target: later.path.clone(),
                 earlier_input,
                 earlier_target: earlier.path.clone(),
-                witness: witness.as_node().to_owned(),
             },
         ));
     }

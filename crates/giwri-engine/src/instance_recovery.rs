@@ -2752,7 +2752,7 @@ fn frontier(
 
     let mut frontiers = Vec::with_capacity(activations.len());
     for activation in activations {
-        let state = row(activation, &recorded)?;
+        let state = row(activation, &recorded);
         frontiers.push(ActivationFrontier { activation, state });
     }
     Ok(ExecutionFrontier {
@@ -2835,16 +2835,16 @@ fn boundary_activation(record: &CaptureRecord) -> Option<ActivationId> {
 /// first, because a settled Activation is settled whatever its attempts did. Only then are the
 /// attempt rows reached, ambiguity before observation, because a Waking that
 /// never reported is the state nothing may be inferred from.
-fn row(activation: ActivationId, recorded: &Recorded) -> Result<FrontierState, RecoveryFailure> {
+fn row(activation: ActivationId, recorded: &Recorded) -> FrontierState {
     if let Some(resolution) = recorded
         .resolutions
         .iter()
         .find(|resolution| resolution.activation() == activation)
     {
-        return Ok(match resolution.basis() {
+        return match resolution.basis() {
             crate::Basis::Waking(basis) => FrontierState::Resolved { basis },
             crate::Basis::Substitution(source) => FrontierState::SubstitutionResolved { source },
-        });
+        };
     }
     // A boundary Capture's own observation is its resolution fact: the
     // operation *is* the durable recording, so an Activation with one has
@@ -2857,18 +2857,18 @@ fn row(activation: ActivationId, recorded: &Recorded) -> Result<FrontierState, R
         .iter()
         .find(|record| boundary_activation(record) == Some(activation))
     {
-        return Ok(FrontierState::BoundaryResolved {
+        return FrontierState::BoundaryResolved {
             observation: observation.id(),
-        });
+        };
     }
     if let Some(disposition) = recorded
         .dispositions
         .iter()
         .find(|disposition| disposition.activation() == activation)
     {
-        return Ok(FrontierState::TerminalWithoutValue {
+        return FrontierState::TerminalWithoutValue {
             disposition: disposition.disposition(),
-        });
+        };
     }
 
     // The latest attempt that never reported, by the attempt ordinal the
@@ -2879,9 +2879,7 @@ fn row(activation: ActivationId, recorded: &Recorded) -> Result<FrontierState, R
         .filter(|waking| waking.activation() == activation)
         .max_by_key(|waking| waking.coordinates().ordinal());
     if let Some(waking) = ambiguous {
-        return Ok(FrontierState::Ambiguous(ReplayDecision::of(
-            AmbiguousWaking::of_record(waking),
-        )));
+        return FrontierState::Ambiguous(ReplayDecision::of(AmbiguousWaking::of_record(waking)));
     }
 
     let observed = recorded
@@ -2895,14 +2893,12 @@ fn row(activation: ActivationId, recorded: &Recorded) -> Result<FrontierState, R
                 .find(|waking| waking.waking() == result.waking())
                 .map_or(0, |waking| waking.coordinates().ordinal())
         });
-    Ok(
-        observed.map_or(FrontierState::NoAttemptAuthorized, |result| {
-            FrontierState::AttemptObserved {
-                waking: result.waking(),
-                disposition: result.disposition(),
-            }
-        }),
-    )
+    observed.map_or(FrontierState::NoAttemptAuthorized, |result| {
+        FrontierState::AttemptObserved {
+            waking: result.waking(),
+            disposition: result.disposition(),
+        }
+    })
 }
 
 /// The tests drive the real executor against the landed durable adapters, so

@@ -44,13 +44,13 @@ pub enum GraphErrorKind {
     ContradictoryScopes { path: ViewPath, declared_at: String },
     /// Two inputs of one Summon name the same node of the view, or one names
     /// a node beneath the other's. Incoming values must have disjoint
-    /// targets; `witness` is the canonical node both describe.
+    /// targets. The message's witness is the node both describe: the
+    /// narrower target, whose canonical node is the longer of the two.
     OverlappingInputTargets {
         input: usize,
         target: ViewPath,
         earlier_input: usize,
         earlier_target: ViewPath,
-        witness: String,
     },
     /// A narrower scope cannot refine the broader one it sits inside.
     IncoherentRefinement {
@@ -85,11 +85,19 @@ impl fmt::Display for GraphErrorKind {
                 target,
                 earlier_input,
                 earlier_target,
-                witness,
-            } => write!(
-                f,
-                "input[{input}] target {target} overlaps input[{earlier_input}] target {earlier_target} at {witness}; the inputs of one Summon must have disjoint targets"
-            ),
+            } => {
+                // One target contains the other, so the longer node is the
+                // narrower one: the node both describe.
+                let witness = if target.as_node().len() >= earlier_target.as_node().len() {
+                    target.as_node()
+                } else {
+                    earlier_target.as_node()
+                };
+                write!(
+                    f,
+                    "input[{input}] target {target} overlaps input[{earlier_input}] target {earlier_target} at {witness}; the inputs of one Summon must have disjoint targets"
+                )
+            }
             Self::IncoherentRefinement {
                 broad,
                 broad_path,
@@ -215,7 +223,6 @@ mod tests {
                     target: ViewPath::new("/in/a/").unwrap(),
                     earlier_input: 0,
                     earlier_target: ViewPath::new("/in/a").unwrap(),
-                    witness: "/in/a".to_owned(),
                 },
                 concat!(
                     "input[1] target /in/a/ overlaps input[0] target /in/a at /in/a; ",

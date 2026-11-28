@@ -407,7 +407,7 @@ mod tests {
     }
 
     /// A history that predates typed inputs, with no pinned arguments or no
-    /// InvocationValues fact, is refused rather than read as having none.
+    /// `InvocationValues` fact, is refused rather than read as having none.
     #[test]
     fn a_history_without_typed_invocation_facts_is_not_resumable() {
         let root = tempfile::TempDir::new().unwrap();

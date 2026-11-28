@@ -1163,10 +1163,6 @@ impl<'r> Driver<'r, '_> {
     /// values as ordinary inputs, every other value as its own typed
     /// delivery, stdin, and the positional admission member (the inputs in
     /// authored order, then stdin).
-    #[expect(
-        clippy::too_many_lines,
-        reason = "each input position's pin, value and delivery is read in one pass"
-    )]
     fn inputs(
         &self,
         admission: &Pinned<'_>,
