@@ -1294,6 +1294,27 @@ fn a_summons_neighbourhood_text_names_its_inputs_cases_and_reports() {
         assert!(view.contains(&text(&found["message"])), "{view}");
     }
     assert!(view.contains("\nloops:\n  review"), "{view}");
+    // Each potential claimant is named with how it claims: a group member
+    // by its group, an admission by its alternative's position.
+    let member = String::from_utf8(neighbourhood(FEATURE, "unit_tests", &[]).stdout).unwrap();
+    for (source, summon, view) in [(REVIEW, "decide", &view), (FEATURE, "unit_tests", &member)] {
+        for producer in items(&neighbourhood_document(source, summon), "claimants") {
+            for case in producer["cases"].as_array().unwrap() {
+                for claim in case["claimants"].as_array().unwrap() {
+                    let named = match claim["alternative"].as_u64() {
+                        Some(position) => format!(
+                            "{} ({} {position})",
+                            text(&claim["claimant"]),
+                            text(&claim["by"])
+                        ),
+                        None => format!("{} ({})", text(&claim["claimant"]), text(&claim["by"])),
+                    };
+                    assert!(view.contains(&named), "{named}\n---\n{view}");
+                }
+            }
+        }
+    }
+    assert!(member.contains("(cohort)"), "{member}");
     for word in view.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
         assert!(
             !["edge", "edges", "route", "routes", "skipped", "successor"].contains(&word),

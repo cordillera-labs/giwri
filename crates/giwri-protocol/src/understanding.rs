@@ -227,8 +227,7 @@ pub struct ExhaustionBranch {
     /// budget: the exhaustion's recorded anchors.
     pub decision_point: Vec<OverlayFact>,
     /// The entry's visit past the budget, which the budget refused.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refused: Option<OverlayClaimant>,
+    pub refused: OverlayClaimant,
     pub claimed_by: Vec<FactUser>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaf: Option<OverlayLeaf>,

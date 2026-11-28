@@ -70,7 +70,7 @@ command = ["true"]
 when = { producer = "mirror", disposition = "publish_ambiguous" }
 "#;
 
-fn prepared() -> super::super::tests::Project {
+pub(super) fn prepared() -> super::super::tests::Project {
     let project = project();
     fs::create_dir(project.path().join("incoming")).unwrap();
     fs::write(project.path().join("incoming/note"), b"observed\n").unwrap();

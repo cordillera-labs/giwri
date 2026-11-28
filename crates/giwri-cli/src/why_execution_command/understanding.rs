@@ -276,20 +276,27 @@ fn branch_pins<'v>(recorded: &Recorded, view: &'v InstanceView, index: usize) ->
 enum Reads<'r> {
     /// An input or stdin reading a value path.
     Path(&'r AdmissionValuePath),
-    /// An `evidence-from` input.
-    Evidence(&'r SlotRef),
+    /// An `evidence-from` input, or the slot a Publish publishes: a
+    /// producer slot spelled as authored.
+    Slot(String, &'r SlotRef),
     /// A loop entry's own state selection.
     State { entry: &'r Name, name: &'r Name },
 }
 
-/// The authored source of `position` of `summon`: its inputs, then stdin,
-/// then a loop entry's states by name, as admission pins them.
+/// The authored source of `position` of `summon`: a Publish's one
+/// published slot, or its inputs, then stdin, then a loop entry's states by
+/// name, as admission pins them.
 fn reads_of<'r>(name: &'r Name, summon: &'r ConsumerSummon, position: usize) -> Reads<'r> {
+    if let Some(BoundarySummon::Publish(publish)) = &summon.boundary {
+        return Reads::Slot(format!("publish.from {}", publish.from), &publish.from);
+    }
     let control = &summon.control;
     if let Some(input) = control.inputs.get(position) {
         return match &input.source {
             ConsumerInputSource::Semantic(path) => Reads::Path(path),
-            ConsumerInputSource::Evidence(slot) => Reads::Evidence(slot),
+            ConsumerInputSource::Evidence(slot) => {
+                Reads::Slot(format!("evidence-from {slot}"), slot)
+            }
         };
     }
     let mut rest = position - control.inputs.len();
@@ -346,9 +353,9 @@ fn position_of(ritual: &ConsumerRitual, consumer: &Name, input: &OverlayInput) -
             ),
             _ => (path.to_string(), Some(path), None),
         },
-        Reads::Evidence(slot) => {
+        Reads::Slot(source, slot) => {
             return Position {
-                source: format!("evidence-from {slot}"),
+                source,
                 state: None,
                 root: None,
                 seed: None,
@@ -394,11 +401,19 @@ fn position_of(ritual: &ConsumerRitual, consumer: &Name, input: &OverlayInput) -
         "value" => None,
         "absent" => Some("absent"),
         "visit_number" | "visit_limit" => Some("visit_counter"),
-        _ => Some(match path.map(|path| &path.source) {
-            Some(AdmissionValueSource::Invocation(_)) => "invocation",
-            Some(AdmissionValueSource::ProjectCapture) => "capture",
-            _ => "given",
-        }),
+        // A given value is an invocation value or the admission Capture: a
+        // state's seed is answered above, and the Expansion item, the one
+        // other given source, is refused before a run starts.
+        _ => Some(
+            if matches!(
+                path.map(|path| &path.source),
+                Some(AdmissionValueSource::Invocation(_))
+            ) {
+                "invocation"
+            } else {
+                "capture"
+            },
+        ),
     };
     position
 }
@@ -1083,15 +1098,17 @@ pub fn explain_exhaustion(
                 .find(|visit| visit.exhaustion.as_deref() == Some(exhaustion.as_str()))
                 .expect("an Exhaustion names its branch's final visit")
                 .clone();
-            let next = match &visit.parent {
-                Some(parent) => format!("{parent}/{}#{}", visit.entry, visit.ordinal + 1),
-                None => format!("{}#{}", visit.entry, visit.ordinal + 1),
-            };
+            let (enclosing, _) = visit
+                .path
+                .rsplit_once('#')
+                .expect("a visit path ends in its ordinal");
+            let next = format!("{enclosing}#{}", visit.ordinal + 1);
             let refused = branch
                 .claimants
                 .iter()
                 .find(|claimant| claimant.summon == entry && claimant.scope == next)
-                .cloned();
+                .expect("the frontier holds the visit an exhausted loop's budget refused")
+                .clone();
             let (leaf, unclaimed) = ends(branch, &exhaustion);
             ExhaustionBranch {
                 leaf_continuation: branch.leaf_continuation.clone(),
@@ -1138,13 +1155,11 @@ pub fn exhaustion_text(answer: &ExhaustionExplanation) -> String {
         for fact in &branch.decision_point {
             lines.push(format!("  decision point {} ({})", fact.fact, fact.of));
         }
-        if let Some(refused) = &branch.refused {
-            for miss in &refused.misses {
-                lines.push(format!(
-                    "  visit {} refused: {}: {}",
-                    refused.scope, miss.kind, miss.statement
-                ));
-            }
+        for miss in &branch.refused.misses {
+            lines.push(format!(
+                "  visit {} refused: {}: {}",
+                branch.refused.scope, miss.kind, miss.statement
+            ));
         }
         use_lines(
             &mut lines,
@@ -1427,9 +1442,6 @@ pub fn group_stop_text(answer: &GroupStopExplanation) -> String {
             branch.stop.group,
             place(&branch.stop.scope)
         ));
-        for member in &branch.stopping {
-            lines.push(member_line("stopped by", member, false));
-        }
         for member in &branch.cancelled {
             lines.push(format!(
                 "  cancelled {} ({} at {})",
@@ -1438,11 +1450,18 @@ pub fn group_stop_text(answer: &GroupStopExplanation) -> String {
                 place(&member.scope)
             ));
         }
-        for member in &branch.unsettled {
-            lines.push(member_line("unsettled", member, true));
-        }
-        for member in &branch.settled {
-            lines.push(member_line("settled", member, false));
+        // A stopping or settled member is shown by its result, a member
+        // not yet settled by its frontier state.
+        for (prefix, members, state) in [
+            ("stopped by", &branch.stopping, false),
+            ("unsettled", &branch.unsettled, true),
+            ("settled", &branch.settled, false),
+        ] {
+            lines.extend(
+                members
+                    .iter()
+                    .map(|member| member_line(prefix, member, state)),
+            );
         }
         match &branch.result {
             Some(result) => lines.push(format!(

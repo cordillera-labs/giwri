@@ -857,6 +857,9 @@ mod tests {
             let cli = Cli::try_parse_from(["giwri", "why", argument, "an-id"]).unwrap();
             assert_eq!(shape(&cli.command), shape_name);
         }
+        let summon =
+            Cli::try_parse_from(["giwri", "why", "summon", "s", "--instance", "g"]).unwrap();
+        assert_eq!(shape(&summon.command), "why.summon");
 
         // Durable workflow-history questions use typed entity nouns.
         for (entity, id) in [

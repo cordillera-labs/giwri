@@ -274,5 +274,16 @@ mod tests {
         assert_eq!(positions, [0, 1, 2]);
         assert_eq!(pins.backward(&other).len(), 0);
         assert_eq!(pins.backward("activation:unadmitted").len(), 0);
+        let spelled: Vec<&str> = [
+            UseKind::Anchor,
+            UseKind::Evidence,
+            UseKind::Input,
+            UseKind::Guard,
+            UseKind::Member,
+        ]
+        .into_iter()
+        .map(UseKind::keyword)
+        .collect();
+        assert_eq!(spelled, ["anchor", "evidence", "input", "guard", "member"]);
     }
 }

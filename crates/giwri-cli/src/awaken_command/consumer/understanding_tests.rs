@@ -1119,7 +1119,7 @@ members = ["one", "two"]
 outcomes.unanimous = { all = "approve" }
 outcomes.some = { any = "approve" }
 outcomes.quorum = { at-least = 2, of = "approve" }
-outcomes.few = { fewer-than = 1, of = "approve" }
+outcomes.few = { fewer-than = "50%", of = "approve" }
 outcomes.none = "vacuous"
 [ritual.summon.ship]
 command = ["true"]
@@ -1188,6 +1188,10 @@ fn why_group_result_names_each_count_form_and_its_claimant() {
     let ship = activations(project.path(), "ship")[0].to_string();
     assert_eq!(branch["claimed_by"][0]["consumer"], ship);
     assert!(
+        text.contains("few (fewer_than 50% of approve): not held"),
+        "{text}"
+    );
+    assert!(
         text.contains("quorum (at_least 2 of approve): held"),
         "{text}"
     );
@@ -1247,6 +1251,13 @@ fn why_group_stop_names_the_stopping_and_cancelled_members() {
         "{text}"
     );
     assert_pull_wording(&text);
+    // The result the stop led to names it.
+    let result = branch["result"]["result"].as_str().unwrap();
+    let (_, text) = answer(project.path(), &["why", "group-result", result]);
+    assert!(
+        text.contains(&format!("stopped by {}", stop.id())),
+        "{text}"
+    );
 }
 
 /// A stop whose running member had not been closed when the run was cut
@@ -1303,6 +1314,7 @@ fn group_and_exhaustion_questions_refuse_wrong_kinds_and_unknown_ids() {
         ("group-result", RecordKind::GroupResult),
         ("group-stop", RecordKind::GroupStop),
         ("fact", RecordKind::Exhaustion),
+        ("fact", RecordKind::Activation),
     ] {
         assert_eq!(
             refusal(project.path(), &["why", question, &fresh(kind)]),
@@ -1576,4 +1588,87 @@ fn a_trace_reads_through_a_group_result_to_its_members() {
         uses_of(only_branch(&fact)),
         scanned_uses(project.path(), result.id())
     );
+}
+
+/// A Capture, a Publish, a stdin and an `evidence-from` input: what each
+/// boundary crossing and each authored source pins.
+const CROSSED: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "crossed"
+entries = ["observe"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.observe]
+capture = { source = "incoming/" }
+slots.tree = { kind = "tree" }
+[ritual.summon.make]
+command = ["sh", "-c", "cp in/tree/note out/report"]
+input = [{ from = "observe.tree", target = "/in/tree", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+[ritual.summon.release]
+publish = { from = "make.report", destination = "released/report" }
+[ritual.summon.fails]
+command = ["sh", "-c", "cp in/note out/log; exit 1"]
+stdin = { from = "make.report" }
+input = [{ from = "make.report", target = "/in/note", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.log = { path = "/out/log", kind = "file" }
+[ritual.summon.repair]
+command = ["sh", "-c", "test -f in/log"]
+when = { producer = "fails", disposition = "execution_failed" }
+input = [{ evidence-from = "fails.log", target = "/in/log", access = "read" }]
+"#;
+
+/// A trace names each boundary crossing it passes through, and the
+/// authored source of a Publish's slot, a stdin and an `evidence-from`.
+#[test]
+fn a_trace_names_boundary_crossings_and_every_authored_source() {
+    let project = super::boundary_tests::prepared();
+    awaken(project.path(), CROSSED).expect("the crossings run");
+    let step = |payload: &Value, summon: &str, position: usize| {
+        node(payload, activations(project.path(), summon)[0])["steps"][position].clone()
+    };
+    let release = activations(project.path(), "release")[0];
+    let (payload, text) = trace(project.path(), release);
+    assert_eq!(node(&payload, release)["boundary"], "publish");
+    let observe = activations(project.path(), "observe")[0];
+    assert_eq!(node(&payload, observe)["boundary"], "capture");
+    assert_eq!(
+        step(&payload, "release", 0)["source"],
+        "publish.from make.report"
+    );
+    assert!(text.contains(", publish boundary"), "{text}");
+    assert!(text.contains(", capture boundary"), "{text}");
+    let repair = activations(project.path(), "repair")[0];
+    let (payload, _) = trace(project.path(), repair);
+    assert_eq!(
+        step(&payload, "repair", 0)["source"],
+        "evidence-from fails.log"
+    );
+    let sources: Vec<Value> = (0..2)
+        .map(|position| step(&payload, "fails", position)["source"].clone())
+        .collect();
+    assert_eq!(sources, ["make.report", "make.report"]);
+    let (fact, _) = why_fact(
+        project.path(),
+        &format!("{}.log", activations(project.path(), "fails")[0]),
+    );
+    let uses = &only_branch(&fact)["uses"];
+    assert_eq!(uses[0]["source"], "evidence-from fails.log", "{fact}");
+}
+
+/// A question asked outside any project is refused before anything is
+/// read, as every `why` question is.
+#[test]
+fn an_understanding_question_needs_a_project() {
+    let outside = tempfile::TempDir::new().unwrap();
+    let (code, _, stderr) = cli(
+        outside.path(),
+        false,
+        &["why", "summon", "a", "--instance", "graph_instance:x"],
+    );
+    assert_ne!(code, ExitCode::SUCCESS);
+    assert_ne!(stderr.len(), 0);
 }
