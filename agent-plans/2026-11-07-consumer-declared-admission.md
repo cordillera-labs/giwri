@@ -1337,7 +1337,8 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 ### Phase 1 — Tests first (red)
 
 - [ ] 1.1 Write the §11 fixtures as real-binary end-to-end tests against the new grammar. They must fail.
-- [ ] 1.2 Write unit tests for the pure functions. They must fail:
+  - Progress (2026-11-28, reconciliation): real-binary tests exist for fixtures 1, 3, 5, 6, 7, 11, 12, 13 and 14, and parts of 4 and 10. Remaining through the binary: 2 (owner question), 8, 9, the rest of 4 and 10, 15 and 17–37, which are covered in-process, in the scheduler or in validation. The stdout-selected parts wait on value selectors (`DEFERRED.md`). Fixture 16 (Expansion/Gather) is _(deferred)_ (`DEFERRED.md`, "Expansion/Gather runtime parts of the consumer-admission plan"). See the decision log's 2026-11-28 "Checklist reconciliation (PR 157)" entry.
+- [x] 1.2 Write unit tests for the pure functions. They must fail:
   - DNF normalization;
   - frontier and decision-point computation;
   - loop-forest computation and its refusals;
@@ -1346,7 +1347,8 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
   - history resolution, rules 1–6;
   - leaf classification.
 - [ ] 1.3 Write record round-trip and recovery tests: `AdmissionDecision`, the `LoopVisitKey` with its parent, `GroupResult`, `GroupStop`, `Exhaustion`, schema-2 Gather, the launch, cancel, member stop, and member settlement claims, and `cancelled`. They pin what the reference model does not cover: each family's owning continuation and lineage placement, with two sibling resumes from one frontier never sharing a `GroupStop` (Y1), and no Waking admitted after `GroupStop` under a forced interleaving of the worker's check and the stop (Y3). Force both durable stop/settlement claim orders, crashes around staging, claim, each CAS publication, final admission and delivery, replay after two crashes, corrupt/missing staging, and incompatible merged claims; assert one final record and that cancelled partial output never reaches the CAS, even across a crash.
-- [ ] 1.5 Write the topology contract tests (§7.4). They must fail.
+  - Done except the schema-2 Gather round trip (2026-11-28, reconciliation): owner placement across two sibling resumes for decisions, group results, member claims, group stops, visits and exhaustions; both claim orders; crash cuts at every claim, staging and publication point; contradictory merged claims; partial output across a crash. The schema-2 Gather is _(deferred)_ with the Gather runtime (`DEFERRED.md`, "Expansion/Gather runtime parts of the consumer-admission plan"). See the decision log's 2026-11-28 "Checklist reconciliation (PR 157)" entry.
+- [x] 1.5 Write the topology contract tests (§7.4). They must fail.
   - Golden static documents for every §2 specimen, and golden overlays for the scripted §2.3 round.
   - Byte-identical output across runs.
   - Overlay determinism across completion orders.
@@ -1361,49 +1363,53 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 
 ### Phase 2 — Normative documents
 
-- [ ] 2.1 Amend `docs/bounded-recurrence-v1-contract.md` per §8. Supersede `docs/control-execution-semantics.md` and `docs/typed-value-flow-design.md` §65.
-- [ ] 2.2 Update `docs/authored-surface-schema.md`: inputs, outcomes, `when`, loops, state, the reference grammar, groups, the count vocabulary, and the Expansion/Gather contract.
-- [ ] 2.3 Specify GatherPopulation schema 2 in `docs/gather-population-record-encoding.md`, keeping schema 1 frozen and readable.
+- [x] 2.1 Amend `docs/bounded-recurrence-v1-contract.md` per §8. Supersede `docs/control-execution-semantics.md` and `docs/typed-value-flow-design.md` §65.
+- [x] 2.2 Update `docs/authored-surface-schema.md`: inputs, outcomes, `when`, loops, state, the reference grammar, groups, the count vocabulary, and the Expansion/Gather contract.
+- [ ] 2.3 Specify GatherPopulation schema 2 in `docs/gather-population-record-encoding.md`, keeping schema 1 frozen and readable. _(deferred)_
 
 ### Phase 3 — Domain, sandbox, threshold
 
-- [ ] 3.1 Add the `cancelled` disposition and the `group_stop` detail code (the cohort unmatched detail codes were retired on 2026-11-26: a cohort with no holding outcome resolves with an empty set). Preserve legacy `outcome_unmatched` decoding **without emitting it for an otherwise valid normal-exit-zero empty label set**; store **canonical authored outcome sets** (not only one outcome) on resolved Activations. New canonical bytes remain gated on real-binary classification and recovery tests.
-- [ ] 3.2 Add the sandbox `TerminalOutcome` and the helper-protocol stop request: termination, grace, forced kill. Partial output never reaches the CAS.
+- [x] 3.1 Add the `cancelled` disposition and the `group_stop` detail code (the cohort unmatched detail codes were retired on 2026-11-26: a cohort with no holding outcome resolves with an empty set). Preserve legacy `outcome_unmatched` decoding **without emitting it for an otherwise valid normal-exit-zero empty label set**; store **canonical authored outcome sets** (not only one outcome) on resolved Activations. New canonical bytes remain gated on real-binary classification and recovery tests.
+- [x] 3.2 Add the sandbox `TerminalOutcome` and the helper-protocol stop request: termination, grace, forced kill. Partial output never reaches the CAS.
 
 ### Phase 4 — Grammar
 
-- [ ] 4.1 Remove `route`, `policy`, `otherwise`, `carry`, `visit.*`, the site `item` key, and Gather `member-outcome`.
-- [ ] 4.2 Add:
+- [x] 4.1 Remove `route`, `policy`, `otherwise`, `carry`, `visit.*`, the site `item` key, and Gather `member-outcome`.
+- [x] 4.2 Add:
   - `when` with the §4.3 keys, including atomic same-producer outcome-set membership and canonical nonduplicating `any`;
   - `again`, **set-valued** `outcomes`, `optional`, conditional current-occurrence required inputs, and `state`;
   - the three-component references;
   - the `disposition` and `expansion.item` sources;
   - `[ritual.group.*]`, with count outcomes on groups and Gathers;
   - the reserved names.
-- [ ] 4.3 Bump `giwri_schema` and add its schema-table row.
+- [x] 4.3 Bump `giwri_schema` and add its schema-table row.
 
 ### Phase 5 — Ritual validation
 
-- [ ] 5.1 Replace `derive_edges` and `effective_policies` (`graph_structural.rs:785-896`) with the §5.1 dependency graph and the acyclic skeleton.
+- [x] 5.1 Replace `derive_edges` and `effective_policies` (`graph_structural.rs:785-896`) with the §5.1 dependency graph and the acyclic skeleton.
 - [x] 5.2 Implement loop-forest computation (§5.2), the budgets, the work ceiling, and the nesting limit (§4.4). Choose and document the two constants.
-- [ ] 5.3 Implement DNF normalization, frontiers, decision points, continuation-only classification, and previous-visit input classification.
+- [x] 5.3 Implement DNF normalization, frontiers, decision points, continuation-only classification, and previous-visit input classification.
 - [x] 5.4 Implement the reachable-state analysis (§7.1), the gate-anchored loop rules (§7.2), and the satisfiability checks and coverage reports (§7.3).
   - Done (2026-11-27, PR 157 slice 4): the coverage reports, landed in validation and the static document on 2026-11-25, now have their command, `giwri check` (item 7.2), which was the only remaining part.
-- [ ] 5.5 Implement group and Gather validation (§4.7–§4.9), and the template rules.
+- [x] 5.5 Implement group and Gather validation (§4.7–§4.9), and the template rules.
+  - Done (2026-11-28, reconciliation): validation and the template rules are in place; runtime enforcement of the 1,000-member population waits on the Gather runtime (`DEFERRED.md`). See the decision log's 2026-11-28 "Checklist reconciliation (PR 157)" entry.
 - [x] 5.6 Implement the exact-reuse restriction on stateless retry (§4.4).
 - [ ] 5.7 Produce the static topology document (§7.4) from validation's own results, as `giwri-protocol` types with their own version.
   - Progress (2026-11-27, PR 157 slice 7): the definition digest exists. It is the 0.6 normalized-definition identity (`giwri-ritual` `consumer_normalization.rs`), carried as `normalized_definition` in the static document and the runtime overlay (both schema 1, unreleased, changed in place). Remaining: source locations and the location side table (no span-preserving parse). See the decision log's 2026-11-27 slice 7 entry.
+  - Still remaining (2026-11-28, reconciliation): source locations and the side table, now owner question 2 of the reconciliation entry (side-table placement against `authored_order_changes_no_byte_of_the_document`). See the decision log's 2026-11-28 "Checklist reconciliation (PR 157)" entry.
 
 ### Phase 6 — Engine
 
 - [x] 6.1 Implement consumer-side admission over settled facts, and the `AdmissionDecision` record and transaction.
-- [ ] 6.2 Implement loop visits: path identity, admission by visit, decision points and `Exhaustion`, and the per-parent restart. Re-key `LoopVisitKey` and its origins (§5.5).
+- [x] 6.2 Implement loop visits: path identity, admission by visit, decision points and `Exhaustion`, and the per-parent restart. Re-key `LoopVisitKey` and its origins (§5.5).
   - Remaining (2026-11-25): path identity, admission by visit, decision points and `Exhaustion` are implemented and recorded; the per-parent restart is exercised only by scheduler unit tests, not through recorded nested visits; `LoopVisitKey` keeps the landed schema-2 parent-qualified key rather than a §5.5 re-key; resuming a branch with an unfinished visit is refused. See the 2026-11-25 decision-log entry.
   - Progress (2026-11-27, PR 157 slice 1c): resuming a branch with an unfinished visit runs, and the per-parent restart is exercised through recorded nested visits on resume, at a cut after an outer visit and inside an inner visit. Remaining: the §5.5 re-key. The landed key already has §5.5's shape (scope continuation, entry, parent, ordinal), but the landed decoder requires an ordinal-1 visit's scope continuation to be its owner, so an inner loop's first visit minted after a resume names the child continuation, not the lineage's first; and the origin re-key (`LoopVisit` carries via nested exiting visits, F5). See the decision log's 2026-11-27 resume entry.
-- [ ] 6.3 Implement history resolution (§5.4) in `ResolvedInputSet`, with explicit absences and state selection; add occurrence-qualified guard-proof inputs and negative selection barriers without changing ordinary historical optional reads.
+  - Done (2026-11-28, reconciliation): the §5.5 re-key landed in `11dbe3ef`; a first visit minted after a resume is keyed under the lineage root (`a_first_visit_minted_after_a_resume_is_keyed_under_the_lineage_root`). See the decision log's 2026-11-28 "Checklist reconciliation (PR 157)" entry.
+- [x] 6.3 Implement history resolution (§5.4) in `ResolvedInputSet`, with explicit absences and state selection; add occurrence-qualified guard-proof inputs and negative selection barriers without changing ordinary historical optional reads.
   - Remaining (2026-11-25): positional pins, explicit and guard-proven absences and the four resolution kinds are recorded; state selection and evidence inputs are refused, not implemented.
   - Progress (2026-11-26, PR 157 slice 1a): state selection (`initial`/`previous`, readers pinned to the source fact), evidence inputs with explicit absences, and invocation/project/disposition/stdin/collection values are recorded and resume settled. Remaining: occurrence-qualified guard-proof inputs and negative selection barriers beyond the landed guard proofs, and history resolution across an unfinished (resumed) branch. See the decision log's 2026-11-26 runtime-parity entry.
   - Progress (2026-11-27, PR 157 slice 1c): history resolution across an unfinished (resumed) branch runs — a relaunched Activation reads exactly its recorded pins, and later admissions walk the recovered facts. Remaining: occurrence-qualified guard-proof inputs and negative selection barriers beyond the landed guard proofs; §5.4's "Occurrence-qualified conditional reads" paragraph and the conditional-eligibility document do not say which part of them the landed guard proofs leave undone, so this slice does not guess. See the decision log's 2026-11-27 resume entry.
+  - Done (2026-11-28, reconciliation): a guard resolves the classifier and producer of the reader's whole parent-qualified occurrence and never falls back to an earlier visit (`a_selected_branch_that_fails_never_falls_back_to_an_earlier_visit`, `a_nested_guard_is_qualified_by_the_whole_parent_visit_path`); ordinary optional reads are unchanged. See the decision log's 2026-11-28 "Checklist reconciliation (PR 157)" entry.
 - [x] 6.4 Implement groups: `GroupResult`, `GroupStop`, member stop and settlement claims with serialized arbitration, durable private staging and recovery-completable CAS publication, the idempotent stop request, one final record per member, launch checks against `GroupStop`, divergent-claim detection, and `GroupStop`-aware recovery and reclamation. _(2026-11-25: see the decision log's 2026-11-25 fail-fast entry and its review resolution. `AdmissionDecision`, `Exhaustion` and `GroupStop` are reclaimed through their typed decoders.)_
   - Superseded (2026-11-26): the 2026-11-25 partial note that stood here is resolved; concurrent fail-fast, stop and settlement claims, staging, running-member cancellation, claim cross-checks and reclamation all landed, and the `DEFERRED.md` entry is Completed.
 - [x] 6.5 Verify the terminal classification contract for **all matching named outcome labels**, successful empty sets, claimed nonzero exits, and unioned outcome-specific slots; encode canonical outcome sets and gate-selector evidence in resolutions/reuse witnesses while preserving historical singleton decoding.
@@ -1412,11 +1418,13 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 - [ ] 6.6 Remove `RouteDecision`, `EdgeObligation`, and `JoinDecision`. Re-key the dependent families (§5.5), and implement the derived frontier and leaf classification (§6).
   - Progress (2026-11-27, PR 157 slice 2): the derived frontier and leaf classification (§6) are implemented (`ConsumerScheduler::frontier`). The removal and re-key remain.
   - Unblocked (2026-11-27, PR 157 slice 7): 0.6 Rituals are tracked and recorded, and 0.6 runs link to revisions. The removal must keep the 0.5.1 normalizer (document parse and `normalized_ritual_record`) for history: recorded 0.5.1 revisions are verified by re-deriving their identities, and the owner decision of 2026-11-27 forbids re-recording them. See the decision log's slice 7 entry for the remaining 0.5.1 dependencies.
+  - Progress (2026-11-28, reconciliation): the removal and re-key landed with the push-model removal (`09b3fe2f`…`a78a90c1`; re-key in `11dbe3ef`). Open: §5.5 still keeps `TerminalOccurrence` as a recorded family, while the build derives every leaf and records none (owner question 3). See the decision log's 2026-11-28 "Checklist reconciliation (PR 157)" entry.
 
 ### Phase 7 — Command line
 
-- [ ] 7.1 Change `why`, `report`, and `resume` to render admissions, anchors, alternatives, visit paths, groups, absences, and leaves.
+- [x] 7.1 Change `why`, `report`, and `resume` to render admissions, anchors, alternatives, visit paths, groups, absences, and leaves.
   - Progress (2026-11-27, PR 157 slice 2): `report`, `awaken`/`resume` outcomes and `why activation` render admissions, anchors, alternatives, evidence, visit paths, pinned inputs and absences (with resolution kinds and guard proofs), group results, stops and member claims, and §6's derived leaves and claimant classes (`ConsumerScheduler::frontier`; the §6 half of 6.6). Remaining: a `why` question for `Exhaustion`/`GroupResult`/`GroupStop` ids, visit paths in `why graph-instance`, and sibling-lineage coverage through the CLI. See the decision log's 2026-11-27 slice 2 entry.
+  - Done (2026-11-28, reconciliation): `why exhaustion`, `why group-result` and `why group-stop` exist; `why graph-instance` now names each Activation's visit path; sibling lineages are rendered as separate branches. See the decision log's 2026-11-28 "Checklist reconciliation (PR 157)" entry.
 - [x] 7.2 Add `giwri graph`, with text and `--format json` output for both the static document and the runtime overlay (§7.4). Add the `giwri check` coverage reports (§7.3), including their JSON form.
   - Done (2026-11-27, PR 157 slice 4): `giwri graph <path>` (static, landed 2026-11-25) and `giwri graph graph_instance:<uuid>` (the `RuntimeOverlay` document, overlay schema 1, one branch per leaf continuation, computed from `report`'s derived frontier and `why activation`'s recorded admissions) under the global `--json` (Y12); `giwri check <path>` lists the §7.3 reports, and its JSON is the static document. Neither document has source locations (5.7). Slice 5 (2026-11-27): the overlay names its definition by the instance's `definition_text` digest (and `ritual_revision` when linked) instead of carrying the static document, which `giwri graph definition-text:b3:<hex>` renders from the store; visits carry only fact-established statuses and each branch its quiescence; `giwri check --strict` and `[ritual.acknowledge]`. Normalized golden overlays remain under 1.5. See the decision log's 2026-11-27 slice 4 entry.
 

@@ -19,6 +19,16 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** The owed reclamation change contradicts existing tests that may not be edited without the owner.
 - **Status:** Completed (2026-11-25): the owner approved typed reclamation for the three families, and the contradicting assertion now expects the concurrent run to succeed.
 
+## Expansion/Gather runtime parts of the consumer-admission plan (2026-11-28)
+- **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` items 1.1 (fixture 16), 1.3 (the schema-2 Gather round trip), 2.3 and 5.5; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-28 "Checklist reconciliation (PR 157)" entry).
+- **What remains:**
+  - *GatherPopulation schema 2* (item 2.3). Specify it in `docs/gather-population-record-encoding.md` with schema 1 kept frozen and readable, then add its record round trip and owner placement across sibling resumes (the item 1.3 remainder).
+  - *Fixture 16* (item 1.1): the Expansion/Gather fixture, as a real-binary test.
+  - *Runtime population ceiling* (item 5.5): validation bounds an expansion's declared population, but the 1,000-member population must also be enforced when a population is materialized.
+  - The `examples/feature-loop` fan-out restoration is tracked separately, under "Examples waiting on 0.6 runtime features".
+- **Why deferred:** The plan's §13 makes runtime Expansion/Gather a non-goal ("only its contract and authored surface are in scope"); each of these needs the runtime that materializes populations.
+- **Status:** Pending
+
 ## Examples waiting on 0.6 runtime features (2026-11-27)
 - **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` item 8.2; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-27 phase 8 entry).
 - **What remains:**
