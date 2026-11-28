@@ -7653,6 +7653,25 @@ mod tests {
         );
     }
 
+    /// A fact whose continuation is not recorded is corrupt provenance to
+    /// the execution-understanding questions too, never a panic.
+    #[test]
+    fn a_fact_question_refuses_a_fact_with_no_recorded_continuation() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let mut missing = reopen(root.path());
+        let build = activation_for(&missing, "build");
+        missing.continuations.clear();
+        let error = understanding::explain_fact(&missing, &build.to_string(), None, root.path())
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("a fact names no recorded continuation"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn activation_provenance_refuses_missing_links() {
         let (root, ritual) = project(LINEAR);

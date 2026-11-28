@@ -365,7 +365,7 @@ fn why_summon_agrees_with_reports_claimants() {
 }
 
 /// A Summon whose loop the branch never entered has no scope at all, and
-/// says why in one line.
+/// says why in one line, though the branch entered another loop.
 #[test]
 fn why_summon_names_why_a_summon_was_never_reachable() {
     let project = project();
@@ -373,7 +373,7 @@ fn why_summon_names_why_a_summon_was_never_reachable() {
 giwri_schema = "0.6.0"
 [ritual]
 name = "unentered"
-entries = ["a"]
+entries = ["k"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.argument.limit]
@@ -382,6 +382,7 @@ shape = { type = "integer", min = 1, max = 3 }
 default = 2
 [ritual.summon.a]
 command = ["sh", "-c", "exit 1"]
+when = { producer = "k", outcome = "enough" }
 outcomes.go = { exit = 0 }
 outcomes.stop = { exit = 1 }
 [ritual.summon.l]
@@ -394,8 +395,16 @@ command = ["true"]
 after = ["l"]
 outcomes.more = { exit = 10 }
 outcomes.enough = { exit = 0 }
+[ritual.summon.k]
+command = ["true"]
+max_visits = { from = "invocation.limit" }
+again = { producer = "k", outcome = "more" }
+outcomes.more = { exit = 10 }
+outcomes.enough = { exit = 0 }
 "#;
     awaken(project.path(), text).expect("the run executes");
+    let (entered, _) = why_summon(project.path(), "k");
+    assert_eq!(only_branch(&entered)["scopes"][0]["scope"], "k#1");
     let (payload, rendered) = why_summon(project.path(), "m");
     let branch = only_branch(&payload);
     assert_eq!(branch["scopes"], serde_json::json!([]));
