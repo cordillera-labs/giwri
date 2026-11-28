@@ -139,6 +139,7 @@ fn admission_code(code: ConsumerRefusalCode) -> &'static str {
         ConsumerRefusalCode::EffectfulExactReuse => "effectful_exact_reuse",
         ConsumerRefusalCode::DuplicateInput => "duplicate_input",
         ConsumerRefusalCode::DeclaredScopeConflict => "declared_scope_conflict",
+        ConsumerRefusalCode::OverlappingInputTargets => "overlapping_input_targets",
         ConsumerRefusalCode::InvalidBoundary => "invalid_boundary",
         ConsumerRefusalCode::InvalidEntry => "invalid_entry",
         ConsumerRefusalCode::InvalidExpansion => "invalid_expansion",
@@ -727,6 +728,10 @@ mod tests {
             (
                 ConsumerRefusalCode::DeclaredScopeConflict,
                 "declared_scope_conflict",
+            ),
+            (
+                ConsumerRefusalCode::OverlappingInputTargets,
+                "overlapping_input_targets",
             ),
             (ConsumerRefusalCode::InvalidBoundary, "invalid_boundary"),
             (ConsumerRefusalCode::InvalidEntry, "invalid_entry"),

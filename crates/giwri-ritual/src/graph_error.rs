@@ -42,6 +42,16 @@ pub enum GraphErrorKind {
     /// node is the whole of the comparison: a trailing slash is inert, so
     /// `/x` and `/x/` reach this the same way two identical spellings do.
     ContradictoryScopes { path: ViewPath, declared_at: String },
+    /// Two inputs of one Summon name the same node of the view, or one names
+    /// a node beneath the other's. Incoming values must have disjoint
+    /// targets; `witness` is the canonical node both describe.
+    OverlappingInputTargets {
+        input: usize,
+        target: ViewPath,
+        earlier_input: usize,
+        earlier_target: ViewPath,
+        witness: String,
+    },
     /// A narrower scope cannot refine the broader one it sits inside.
     IncoherentRefinement {
         broad: BindingKind,
@@ -69,6 +79,16 @@ impl fmt::Display for GraphErrorKind {
             Self::ContradictoryScopes { path, declared_at } => write!(
                 f,
                 "'{path}' is already declared at {declared_at}; equal scopes are contradictions rather than priorities"
+            ),
+            Self::OverlappingInputTargets {
+                input,
+                target,
+                earlier_input,
+                earlier_target,
+                witness,
+            } => write!(
+                f,
+                "input[{input}] target {target} overlaps input[{earlier_input}] target {earlier_target} at {witness}; the inputs of one Summon must have disjoint targets"
             ),
             Self::IncoherentRefinement {
                 broad,
@@ -187,6 +207,19 @@ mod tests {
                 concat!(
                     "'/app/src/' is already declared at ritual.summon.build.binding[0].path; ",
                     "equal scopes are contradictions rather than priorities"
+                ),
+            ),
+            (
+                GraphErrorKind::OverlappingInputTargets {
+                    input: 1,
+                    target: ViewPath::new("/in/a/").unwrap(),
+                    earlier_input: 0,
+                    earlier_target: ViewPath::new("/in/a").unwrap(),
+                    witness: "/in/a".to_owned(),
+                },
+                concat!(
+                    "input[1] target /in/a/ overlaps input[0] target /in/a at /in/a; ",
+                    "the inputs of one Summon must have disjoint targets"
                 ),
             ),
             (

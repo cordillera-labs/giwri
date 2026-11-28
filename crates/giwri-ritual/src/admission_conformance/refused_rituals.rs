@@ -317,6 +317,242 @@ fn inputs_and_bindings_may_not_overlap() {
     );
 }
 
+/// One materialized input, as an `input` array element.
+fn into(source: &str, target: &str, extra: &str) -> String {
+    format!("{{ from = \"{source}\", target = \"{target}\", access = \"read\"{extra} }}")
+}
+
+fn inputs(entries: &[String]) -> String {
+    format!("input = [{}]\n", entries.join(", "))
+}
+
+/// The two producers every overlap case below reads from.
+fn producers() -> String {
+    [
+        summon("a", FILE),
+        summon("c", &format!("after = [\"a\"]\n{FILE}")),
+    ]
+    .concat()
+}
+
+/// Two incoming values of one Summon must land on disjoint targets. Overlap is
+/// decided from the declared targets alone, so identical and nested targets
+/// are refused whichever is authored first, located at the second.
+#[test]
+fn two_inputs_may_not_share_or_nest_a_target() {
+    for (first, second) in [
+        ("/in/x", "/in/x"),
+        ("/in/x", "/in/x/"),
+        ("/in/", "/in/x"),
+        ("/in/x/y", "/in"),
+        ("/", "/in/x"),
+    ] {
+        assert_refused(
+            Code::OverlappingInputTargets,
+            "ritual.summon.b.input[1].target",
+            &[
+                &producers(),
+                &summon(
+                    "b",
+                    &inputs(&[into("a.f", first, ""), into("c.f", second, "")]),
+                ),
+            ],
+        );
+    }
+}
+
+/// The refusal names both inputs and the node they meet at.
+#[test]
+fn an_overlap_refusal_names_both_inputs_and_the_witness_path() {
+    let source = format!(
+        "{HEAD}{}{}",
+        producers(),
+        summon(
+            "b",
+            &inputs(&[
+                into("a.f", "/in/", ""),
+                into("project.capture", "/elsewhere", ""),
+                into("c.f", "/in/c/f", ""),
+            ]),
+        )
+    );
+    let refusal = validate(&source).unwrap_err();
+    assert_eq!(refusal.code(), Code::OverlappingInputTargets);
+    assert_eq!(refusal.location(), "ritual.summon.b.input[2].target");
+    assert_eq!(
+        refusal.message(),
+        "input[2] target /in/c/f overlaps input[0] target /in/ at /in/c/f; \
+         the inputs of one Summon must have disjoint targets"
+    );
+}
+
+/// Neither optionality nor an admission alternative that would leave one of
+/// the two absent makes an overlap acceptable: some admission could bind both,
+/// and the rule is decided without asking which.
+#[test]
+fn overlap_is_refused_whatever_alternative_or_optionality_selects() {
+    let either = "when = { any = [{ producer = \"a\", disposition = \"resolved\" }, { producer = \"c\", disposition = \"resolved\" }] }\n";
+    for (first, second) in [
+        (", optional = true", ", optional = true"),
+        ("", ", optional = true"),
+        (", optional = true", ""),
+    ] {
+        assert_refused(
+            Code::OverlappingInputTargets,
+            "ritual.summon.b.input[1].target",
+            &[
+                &producers(),
+                &summon(
+                    "b",
+                    &format!(
+                        "{either}{}",
+                        inputs(&[into("a.f", "/in/v", first), into("c.f", "/in/v/w", second)])
+                    ),
+                ),
+            ],
+        );
+    }
+    // Two guards on exclusive outcomes of one classifier never both select,
+    // and they are refused all the same: exclusivity is the analysis's to
+    // decide, and the target rule asks for none.
+    let guarded =
+        |outcome: &str| format!(", when = {{ producer = \"g\", outcome = \"{outcome}\" }}");
+    assert_refused(
+        Code::OverlappingInputTargets,
+        "ritual.summon.b.input[1].target",
+        &[
+            &producers(),
+            &summon("g", &format!("after = [\"a\"]\n{GATE}")),
+            &summon(
+                "b",
+                &format!(
+                    "after = [\"g\", \"c\"]\n{}",
+                    inputs(&[
+                        into("a.f", "/in/r", &guarded("x")),
+                        into("c.f", "/in/r", &guarded("y")),
+                    ])
+                ),
+            ),
+        ],
+    );
+}
+
+/// One source fact read twice, at nested targets, is refused too: the
+/// simpler rule needs no proof that the two are the same fact. Read twice at
+/// one target it is the duplicate refused before any overlap is weighed.
+#[test]
+fn the_same_source_fact_at_overlapping_targets_is_refused() {
+    let evidence = "{ evidence-from = \"a.f\", target = \"/in/f/e\", access = \"read\" }";
+    for second in [into("a.f", "/in/f/g", ""), evidence.to_owned()] {
+        assert_refused(
+            Code::OverlappingInputTargets,
+            "ritual.summon.b.input[1].target",
+            &[
+                &producers(),
+                &summon("b", &inputs(&[into("a.f", "/in/f", ""), second])),
+            ],
+        );
+    }
+    assert_refused(
+        Code::DuplicateInput,
+        "ritual.summon.b.input[1]",
+        &[
+            &producers(),
+            &summon(
+                "b",
+                &inputs(&[into("a.f", "/in/f", ""), into("a.f", "/in/f", "")]),
+            ),
+        ],
+    );
+}
+
+/// A loop's carried state reaches the view through an ordinary input, so it
+/// is held to the same rule as every other value.
+#[test]
+fn loop_state_and_an_ordinary_input_may_not_overlap() {
+    let state = "state.s = { kind = \"file\", initial = \"c.f\", previous = \"b.f\" }\n";
+    let loop_entry = |reads: &str| {
+        summon(
+            "b",
+            &format!(
+                "{FILE}max_visits = {{ from = \"invocation.n\" }}\nagain = {{ producer = \"g\", outcome = \"x\" }}\n{state}{reads}"
+            ),
+        )
+    };
+    let gate = summon("g", &format!("after = [\"b\"]\n{GATE}"));
+    assert_refused(
+        Code::OverlappingInputTargets,
+        "ritual.summon.b.input[1].target",
+        &[
+            &producers(),
+            &loop_entry(&inputs(&[
+                into("b.state.s", "/in/s", ""),
+                into("a.f", "/in/s/a", ""),
+            ])),
+            &gate,
+        ],
+    );
+    assert_accepted(&[
+        &producers(),
+        &loop_entry(&inputs(&[
+            into("b.state.s", "/in/s", ""),
+            into("a.f", "/in/a", ""),
+        ])),
+        &gate,
+    ]);
+}
+
+/// An expansion template binds targets like any Summon, so its item and its
+/// other inputs are held to the same rule.
+#[test]
+fn a_template_input_may_not_overlap_the_expansion_item() {
+    let site = "[ritual.expansion.e]\ntemplate = \"t\"\ncollection = \"a.items\"\nkey = \"key\"\n";
+    let template = |target: &str| {
+        summon(
+            "t",
+            &inputs(&[
+                into("expansion.item", "/in/item", ""),
+                into("project.capture", target, ""),
+            ]),
+        )
+    };
+    let a = summon("a", ITEMS);
+    assert_refused(
+        Code::OverlappingInputTargets,
+        "ritual.summon.t.input[1].target",
+        &[&a, &template("/in"), site],
+    );
+    assert_accepted(&[&a, &template("/src"), site]);
+}
+
+/// Disjoint siblings are accepted, including names that share a text prefix,
+/// and an environment delivery has no view target to overlap anything.
+#[test]
+fn disjoint_targets_and_environment_deliveries_are_accepted() {
+    assert_accepted(&[
+        &producers(),
+        &summon(
+            "b",
+            &inputs(&[
+                into("a.f", "/in/a", ""),
+                into("c.f", "/in/ab", ""),
+                into("project.capture", "/in/b/c", ""),
+            ]),
+        ),
+    ]);
+    assert_accepted(&[
+        &producers(),
+        &summon(
+            "b",
+            &inputs(&[
+                into("a.f", "/in/n", ""),
+                "{ from = \"invocation.n\", env = \"IN\" }".to_owned(),
+                "{ from = \"invocation.n\", env = \"N\" }".to_owned(),
+            ]),
+        ),
+    ]);
+}
+
 /// Two bindings of one Summon compose only as their settled refinements
 /// allow, whichever is authored first.
 #[test]

@@ -293,11 +293,11 @@ fn check_declared_scopes(name: &Name, summon: &ConsumerSummon) -> Result<(), Con
         &summon.bindings,
     );
     check_scope_composition(&scopes).map_err(|error| {
-        ConsumerRefusal::new(
-            Code::DeclaredScopeConflict,
-            error.location(),
-            error.kind().to_string(),
-        )
+        let code = match error.kind() {
+            GraphErrorKind::OverlappingInputTargets { .. } => Code::OverlappingInputTargets,
+            _ => Code::DeclaredScopeConflict,
+        };
+        ConsumerRefusal::new(code, error.location(), error.kind().to_string())
     })
 }
 

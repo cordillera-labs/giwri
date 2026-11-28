@@ -13,6 +13,7 @@ pub enum ConsumerRefusalCode {
     EffectfulExactReuse,
     DuplicateInput,
     DeclaredScopeConflict,
+    OverlappingInputTargets,
     InvalidBoundary,
     InvalidEntry,
     InvalidExpansion,

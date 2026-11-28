@@ -92,11 +92,9 @@ pub(crate) struct DeclaredScope {
     path: ViewPath,
     kind: BindingKind,
     location: String,
-    /// Whether this scope is an immutable input projection rather than a
-    /// declaration of local binding authority. Input/input overlap is a
-    /// runtime coherence question because the exact immutable values are not
-    /// known during static graph validation.
-    is_input: bool,
+    /// The authored `input` index of an immutable input projection, or `None`
+    /// for a declaration of local binding authority.
+    input: Option<usize>,
 }
 
 /// The scopes of one Summon's deliveries and declared bindings.
@@ -112,7 +110,7 @@ pub(crate) fn delivery_scopes<'a>(
                 path: target.clone(),
                 kind: BindingKind::Read,
                 location: format!("ritual.summon.{name}.input[{index}].target"),
-                is_input: true,
+                input: Some(index),
             });
         }
     }
@@ -121,7 +119,7 @@ pub(crate) fn delivery_scopes<'a>(
             path: binding.path.clone(),
             kind: binding.kind,
             location: format!("ritual.summon.{name}.binding[{index}].path"),
-            is_input: false,
+            input: None,
         });
     }
     scopes
@@ -143,13 +141,25 @@ fn check_scope_pair(earlier: &DeclaredScope, later: &DeclaredScope) -> Result<()
         return Ok(());
     };
 
-    if earlier.is_input && later.is_input {
-        // Distinct immutable inputs are allowed to overlap. Their declared
-        // read authority is statically compatible; whether their exact values
-        // describe one coherent execution view is decided during Activation
-        // input resolution. Exact duplicate authored bindings were rejected
-        // earlier by `check_duplicate_inputs`.
-        return Ok(());
+    if let (Some(earlier_input), Some(input)) = (earlier.input, later.input) {
+        // Two incoming values may not describe one node of the view, whatever
+        // their sources, guards, or optionality: overlap is decided from the
+        // declared targets alone, so no value can turn it into a runtime
+        // event. The witness is the narrower target, the node both describe.
+        let witness = match overlap {
+            Containment::Equal | Containment::Contains => &later.path,
+            Containment::ContainedBy => &earlier.path,
+        };
+        return Err(GraphError::new(
+            later.location.clone(),
+            GraphErrorKind::OverlappingInputTargets {
+                input,
+                target: later.path.clone(),
+                earlier_input,
+                earlier_target: earlier.path.clone(),
+                witness: witness.as_node().to_owned(),
+            },
+        ));
     }
 
     let (broad, narrow) = match overlap {
