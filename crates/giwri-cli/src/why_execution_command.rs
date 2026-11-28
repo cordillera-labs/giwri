@@ -3642,7 +3642,7 @@ mod tests {
         sound
     }
 
-    fn recorded_with_invocation_argument() -> (TempDir, Recorded) {
+    fn recorded_with_invocation_argument() -> (TempDir, Reopened) {
         const WITH_ARGUMENT: &str = concat!(
             "giwri_schema = \"0.6.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\n",
@@ -3684,8 +3684,39 @@ mod tests {
     }
 
     /// Reopens the project and reads back everything it recorded.
-    fn reopen(root: &Path) -> Recorded {
-        Recorded::read("test", &held(root)).expect("a project this test itself wrote is readable")
+    /// A project's history together with the anchor it was read through.
+    ///
+    /// `Recorded` keeps reading its store through the anchor's descriptor
+    /// path, which names nothing once the anchor is dropped — and names some
+    /// other file once its descriptor number is reused. Fields drop in
+    /// declaration order, so the history goes before its anchor.
+    struct Reopened {
+        recorded: Recorded,
+        _anchor: ProjectAnchor,
+    }
+
+    impl std::ops::Deref for Reopened {
+        type Target = Recorded;
+
+        fn deref(&self) -> &Recorded {
+            &self.recorded
+        }
+    }
+
+    impl std::ops::DerefMut for Reopened {
+        fn deref_mut(&mut self) -> &mut Recorded {
+            &mut self.recorded
+        }
+    }
+
+    fn reopen(root: &Path) -> Reopened {
+        let anchor = held(root);
+        let recorded =
+            Recorded::read("test", &anchor).expect("a project this test itself wrote is readable");
+        Reopened {
+            recorded,
+            _anchor: anchor,
+        }
     }
 
     fn assert_timestamp(observed_at_utc_ms: Option<i64>, clock_quality: Option<&str>) {
@@ -6988,6 +7019,28 @@ mod tests {
             .len(),
             0
         );
+    }
+
+    /// A `Recorded` reads its store through the descriptor path of the anchor
+    /// it was opened by, so the anchor must outlive it. Opening a regular file
+    /// right after `reopen` takes the lowest free descriptor — the anchor's,
+    /// had it been dropped — and a later read through a dropped anchor would
+    /// then fail with `Not a directory` rather than load what is preserved.
+    #[test]
+    fn a_reopened_history_reads_through_its_own_anchor() {
+        let (root, recorded) = recorded_with_invocation_argument();
+        let squatter = fs::File::open(root.path().join("r.toml")).unwrap();
+
+        let arguments = load_graph_instance_invocation_arguments(
+            &recorded,
+            Some(&recorded.invocation_values[0]),
+            RecordedQuestion::GraphInstance.location(),
+        )
+        .unwrap();
+
+        drop(squatter);
+        assert_eq!(arguments.len(), 1);
+        assert_eq!(arguments[0].json, "\"west\"");
     }
 
     #[test]
