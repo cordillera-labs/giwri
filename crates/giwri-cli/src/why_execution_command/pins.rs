@@ -272,7 +272,7 @@ mod tests {
             .map(|input| input.position)
             .collect();
         assert_eq!(positions, [0, 1, 2]);
-        assert!(pins.backward(&other).is_empty());
-        assert!(pins.backward("activation:unadmitted").is_empty());
+        assert_eq!(pins.backward(&other).len(), 0);
+        assert_eq!(pins.backward("activation:unadmitted").len(), 0);
     }
 }

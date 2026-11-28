@@ -660,7 +660,7 @@ fn each_claimant_is_found_by_its_summon_and_scope() {
     let looped = run(RETRY, &[2], |_, _| resolved(&["retry"], &[]));
     for run in [interrupted, looped] {
         let frontier = frontier_of(&run, &[]);
-        assert!(!frontier.claimants.is_empty());
+        assert_ne!(frontier.claimants.len(), 0);
         for claimant in &frontier.claimants {
             assert_eq!(
                 frontier.claimant(claimant.node, &claimant.scope),

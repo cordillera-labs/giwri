@@ -1329,7 +1329,7 @@ fn a_neighbourhood_of_a_recorded_identity_is_a_usage_error() {
         &mut stderr,
     );
     assert_eq!(code, ExitCode::from(2));
-    assert!(stdout.is_empty());
+    assert_eq!(stdout.len(), 0);
     assert!(
         String::from_utf8(stderr)
             .unwrap()

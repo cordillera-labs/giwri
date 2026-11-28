@@ -352,7 +352,7 @@ fn why_summon_agrees_with_reports_claimants() {
         .expect("the run executes");
         let (report, _) = reported(project.path());
         let claimants = report["outcome"]["claimants"].as_array().unwrap();
-        assert!(!claimants.is_empty());
+        assert_ne!(claimants.len(), 0);
         for claimant in claimants {
             let summon = claimant["summon"].as_str().unwrap();
             let (payload, _) = why_summon(project.path(), summon);
@@ -1568,7 +1568,7 @@ fn a_trace_reads_through_a_group_result_to_its_members() {
             .collect()
     );
     let one = activations(project.path(), "one")[0];
-    assert!(node(&payload, one)["steps"].as_array().unwrap().is_empty());
+    assert_eq!(node(&payload, one)["steps"].as_array().unwrap().len(), 0);
     assert!(text.contains("reviewers.members: member"), "{text}");
     let (fact, _) = why_fact(project.path(), &result.id().to_string());
     assert_eq!(fact["of"], "reviewers");
