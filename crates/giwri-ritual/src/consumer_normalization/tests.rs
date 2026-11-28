@@ -8,7 +8,7 @@ use giwri_grammar::ConsumerRitualDocument;
 
 /// One document that spells every member the record has, so each record
 /// branch is reached. It only has to parse: identity is taken before graph
-/// validation, exactly as on the producer-routed surface.
+/// validation.
 const KITCHEN: &str = r#"giwri_schema = "0.6.0"
 
 [ritual]
@@ -138,7 +138,7 @@ loop = { unhandled_exhaustion = true }
 "#;
 
 fn digest(text: &str) -> giwri_domain::ContentDigest {
-    DocumentIdentity::compute_consumer(text)
+    DocumentIdentity::compute(text)
         .unwrap_or_else(|error| panic!("{error}\n{text}"))
         .0
         .normalized_definition()
@@ -185,7 +185,7 @@ fn the_kitchen_fixture_parses_and_records_every_declared_construct() {
 /// set-valued list change the snapshot and nothing else.
 #[test]
 fn representation_choices_change_the_snapshot_but_not_the_normalized_definition() {
-    let baseline = DocumentIdentity::compute_consumer(KITCHEN).unwrap().0;
+    let baseline = DocumentIdentity::compute(KITCHEN).unwrap().0;
     let restyled = [
         // A comment and blank lines.
         replaced(KITCHEN, "[ritual]\n", "# the bones remember\n\n[ritual]\n\n"),
@@ -251,7 +251,7 @@ fn representation_choices_change_the_snapshot_but_not_the_normalized_definition(
         ),
     ];
     for text in &restyled {
-        let identity = DocumentIdentity::compute_consumer(text).unwrap().0;
+        let identity = DocumentIdentity::compute(text).unwrap().0;
         assert_eq!(
             identity.normalized_definition(),
             baseline.normalized_definition(),
@@ -260,7 +260,7 @@ fn representation_choices_change_the_snapshot_but_not_the_normalized_definition(
     }
     let commented = &restyled[0];
     assert_ne!(
-        DocumentIdentity::compute_consumer(commented)
+        DocumentIdentity::compute(commented)
             .unwrap()
             .0
             .definition_text(),
@@ -381,14 +381,14 @@ fn every_semantic_edit_changes_the_normalized_definition() {
     }
 }
 
-/// The fault overlay and metadata are their own domains, as on 0.5.1
-/// (DB-INV-02, DB-INV-04).
+/// The fault overlay and metadata are their own domains (DB-INV-02,
+/// DB-INV-04).
 #[test]
 fn the_fault_overlay_and_metadata_do_not_reach_the_definition_identity() {
     let other_domains = format!(
         "{KITCHEN}\n[metadata]\nnote = \"x\"\n\n[fault_overlay]\nroot_seed = \"b7f2\"\nderivation = \"giwri-fault-prng-v1\"\n[[fault_overlay.rule]]\ntarget = \"fetch\"\nfamily = \"process-kill\"\nprobability = 0.5\n"
     );
-    let (identity, _) = DocumentIdentity::compute_consumer(&other_domains).unwrap();
+    let (identity, _) = DocumentIdentity::compute(&other_domains).unwrap();
     assert_eq!(identity.normalized_definition(), digest(KITCHEN));
     assert!(identity.normalized_fault_overlay().is_some());
     assert!(identity.normalized_run_metadata().is_some());
@@ -420,7 +420,7 @@ fn an_unrepresentable_count_threshold_is_refused_and_located() {
         let refused = normalized_consumer_ritual_record(&document).unwrap_err();
         assert_eq!(refused.location(), location);
         assert!(matches!(
-            DocumentIdentity::compute_consumer(&text),
+            DocumentIdentity::compute(&text),
             Err(crate::IdentityError::Normalization(_))
         ));
     }

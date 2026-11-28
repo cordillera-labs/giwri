@@ -12,9 +12,9 @@
 //! `ambiguous_retry`, `runtime`, `timeout`, `diagnostic_capture`, `binding`,
 //! `slots`). Only the consumer-side declarations are new here.
 //!
-//! The record carries the consumer Ritual domain's own surface version
-//! (`ritual_schema`), so a 0.6 record can never share bytes, and therefore
-//! never share an identity, with a 0.5.1 record.
+//! The record carries the Ritual domain's own surface version
+//! (`ritual_schema`), so a record of another surface version can never share
+//! bytes, and therefore never share an identity, with one of this version.
 //!
 //! # What is a set
 //!
@@ -38,15 +38,15 @@
 //! acknowledgements change no admission, but they are authored statements
 //! about the definition and change the static topology document, which this
 //! digest identifies (plan §7.4). The fault overlay and metadata are other
-//! domains with their own identities, exactly as on 0.5.1.
+//! domains with their own identities.
 
+use crate::condition_normalization::{attempt_record, detail_record, exact_comparison_record};
 use crate::declaration_normalization::normalized_max_visits_record;
 use crate::document_normalization::{
-    NormalizationError, NormalizationErrorKind, PathSpelling, ProcessContract, RitualHead,
-    canonical_set, expansion_site_members, gather_members, member, names, process_contract_members,
+    NormalizationError, NormalizationErrorKind, ProcessContract, RitualHead, canonical_set,
+    expansion_site_members, gather_members, member, names, process_contract_members,
     push_keyed_constructs, push_unless_empty, ritual_head_members,
 };
-use crate::route_normalization::{attempt_record, detail_record, exact_comparison_record};
 use giwri_domain::CanonicalJson;
 use giwri_grammar::{
     Acknowledged, AdmissionAtom, AdmissionPredicate, CohortOutcome, CohortThreshold,
@@ -62,7 +62,6 @@ use giwri_grammar::{
 /// Returns [`NormalizationError`] locating a cohort count threshold outside
 /// the exactly representable integer range, the one authored value of this
 /// surface with no canonical JSON form.
-// clone-accepted: the two surfaces' Ritual types are distinct structs, so each record names the head fields they share in one literal; the members themselves are built once, by ritual_head_members.
 pub fn normalized_consumer_ritual_record(
     document: &ConsumerRitualDocument,
 ) -> Result<CanonicalJson, NormalizationError> {
@@ -76,7 +75,12 @@ pub fn normalized_consumer_ritual_record(
         arguments: &ritual.arguments,
         runtimes: &ritual.runtimes,
     });
-    push_keyed_constructs(&mut members, "summon", &ritual.summons, summon_record);
+    push_keyed_constructs(
+        &mut members,
+        crate::record_members::SUMMON,
+        &ritual.summons,
+        summon_record,
+    );
     push_keyed_constructs(
         &mut members,
         "expansion",
@@ -185,7 +189,7 @@ fn input_record(input: &ConsumerInput) -> CanonicalJson {
         InputDelivery::Materialized { target, access } => {
             members.push(member(
                 "target",
-                CanonicalJson::string(PathSpelling::Authored.of(target)),
+                CanonicalJson::string(target.to_authored()),
             ));
             members.push(member("access", CanonicalJson::string(access.keyword())));
         }

@@ -1,8 +1,8 @@
 //! Conditions, as the topology spells and orders them.
 
 use super::{TopologyCondition, TopologyTest};
+use crate::condition_normalization::{attempt_record, detail_record, exact_comparison_record};
 use crate::document_normalization::member;
-use crate::route_normalization::{attempt_record, detail_record, exact_comparison_record};
 use crate::{AdmissionCondition, ConsumerGraphNode};
 use giwri_domain::CanonicalJson;
 

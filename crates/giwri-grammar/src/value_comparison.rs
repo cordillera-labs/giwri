@@ -1,15 +1,15 @@
-//! Closed scalar comparison operators for unordered route predicates.
+//! Closed scalar comparison operators for consumer-declared value tests.
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::json_shape::JsonShape;
 use crate::reader::{Result, TableReader, ValueReader};
-use crate::vocabulary::ritual_document::route_comparison;
+use crate::vocabulary::ritual_document::value_comparison;
 use giwri_domain::CanonicalJson;
 use std::collections::BTreeMap;
 
 /// One statically checked operation over a required scalar JSON value.
 #[derive(Debug, Clone, PartialEq)]
-pub enum RouteComparison {
+pub enum ValueComparison {
     Eq(CanonicalJson),
     In(Vec<CanonicalJson>),
     Lt(i64),
@@ -20,7 +20,7 @@ pub enum RouteComparison {
 
 // CanonicalJson contains only finite numbers, so its PartialEq is reflexive
 // even though its internal representation cannot derive Eq over f64.
-impl Eq for RouteComparison {}
+impl Eq for ValueComparison {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ScalarType {
@@ -54,7 +54,7 @@ fn scalar_type(value: &CanonicalJson) -> Option<ScalarType> {
     }
 }
 
-impl RouteComparison {
+impl ValueComparison {
     /// Whether the declared scalar shape can satisfy this comparison without
     /// coercion. Opaque JSON and objects cannot be predicate operands.
     #[must_use]
@@ -109,18 +109,18 @@ impl RouteComparison {
         value: &ValueReader<'_>,
     ) -> Result<Self> {
         let candidates = [
-            (route_comparison::EQ, ComparisonOperator::Eq),
-            (route_comparison::IN, ComparisonOperator::In),
-            (route_comparison::LT, ComparisonOperator::Lt),
-            (route_comparison::LE, ComparisonOperator::Le),
-            (route_comparison::GT, ComparisonOperator::Gt),
-            (route_comparison::GE, ComparisonOperator::Ge),
+            (value_comparison::EQ, ComparisonOperator::Eq),
+            (value_comparison::IN, ComparisonOperator::In),
+            (value_comparison::LT, ComparisonOperator::Lt),
+            (value_comparison::LE, ComparisonOperator::Le),
+            (value_comparison::GT, ComparisonOperator::Gt),
+            (value_comparison::GE, ComparisonOperator::Ge),
         ]
         .into_iter()
         .filter_map(|(key, operator)| reader.optional(key).map(|entry| (operator, entry)))
         .collect::<Vec<_>>();
         let [(operator, entry)] = candidates.as_slice() else {
-            return Err(value.error(DefinitionErrorKind::InvalidRouteComparison(
+            return Err(value.error(DefinitionErrorKind::InvalidValueComparison(
                 "exactly one of eq, in, lt, le, gt, or ge is required".to_owned(),
             )));
         };
@@ -128,7 +128,7 @@ impl RouteComparison {
             ComparisonOperator::Eq => {
                 let literal = entry.canonical_json()?;
                 if scalar_type(&literal).is_none() {
-                    return Err(entry.error(DefinitionErrorKind::InvalidRouteComparison(
+                    return Err(entry.error(DefinitionErrorKind::InvalidValueComparison(
                         "eq requires a JSON scalar".to_owned(),
                     )));
                 }
@@ -140,12 +140,12 @@ impl RouteComparison {
                 for candidate in entry.non_empty_array()? {
                     let literal = candidate.canonical_json()?;
                     let kind = scalar_type(&literal).ok_or_else(|| {
-                        candidate.error(DefinitionErrorKind::InvalidRouteComparison(
+                        candidate.error(DefinitionErrorKind::InvalidValueComparison(
                             "in requires JSON scalars".to_owned(),
                         ))
                     })?;
                     if expected.is_some_and(|expected| expected != kind) {
-                        return Err(candidate.error(DefinitionErrorKind::InvalidRouteComparison(
+                        return Err(candidate.error(DefinitionErrorKind::InvalidValueComparison(
                             "in literals must all have the same JSON scalar type".to_owned(),
                         )));
                     }
@@ -165,7 +165,7 @@ impl RouteComparison {
 fn parse_ordering(entry: &ValueReader<'_>) -> Result<i64> {
     let threshold = entry.integer()?;
     CanonicalJson::exact_integer(threshold).map_err(|error| {
-        entry.error(DefinitionErrorKind::InvalidRouteComparison(
+        entry.error(DefinitionErrorKind::InvalidValueComparison(
             error.to_string(),
         ))
     })?;
@@ -186,9 +186,9 @@ fn scalar_shape(shape: &JsonShape) -> bool {
 mod tests {
     use super::*;
 
-    fn parse(text: &str) -> std::result::Result<RouteComparison, DefinitionError> {
+    fn parse(text: &str) -> std::result::Result<ValueComparison, DefinitionError> {
         let table = toml::Value::Table(toml::from_str(text).unwrap());
-        RouteComparison::from_authored(&table, "ritual.summon.decide.route[0].when")
+        ValueComparison::from_authored(&table, "ritual.summon.decide.when")
     }
 
     #[test]
@@ -225,9 +225,9 @@ mod tests {
     fn equality_is_scalar_and_ordering_is_exact_integer_only() {
         assert_eq!(
             parse("eq = true").unwrap(),
-            RouteComparison::Eq(CanonicalJson::boolean(true))
+            ValueComparison::Eq(CanonicalJson::boolean(true))
         );
-        assert_eq!(parse("ge = 80").unwrap(), RouteComparison::Ge(80));
+        assert_eq!(parse("ge = 80").unwrap(), ValueComparison::Ge(80));
         for text in [
             "eq = [1]",
             "lt = 1.5",
@@ -255,15 +255,15 @@ mod tests {
 
     #[test]
     fn every_scalar_literal_and_ordering_operator_has_a_closed_parse_path() {
-        assert!(matches!(parse("eq = 7").unwrap(), RouteComparison::Eq(_)));
+        assert!(matches!(parse("eq = 7").unwrap(), ValueComparison::Eq(_)));
         assert!(matches!(
             parse("eq = 'done'").unwrap(),
-            RouteComparison::Eq(_)
+            ValueComparison::Eq(_)
         ));
-        assert!(matches!(parse("lt = 2").unwrap(), RouteComparison::Lt(2)));
-        assert!(matches!(parse("le = 2").unwrap(), RouteComparison::Le(2)));
-        assert!(matches!(parse("gt = 2").unwrap(), RouteComparison::Gt(2)));
-        assert!(matches!(parse("ge = 2").unwrap(), RouteComparison::Ge(2)));
+        assert!(matches!(parse("lt = 2").unwrap(), ValueComparison::Lt(2)));
+        assert!(matches!(parse("le = 2").unwrap(), ValueComparison::Le(2)));
+        assert!(matches!(parse("gt = 2").unwrap(), ValueComparison::Gt(2)));
+        assert!(matches!(parse("ge = 2").unwrap(), ValueComparison::Ge(2)));
         assert!(
             parse("in = [true, false]")
                 .unwrap()

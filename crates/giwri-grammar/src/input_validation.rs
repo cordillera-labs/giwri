@@ -1,6 +1,6 @@
 //! Static validation of the delivery destinations declared by typed inputs.
 //!
-//! Parsing one [`TypedInput`] establishes that it has one valid source and one
+//! Parsing one [`ConsumerInput`] establishes that it has one valid source and one
 //! valid destination. This module checks how those destinations compose for a
 //! Waking, without resolving values or touching a filesystem. Runtime-owned
 //! destinations are read from the selected [`RuntimeDefinition`]; other names
@@ -10,7 +10,6 @@
 use crate::path_overlap::{Containment, containment};
 use crate::{
     ConsumerInput, EnvironmentVariableName, InputDelivery, RuntimeDefinition, SecretDelivery,
-    TypedInput,
 };
 use std::fmt;
 
@@ -119,22 +118,6 @@ impl std::error::Error for TypedInputDeliveryError {}
 /// Returns the first contradiction in input order, located by its input
 /// index. This function is deterministic and performs no value resolution or
 /// filesystem access.
-// clone-accepted: the historical typed-input entrypoint retains its source type while delegating all shared delivery checks to the private validator.
-pub fn validate_typed_input_deliveries(
-    inputs: &[TypedInput],
-    runtime: &RuntimeDefinition,
-    engine_owned_environment: &[EnvironmentVariableName],
-) -> Result<(), TypedInputDeliveryError> {
-    let deliveries: Vec<_> = inputs.iter().map(|input| &input.delivery).collect();
-    validate_deliveries(&deliveries, runtime, engine_owned_environment)
-}
-
-/// Apply the same destination checks to consumer-declared inputs.
-///
-/// # Errors
-///
-/// Returns the first conflicting input destination.
-// clone-accepted: consumer inputs have a distinct guard/source type; only their common delivery projections are shared with the historical validation path.
 pub fn validate_consumer_input_deliveries(
     inputs: &[ConsumerInput],
     runtime: &RuntimeDefinition,
@@ -234,13 +217,19 @@ fn runtime_secret_environment_names(runtime: &RuntimeDefinition) -> Vec<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{InputValueSource, Name, SecretFileName, SecretRequirement, ValueSource, ViewPath};
+    use crate::{
+        AdmissionValuePath, ConsumerInputSource, Name, SecretFileName, SecretRequirement, ViewPath,
+    };
     use std::collections::BTreeMap;
 
-    fn input(delivery: InputDelivery) -> TypedInput {
-        TypedInput {
-            source: InputValueSource::Semantic(ValueSource::parse("visit.plan").unwrap()),
+    fn input(delivery: InputDelivery) -> ConsumerInput {
+        ConsumerInput {
+            source: ConsumerInputSource::Semantic(
+                AdmissionValuePath::parse("review.plan").unwrap(),
+            ),
             delivery,
+            optional_declared: None,
+            when: None,
         }
     }
 
@@ -269,7 +258,7 @@ mod tests {
     fn environment_input_names_are_unique_and_do_not_shadow_runtime_values() {
         let inputs = [input(environment("TOKEN")), input(environment("TOKEN"))];
         assert_eq!(
-            validate_typed_input_deliveries(&inputs, &RuntimeDefinition::default(), &[]),
+            validate_consumer_input_deliveries(&inputs, &RuntimeDefinition::default(), &[]),
             Err(TypedInputDeliveryError::DuplicateEnvironmentTarget {
                 input_index: 1,
                 earlier_input_index: 0,
@@ -282,7 +271,7 @@ mod tests {
             ..RuntimeDefinition::default()
         };
         assert_eq!(
-            validate_typed_input_deliveries(&[input(environment("TOKEN"))], &runtime, &[]),
+            validate_consumer_input_deliveries(&[input(environment("TOKEN"))], &runtime, &[]),
             Err(TypedInputDeliveryError::RuntimeEnvironmentCollision {
                 input_index: 0,
                 target: "TOKEN".to_owned(),
@@ -295,9 +284,12 @@ mod tests {
         let secret_runtime = runtime_with_secret(SecretDelivery::Environment(
             EnvironmentVariableName::new("TOKEN").unwrap(),
         ));
-        let secret_collision =
-            validate_typed_input_deliveries(&[input(environment("TOKEN"))], &secret_runtime, &[])
-                .unwrap_err();
+        let secret_collision = validate_consumer_input_deliveries(
+            &[input(environment("TOKEN"))],
+            &secret_runtime,
+            &[],
+        )
+        .unwrap_err();
         assert!(matches!(
             &secret_collision,
             TypedInputDeliveryError::RuntimeSecretDeliveryCollision { input_index: 0, .. }
@@ -311,7 +303,7 @@ mod tests {
         let file_runtime =
             runtime_with_secret(SecretDelivery::File(SecretFileName::new("token").unwrap()));
         assert!(matches!(
-            validate_typed_input_deliveries(
+            validate_consumer_input_deliveries(
                 &[input(environment("GIWRI_SECRET_FILE_TOKEN"))],
                 &file_runtime,
                 &[]
@@ -319,7 +311,7 @@ mod tests {
             Err(TypedInputDeliveryError::RuntimeSecretDeliveryCollision { input_index: 0, .. })
         ));
 
-        let engine_collision = validate_typed_input_deliveries(
+        let engine_collision = validate_consumer_input_deliveries(
             &[input(environment("GIWRI_SCOPE_WORK"))],
             &RuntimeDefinition::default(),
             &[EnvironmentVariableName::new("GIWRI_SCOPE_WORK").unwrap()],
@@ -340,7 +332,7 @@ mod tests {
     fn materialized_targets_reject_equal_nodes_and_defer_nested_value_coherence() {
         let equal = [input(materialized("/in/")), input(materialized("/in"))];
         assert!(matches!(
-            validate_typed_input_deliveries(&equal, &RuntimeDefinition::default(), &[]),
+            validate_consumer_input_deliveries(&equal, &RuntimeDefinition::default(), &[]),
             Err(TypedInputDeliveryError::DuplicateMaterializedTarget {
                 input_index: 1,
                 earlier_input_index: 0,
@@ -352,8 +344,9 @@ mod tests {
             input(materialized("/in")),
             input(materialized("/in/")),
         ];
-        let duplicate = validate_typed_input_deliveries(&mixed, &RuntimeDefinition::default(), &[])
-            .unwrap_err();
+        let duplicate =
+            validate_consumer_input_deliveries(&mixed, &RuntimeDefinition::default(), &[])
+                .unwrap_err();
         assert_eq!(duplicate.input_index(), 2);
         assert_eq!(
             duplicate.to_string(),
@@ -362,21 +355,21 @@ mod tests {
 
         let nested = [input(materialized("/in")), input(materialized("/in/file"))];
         assert_eq!(
-            validate_typed_input_deliveries(&nested, &RuntimeDefinition::default(), &[]),
+            validate_consumer_input_deliveries(&nested, &RuntimeDefinition::default(), &[]),
             Ok(()),
             "overlapping immutable values are resolved by runtime value coherence"
         );
 
         let neighbors = [input(materialized("/in")), input(materialized("/inside"))];
         assert_eq!(
-            validate_typed_input_deliveries(&neighbors, &RuntimeDefinition::default(), &[]),
+            validate_consumer_input_deliveries(&neighbors, &RuntimeDefinition::default(), &[]),
             Ok(())
         );
     }
 
     #[test]
     fn delivery_errors_keep_the_later_input_index_and_a_stable_explanation() {
-        let error = validate_typed_input_deliveries(
+        let error = validate_consumer_input_deliveries(
             &[input(environment("TOKEN")), input(environment("TOKEN"))],
             &RuntimeDefinition::default(),
             &[],

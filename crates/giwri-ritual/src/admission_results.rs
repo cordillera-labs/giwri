@@ -13,8 +13,8 @@ use giwri_domain::{
     SetupStep, UnavailableReason,
 };
 use giwri_grammar::{
-    AdmissionValueSource, BoundarySummon, ConsumerRitual, ConsumerSummon, GateSelector, JsonShape,
-    Name, RouteAttempt, RouteComparison, RouteDetail, RouteDetailEvidence,
+    AdmissionValueSource, AttemptTest, BoundarySummon, ConsumerRitual, ConsumerSummon,
+    DetailEvidence, DetailTest, GateSelector, JsonShape, Name, ValueComparison,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -328,7 +328,7 @@ fn resolved_results(
                     ),
                     AdmissionCondition::Disposition {
                         disposition: Disposition::Resolved,
-                        attempt: Some(RouteAttempt::Exited(code)),
+                        attempt: Some(AttemptTest::Exited(code)),
                         ..
                     } => *code == exit,
                     _ => false,
@@ -350,7 +350,7 @@ fn resolved_results(
 struct ValuePattern(BTreeMap<(Name, Vec<Name>), CanonicalJson>);
 
 impl ValuePattern {
-    fn holds(&self, slot: &Name, fields: &[Name], comparison: &RouteComparison) -> bool {
+    fn holds(&self, slot: &Name, fields: &[Name], comparison: &ValueComparison) -> bool {
         self.0
             .get(&(slot.clone(), fields.to_vec()))
             .is_some_and(|value| comparison.accepts(value))
@@ -362,7 +362,7 @@ fn value_patterns(
     summon: &ConsumerSummon,
     tests: &[AdmissionCondition],
 ) -> Result<Vec<ValuePattern>, ResultAlphabetError> {
-    let mut comparisons: BTreeMap<(Name, Vec<Name>), Vec<&RouteComparison>> = BTreeMap::new();
+    let mut comparisons: BTreeMap<(Name, Vec<Name>), Vec<&ValueComparison>> = BTreeMap::new();
     for outcome in summon.control.outcomes.iter().flat_map(BTreeMap::values) {
         if let GateSelector::Value { path, comparison } = &outcome.selector {
             comparisons
@@ -420,18 +420,18 @@ fn value_patterns(
 /// `None` when the shape is not a scalar.
 fn candidate_values(
     shape: &JsonShape,
-    comparisons: &[&RouteComparison],
+    comparisons: &[&ValueComparison],
 ) -> Option<Vec<CanonicalJson>> {
     let constants = || {
         comparisons
             .iter()
             .flat_map(|comparison| match comparison {
-                RouteComparison::Eq(value) => vec![value.clone()],
-                RouteComparison::In(values) => values.clone(),
-                RouteComparison::Lt(_)
-                | RouteComparison::Le(_)
-                | RouteComparison::Gt(_)
-                | RouteComparison::Ge(_) => Vec::new(),
+                ValueComparison::Eq(value) => vec![value.clone()],
+                ValueComparison::In(values) => values.clone(),
+                ValueComparison::Lt(_)
+                | ValueComparison::Le(_)
+                | ValueComparison::Gt(_)
+                | ValueComparison::Ge(_) => Vec::new(),
             })
             .collect::<Vec<_>>()
     };
@@ -469,11 +469,11 @@ fn candidate_values(
                 comparisons
                     .iter()
                     .filter_map(|comparison| match comparison {
-                        RouteComparison::Lt(value)
-                        | RouteComparison::Le(value)
-                        | RouteComparison::Gt(value)
-                        | RouteComparison::Ge(value) => Some(*value),
-                        RouteComparison::Eq(_) | RouteComparison::In(_) => None,
+                        ValueComparison::Lt(value)
+                        | ValueComparison::Le(value)
+                        | ValueComparison::Gt(value)
+                        | ValueComparison::Ge(value) => Some(*value),
+                        ValueComparison::Eq(_) | ValueComparison::In(_) => None,
                     }),
             );
             let around: BTreeSet<i64> = points
@@ -496,7 +496,7 @@ fn candidate_values(
 /// One failure as far as detail and attempt tests can tell.
 struct FailureClass {
     disposition: Disposition,
-    detail: Option<(DetailCode, Option<RouteDetailEvidence>)>,
+    detail: Option<(DetailCode, Option<DetailEvidence>)>,
     attempt: AttemptClass,
 }
 
@@ -504,7 +504,7 @@ struct FailureClass {
 enum AttemptClass {
     /// A physical outcome no test names.
     Unnamed,
-    Named(RouteAttempt),
+    Named(AttemptTest),
     NeverLaunched(PreLaunchReason),
 }
 
@@ -530,17 +530,17 @@ impl FailureClass {
             .collect()
     }
 
-    fn has_detail(&self, expected: &RouteDetail) -> bool {
+    fn has_detail(&self, expected: &DetailTest) -> bool {
         self.detail.as_ref().is_some_and(|(code, evidence)| {
             *code == expected.code
                 && (expected.evidence.is_none() || *evidence == expected.evidence)
         })
     }
 
-    fn has_attempt(&self, expected: RouteAttempt) -> bool {
+    fn has_attempt(&self, expected: AttemptTest) -> bool {
         match (&self.attempt, expected) {
             (AttemptClass::Named(actual), expected) => *actual == expected,
-            (AttemptClass::NeverLaunched(reason), RouteAttempt::NeverLaunched(expected)) => {
+            (AttemptClass::NeverLaunched(reason), AttemptTest::NeverLaunched(expected)) => {
                 expected.matches(*reason)
             }
             (AttemptClass::Unnamed | AttemptClass::NeverLaunched(_), _) => false,
@@ -603,7 +603,7 @@ fn failure_classes(
             }
         }
         match attempt {
-            Some(RouteAttempt::NeverLaunched(_)) => {
+            Some(AttemptTest::NeverLaunched(_)) => {
                 if !attempts
                     .iter()
                     .any(|class| matches!(class, AttemptClass::NeverLaunched(_)))

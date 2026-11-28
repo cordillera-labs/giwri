@@ -35,7 +35,7 @@
 //! Record keys mirror the authored key vocabulary (`ritual_schema`,
 //! `fault_overlay_schema`, `default-runtime`, `runtime`, `command`, `reuse`,
 //! `ambiguous_retry`, `timeout`, `input`, `binding`,
-//! `slots`, `policy`, `after`, `summon`, `expansion`, `gather`, `root_seed`,
+//! `slots`, `after`, `summon`, `expansion`, `gather`, `root_seed`,
 //! `derivation`, `rule`), so a record can be read against the surface it came
 //! from. A Summon's `runtime` is the name it selects, not a restatement of what
 //! that Runtime declares: the definition is recorded once, in the Ritual's own
@@ -45,7 +45,7 @@
 //!
 //! Object members are ordered by RFC 8785's rule — member names compared as
 //! UTF-16 code units — which covers every keyed map: `summon`, `expansion`,
-//! `gather`, `slots`, and `policy`.
+//! `gather`, `slots`, and `env`.
 //!
 //! Array order is decided per list, because RFC 8785 deliberately does not
 //! reorder arrays:
@@ -54,8 +54,7 @@
 //! - **Metadata arrays** keep their authored order. The metadata domain is
 //!   unconstrained content preserved faithfully, not interpreted.
 //! - **Every other list is a set**: `entries`, `input`, `binding`, `after`,
-//!   each Runtime definition's `capabilities`, `fault_overlay.rule`, and each
-//!   `policy` class.
+//!   each Runtime definition's `capabilities`, and `fault_overlay.rule`.
 //!   These are ordered by the canonical bytes of each element and
 //!   deduplicated, because a repeated element carries no additional semantic
 //!   content. One rule covers lists of names and lists of records alike.
@@ -88,22 +87,16 @@
 //! than given an invented spelling; integers outside ±(2^53 − 1) and non-finite
 //! floats are refused for the reasons RFC 8785 gives.
 
-use crate::declaration_normalization::{
-    normalized_argument_definitions_record, normalized_carry_declarations_record,
-    normalized_max_visits_record, normalized_typed_inputs_record, normalized_typed_stdin_record,
-};
+use crate::declaration_normalization::normalized_argument_definitions_record;
 use crate::record_members;
-use crate::route_normalization::normalized_route_rules_record;
 use giwri_domain::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError};
+use giwri_grammar::DomainSchemas;
 use giwri_grammar::FaultOverlay;
 use giwri_grammar::Name;
 use giwri_grammar::SlotRef;
-use giwri_grammar::ViewPath;
 use giwri_grammar::{
-    Adapter, Binding, BoundarySummon, CaptureSummon, Expansion, Gather, InputEntry, InputSource,
-    OutputPolicy, PublishSummon, RuntimeDefinition, Summon, SummonSlot,
+    Adapter, Binding, BoundarySummon, CaptureSummon, PublishSummon, RuntimeDefinition, SummonSlot,
 };
-use giwri_grammar::{DomainSchemas, RitualDocument};
 use std::fmt;
 
 /// What could not be normalized into a canonical value.
@@ -163,41 +156,9 @@ impl fmt::Display for NormalizationError {
 
 impl std::error::Error for NormalizationError {}
 
-/// The canonical record of the `[ritual]` domain, digested under
-/// `normalized-definition`.
-///
-/// The whole document is read rather than its `[ritual]` table alone, because
-/// the record carries the Ritual domain's schema version, which the document
-/// selects through its authored `giwri_schema`.
-// clone-accepted: the two surfaces' Ritual types are distinct structs, so each record names the head fields they share in one literal; the members themselves are built once, by ritual_head_members.
-#[must_use]
-pub fn normalized_ritual_record(document: &RitualDocument) -> CanonicalJson {
-    let ritual = &document.ritual;
-    let mut members = ritual_head_members(&RitualHead {
-        schemas: &document.schemas,
-        name: &ritual.name,
-        entries: &ritual.entries,
-        diagnostic_capture: ritual.diagnostic_capture,
-        default_runtime: ritual.default_runtime.as_ref(),
-        arguments: &ritual.arguments,
-        runtimes: &ritual.runtimes,
-    });
-    push_keyed_constructs(
-        &mut members,
-        record_members::SUMMON,
-        &ritual.summons,
-        summon_record,
-    );
-    push_keyed_constructs(&mut members, "expansion", &ritual.expansions, |expansion| {
-        expansion_record(expansion, PathSpelling::Authored)
-    });
-    push_keyed_constructs(&mut members, "gather", &ritual.gathers, gather_record);
-    CanonicalJson::object_of_distinct_members(members)
-}
-
-/// The members every Ritual domain record opens with, on either surface: its
+/// The members every Ritual domain record opens with: its
 /// layout and surface versions, its name and entries, and the declarations
-/// both surfaces share (diagnostic capture, default Runtime, arguments, and
+/// every Ritual declares (diagnostic capture, default Runtime, arguments, and
 /// Runtime definitions).
 pub(crate) struct RitualHead<'a> {
     pub(crate) schemas: &'a DomainSchemas,
@@ -410,8 +371,7 @@ pub(crate) fn publish_summon_record(publish: &PublishSummon) -> CanonicalJson {
     ])
 }
 
-/// The members a command or boundary Summon's process contract shares across
-/// the producer-routed and consumer-declared surfaces: what runs, under which
+/// The members of a command or boundary Summon's process contract: what runs, under which
 /// Runtime and ceiling, what it may write, and which slots it declares.
 /// Members are sorted by the encoder, so the order they are pushed in carries
 /// nothing.
@@ -474,100 +434,10 @@ pub(crate) fn process_contract_members(
     }
     // The normalized record is the authored document's identity, so every path
     // is stated exactly as the author spelled it.
-    let bindings = contract
-        .bindings
-        .iter()
-        .map(|binding| binding_record(binding, PathSpelling::Authored))
-        .collect();
+    let bindings = contract.bindings.iter().map(binding_record).collect();
     push_unless_empty(&mut members, "binding", canonical_set(bindings));
-    push_keyed_constructs(&mut members, "slots", contract.slots, |slot| {
-        summon_slot_record(slot, PathSpelling::Authored)
-    });
+    push_keyed_constructs(&mut members, "slots", contract.slots, summon_slot_record);
     members
-}
-
-fn summon_record(summon: &Summon) -> CanonicalJson {
-    let mut members = process_contract_members(&ProcessContract {
-        command: &summon.command,
-        boundary: summon.boundary(),
-        reuse: summon.reuse,
-        ambiguous_retry: summon.ambiguous_retry,
-        runtime: summon.runtime.as_ref(),
-        timeout: summon.timeout.as_ref(),
-        diagnostic_capture: summon.diagnostic_capture,
-        bindings: &summon.bindings,
-        slots: &summon.slots,
-    });
-    if let Some(stdin) = &summon.stdin {
-        members.push(member("stdin", stdin_record(stdin)));
-    }
-    // Producer-slot stdin is already stated by the established `stdin`
-    // record. The typed member adds the invocation/visit forms that have no
-    // legacy projection, leaving existing 0.5.0 bytes intact.
-    if summon.stdin.is_none()
-        && let Some(stdin) = &summon.typed_stdin
-    {
-        members.push(member("typed_stdin", normalized_typed_stdin_record(stdin)));
-    }
-    let inputs = summon
-        .inputs
-        .iter()
-        .map(|input| input_record(input, PathSpelling::Authored))
-        .collect();
-    push_unless_empty(&mut members, "input", canonical_set(inputs));
-    let typed_only_inputs = summon
-        .typed_inputs
-        .iter()
-        .filter(|input| !has_legacy_input_projection(input))
-        .cloned()
-        .collect::<Vec<_>>();
-    if !typed_only_inputs.is_empty() {
-        members.push(member(
-            "typed_input",
-            normalized_typed_inputs_record(&typed_only_inputs),
-        ));
-    }
-
-    if let Some(policy) = &summon.policy {
-        members.push(member("policy", policy_record(policy)));
-    }
-    if let Some(route) = &summon.route {
-        // Route thresholds are parsed from the authored surface, which bounds
-        // them to exact canonical integers before they reach this record.
-        let route_record = normalized_route_rules_record(route)
-            .expect("parsed route thresholds are canonicalizable");
-        members.push(member("route", route_record));
-    }
-    if let Some(max_visits) = &summon.max_visits {
-        members.push(member(
-            "max_visits",
-            normalized_max_visits_record(max_visits),
-        ));
-    }
-    if !summon.carry.is_empty() {
-        members.push(member(
-            "carry",
-            normalized_carry_declarations_record(&summon.carry),
-        ));
-    }
-    push_unless_empty(&mut members, "after", canonical_set(names(&summon.after)));
-
-    CanonicalJson::object_of_distinct_members(members)
-}
-
-/// Whether the established consumer-input record already carries every
-/// semantic fact from this typed input. Legacy materialized producer inputs
-/// (including evidence inputs) are recorded there with their authored target;
-/// invocation, visit, and environment declarations need their typed record.
-fn has_legacy_input_projection(input: &giwri_grammar::TypedInput) -> bool {
-    matches!(
-        (&input.source, &input.delivery),
-        (
-            giwri_grammar::InputValueSource::Semantic(giwri_grammar::ValueSource::Resolution(_))
-                | giwri_grammar::InputValueSource::Evidence(_),
-            giwri_grammar::InputDelivery::Materialized { .. }
-        )
-    )
 }
 
 pub(crate) fn runtime_definition_record(runtime: &RuntimeDefinition) -> CanonicalJson {
@@ -578,7 +448,7 @@ pub(crate) fn runtime_definition_record(runtime: &RuntimeDefinition) -> Canonica
         .map(|capability| CanonicalJson::string(capability.keyword()))
         .collect();
     push_unless_empty(&mut members, "capabilities", canonical_set(capabilities));
-    // `env` is a keyed map, like `slots` and `policy`: RFC 8785 member
+    // `env` is a keyed map, like `slots`: RFC 8785 member
     // ordering already sorts it, and an empty table is absent exactly like
     // every other empty collection this record digests (see the module's
     // "Absence" rule).
@@ -664,54 +534,13 @@ fn runtime_source_record(source: &giwri_grammar::RuntimeSource) -> CanonicalJson
     }
 }
 
-/// Which spelling of an authored path a record states.
-///
-/// The two identity layers answer this differently over the same parsed value,
-/// which is the whole of the two-layer split as far as paths are concerned:
-/// the normalized record digests the authored document, so it preserves what
-/// was written, while the elaborated record digests the resolved graph, so it
-/// states the node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PathSpelling {
-    Authored,
-    Node,
-}
-
-impl PathSpelling {
-    pub(crate) fn of(self, path: &ViewPath) -> String {
-        match self {
-            Self::Authored => path.to_authored(),
-            Self::Node => path.as_node().to_owned(),
-        }
-    }
-}
-
-pub(crate) fn input_record(input: &InputEntry, spelling: PathSpelling) -> CanonicalJson {
-    let (source_key, reference) = match &input.source {
-        InputSource::Resolution(reference) => ("from", reference),
-        InputSource::Evidence(reference) => ("evidence-from", reference),
-    };
-    CanonicalJson::object_of_distinct_members(vec![
-        member(source_key, CanonicalJson::string(reference.to_string())),
-        member("target", CanonicalJson::string(spelling.of(&input.target))),
-        member("access", CanonicalJson::string(input.access.keyword())),
-    ])
-}
-
-/// The one-member table a `stdin` declaration is, kept a table rather than
-/// flattened to its reference so a later source class can join it additively.
-pub(crate) fn stdin_record(from: &SlotRef) -> CanonicalJson {
-    CanonicalJson::object_of_distinct_members(vec![member(
-        "from",
-        CanonicalJson::string(from.to_string()),
-    )])
-}
-
-pub(crate) fn summon_slot_record(slot: &SummonSlot, spelling: PathSpelling) -> CanonicalJson {
+/// A slot's record. Every path is stated exactly as the author spelled it,
+/// because the normalized record is the authored document's identity.
+pub(crate) fn summon_slot_record(slot: &SummonSlot) -> CanonicalJson {
     let mut members = Vec::new();
     match &slot.adapter {
         Some(Adapter::Path(path)) => {
-            members.push(member("path", CanonicalJson::string(spelling.of(path))));
+            members.push(member("path", CanonicalJson::string(path.to_authored())));
         }
         Some(Adapter::Stream(stream)) => {
             members.push(member(
@@ -736,30 +565,14 @@ pub(crate) fn summon_slot_record(slot: &SummonSlot, spelling: PathSpelling) -> C
     CanonicalJson::object_of_distinct_members(members)
 }
 
-pub(crate) fn binding_record(binding: &Binding, spelling: PathSpelling) -> CanonicalJson {
+pub(crate) fn binding_record(binding: &Binding) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(vec![
         member("kind", CanonicalJson::string(binding.kind.keyword())),
-        member("path", CanonicalJson::string(spelling.of(&binding.path))),
+        member("path", CanonicalJson::string(binding.path.to_authored())),
     ])
 }
 
-/// Only the classes the author declared appear: an absent class is not an
-/// empty class, and the settled default is not filled in here.
-fn policy_record(policy: &OutputPolicy) -> CanonicalJson {
-    let classes = policy
-        .successors
-        .iter()
-        .map(|(disposition, successors)| {
-            member(
-                disposition.key(),
-                CanonicalJson::array(canonical_set(names(successors))),
-            )
-        })
-        .collect();
-    CanonicalJson::object_of_distinct_members(classes)
-}
-
-/// The members an Expansion site has on both surfaces: what it expands,
+/// The members an Expansion site has: what it expands,
 /// over which collection, keyed by which field.
 pub(crate) fn expansion_site_members(
     template: &Name,
@@ -773,26 +586,7 @@ pub(crate) fn expansion_site_members(
     ]
 }
 
-pub(crate) fn expansion_record(expansion: &Expansion, spelling: PathSpelling) -> CanonicalJson {
-    let mut members =
-        expansion_site_members(&expansion.template, &expansion.collection, &expansion.key);
-    members.push(member(
-        "item",
-        CanonicalJson::object_of_distinct_members(vec![
-            member(
-                "target",
-                CanonicalJson::string(spelling.of(&expansion.item.target)),
-            ),
-            member(
-                "access",
-                CanonicalJson::string(expansion.item.access.keyword()),
-            ),
-        ]),
-    ));
-    CanonicalJson::object_of_distinct_members(members)
-}
-
-/// The members a Gather has on both surfaces: its Expansion, the member
+/// The members a Gather has: its Expansion, the member
 /// slot it gathers, and its population slots.
 pub(crate) fn gather_members(
     expansion: &Name,
@@ -816,14 +610,6 @@ pub(crate) fn gather_members(
         member("member-slot", CanonicalJson::string(member_slot.as_str())),
         member("slots", CanonicalJson::object_of_distinct_members(slots)),
     ]
-}
-
-pub(crate) fn gather_record(gather: &Gather) -> CanonicalJson {
-    CanonicalJson::object_of_distinct_members(gather_members(
-        &gather.expansion,
-        &gather.member_slot,
-        &gather.slots,
-    ))
 }
 
 fn metadata_table(
@@ -877,8 +663,8 @@ mod tests {
     use super::*;
     use giwri_grammar::{FaultOverlay, FaultRule};
 
-    fn document(text: &str) -> RitualDocument {
-        RitualDocument::parse(text).unwrap()
+    fn document(text: &str) -> giwri_grammar::ConsumerRitualDocument {
+        giwri_grammar::ConsumerRitualDocument::parse(text).unwrap()
     }
 
     fn rendered(record: &CanonicalJson) -> String {
@@ -886,13 +672,13 @@ mod tests {
     }
 
     fn ritual_record(text: &str) -> String {
-        rendered(&normalized_ritual_record(&document(text)))
+        rendered(&crate::normalized_consumer_ritual_record(&document(text)).unwrap())
     }
 
     fn metadata_record(body: &str) -> Result<String, NormalizationError> {
         let text = format!(
             concat!(
-                "giwri_schema = \"0.5.1\"\n",
+                "giwri_schema = \"0.6.0\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"r\"\n",
                 "entries = [\"only\"]\n",
@@ -909,7 +695,7 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n",
+        "giwri_schema = \"0.6.0\"\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"minimal\"\n",
         "entries = [\"only\"]\n",
@@ -926,7 +712,7 @@ mod tests {
             ritual_record(MINIMAL),
             concat!(
                 r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
-                r#""ritual_schema":"0.3.2","runtime":{"local":{}},"schema":1,"#,
+                r#""ritual_schema":"0.4.0","runtime":{"local":{}},"schema":1,"#,
                 r#""summon":{"only":{"command":["true"]}}}"#
             ),
             "a Runtime declaring nothing records an empty definition",
@@ -934,23 +720,6 @@ mod tests {
         assert!(
             !ritual_record(MINIMAL).contains(r#""capabilities""#),
             "an empty capability list is an absent collection like every other"
-        );
-    }
-
-    /// The 0.5.0 mapping remains an immutable part of history even though the
-    /// latest-only parser now rejects that authored value. Reconstructing the
-    /// old domain selection directly pins the historical record bytes.
-    #[test]
-    fn the_historical_050_ritual_record_keeps_its_031_schema_marker() {
-        let mut historical = document(MINIMAL);
-        historical.schemas.ritual = giwri_grammar::SchemaVersion::new("0.3.1").unwrap();
-        assert_eq!(
-            rendered(&normalized_ritual_record(&historical)),
-            concat!(
-                r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
-                r#""ritual_schema":"0.3.1","runtime":{"local":{}},"schema":1,"#,
-                r#""summon":{"only":{"command":["true"]}}}"#
-            )
         );
     }
 
@@ -967,7 +736,7 @@ mod tests {
         let boundary = |body: &str| {
             format!(
                 concat!(
-                    "giwri_schema = \"0.5.1\"\n",
+                    "giwri_schema = \"0.6.0\"\n",
                     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                     "name = \"r\"\n",
                     "entries = [\"only\"]\n",
@@ -1038,80 +807,19 @@ mod tests {
         );
     }
 
-    /// Every authored key of a Summon, in the record's own vocabulary.
-    #[test]
-    fn a_fully_declared_summon_records_every_authored_key() {
-        let text = concat!(
-            "giwri_schema = \"0.5.1\"\n",
-            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
-            "runtime.net.capabilities = [\"network\"]\n",
-            "name = \"r\"\n",
-            "entries = [\"first\"]\n",
-            "[ritual.summon.first]\n",
-            "command = [\"make\", \"build\"]\n",
-            "reuse = \"exact\"\n",
-            "ambiguous_retry = \"safe\"\n",
-            "runtime = \"net\"\n",
-            "timeout = \"5m\"\n",
-            "input = [\n",
-            "  { from = \"project.capture\", target = \"/config/\", access = \"read\" },\n",
-            "  { evidence-from = \"only.workspace\", target = \"/evidence/\", access = \"read\" },\n",
-            "]\n",
-            "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
-            "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n",
-            "policy.resolved = [\"only\"]\n",
-            "policy.skipped = []\n",
-            "after = [\"only\"]\n",
-            "[ritual.summon.only]\n",
-            "command = [\"true\"]\n",
-            "[ritual.expansion.runs]\n",
-            "template = \"only\"\n",
-            "collection = \"only.scenarios\"\n",
-            "key = \"scenario_id\"\n",
-            "item = { target = \"/scenario.json\", access = \"read\" }\n",
-            "[ritual.gather.results]\n",
-            "expansion = \"runs\"\n",
-            "member-slot = \"result\"\n",
-            "slots.population = { kind = \"collection\" }\n"
-        );
-        assert_eq!(
-            ritual_record(text),
-            concat!(
-                r#"{"default-runtime":"local","entries":["first"],"#,
-                r#""expansion":{"runs":{"collection":"only.scenarios","#,
-                r#""item":{"access":"read","target":"/scenario.json"},"#,
-                r#""key":"scenario_id","template":"only"}},"#,
-                r#""gather":{"results":{"expansion":"runs","member-slot":"result","#,
-                r#""slots":{"population":{"kind":"collection"}}}},"#,
-                r#""name":"r","ritual_schema":"0.3.2","#,
-                r#""runtime":{"local":{},"net":{"capabilities":["network"]}},"schema":1,"#,
-                r#""summon":{"first":{"after":["only"],"#,
-                r#""ambiguous_retry":"safe","#,
-                r#""binding":[{"kind":"create","path":"/dist/"}],"#,
-                r#""command":["make","build"],"#,
-                r#""input":[{"access":"read","evidence-from":"only.workspace","target":"/evidence/"},"#,
-                r#"{"access":"read","from":"project.capture","target":"/config/"}],"#,
-                r#""policy":{"resolved":["only"],"skipped":[]},"#,
-                r#""reuse":"exact","runtime":"net","#,
-                r#""slots":{"artifacts":{"kind":"tree","path":"/dist/"}},"timeout":"5m"},"#,
-                r#""only":{"command":["true"]}}}"#
-            )
-        );
-    }
-
     #[test]
     fn a_json_slot_records_its_shape() {
         let record = ritual_record(concat!(
-            "giwri_schema = \"0.5.1\"\n",
+            "giwri_schema = \"0.6.0\"\n",
             "[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
             "default-runtime = \"local\"\nruntime.local.capabilities = []\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
-            "slots.state = { path = \"/state.json\", kind = \"json\", ",
+            "slots.score = { path = \"/score.json\", kind = \"json\", ",
             "shape = { type = \"integer\", min = 1, max = 5 } }\n",
         ));
 
         assert!(record.contains(
-            r#""slots":{"state":{"kind":"json","path":"/state.json","shape":{"max":5,"min":1,"type":"integer"}}}"#
+            r#""slots":{"score":{"kind":"json","path":"/score.json","shape":{"max":5,"min":1,"type":"integer"}}}"#
         ));
     }
 
@@ -1119,7 +827,7 @@ mod tests {
     #[test]
     fn set_valued_lists_are_ordered_and_deduplicated_while_argv_is_not() {
         let text = concat!(
-            "giwri_schema = \"0.5.1\"\n",
+            "giwri_schema = \"0.6.0\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "runtime.net.capabilities = [\"network\", \"network\"]\n",
             "name = \"r\"\n",
@@ -1128,7 +836,6 @@ mod tests {
             "command = [\"z\", \"a\", \"z\"]\n",
             "reuse = \"never\"\n",
             "after = [\"alpha\", \"beta\", \"alpha\"]\n",
-            "policy.resolved = [\"zeta\", \"alpha\", \"zeta\"]\n",
             "binding = [\n",
             "  { kind = \"create\", path = \"/b\" },\n",
             "  { kind = \"read\", path = \"/a\" },\n",
@@ -1152,10 +859,6 @@ mod tests {
         assert!(
             record.contains(r#""capabilities":["network"]"#),
             "capabilities stay a canonical set once the vocabulary closes: {record}"
-        );
-        assert!(
-            record.contains(r#""policy":{"resolved":["alpha","zeta"]}"#),
-            "{record}"
         );
         assert!(
             record.contains(r#""command":["z","a","z"]"#),
@@ -1213,15 +916,6 @@ mod tests {
             "the authored ceiling is a plain Summon-level key: {timeout}"
         );
 
-        let empty_policy = ritual_record(&MINIMAL.replace(
-            "command = [\"true\"]\n",
-            "command = [\"true\"]\npolicy.resolved = []\n",
-        ));
-        assert!(
-            empty_policy.contains(r#""policy":{"resolved":[]}"#),
-            "a declared but empty class activates nothing, which is not absence"
-        );
-
         let empty_list = ritual_record(&MINIMAL.replace(
             "command = [\"true\"]\n",
             "command = [\"true\"]\nafter = []\ninput = []\nbinding = []\n",
@@ -1234,11 +928,11 @@ mod tests {
     }
 
     /// The bump's whole point, checked rather than asserted: the `giwri_schema`
-    /// the author writes has moved to `0.5.1`, and the overlay domain — which
+    /// the author writes has moved to `0.6.0`, and the overlay domain — which
     /// no row has ever moved — still records `0.0.1`, so every stored
     /// `normalized-fault-overlay` digest survives every bump byte for byte.
     ///
-    /// The `0.5.1` row moves the Ritual surface to `0.3.2` while the overlay
+    /// The `0.6.0` row moves the Ritual surface to `0.4.0` while the overlay
     /// remains at `0.0.1` and project at `0.3.0`. The earlier `0.5.0` row is
     /// retained unchanged in the historical mapping table. Two domains unmoved by one authored bump is the
     /// same property the overlay has demonstrated all along, and the authored
@@ -1255,13 +949,13 @@ mod tests {
     fn an_unmoved_domain_records_its_own_version_across_an_authored_bump() {
         use giwri_grammar::SCHEMA_VERSION;
 
-        assert_eq!(SCHEMA_VERSION, "0.5.1");
+        assert_eq!(SCHEMA_VERSION, "0.6.0");
         let schemas = document(MINIMAL).schemas;
         assert_eq!(schemas.fault_overlay.to_string(), "0.0.1");
         assert_eq!(
             schemas.ritual.to_string(),
-            "0.3.2",
-            "the `0.5.1` row moves the Ritual domain for bounded recurrence"
+            "0.4.0",
+            "the `0.6.0` row moves the Ritual domain for consumer-declared admission"
         );
         assert_eq!(schemas.project.to_string(), "0.3.0");
 
@@ -1288,7 +982,7 @@ mod tests {
             "the overlay bytes are pinned across the authored-constant bump"
         );
         assert!(
-            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.3.2""#),
+            ritual_record(MINIMAL).contains(r#""ritual_schema":"0.4.0""#),
             "while the moved domain carries the new surface version"
         );
     }
@@ -1305,7 +999,7 @@ mod tests {
             ritual_record(MINIMAL),
             concat!(
                 r#"{"default-runtime":"local","entries":["only"],"name":"minimal","#,
-                r#""ritual_schema":"0.3.2","runtime":{"local":{}},"schema":1,"#,
+                r#""ritual_schema":"0.4.0","runtime":{"local":{}},"schema":1,"#,
                 r#""summon":{"only":{"command":["true"]}}}"#
             ),
             "neither `env` nor `secrets` was authored, so neither member appears"
@@ -1320,7 +1014,7 @@ mod tests {
     #[test]
     fn runtime_secret_requirements_record_reference_and_delivery_as_a_set() {
         let text = concat!(
-            "giwri_schema = \"0.5.1\"\n",
+            "giwri_schema = \"0.6.0\"\n",
             "[ritual]\n",
             "default-runtime = \"publish\"\n",
             "name = \"r\"\n",
@@ -1381,7 +1075,7 @@ mod tests {
         let sourced = |declaration: &str| {
             ritual_record(&format!(
                 concat!(
-                    "giwri_schema = \"0.5.1\"\n",
+                    "giwri_schema = \"0.6.0\"\n",
                     "[ritual]\n",
                     "default-runtime = \"local\"\n",
                     "name = \"minimal\"\n",
@@ -1423,7 +1117,7 @@ mod tests {
     #[test]
     fn runtime_env_is_a_keyed_map_absent_when_omitted() {
         let text = concat!(
-            "giwri_schema = \"0.5.1\"\n",
+            "giwri_schema = \"0.6.0\"\n",
             "[ritual]\n",
             "runtime.local.capabilities = []\n",
             "runtime.local.env = { RUST_LOG = \"debug\", PATH = \"/usr/bin\" }\n",
@@ -1646,12 +1340,11 @@ mod tests {
     #[test]
     fn a_stdin_declaration_is_recorded_as_its_authored_table() {
         let text = concat!(
-            "giwri_schema = \"0.5.1\"\n",
+            "giwri_schema = \"0.6.0\"\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"minimal\"\nentries = [\"a\"]\n",
             "[ritual.summon.a]\ncommand = [\"true\"]\n",
             "slots.out = { path = \"/out\", kind = \"file\" }\n",
-            "policy.resolved = [\"b\"]\n",
             "[ritual.summon.b]\ncommand = [\"true\"]\nstdin = { from = \"a.out\" }\n"
         );
         let record = ritual_record(text);

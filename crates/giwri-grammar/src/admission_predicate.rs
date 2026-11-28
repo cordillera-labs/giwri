@@ -3,7 +3,7 @@
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::{Result, ValueReader};
 use crate::vocabulary::ritual_document::admission_predicate as authored;
-use crate::{AdmissionValuePath, Disposition, Name, RouteAttempt, RouteComparison, RouteDetail};
+use crate::{AdmissionValuePath, AttemptTest, DetailTest, Disposition, Name, ValueComparison};
 
 /// A predicate over settled facts. Each child of `Any` becomes an alternative
 /// after distribution of nested `All` forms.
@@ -24,20 +24,20 @@ pub enum AdmissionAtom {
     Disposition {
         producer: Name,
         disposition: Disposition,
-        detail: Option<RouteDetail>,
-        attempt: Option<RouteAttempt>,
+        detail: Option<DetailTest>,
+        attempt: Option<AttemptTest>,
     },
     /// Components include the source and JSON field path.
     Value {
         path: AdmissionValuePath,
-        comparison: RouteComparison,
+        comparison: ValueComparison,
     },
     Exhausted(Name),
 }
 
-fn consumer_attempt_permits(attempt: RouteAttempt, disposition: Disposition) -> bool {
+fn consumer_attempt_permits(attempt: AttemptTest, disposition: Disposition) -> bool {
     match attempt {
-        RouteAttempt::Exited(_) => matches!(
+        AttemptTest::Exited(_) => matches!(
             disposition,
             Disposition::Resolved | Disposition::ContractFailed | Disposition::ExecutionFailed
         ),
@@ -106,10 +106,10 @@ impl AdmissionPredicate {
                         return Err(invalid(value, "choose detail or attempt"));
                     }
                     let detail = detail
-                        .map(|item| RouteDetail::from_authored(item.value(), item.location()))
+                        .map(|item| DetailTest::from_authored(item.value(), item.location()))
                         .transpose()?;
                     let attempt = attempt
-                        .map(|item| RouteAttempt::from_authored(item.value(), item.location()))
+                        .map(|item| AttemptTest::from_authored(item.value(), item.location()))
                         .transpose()?;
                     if detail
                         .as_ref()
@@ -138,7 +138,7 @@ impl AdmissionPredicate {
             }
             let components = AdmissionValuePath::parse(path.string()?)
                 .map_err(|error| invalid(&path, &error.to_string()))?;
-            let comparison = RouteComparison::parse_from(&mut reader, value)?;
+            let comparison = ValueComparison::parse_from(&mut reader, value)?;
             Self::Atom(AdmissionAtom::Value {
                 path: components,
                 comparison,

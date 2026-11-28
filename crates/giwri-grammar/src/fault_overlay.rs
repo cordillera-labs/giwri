@@ -117,14 +117,14 @@ impl FaultOverlay {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::RitualDocument;
+    use crate::document::ConsumerRitualDocument;
     use crate::error::{DefinitionError, DefinitionErrorKind};
     use crate::name::NameError;
 
     fn overlay(body: &str) -> std::result::Result<FaultOverlay, DefinitionError> {
         let text = format!(
             concat!(
-                "giwri_schema = \"0.5.1\"\n",
+                "giwri_schema = \"0.6.0\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"r\"\n",
                 "entries = [\"only\"]\n",
@@ -137,7 +137,7 @@ mod tests {
             ),
             body
         );
-        RitualDocument::parse(&text).map(|document| document.fault_overlay.unwrap())
+        ConsumerRitualDocument::parse(&text).map(|document| document.fault_overlay.unwrap())
     }
 
     const SEEDED: &str = concat!(

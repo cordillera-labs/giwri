@@ -1,5 +1,5 @@
 //! Each consumer-surface refusal is located at the key that caused it.
-use giwri_grammar::{AdmissionAtom, AdmissionPredicate, ConsumerRitual, Disposition, RouteAttempt};
+use giwri_grammar::{AdmissionAtom, AdmissionPredicate, AttemptTest, ConsumerRitual, Disposition};
 
 fn predicate(text: &str) -> Result<AdmissionPredicate, giwri_grammar::DefinitionError> {
     let value: toml::Value = toml::from_str(&format!("p = {text}")).unwrap();
@@ -29,7 +29,7 @@ fn a_physical_exit_can_accompany_any_disposition_an_exit_gate_can_claim() {
                 producer: giwri_grammar::Name::new("a").unwrap(),
                 disposition,
                 detail: None,
-                attempt: Some(RouteAttempt::Exited(3)),
+                attempt: Some(AttemptTest::Exited(3)),
             })
         );
     }
@@ -68,7 +68,7 @@ fn malformed_predicates_are_refused_at_their_key() {
         ),
         (
             "{producer='a', disposition='resolved', attempt={kind='cancelled'}}",
-            "when.attempt.kind: invalid route attempt predicate: kind must be exited, signalled, timed_out, or never_launched",
+            "when.attempt.kind: invalid attempt predicate: kind must be exited, signalled, timed_out, or never_launched",
         ),
         (
             "{all=[{exhausted='Bad Name'}]}",
@@ -100,7 +100,7 @@ fn malformed_predicates_are_refused_at_their_key() {
         ),
         (
             "{value='a.b'}",
-            "when: invalid route comparison: exactly one of eq, in, lt, le, gt, or ge is required",
+            "when: invalid comparison: exactly one of eq, in, lt, le, gt, or ge is required",
         ),
         (
             "{exhausted=1}",

@@ -255,7 +255,7 @@ impl<'a> TableReader<'a> {
     }
 
     /// Reads every key as a caller-interpreted entry, for keyed construct
-    /// tables and for free-form maps such as `slots` and `policy`.
+    /// tables and for free-form maps such as `slots` and `env`.
     pub(crate) fn entries(&self) -> Vec<(&'a str, ValueReader<'a>)> {
         self.table
             .iter()

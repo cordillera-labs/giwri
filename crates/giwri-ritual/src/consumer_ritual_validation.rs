@@ -89,6 +89,13 @@ impl ValidatedConsumerRitual {
         &self.ritual
     }
 
+    /// The Runtime definition `summon` executes under: its own selection or
+    /// the Ritual's default. `None` for a name this Ritual does not declare.
+    #[must_use]
+    pub fn runtime(&self, summon: &Name) -> Option<&giwri_grammar::RuntimeDefinition> {
+        crate::effective_runtime(&self.ritual, summon).map(|runtime| runtime.definition())
+    }
+
     /// The distinct dependencies between declared producers and consumers,
     /// back edges and loop exhaustions included.
     #[must_use]

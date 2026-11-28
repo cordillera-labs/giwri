@@ -1,0 +1,181 @@
+//! The declaration-level rules of one Summon's execution view: its Runtime
+//! selection, and how its declared path scopes compose.
+
+use crate::graph_error::{GraphError, GraphErrorKind};
+use giwri_grammar::{
+    Binding, BindingKind, Containment, InputDelivery, Name, ReusePolicy, RuntimeDefinition,
+    ViewPath, containment, equal_scope_join, refines,
+};
+use std::collections::BTreeMap;
+
+/// Resolves every Summon's Runtime reference — explicit or Ritual default —
+/// into the exact declared Runtime definition it names.
+///
+/// This runs first among the cross-construct rules, because the effective
+/// external-effect authority every later derivation reads is composed from the
+/// Summon's own bindings *and* the resolved Runtime's capabilities: nothing may
+/// ask what a Summon is authorized to do before that resolution has succeeded.
+///
+/// There are exactly two sources of a selection and no implicit third one. A
+/// Ritual that declares no `default-runtime` requires every Summon to select
+/// one by name, exactly as entry roots are declared rather than inferred.
+pub(crate) fn resolve_runtimes<'a>(
+    default_runtime: Option<&Name>,
+    runtimes: &BTreeMap<Name, RuntimeDefinition>,
+    requests: impl IntoIterator<Item = RuntimeRequest<'a>>,
+) -> Result<BTreeMap<Name, Name>, GraphError> {
+    // A dangling default is refused whether or not any Summon falls back to
+    // it: an unusable default is an authoring error at the line that wrote it,
+    // not a latent one that surfaces when a Summon later omits its selection.
+    if let Some(default) = default_runtime
+        && !runtimes.contains_key(default)
+    {
+        return Err(GraphError::new(
+            "ritual.default-runtime",
+            GraphErrorKind::UndeclaredRuntime(default.clone()),
+        ));
+    }
+
+    let mut selection = BTreeMap::new();
+    for RuntimeRequest {
+        summon: name,
+        runtime,
+        reuse,
+    } in requests
+    {
+        let selected = match runtime {
+            Some(reference) => {
+                if !runtimes.contains_key(reference) {
+                    return Err(GraphError::new(
+                        format!("ritual.summon.{name}.runtime"),
+                        GraphErrorKind::UndeclaredRuntime(reference.clone()),
+                    ));
+                }
+                reference.clone()
+            }
+            None => default_runtime.cloned().ok_or_else(|| {
+                GraphError::new(
+                    format!("ritual.summon.{name}"),
+                    GraphErrorKind::UnselectedRuntime(name.clone()),
+                )
+            })?,
+        };
+        // Asked here, inside the loop that just resolved the reference,
+        // because this is the first moment both halves of the contradiction
+        // are in hand: the Summon that declared `exact` and the exact Runtime
+        // definition whose capabilities decide effect authority. Asking later
+        // would mean resolving the selection a second time.
+        if reuse == Some(ReusePolicy::Exact) && runtimes[&selected].grants_external_effect() {
+            return Err(GraphError::new(
+                format!("ritual.summon.{name}.reuse"),
+                GraphErrorKind::EffectfulExactReuse {
+                    summon: name.clone(),
+                    runtime: selected,
+                },
+            ));
+        }
+        selection.insert(name.clone(), selected);
+    }
+    Ok(selection)
+}
+
+/// One command Summon's Runtime selection. Boundary Summons select none.
+pub(crate) struct RuntimeRequest<'a> {
+    pub(crate) summon: &'a Name,
+    /// The explicit selection, or `None` for the Ritual's default.
+    pub(crate) runtime: Option<&'a Name>,
+    pub(crate) reuse: Option<ReusePolicy>,
+}
+
+/// One path scope a Summon's execution view is composed from.
+pub(crate) struct DeclaredScope {
+    path: ViewPath,
+    kind: BindingKind,
+    location: String,
+    /// Whether this scope is an immutable input projection rather than a
+    /// declaration of local binding authority. Input/input overlap is a
+    /// runtime coherence question because the exact immutable values are not
+    /// known during static graph validation.
+    is_input: bool,
+}
+
+/// The scopes of one Summon's deliveries and declared bindings.
+pub(crate) fn delivery_scopes<'a>(
+    name: &Name,
+    deliveries: impl Iterator<Item = &'a InputDelivery>,
+    bindings: &[Binding],
+) -> Vec<DeclaredScope> {
+    let mut scopes = Vec::new();
+    for (index, delivery) in deliveries.enumerate() {
+        if let InputDelivery::Materialized { target, .. } = delivery {
+            scopes.push(DeclaredScope {
+                path: target.clone(),
+                kind: BindingKind::Read,
+                location: format!("ritual.summon.{name}.input[{index}].target"),
+                is_input: true,
+            });
+        }
+    }
+    for (index, binding) in bindings.iter().enumerate() {
+        scopes.push(DeclaredScope {
+            path: binding.path.clone(),
+            kind: binding.kind,
+            location: format!("ritual.summon.{name}.binding[{index}].path"),
+            is_input: false,
+        });
+    }
+    scopes
+}
+
+/// Enforces the scope algebra on one composed view.
+pub(crate) fn check_scope_composition(scopes: &[DeclaredScope]) -> Result<(), GraphError> {
+    for (index, later) in scopes.iter().enumerate() {
+        for earlier in &scopes[..index] {
+            check_scope_pair(earlier, later)?;
+        }
+    }
+    Ok(())
+}
+
+/// Enforces the settled rules for two overlapping declared scopes.
+fn check_scope_pair(earlier: &DeclaredScope, later: &DeclaredScope) -> Result<(), GraphError> {
+    let Some(overlap) = containment(&earlier.path, &later.path) else {
+        return Ok(());
+    };
+
+    if earlier.is_input && later.is_input {
+        // Distinct immutable inputs are allowed to overlap. Their declared
+        // read authority is statically compatible; whether their exact values
+        // describe one coherent execution view is decided during Activation
+        // input resolution. Exact duplicate authored bindings were rejected
+        // earlier by `check_duplicate_inputs`.
+        return Ok(());
+    }
+
+    let (broad, narrow) = match overlap {
+        Containment::Equal if equal_scope_join(earlier.kind, later.kind).is_some() => return Ok(()),
+        Containment::Equal => {
+            return Err(GraphError::new(
+                later.location.clone(),
+                GraphErrorKind::ContradictoryScopes {
+                    path: later.path.clone(),
+                    declared_at: earlier.location.clone(),
+                },
+            ));
+        }
+        Containment::Contains => (earlier, later),
+        Containment::ContainedBy => (later, earlier),
+    };
+    if refines(broad.kind, narrow.kind) {
+        return Ok(());
+    }
+    Err(GraphError::new(
+        later.location.clone(),
+        GraphErrorKind::IncoherentRefinement {
+            broad: broad.kind,
+            broad_path: broad.path.clone(),
+            narrow: narrow.kind,
+            narrow_path: narrow.path.clone(),
+        },
+    ))
+}

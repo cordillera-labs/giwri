@@ -3,8 +3,8 @@
 use crate::ConsumerGraphNode;
 use giwri_domain::Disposition;
 use giwri_grammar::{
-    AdmissionAtom, AdmissionValuePath, AdmissionValueSource, Name, RouteAttempt, RouteComparison,
-    RouteDetail,
+    AdmissionAtom, AdmissionValuePath, AdmissionValueSource, AttemptTest, DetailTest, Name,
+    ValueComparison,
 };
 use std::collections::BTreeSet;
 
@@ -98,12 +98,12 @@ pub enum AdmissionCondition {
     Disposition {
         producer: Name,
         disposition: Disposition,
-        detail: Option<RouteDetail>,
-        attempt: Option<RouteAttempt>,
+        detail: Option<DetailTest>,
+        attempt: Option<AttemptTest>,
     },
     Value {
         path: AdmissionValuePath,
-        comparison: RouteComparison,
+        comparison: ValueComparison,
     },
     Exhausted(Name),
 }

@@ -1,19 +1,19 @@
 //! Closed predicates over the governing physical attempt of one activation.
 //!
-//! This is intentionally standalone until the 0.5.1 Ritual cutover. The
+//! This is intentionally standalone until the 0.6.0 Ritual cutover. The
 //! predicate carries typed categories, never a diagnostic string.
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::{Result, ValueReader};
-use crate::vocabulary::ritual_document::route_attempt;
+use crate::vocabulary::ritual_document::attempt_test;
 use giwri_domain::{
     AttemptKind, Disposition, PreLaunchReason, SecretUnavailable, SetupStage, SetupStep,
     UnavailableReason,
 };
 
-/// A route test against one governing `WakingResult.outcome`.
+/// A consumer's attempt test against one governing `WakingResult.outcome`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RouteAttempt {
+pub enum AttemptTest {
     Exited(i32),
     Signalled(i32),
     TimedOut,
@@ -63,7 +63,7 @@ impl PreLaunchMatch {
     }
 }
 
-impl RouteAttempt {
+impl AttemptTest {
     /// Whether this attempt kind can coexist with the stated terminal class.
     /// An exit-zero process can still fail its output contract or capture
     /// boundary, while nonzero/signal/timeout/non-launch are physical failures.
@@ -92,32 +92,32 @@ impl RouteAttempt {
     ) -> std::result::Result<Self, DefinitionError> {
         let value = ValueReader::new(location, value);
         let mut reader = value.table()?;
-        let kind_entry = reader.required(route_attempt::KIND)?;
+        let kind_entry = reader.required(attempt_test::KIND)?;
         let kind = AttemptKind::of_keyword(kind_entry.string()?).ok_or_else(|| {
-            kind_entry.error(DefinitionErrorKind::InvalidRouteAttempt(
+            kind_entry.error(DefinitionErrorKind::InvalidAttemptTest(
                 "kind must be exited, signalled, timed_out, or never_launched".to_owned(),
             ))
         })?;
         let attempt = match kind {
             AttemptKind::Exited => Self::Exited(narrow(
-                &reader.required(route_attempt::EXIT_CODE)?,
+                &reader.required(attempt_test::EXIT_CODE)?,
                 "exit code",
             )?),
             AttemptKind::Signalled => {
-                Self::Signalled(narrow(&reader.required(route_attempt::SIGNAL)?, "signal")?)
+                Self::Signalled(narrow(&reader.required(attempt_test::SIGNAL)?, "signal")?)
             }
             AttemptKind::TimedOut => Self::TimedOut,
             AttemptKind::NeverLaunched => {
-                let category = reader.required(route_attempt::CATEGORY)?;
+                let category = reader.required(attempt_test::CATEGORY)?;
                 match category.string()? {
                     "sandbox_unavailable" => {
                         Self::NeverLaunched(PreLaunchMatch::SandboxUnavailable(
                             reader
-                                .optional(route_attempt::REASON)
+                                .optional(attempt_test::REASON)
                                 .map(|value| {
                                     UnavailableReason::from_keyword(value.string()?).ok_or_else(
                                         || {
-                                            value.error(DefinitionErrorKind::InvalidRouteAttempt(
+                                            value.error(DefinitionErrorKind::InvalidAttemptTest(
                                                 "unknown sandbox unavailability reason".to_owned(),
                                             ))
                                         },
@@ -129,20 +129,20 @@ impl RouteAttempt {
                     "sandbox_refused" => Self::NeverLaunched(PreLaunchMatch::SandboxRefused),
                     "sandbox_setup_failed" => {
                         let stage = reader
-                            .optional(route_attempt::STAGE)
+                            .optional(attempt_test::STAGE)
                             .map(|value| {
                                 SetupStage::from_keyword(value.string()?).ok_or_else(|| {
-                                    value.error(DefinitionErrorKind::InvalidRouteAttempt(
+                                    value.error(DefinitionErrorKind::InvalidAttemptTest(
                                         "unknown sandbox setup stage".to_owned(),
                                     ))
                                 })
                             })
                             .transpose()?;
                         let step = reader
-                            .optional(route_attempt::STEP)
+                            .optional(attempt_test::STEP)
                             .map(|value| {
                                 SetupStep::from_keyword(value.string()?).ok_or_else(|| {
-                                    value.error(DefinitionErrorKind::InvalidRouteAttempt(
+                                    value.error(DefinitionErrorKind::InvalidAttemptTest(
                                         "unknown sandbox setup step".to_owned(),
                                     ))
                                 })
@@ -153,7 +153,7 @@ impl RouteAttempt {
                                 matches!(step, SetupStep::ProtocolDecode | SetupStep::DeathSignal);
                             if stage != step.stage() && !dual_stage {
                                 return Err(category.error(
-                                    DefinitionErrorKind::InvalidRouteAttempt(
+                                    DefinitionErrorKind::InvalidAttemptTest(
                                         "setup stage and step disagree".to_owned(),
                                     ),
                                 ));
@@ -166,10 +166,10 @@ impl RouteAttempt {
                     }
                     "secret_unresolved" => Self::NeverLaunched(PreLaunchMatch::SecretUnavailable(
                         reader
-                            .optional(route_attempt::REASON)
+                            .optional(attempt_test::REASON)
                             .map(|value| {
                                 SecretUnavailable::of_keyword(value.string()?).ok_or_else(|| {
-                                    value.error(DefinitionErrorKind::InvalidRouteAttempt(
+                                    value.error(DefinitionErrorKind::InvalidAttemptTest(
                                         "unknown secret unavailability reason".to_owned(),
                                     ))
                                 })
@@ -180,7 +180,7 @@ impl RouteAttempt {
                         Self::NeverLaunched(PreLaunchMatch::CaptureUnenforceable)
                     }
                     _ => {
-                        return Err(category.error(DefinitionErrorKind::InvalidRouteAttempt(
+                        return Err(category.error(DefinitionErrorKind::InvalidAttemptTest(
                             "unknown pre-launch cause category".to_owned(),
                         )));
                     }
@@ -194,7 +194,7 @@ impl RouteAttempt {
 
 fn narrow(value: &ValueReader<'_>, what: &str) -> Result<i32> {
     i32::try_from(value.integer()?).map_err(|_| {
-        value.error(DefinitionErrorKind::InvalidRouteAttempt(format!(
+        value.error(DefinitionErrorKind::InvalidAttemptTest(format!(
             "{what} is outside the i32 range"
         )))
     })
@@ -204,26 +204,26 @@ fn narrow(value: &ValueReader<'_>, what: &str) -> Result<i32> {
 mod tests {
     use super::*;
 
-    fn parse(text: &str) -> std::result::Result<RouteAttempt, DefinitionError> {
+    fn parse(text: &str) -> std::result::Result<AttemptTest, DefinitionError> {
         let table = toml::Value::Table(toml::from_str(text).unwrap());
-        RouteAttempt::from_authored(&table, "ritual.summon.review.route[0].when.attempt")
+        AttemptTest::from_authored(&table, "ritual.summon.review.when.attempt")
     }
 
     #[test]
     fn parses_numeric_attempts_and_closed_prelaunch_subtypes() {
         assert_eq!(
             parse("kind = 'exited'\nexit_code = 2").unwrap(),
-            RouteAttempt::Exited(2)
+            AttemptTest::Exited(2)
         );
         assert_eq!(
             parse("kind = 'signalled'\nsignal = 9").unwrap(),
-            RouteAttempt::Signalled(9)
+            AttemptTest::Signalled(9)
         );
-        assert_eq!(parse("kind = 'timed_out'").unwrap(), RouteAttempt::TimedOut);
+        assert_eq!(parse("kind = 'timed_out'").unwrap(), AttemptTest::TimedOut);
         let broad = PreLaunchMatch::SandboxUnavailable(None);
         assert_eq!(
             parse("kind = 'never_launched'\ncategory = 'sandbox_unavailable'").unwrap(),
-            RouteAttempt::NeverLaunched(broad)
+            AttemptTest::NeverLaunched(broad)
         );
         assert!(broad.matches(PreLaunchReason::SandboxUnavailable(
             UnavailableReason::ALL[0]
@@ -235,7 +235,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             narrow_unavailable,
-            RouteAttempt::NeverLaunched(PreLaunchMatch::SandboxUnavailable(Some(
+            AttemptTest::NeverLaunched(PreLaunchMatch::SandboxUnavailable(Some(
                 UnavailableReason::UsernsDenied,
             )))
         );
@@ -257,7 +257,7 @@ mod tests {
                 "kind = 'never_launched'\ncategory = 'secret_unresolved'\nreason = 'unconfigured'"
             )
             .unwrap(),
-            RouteAttempt::NeverLaunched(narrow)
+            AttemptTest::NeverLaunched(narrow)
         );
         assert!(narrow.matches(PreLaunchReason::SecretUnavailable(
             SecretUnavailable::Unconfigured
@@ -274,7 +274,7 @@ mod tests {
                 "kind = 'never_launched'\ncategory = 'sandbox_setup_failed'\nstep = 'pivot-root'"
             )
             .unwrap(),
-            RouteAttempt::NeverLaunched(setup)
+            AttemptTest::NeverLaunched(setup)
         );
         assert!(setup.matches(PreLaunchReason::SandboxSetupFailed {
             stage: SetupStage::RootConstruction,
@@ -320,20 +320,20 @@ mod tests {
         ];
         for disposition in Disposition::ALL {
             assert_eq!(
-                black_box(RouteAttempt::Exited(0)).permits_disposition(black_box(disposition)),
+                black_box(AttemptTest::Exited(0)).permits_disposition(black_box(disposition)),
                 succeeds_with.contains(&disposition),
                 "exit zero with {disposition:?}"
             );
             assert_eq!(
-                black_box(RouteAttempt::Exited(2)).permits_disposition(black_box(disposition)),
+                black_box(AttemptTest::Exited(2)).permits_disposition(black_box(disposition)),
                 disposition == Disposition::ExecutionFailed,
                 "nonzero exit with {disposition:?}"
             );
         }
         for attempt in [
-            RouteAttempt::Signalled(9),
-            RouteAttempt::TimedOut,
-            RouteAttempt::NeverLaunched(PreLaunchMatch::CaptureUnenforceable),
+            AttemptTest::Signalled(9),
+            AttemptTest::TimedOut,
+            AttemptTest::NeverLaunched(PreLaunchMatch::CaptureUnenforceable),
         ] {
             for disposition in Disposition::ALL {
                 assert_eq!(
@@ -368,7 +368,7 @@ mod tests {
         for (authored, reason) in cases {
             assert!(matches!(
                 parse(authored).unwrap(),
-                RouteAttempt::NeverLaunched(predicate) if predicate.matches(reason)
+                AttemptTest::NeverLaunched(predicate) if predicate.matches(reason)
             ));
         }
 
@@ -376,7 +376,7 @@ mod tests {
             "kind = 'never_launched'\ncategory = 'sandbox_setup_failed'\nstage = 'namespace-creation'",
         )
         .unwrap();
-        assert!(matches!(predicate, RouteAttempt::NeverLaunched(_)));
+        assert!(matches!(predicate, AttemptTest::NeverLaunched(_)));
         let predicate = PreLaunchMatch::SandboxSetupFailed {
             stage: Some(SetupStage::NamespaceCreation),
             step: None,

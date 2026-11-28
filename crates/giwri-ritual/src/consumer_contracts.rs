@@ -4,7 +4,7 @@
 //! otherwise follow blindly, and the constructs the reachable-state analysis
 //! does not model, which are refused here rather than analyzed wrongly.
 
-use crate::graph::structural::{
+use crate::view_scopes::{
     DeclaredScope, RuntimeRequest, check_scope_composition, delivery_scopes, resolve_runtimes,
 };
 use crate::{ConsumerRefusal, ConsumerRefusalCode as Code, GraphErrorKind};

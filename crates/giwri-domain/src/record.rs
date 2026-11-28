@@ -80,14 +80,6 @@ pub enum RecordKind {
     InvocationValues,
     /// One bounded recurrence entry visit and its exact carried values.
     LoopVisit,
-    /// One coordinator decision selecting a set of control edges.
-    RouteDecision,
-    /// One admitted control edge and its exact successor path.
-    EdgeObligation,
-    /// One durable AND-join decision scoped to a fork cohort and visit.
-    JoinDecision,
-    /// One closed realized path leaf in a continuation outcome projection.
-    TerminalOccurrence,
     ExecutionContinuation,
     Activation,
     ResolvedInputSet,
@@ -136,7 +128,7 @@ pub enum RecordKind {
 
 impl RecordKind {
     /// Every record family, for exhaustive traversal and conformance checks.
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 34] = [
         Self::Grimoire,
         Self::RitualRevision,
         Self::TetherResolution,
@@ -146,10 +138,6 @@ impl RecordKind {
         Self::GraphInstance,
         Self::InvocationValues,
         Self::LoopVisit,
-        Self::RouteDecision,
-        Self::EdgeObligation,
-        Self::JoinDecision,
-        Self::TerminalOccurrence,
         Self::ExecutionContinuation,
         Self::Activation,
         Self::ResolvedInputSet,
@@ -190,10 +178,6 @@ impl RecordKind {
             Self::GraphInstance => "graph_instance",
             Self::InvocationValues => "invocation_values",
             Self::LoopVisit => "loop_visit",
-            Self::RouteDecision => "route_decision",
-            Self::EdgeObligation => "edge_obligation",
-            Self::JoinDecision => "join_decision",
-            Self::TerminalOccurrence => "terminal_occurrence",
             Self::ExecutionContinuation => "execution_continuation",
             Self::Activation => "activation",
             Self::ResolvedInputSet => "resolved_input_set",
@@ -343,10 +327,6 @@ mod tests {
             (RecordKind::GraphInstance, "graph_instance"),
             (RecordKind::InvocationValues, "invocation_values"),
             (RecordKind::LoopVisit, "loop_visit"),
-            (RecordKind::RouteDecision, "route_decision"),
-            (RecordKind::EdgeObligation, "edge_obligation"),
-            (RecordKind::JoinDecision, "join_decision"),
-            (RecordKind::TerminalOccurrence, "terminal_occurrence"),
             (RecordKind::ExecutionContinuation, "execution_continuation"),
             (RecordKind::Activation, "activation"),
             (RecordKind::ResolvedInputSet, "resolved_input_set"),

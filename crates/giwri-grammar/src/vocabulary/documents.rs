@@ -20,10 +20,4 @@ pub const SCHEMA_KEY: &str = "giwri_schema";
 /// major, a breaking change to the surface the minor while the major is 0,
 /// and a backward-compatible addition the patch. `1.0.0` is reserved for the
 /// complete public release.
-pub const SCHEMA_VERSION: &str = "0.5.1";
-
-/// The authored [`SCHEMA_KEY`] value of the consumer-declared Ritual surface.
-///
-/// This build validates a Ritual root document written against it and refuses
-/// to execute one. It is not a version of `giwri.toml`.
-pub const CONSUMER_SCHEMA_VERSION: &str = "0.6.0";
+pub const SCHEMA_VERSION: &str = "0.6.0";

@@ -1,6 +1,6 @@
 //! Shared, closed vocabulary for terminal classifications.
 //!
-//! Authored route predicates and recorded execution facts must consult this
+//! Authored conditions and recorded execution facts must consult this
 //! one registry. Payload-specific evidence values remain in the engine.
 
 use std::fmt;
@@ -13,20 +13,18 @@ pub enum Disposition {
     ContractFailed,
     InputConflicted,
     Abandoned,
-    Skipped,
     PublishAmbiguous,
     Cancelled,
 }
 
 impl Disposition {
     /// All registered dispositions, in stable vocabulary order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 7] = [
         Self::Resolved,
         Self::ExecutionFailed,
         Self::ContractFailed,
         Self::InputConflicted,
         Self::Abandoned,
-        Self::Skipped,
         Self::PublishAmbiguous,
         Self::Cancelled,
     ];
@@ -39,7 +37,6 @@ impl Disposition {
             Self::ContractFailed => "contract_failed",
             Self::InputConflicted => "input_conflicted",
             Self::Abandoned => "abandoned",
-            Self::Skipped => "skipped",
             Self::PublishAmbiguous => "publish_ambiguous",
             Self::Cancelled => "cancelled",
         }
@@ -75,7 +72,6 @@ pub enum DetailCode {
     InputConflicted,
     AmbiguousRetryUnsafe,
     RetryLimitExhausted,
-    UpstreamNotActivated,
     SecretUnresolved,
     StdioCaptureLimitExceeded,
     CaptureUnenforceable,
@@ -86,7 +82,7 @@ pub enum DetailCode {
 
 impl DetailCode {
     /// All registered codes in stable vocabulary order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 16] = [
         Self::NonzeroExit,
         Self::Signalled,
         Self::Timeout,
@@ -97,7 +93,6 @@ impl DetailCode {
         Self::InputConflicted,
         Self::AmbiguousRetryUnsafe,
         Self::RetryLimitExhausted,
-        Self::UpstreamNotActivated,
         Self::SecretUnresolved,
         Self::StdioCaptureLimitExceeded,
         Self::CaptureUnenforceable,
@@ -119,7 +114,6 @@ impl DetailCode {
             Self::InputConflicted => "input_conflicted",
             Self::AmbiguousRetryUnsafe => "ambiguous_retry_unsafe",
             Self::RetryLimitExhausted => "retry_limit_exhausted",
-            Self::UpstreamNotActivated => "upstream_not_activated",
             Self::SecretUnresolved => "secret_unresolved",
             Self::StdioCaptureLimitExceeded => "stdio_capture_limit_exceeded",
             Self::CaptureUnenforceable => "capture_unenforceable",
@@ -152,7 +146,6 @@ impl DetailCode {
             Self::GroupStop => Disposition::Cancelled,
             Self::InputConflicted => Disposition::InputConflicted,
             Self::AmbiguousRetryUnsafe | Self::RetryLimitExhausted => Disposition::Abandoned,
-            Self::UpstreamNotActivated => Disposition::Skipped,
         }
     }
 
@@ -173,7 +166,6 @@ impl DetailCode {
             | Self::CaptureUnenforceable
             | Self::AmbiguousRetryUnsafe
             | Self::RetryLimitExhausted
-            | Self::UpstreamNotActivated
             | Self::OutcomeUnmatched => EvidenceShape::Absent,
         }
     }
@@ -187,7 +179,7 @@ impl fmt::Display for DetailCode {
 
 /// The physical-outcome kind recorded by one governing `WakingResult`.
 /// Numeric details and pre-launch reasons are validated by the execution
-/// adapter; route predicates use this shared closed vocabulary.
+/// adapter; authored attempt tests use this shared closed vocabulary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AttemptKind {
     Exited,

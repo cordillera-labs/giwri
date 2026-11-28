@@ -52,10 +52,6 @@ impl ContentKind {
             | DigestDomain::GraphInstance
             | DigestDomain::InvocationValues
             | DigestDomain::LoopVisit
-            | DigestDomain::RouteDecision
-            | DigestDomain::EdgeObligation
-            | DigestDomain::JoinDecision
-            | DigestDomain::TerminalOccurrence
             | DigestDomain::ExecutionContinuation
             | DigestDomain::Activation
             | DigestDomain::ResolvedInputSet
@@ -80,7 +76,6 @@ impl ContentKind {
             | DigestDomain::NormalizedDefinition
             | DigestDomain::NormalizedFaultOverlay
             | DigestDomain::NormalizedRunMetadata
-            | DigestDomain::ElaboratedGraph
             | DigestDomain::RuntimeDefinition
             | DigestDomain::EffectiveConfiguration
             | DigestDomain::CollectionValue

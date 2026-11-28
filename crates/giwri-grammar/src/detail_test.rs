@@ -3,26 +3,26 @@
 use crate::Name;
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::ValueReader;
-use crate::vocabulary::ritual_document::route_detail;
+use crate::vocabulary::ritual_document::detail_test;
 use giwri_domain::{DetailCode, EvidenceShape};
 
 /// A detail code, optionally narrowed by one scalar member its registry owns.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RouteDetail {
+pub struct DetailTest {
     pub code: DetailCode,
-    pub evidence: Option<RouteDetailEvidence>,
+    pub evidence: Option<DetailEvidence>,
 }
 
 /// A scalar field of registered terminal evidence. Binding collections may
 /// currently be matched by code but not by an authored collection literal.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RouteDetailEvidence {
+pub enum DetailEvidence {
     ExitCode(i32),
     Signal(i32),
     Slot(Name),
 }
 
-impl RouteDetail {
+impl DetailTest {
     /// Parse an authored `detail = { code = ..., ... }` table.
     ///
     /// # Errors
@@ -35,24 +35,24 @@ impl RouteDetail {
     ) -> std::result::Result<Self, DefinitionError> {
         let value = ValueReader::new(location, value);
         let mut reader = value.table()?;
-        let code_entry = reader.required(route_detail::CODE)?;
+        let code_entry = reader.required(detail_test::CODE)?;
         let code = DetailCode::of_keyword(code_entry.string()?).ok_or_else(|| {
-            code_entry.error(DefinitionErrorKind::InvalidRouteDetail(
+            code_entry.error(DefinitionErrorKind::InvalidDetailTest(
                 "unknown terminal detail code".to_owned(),
             ))
         })?;
         let evidence = match code.evidence_shape() {
             EvidenceShape::ExitCode => reader
-                .optional(route_detail::EXIT_CODE)
-                .map(|entry| narrow(&entry, "exit_code").map(RouteDetailEvidence::ExitCode))
+                .optional(detail_test::EXIT_CODE)
+                .map(|entry| narrow(&entry, "exit_code").map(DetailEvidence::ExitCode))
                 .transpose()?,
             EvidenceShape::Signal => reader
-                .optional(route_detail::SIGNAL)
-                .map(|entry| narrow(&entry, "signal").map(RouteDetailEvidence::Signal))
+                .optional(detail_test::SIGNAL)
+                .map(|entry| narrow(&entry, "signal").map(DetailEvidence::Signal))
                 .transpose()?,
             EvidenceShape::Slot => reader
-                .optional(route_detail::SLOT)
-                .map(|entry| entry.name().map(RouteDetailEvidence::Slot))
+                .optional(detail_test::SLOT)
+                .map(|entry| entry.name().map(DetailEvidence::Slot))
                 .transpose()?,
             EvidenceShape::Absent | EvidenceShape::Bindings | EvidenceShape::GroupStop => None,
         };
@@ -63,7 +63,7 @@ impl RouteDetail {
 
 fn narrow(value: &ValueReader<'_>, member: &str) -> std::result::Result<i32, DefinitionError> {
     i32::try_from(value.integer()?).map_err(|_| {
-        value.error(DefinitionErrorKind::InvalidRouteDetail(format!(
+        value.error(DefinitionErrorKind::InvalidDetailTest(format!(
             "{member} is outside the i32 range"
         )))
     })
@@ -73,18 +73,18 @@ fn narrow(value: &ValueReader<'_>, member: &str) -> std::result::Result<i32, Def
 mod tests {
     use super::*;
 
-    fn parse(text: &str) -> std::result::Result<RouteDetail, DefinitionError> {
+    fn parse(text: &str) -> std::result::Result<DetailTest, DefinitionError> {
         let table = toml::Value::Table(toml::from_str(text).unwrap());
-        RouteDetail::from_authored(&table, "ritual.summon.review.route[0].when.detail")
+        DetailTest::from_authored(&table, "ritual.summon.review.when.detail")
     }
 
     #[test]
     fn registered_evidence_can_narrow_but_is_not_required() {
         assert_eq!(
             parse("code = 'nonzero_exit'\nexit_code = 2").unwrap(),
-            RouteDetail {
+            DetailTest {
                 code: DetailCode::NonzeroExit,
-                evidence: Some(RouteDetailEvidence::ExitCode(2)),
+                evidence: Some(DetailEvidence::ExitCode(2)),
             }
         );
         assert_eq!(parse("code = 'slot_missing'").unwrap().evidence, None);
@@ -92,7 +92,7 @@ mod tests {
             parse("code = 'slot_missing'\nslot = 'report'")
                 .unwrap()
                 .evidence,
-            Some(RouteDetailEvidence::Slot(Name::new("report").unwrap()))
+            Some(DetailEvidence::Slot(Name::new("report").unwrap()))
         );
     }
 

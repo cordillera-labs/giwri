@@ -9,7 +9,7 @@
 //!
 //! The surface is not the semantics. Parsing is strictly local: one authored
 //! key at a time, one construct at a time. Cross-construct meaning is a second
-//! stage and a second crate's: `giwri-ritual` elaborates a parsed Ritual into
+//! stage and a second crate's: `giwri-ritual` validates a parsed Ritual into
 //! its graph and its plan.
 //!
 //! What this crate does settle beyond a single key is the relations that hold
@@ -29,6 +29,7 @@ mod admission_conformance;
 mod admission_predicate;
 mod admission_value;
 mod argument;
+mod attempt_test;
 mod authored_duration;
 mod byte_limit;
 mod capture_disposition;
@@ -36,6 +37,7 @@ mod capture_refinement;
 mod cohort_outcome;
 mod consumer_control;
 mod consumer_group;
+mod detail_test;
 mod document;
 mod error;
 mod fault_overlay;
@@ -44,19 +46,17 @@ mod input_declaration;
 mod input_validation;
 mod json_shape;
 mod name;
+mod output_path;
 mod path_overlap;
 mod project;
 mod reader;
 mod recurrence_annotation;
 mod report_acknowledgement;
 mod ritual;
-mod route_attempt;
-mod route_comparison;
-mod route_detail;
-mod route_rule;
 mod runtime_source;
 mod scope;
 mod secret_requirement;
+mod value_comparison;
 mod value_contract;
 mod value_source;
 pub mod vocabulary;
@@ -67,6 +67,7 @@ pub use admission_value::{
     AdmissionValuePath, AdmissionValuePathError, AdmissionValueSource, IterationField,
 };
 pub use argument::ArgumentDefinition;
+pub use attempt_test::{AttemptTest, PreLaunchMatch};
 pub use authored_duration::{AuthoredDuration, AuthoredDurationError, DurationUnit};
 pub use byte_limit::{ByteLimit, ByteLimitError, ByteUnit};
 pub use capture_disposition::{ExcludeIndex, NodeDisposition, disposition};
@@ -74,9 +75,9 @@ pub use capture_refinement::{RefinementError, validate_refinement};
 pub use cohort_outcome::{CohortOutcome, CohortThreshold, Criterion, CriterionAtom};
 pub use consumer_control::ConsumerControl;
 pub use consumer_group::{ConsumerGroup, FailFast};
+pub use detail_test::{DetailEvidence, DetailTest};
 pub use document::{
-    CONSUMER_SCHEMA_VERSION, ConsumerRitualDocument, DomainSchemas, RitualDocument, SCHEMA_VERSION,
-    SchemaVersion, SchemaVersionError,
+    ConsumerRitualDocument, DomainSchemas, SCHEMA_VERSION, SchemaVersion, SchemaVersionError,
 };
 pub use error::{DefinitionError, DefinitionErrorKind};
 pub use fault_overlay::{FaultOverlay, FaultRule};
@@ -85,31 +86,25 @@ pub use input_declaration::{
     ConsumerInput, ConsumerInputSource, ConsumerStdin, InputDelivery, InputValueSource, TypedInput,
     TypedStdin,
 };
-pub use input_validation::{
-    TypedInputDeliveryError, validate_consumer_input_deliveries, validate_typed_input_deliveries,
-};
+pub use input_validation::{TypedInputDeliveryError, validate_consumer_input_deliveries};
 pub use json_shape::{JsonShape, JsonShapeViolation, JsonShapeViolationKind, MAX_JSON_SHAPE_DEPTH};
 pub use name::{
     Name, NameError, RESERVED_PRODUCER_NAME, RESERVED_PROJECT_SLOT, SlotRef, SlotRefError,
 };
+pub use output_path::OutputPath;
 pub use path_overlap::{Containment, capture_containment, containment, equal_scope_join, refines};
 pub use project::{
     Capture, CaptureWarning, CaptureWarningKind, Project, ProjectConfig, RitualBinding,
     UnmappedPolicy,
 };
-pub use recurrence_annotation::{CarryDeclaration, MaxVisitsDeclaration, StateDeclaration};
+pub use recurrence_annotation::{MaxVisitsDeclaration, StateDeclaration};
 pub use report_acknowledgement::{Acknowledged, Acknowledgements, ReportKind, ReportQualifier};
 pub use ritual::{
     AccessMode, Adapter, AmbiguousRetry, Binding, BindingKind, BoundarySummon, Capability,
     CapabilityClass, CaptureSummon, ConsumerExpansion, ConsumerGather, ConsumerRitual,
-    ConsumerSummon, DiagnosticCapture, Disposition, Expansion, Gather, GatherSlot, InputEntry,
-    InputSource, ItemBinding, OutputPolicy, PublishSummon, ReusePolicy, Ritual, RuntimeDefinition,
-    SlotKind, StreamName, StreamSlot, Summon, SummonSlot,
+    ConsumerSummon, DiagnosticCapture, Disposition, GatherSlot, PublishSummon, ReusePolicy,
+    RuntimeDefinition, SlotKind, StreamName, StreamSlot, SummonSlot,
 };
-pub use route_attempt::{PreLaunchMatch, RouteAttempt};
-pub use route_comparison::RouteComparison;
-pub use route_detail::{RouteDetail, RouteDetailEvidence};
-pub use route_rule::{ClassifiedTest, OutputPath, RouteRule, RouteRules, RouteWhen};
 pub use runtime_source::{
     NixInstallableError, NixRuntimeSource, OciDigest, OciImmutability, OciReference,
     OciReferenceError, OciRuntimeSource, OciTag, RuntimeSource,
@@ -121,6 +116,7 @@ pub use secret_requirement::{
     EnvironmentVariableName, EnvironmentVariableNameError, SecretDelivery, SecretFileName,
     SecretFileNameError, SecretRequirement, secret_path_variable,
 };
+pub use value_comparison::ValueComparison;
 pub use value_contract::{
     ContractSide, ValueContract, ValueContractCompatibilityError,
     validate_value_contract_compatibility,

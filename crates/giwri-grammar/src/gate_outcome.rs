@@ -3,7 +3,7 @@
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::reader::{Result, ValueReader};
 use crate::vocabulary::ritual_document::gate_outcome as authored;
-use crate::{Name, OutputPath, RouteComparison};
+use crate::{Name, OutputPath, ValueComparison};
 use std::collections::BTreeSet;
 
 /// One declared outcome and its outcome-specific slot names.
@@ -20,7 +20,7 @@ pub enum GateSelector {
     Exit(BTreeSet<i32>),
     Value {
         path: OutputPath,
-        comparison: RouteComparison,
+        comparison: ValueComparison,
     },
 }
 
@@ -75,7 +75,7 @@ impl GateOutcome {
                 let path = OutputPath::parse(selected_value.string()?).map_err(|error| {
                     selected_value.error(DefinitionErrorKind::InvalidGateOutcome(error.to_string()))
                 })?;
-                let comparison = RouteComparison::parse_from(&mut reader, value)?;
+                let comparison = ValueComparison::parse_from(&mut reader, value)?;
                 GateSelector::Value { path, comparison }
             }
             _ => {

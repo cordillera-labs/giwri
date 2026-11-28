@@ -6,22 +6,18 @@
 //! domains, and neither of those may contribute execution-affecting values
 //! here.
 //!
-//! Everything in this module is parse-and-local-validation only. Edges are
-//! derived rather than authored, so no cross-construct relation is resolved
-//! here: `entries`, `policy` successors, `after`, `template`, `expansion`, and
-//! every [`SlotRef`] are captured as validated names awaiting graph
-//! elaboration.
+//! Everything in this module is parse-and-local-validation only. No
+//! cross-construct relation is resolved here: `entries`, `after`, `when`
+//! atoms, `template`, `expansion`, and every [`SlotRef`] are captured as
+//! validated names awaiting validation of the whole Ritual.
 
 use crate::argument::ArgumentDefinition;
 use crate::authored_duration::AuthoredDuration;
 use crate::byte_limit::ByteLimit;
 use crate::error::DefinitionErrorKind;
-use crate::input_declaration::{InputDelivery, InputValueSource, TypedInput, TypedStdin};
 use crate::json_shape::JsonShape;
 use crate::name::{Name, SlotRef};
 use crate::reader::{Keyword, Result, TableReader, ValueReader};
-use crate::recurrence_annotation::{CarryDeclaration, MaxVisitsDeclaration};
-use crate::route_rule::RouteRules;
 use crate::runtime_source::{NixRuntimeSource, OciReference, OciRuntimeSource, RuntimeSource};
 use crate::scope::{CapturePattern, ViewPath};
 use crate::secret_requirement::{
@@ -30,8 +26,7 @@ use crate::secret_requirement::{
 };
 use crate::vocabulary::ritual_document::{
     binding, capture_summon, consumer_control as consumer_keys, expansion, gather, gather_slot,
-    input, item_binding, publish_summon, ritual, runtime, runtime_source as source_tag, secret,
-    stdin, summon, summon_slot,
+    publish_summon, ritual, runtime, runtime_source as source_tag, secret, summon, summon_slot,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -873,129 +868,7 @@ impl GatherSlot {
     }
 }
 
-/// Which durable source class supplies an input's immutable value.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InputSource {
-    /// `from`: the producer's recorded `ActivationResolution` output.
-    Resolution(SlotRef),
-    /// `evidence-from`: the retained candidate slot evidence of the
-    /// triggering Waking.
-    Evidence(SlotRef),
-}
-
-impl InputSource {
-    /// The referenced slot, whichever source class supplies it.
-    #[must_use]
-    pub const fn slot_ref(&self) -> &SlotRef {
-        match self {
-            Self::Resolution(reference) | Self::Evidence(reference) => reference,
-        }
-    }
-
-    #[must_use]
-    pub const fn is_evidence(&self) -> bool {
-        matches!(self, Self::Evidence(_))
-    }
-}
-
-/// One consumer-side value binding. The entry *is* the consumer side of a
-/// derived edge: `target` and `access` are stated here and nowhere else.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InputEntry {
-    pub source: InputSource,
-    pub target: ViewPath,
-    pub access: AccessMode,
-}
-
-impl InputEntry {
-    fn parse(value: &ValueReader<'_>) -> Result<Self> {
-        let mut reader = value.table()?;
-        let from = reader.optional(input::FROM);
-        let evidence_from = reader.optional(input::EVIDENCE_FROM);
-        let source = match (from, evidence_from) {
-            (Some(_), Some(_)) => {
-                return Err(value.error(DefinitionErrorKind::ConflictingInputSource));
-            }
-            (Some(entry), None) => InputSource::Resolution(entry.slot_ref()?),
-            (None, Some(entry)) => InputSource::Evidence(entry.slot_ref()?),
-            (None, None) => return Err(value.error(DefinitionErrorKind::MissingInputSource)),
-        };
-        let target = reader.required(input::TARGET)?.view_path()?;
-        let access = reader.required(input::ACCESS)?.keyword()?;
-        reader.finish()?;
-        Ok(Self {
-            source,
-            target,
-            access,
-        })
-    }
-}
-
-/// Preserve established diagnostics for entries that fit the old edge-only
-/// input shape while using typed parsing for the complete 0.5.1 surface.
-fn parse_typed_input(value: &ValueReader<'_>) -> Result<TypedInput> {
-    match TypedInput::parse(value) {
-        Ok(input) => Ok(input),
-        Err(typed_error) => {
-            let has_environment_destination = value
-                .value()
-                .as_table()
-                .is_some_and(|table| table.contains_key(input::ENV));
-            if has_environment_destination {
-                return Err(typed_error);
-            }
-            Err(InputEntry::parse(value).err().unwrap_or(typed_error))
-        }
-    }
-}
-
-fn parse_typed_stdin(value: &ValueReader<'_>) -> Result<TypedStdin> {
-    match TypedStdin::parse(value) {
-        Ok(stdin) => Ok(stdin),
-        Err(typed_error) => Err(parse_legacy_stdin(value).err().unwrap_or(typed_error)),
-    }
-}
-
-fn parse_legacy_stdin(value: &ValueReader<'_>) -> Result<SlotRef> {
-    let mut reader = value.table()?;
-    if let Some(entry) = reader.optional(stdin::EVIDENCE_FROM) {
-        return Err(entry.error(DefinitionErrorKind::StdinEvidenceSource));
-    }
-    let from = reader.required(stdin::FROM)?.slot_ref()?;
-    reader.finish()?;
-    Ok(from)
-}
-
 pub use giwri_domain::Disposition;
-
-/// Producer-side activation routing.
-///
-/// Only explicitly declared classes appear. An absent class is not an empty
-/// class: a wholly omitted `policy` takes the settled default (activate every
-/// derived successor on `resolved`), while a declared but empty class
-/// activates nothing.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct OutputPolicy {
-    pub successors: BTreeMap<Disposition, Vec<Name>>,
-}
-
-impl OutputPolicy {
-    fn parse(value: &ValueReader<'_>) -> Result<Self> {
-        let reader = value.table()?;
-        let mut successors = BTreeMap::new();
-        for (key, entry) in reader.entries() {
-            let disposition = Disposition::from_key(key)
-                .filter(|disposition| *disposition != Disposition::Cancelled)
-                .ok_or_else(|| entry.error(DefinitionErrorKind::UnknownKey(key.to_owned())))?;
-            let mut names = Vec::new();
-            for successor in entry.array()? {
-                names.push(successor.name()?);
-            }
-            successors.insert(disposition, names);
-        }
-        Ok(Self { successors })
-    }
-}
 
 /// One explicit mutable-filesystem observation performed by the engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1081,72 +954,6 @@ impl BoundarySummon {
     }
 }
 
-/// One authored action: a command, its view, its result contract, and its
-/// activation routing.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Summon {
-    pub command: Vec<String>,
-    pub boundary: Option<BoundarySummon>,
-    /// `None` selects the settled [`ReusePolicy::Never`] default rather than
-    /// declaring it: normalization must be able to tell an omitted field from
-    /// an explicitly authored one.
-    pub reuse: Option<ReusePolicy>,
-    /// `None` selects the derived default rather than declaring it. The
-    /// distinction is load-bearing beyond normalization: AR-03 and AR-04
-    /// require provenance to record that an *explicit* declaration authorized
-    /// or blocked replay, which is unrecoverable once a default is collapsed
-    /// into the authored fact.
-    pub ambiguous_retry: Option<AmbiguousRetry>,
-    /// The Runtime this Summon selects by name. `None` selects the Ritual's
-    /// `default-runtime`, which graph validation resolves; it is a reference,
-    /// never a restatement of the selected Runtime's authority.
-    pub runtime: Option<Name>,
-    /// The authored wall-clock ceiling one Waking runs under.
-    ///
-    /// One attempt's ceiling is an Activation concern rather than part of the
-    /// reusable environment envelope, so it stays authored on the Summon. The
-    /// duration grammar is settled in [`AuthoredDuration`] and enforced here,
-    /// at parse time: an executor must never be the layer that decides what
-    /// `"15m"` means.
-    pub timeout: Option<AuthoredDuration>,
-    /// The one declared immutable file value this Waking's payload reads on its
-    /// standard input, or `None` for a payload whose standard input is empty.
-    ///
-    /// This is deliberately *not* an [`InputEntry`]. Every input binding states
-    /// a `target` and an `access` and contributes a projection at that target
-    /// in the execution view; a stdin declaration has neither and contributes
-    /// none — the bytes reach the payload as an ephemeral descriptor and are
-    /// never a node of the view. What it shares with an input is the derived
-    /// dataflow edge: the producer is scheduled first, `--why` explains the
-    /// dependency, and the "an ordinary `from` is routable only on `resolved`"
-    /// static rule applies unchanged.
-    pub stdin: Option<SlotRef>,
-    /// `None` selects the derived default rather than declaring it, exactly as
-    /// `ambiguous_retry` does, and for the same reason: the effective value is
-    /// derived from the resolved Runtime's declared secret authority, and a
-    /// record that collapsed an omission into the derived answer could no
-    /// longer say that an author chose it.
-    pub diagnostic_capture: Option<DiagnosticCapture>,
-    /// Typed 0.5.1 input declarations, including invocation and visit sources
-    /// that cannot be represented by the older edge-only projection below.
-    pub typed_inputs: Vec<TypedInput>,
-    /// Typed 0.5.1 standard-input declaration. `stdin` below is populated only
-    /// when this source is an ordinary producer slot.
-    pub typed_stdin: Option<TypedStdin>,
-    pub inputs: Vec<InputEntry>,
-    pub bindings: Vec<Binding>,
-    pub slots: BTreeMap<Name, SummonSlot>,
-    /// `None` selects the settled default policy rather than an empty one.
-    pub policy: Option<OutputPolicy>,
-    /// Unordered route rules. Exclusive with `policy` when authored.
-    pub route: Option<RouteRules>,
-    /// Optional bounded-cycle entry annotation.
-    pub max_visits: Option<MaxVisitsDeclaration>,
-    /// Named immutable carry declarations for a bounded cycle.
-    pub carry: BTreeMap<Name, CarryDeclaration>,
-    pub after: Vec<Name>,
-}
-
 fn validate_summon_slots(
     value: &ValueReader<'_>,
     boundary: Option<&BoundarySummon>,
@@ -1225,7 +1032,6 @@ pub struct ConsumerSummon {
     pub slots: BTreeMap<Name, SummonSlot>,
 }
 
-// clone-accepted: the staged consumer Summon parser is intentionally separate from the historical producer-routed parser because their allowed keys and boundary semantics differ.
 impl ConsumerSummon {
     /// Parse a complete consumer-declared Summon with located errors.
     ///
@@ -1349,187 +1155,6 @@ impl ConsumerSummon {
             slots,
         })
     }
-}
-
-// clone-accepted: the historical Summon parser retains its versioned route and policy contract instead of inheriting the incompatible consumer-admission grammar.
-impl Summon {
-    #[allow(clippy::too_many_lines)]
-    fn parse(value: &ValueReader<'_>) -> Result<Self> {
-        let mut reader = value.table()?;
-
-        let command_entry = reader.optional(summon::COMMAND);
-        let capture_entry = reader.optional(summon::CAPTURE);
-        let publish_entry = reader.optional(summon::PUBLISH);
-        let kinds = usize::from(command_entry.is_some())
-            + usize::from(capture_entry.is_some())
-            + usize::from(publish_entry.is_some());
-        if kinds == 0 {
-            return Err(value.error(DefinitionErrorKind::MissingSummonKind));
-        }
-        if kinds != 1 {
-            return Err(value.error(DefinitionErrorKind::ConflictingSummonKind));
-        }
-        let (command, boundary) = if let Some(entry) = command_entry {
-            let command = entry
-                .non_empty_array()?
-                .iter()
-                .map(|argument| argument.string().map(str::to_owned))
-                .collect::<Result<Vec<_>>>()?;
-            (command, None)
-        } else if let Some(entry) = capture_entry {
-            (
-                Vec::new(),
-                Some(BoundarySummon::Capture(CaptureSummon::parse(&entry)?)),
-            )
-        } else {
-            let entry = publish_entry.expect("exactly one Summon kind is present");
-            (
-                Vec::new(),
-                Some(BoundarySummon::Publish(PublishSummon::parse(&entry)?)),
-            )
-        };
-
-        let reuse = match reader.optional(summon::REUSE) {
-            Some(entry) => Some(entry.keyword()?),
-            None => None,
-        };
-        let ambiguous_retry = match reader.optional(summon::AMBIGUOUS_RETRY) {
-            Some(entry) => Some(entry.keyword()?),
-            None => None,
-        };
-        let runtime = match reader.optional(summon::RUNTIME) {
-            Some(entry) => Some(entry.name()?),
-            None => None,
-        };
-        let timeout = match reader.optional(summon::TIMEOUT) {
-            Some(entry) => Some(
-                AuthoredDuration::parse(entry.string()?)
-                    .map_err(|source| entry.error(DefinitionErrorKind::InvalidTimeout(source)))?,
-            ),
-            None => None,
-        };
-        let typed_stdin = reader
-            .optional(summon::STDIN)
-            .map(|entry| parse_typed_stdin(&entry))
-            .transpose()?;
-        let stdin = typed_stdin.as_ref().and_then(|stdin| match &stdin.source {
-            crate::ValueSource::Resolution(reference) => Some(reference.clone()),
-            crate::ValueSource::Invocation(_) | crate::ValueSource::Visit(_) => None,
-        });
-        let diagnostic_capture = match reader.optional(summon::DIAGNOSTIC_CAPTURE) {
-            Some(entry) => Some(entry.keyword()?),
-            None => None,
-        };
-        // Claimed and refused rather than left to the unknown-key rejection,
-        // because the interesting authoring mistake is not a typo: it is
-        // declaring authority in a second place. Capabilities live exclusively
-        // on the named Runtime definition a Summon selects.
-        if let Some(entry) = reader.optional(summon::CAPABILITIES) {
-            return Err(entry.error(DefinitionErrorKind::CapabilitiesOnSummon));
-        }
-
-        let mut inputs = Vec::new();
-        let mut typed_inputs = Vec::new();
-        if let Some(entry) = reader.optional(summon::INPUT) {
-            for input in entry.array()? {
-                let typed = parse_typed_input(&input)?;
-                if let Some(legacy) = legacy_input_projection(&typed) {
-                    inputs.push(legacy);
-                }
-                typed_inputs.push(typed);
-            }
-        }
-
-        let mut bindings = Vec::new();
-        if let Some(entry) = reader.optional(summon::BINDING) {
-            for binding in entry.array()? {
-                bindings.push(Binding::parse(&binding)?);
-            }
-        }
-
-        let mut slots = BTreeMap::new();
-        if let Some(entry) = reader.optional(summon::SLOTS) {
-            for (name, slot) in entry.table()?.entries() {
-                let name = declared_key(name, &slot)?;
-                slots.insert(name, SummonSlot::parse(&slot)?);
-            }
-        }
-
-        let policy = match reader.optional(summon::POLICY) {
-            Some(entry) => Some(OutputPolicy::parse(&entry)?),
-            None => None,
-        };
-
-        let route_entry = reader.optional(summon::ROUTE);
-        let route = match (policy.is_some(), route_entry) {
-            (true, Some(entry)) => {
-                return Err(entry.error(DefinitionErrorKind::ConflictingSummonRouting));
-            }
-            (_, Some(entry)) => Some(RouteRules::parse(&entry)?),
-            (_, None) => None,
-        };
-
-        let max_visits = reader
-            .optional(summon::MAX_VISITS)
-            .map(|entry| MaxVisitsDeclaration::parse(&entry))
-            .transpose()?;
-        let mut carry = BTreeMap::new();
-        if let Some(entry) = reader.optional(summon::CARRY) {
-            for (name, declaration) in entry.table()?.entries() {
-                let name = declared_key(name, &declaration)?;
-                carry.insert(name, CarryDeclaration::parse(&declaration)?);
-            }
-        }
-
-        let mut after = Vec::new();
-        if let Some(entry) = reader.optional(summon::AFTER) {
-            for producer in entry.array()? {
-                after.push(producer.name()?);
-            }
-        }
-
-        // The fields that describe running a command have no meaning on a
-        // boundary Summon: Capture and Publish are engine-performed crossings
-        // with no payload to run, so every command-shaped field is refused at
-        // once, ahead of the per-boundary slot rules below.
-        let has_command_fields = reuse.is_some()
-            || ambiguous_retry.is_some()
-            || runtime.is_some()
-            || timeout.is_some()
-            || typed_stdin.is_some()
-            || diagnostic_capture.is_some()
-            || !typed_inputs.is_empty()
-            || max_visits.is_some()
-            || !carry.is_empty()
-            || !bindings.is_empty();
-        if boundary.is_some() && has_command_fields {
-            return Err(value.error(DefinitionErrorKind::CommandFieldOnBoundarySummon));
-        }
-
-        validate_summon_slots(value, boundary.as_ref(), &slots)?;
-
-        reader.finish()?;
-        Ok(Self {
-            command,
-            boundary,
-            reuse,
-            ambiguous_retry,
-            runtime,
-            timeout,
-            stdin,
-            diagnostic_capture,
-            typed_inputs,
-            typed_stdin,
-            inputs,
-            bindings,
-            slots,
-            policy,
-            route,
-            max_visits,
-            carry,
-            after,
-        })
-    }
 
     /// Whether this Summon, executing under `runtime`, declares any authority
     /// capable of changing external mutable reality.
@@ -1606,98 +1231,8 @@ impl Summon {
     }
 }
 
-/// The mapped-item binding declared on an expansion site, wiring each
-/// recorded occurrence's value into the template's view.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ItemBinding {
-    pub target: ViewPath,
-    pub access: AccessMode,
-}
-
-impl ItemBinding {
-    fn parse(value: &ValueReader<'_>) -> Result<Self> {
-        let mut reader = value.table()?;
-        let target = reader.required(item_binding::TARGET)?.view_path()?;
-        let access = reader.required(item_binding::ACCESS)?.keyword()?;
-        reader.finish()?;
-        Ok(Self { target, access })
-    }
-}
-
-/// A mapped-expansion site over a preserved finite collection.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Expansion {
-    pub template: Name,
-    pub collection: SlotRef,
-    pub key: Name,
-    pub item: ItemBinding,
-}
-
-impl Expansion {
-    fn parse(value: &ValueReader<'_>) -> Result<Self> {
-        let mut reader = value.table()?;
-        let template = reader.required(expansion::TEMPLATE)?.name()?;
-        let collection = reader.required(expansion::COLLECTION)?.slot_ref()?;
-        let key = reader.required(expansion::KEY)?.name()?;
-        let item = ItemBinding::parse(&reader.required(expansion::ITEM)?)?;
-        reader.finish()?;
-        Ok(Self {
-            template,
-            collection,
-            key,
-            item,
-        })
-    }
-}
-
 /// The one Gather output slot name the V0.0.1 authored surface defines.
 const POPULATION_SLOT: &str = "population";
-
-/// A gather over one expansion site's membership, exposing engine-produced
-/// population slots consumed like any other producer's slots.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Gather {
-    pub expansion: Name,
-    pub member_slot: Name,
-    pub slots: BTreeMap<Name, GatherSlot>,
-}
-
-// clone-accepted: historical Gather authoring remains independent of the 0.6 cohort-aware ConsumerGather while sharing the stable population slot types.
-impl Gather {
-    fn parse(value: &ValueReader<'_>) -> Result<Self> {
-        let mut reader = value.table()?;
-        let expansion = reader.required(gather::EXPANSION)?.name()?;
-        let member_slot = reader.required(gather::MEMBER_SLOT)?.name()?;
-
-        // V0.0.1 defines exactly one Gather output: a `population` slot of
-        // kind `collection`. The map stays keyed rather than collapsing to a
-        // single field because the underlying total population model is
-        // richer than this first shorthand and future schema versions may
-        // widen it (see docs/gather-projection-and-materialization-semantics.md
-        // "V0.0.1 authored Gather surface").
-        let mut slots = BTreeMap::new();
-        for (name, slot) in reader.required(gather::SLOTS)?.table()?.entries() {
-            let name = declared_key(name, &slot)?;
-            if name.as_str() != POPULATION_SLOT {
-                return Err(slot.error(DefinitionErrorKind::UndefinedGatherSlot(name)));
-            }
-            let parsed = GatherSlot::parse(&slot)?;
-            if parsed.kind != SlotKind::Collection {
-                return Err(slot.error(DefinitionErrorKind::UndefinedGatherSlotKind(parsed.kind)));
-            }
-            slots.insert(name, parsed);
-        }
-        if slots.is_empty() {
-            return Err(value.error(DefinitionErrorKind::MissingGatherPopulationSlot));
-        }
-        reader.finish()?;
-        Ok(Self {
-            expansion,
-            member_slot,
-            slots,
-        })
-    }
-}
 
 /// An Expansion site whose item delivery is declared by its template.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1731,7 +1266,6 @@ pub struct ConsumerGather {
     pub outcomes: Option<BTreeMap<Name, crate::CohortOutcome>>,
 }
 
-// clone-accepted: the 0.6 consumer Gather keeps its additional cohort-outcome contract without mutating the historical Gather parser's accepted schema.
 impl ConsumerGather {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
@@ -1771,128 +1305,6 @@ impl ConsumerGather {
 /// Validates a TOML key that names a construct or slot.
 fn declared_key(key: &str, value: &ValueReader<'_>) -> Result<Name> {
     Name::new(key).map_err(|error| value.error(DefinitionErrorKind::InvalidName(error)))
-}
-
-/// Keep the pre-typed edge projection available to consumers that still use
-/// the 0.5.0 graph API. New invocation/visit sources and environment delivery
-/// remain represented only by the complete typed declaration.
-fn legacy_input_projection(input: &TypedInput) -> Option<InputEntry> {
-    let source = match &input.source {
-        InputValueSource::Semantic(crate::ValueSource::Resolution(reference)) => {
-            InputSource::Resolution(reference.clone())
-        }
-        InputValueSource::Evidence(reference) => InputSource::Evidence(reference.clone()),
-        InputValueSource::Semantic(
-            crate::ValueSource::Invocation(_) | crate::ValueSource::Visit(_),
-        ) => return None,
-    };
-    let InputDelivery::Materialized { target, access } = &input.delivery else {
-        return None;
-    };
-    Some(InputEntry {
-        source,
-        target: target.clone(),
-        access: *access,
-    })
-}
-
-/// The functional definition domain of a Ritual root document.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Ritual {
-    pub name: Name,
-    /// Declared activation roots. Entry is never inferred from graph shape.
-    pub entries: Vec<Name>,
-    /// The Runtime every Summon that selects none resolves to. `None` requires
-    /// every Summon to select one by name.
-    pub default_runtime: Option<Name>,
-    /// The Ritual-wide diagnostic-capture setting every Summon that declares
-    /// none and selects a secret-free Runtime resolves to. `None` selects the
-    /// settled `retain` default.
-    ///
-    /// This level exists — and `ambiguous_retry`'s does not — because the
-    /// question it answers is a whole-graph one: "how much of this workflow's
-    /// output am I willing to keep?" is a storage-budget statement, not a
-    /// per-command safety statement.
-    pub diagnostic_capture: Option<DiagnosticCapture>,
-    /// Named, non-secret JSON values admitted at invocation time.
-    pub arguments: BTreeMap<Name, ArgumentDefinition>,
-    /// The named reusable execution environments this Ritual declares.
-    pub runtimes: BTreeMap<Name, RuntimeDefinition>,
-    pub summons: BTreeMap<Name, Summon>,
-    pub expansions: BTreeMap<Name, Expansion>,
-    pub gathers: BTreeMap<Name, Gather>,
-}
-
-impl Ritual {
-    pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
-        let mut reader = value.table()?;
-        let name = reader.required(ritual::NAME)?.name()?;
-
-        let mut entries = Vec::new();
-        for entry in reader.required(ritual::ENTRIES)?.non_empty_array()? {
-            entries.push(entry.name()?);
-        }
-
-        let default_runtime = match reader.optional(ritual::DEFAULT_RUNTIME) {
-            Some(entry) => Some(entry.name()?),
-            None => None,
-        };
-
-        let diagnostic_capture = match reader.optional(ritual::DIAGNOSTIC_CAPTURE) {
-            Some(entry) => Some(entry.keyword()?),
-            None => None,
-        };
-
-        let mut arguments = BTreeMap::new();
-        if let Some(entry) = reader.optional(ritual::ARGUMENT) {
-            for (name, definition) in entry.table()?.entries() {
-                let name = declared_key(name, &definition)?;
-                arguments.insert(name, ArgumentDefinition::parse(&definition)?);
-            }
-        }
-
-        // Runtime names are their own namespace rather than producer names:
-        // a Runtime is an environment a Summon selects, not a node the graph
-        // activates, so it never stands at either end of a derived edge.
-        let mut runtimes = BTreeMap::new();
-        if let Some(entry) = reader.optional(ritual::RUNTIME) {
-            for (key, definition) in entry.table()?.entries() {
-                let name = declared_key(key, &definition)?;
-                runtimes.insert(name, RuntimeDefinition::parse(&definition)?);
-            }
-        }
-
-        let mut claimed = BTreeSet::new();
-        let summons = read_constructs(&mut reader, ritual::SUMMON, &mut claimed, Summon::parse)?;
-        let expansions = read_constructs(
-            &mut reader,
-            ritual::EXPANSION,
-            &mut claimed,
-            Expansion::parse,
-        )?;
-        let gathers = read_constructs(&mut reader, ritual::GATHER, &mut claimed, Gather::parse)?;
-
-        reader.finish()?;
-        Ok(Self {
-            name,
-            entries,
-            default_runtime,
-            diagnostic_capture,
-            arguments,
-            runtimes,
-            summons,
-            expansions,
-            gathers,
-        })
-    }
-
-    /// Whether any construct declares this producer name.
-    #[must_use]
-    pub fn declares_producer(&self, name: &Name) -> bool {
-        self.summons.contains_key(name)
-            || self.expansions.contains_key(name)
-            || self.gathers.contains_key(name)
-    }
 }
 
 /// The functional Ritual domain using consumer-declared admission.
@@ -1978,12 +1390,12 @@ impl ConsumerRitual {
         )?;
         let groups = read_consumer_constructs(
             &mut reader,
-            "group",
+            ritual::GROUP,
             &mut claimed,
             crate::ConsumerGroup::parse,
         )?;
         let acknowledge = reader
-            .optional(crate::vocabulary::ritual_document::acknowledge::TABLE)
+            .optional(ritual::ACKNOWLEDGE)
             .map(|entry| crate::report_acknowledgement::parse_acknowledgements(&entry))
             .transpose()?
             .unwrap_or_default();
@@ -2004,7 +1416,6 @@ impl ConsumerRitual {
     }
 }
 
-// clone-accepted: the consumer construct reader preserves 0.6 parsing and error boundaries independently from historical Ritual construct parsing.
 fn read_consumer_constructs<T>(
     reader: &mut TableReader<'_>,
     key: &'static str,
@@ -2026,42 +1437,6 @@ fn read_consumer_constructs<T>(
         constructs.insert(name, parse(&construct)?);
     }
     Ok(constructs)
-}
-
-/// Reads one keyed construct table, enforcing the shared producer namespace.
-// clone-accepted: the historical construct reader retains its independent normalization and located errors while the planned consumer path evolves.
-fn read_constructs<T>(
-    reader: &mut TableReader<'_>,
-    key: &'static str,
-    claimed: &mut BTreeSet<Name>,
-    parse: impl Fn(&ValueReader<'_>) -> Result<T>,
-) -> Result<BTreeMap<Name, T>> {
-    let mut constructs = BTreeMap::new();
-    let Some(entry) = reader.optional(key) else {
-        return Ok(constructs);
-    };
-    for (name, construct) in entry.table()?.entries() {
-        let name = claim_producer_name(name, &construct, claimed)?;
-        constructs.insert(name, parse(&construct)?);
-    }
-    Ok(constructs)
-}
-
-/// Claims one name in the producer namespace shared by Summons, expansion
-/// sites, and gathers.
-fn claim_producer_name(
-    key: &str,
-    value: &ValueReader<'_>,
-    claimed: &mut BTreeSet<Name>,
-) -> Result<Name> {
-    let name = declared_key(key, value)?;
-    if name.is_reserved_producer() || matches!(name.as_str(), "invocation" | "visit") {
-        return Err(value.error(DefinitionErrorKind::ReservedProducerName));
-    }
-    if !claimed.insert(name.clone()) {
-        return Err(value.error(DefinitionErrorKind::DuplicateProducerName));
-    }
-    Ok(name)
 }
 
 #[cfg(test)]

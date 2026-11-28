@@ -105,7 +105,7 @@ fn exact_resolved_exit_subset_preserves_claimed_codes_and_slot_sets() {
     let code_of = |test: usize| {
         codes.into_iter().find(|code| {
             matches!(&declared[test], AdmissionCondition::Disposition { attempt, .. }
-                if attempt == &Some(giwri_grammar::RouteAttempt::Exited(*code)))
+                if attempt == &Some(giwri_grammar::AttemptTest::Exited(*code)))
         })
     };
     let mut resolved: BTreeMap<_, BTreeSet<i32>> = BTreeMap::new();
@@ -206,7 +206,7 @@ fn requirement_scan_finds_nested_detail_again_attempt_and_evidence_reads() {
         &tests[1],
         AdmissionCondition::Disposition {
             detail: None,
-            attempt: Some(giwri_grammar::RouteAttempt::Exited(7)),
+            attempt: Some(giwri_grammar::AttemptTest::Exited(7)),
             ..
         }
     ));

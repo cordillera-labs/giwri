@@ -1,5 +1,5 @@
 //! The canonical record member names the record encoders
-//! ([`crate::document_normalization`] and [`crate::elaborated_graph`]) write
+//! ([`crate::document_normalization`] and [`crate::consumer_normalization`]) write
 //! that coincide, today, with an authored key of `giwri_grammar::vocabulary`.
 //!
 //! They are deliberately **not** imported from there. A record's layout is
@@ -11,9 +11,9 @@
 //! each pair as equal today; a future inequality is deliberate, reviewed
 //! divergence rather than a bug.
 //!
-//! Both encoders read these names from here so that the record vocabulary has
+//! Every encoder reads these names from here so that the record vocabulary has
 //! one home: independence from the authored grammar is the invariant, and it
-//! is not served by the two encoders also being independent of each other.
+//! is not served by the encoders also being independent of each other.
 
 pub(crate) const RUNTIME: &str = "runtime";
 pub(crate) const SUMMON: &str = "summon";

@@ -240,12 +240,20 @@ pub(crate) fn criterion(value: &ValueReader<'_>) -> Result<Criterion> {
     Ok(atoms)
 }
 
+/// Disposition spellings that no longer name a disposition but stay reserved
+/// as outcome names. `skipped` was the producer-routed model's synthetic
+/// disposition; the admission reference model still refuses it as a label,
+/// so a Ritual that used it as one is refused rather than reinterpreted.
+const RESERVED_RETIRED_DISPOSITIONS: [&str; 1] = ["skipped"];
+
 /// Refuse an outcome name spelled like a disposition: on every Summon and
 /// cohort, a bare name always means an authored label.
 pub(crate) fn outcome_name(entry: &ValueReader<'_>, name: &str) -> Result<Name> {
     let name =
         Name::new(name).map_err(|error| entry.error(DefinitionErrorKind::InvalidName(error)))?;
-    if Disposition::from_key(name.as_str()).is_some() {
+    if Disposition::from_key(name.as_str()).is_some()
+        || RESERVED_RETIRED_DISPOSITIONS.contains(&name.as_str())
+    {
         return Err(invalid(
             entry,
             &format!("'{name}' is a disposition name, reserved; choose another outcome name"),
