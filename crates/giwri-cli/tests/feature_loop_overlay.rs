@@ -39,7 +39,7 @@ fn giwri_json(root: &Path, args: &[&str]) -> Value {
 }
 
 /// The example as it ships, run once with `max_in_flight` Wakings at a
-/// time; the overlay of its one GraphInstance.
+/// time; the overlay of its one `GraphInstance`.
 fn overlay(max_in_flight: &str) -> Value {
     let project = TempDir::new().expect("a temporary project");
     let root = project.path();
@@ -187,7 +187,7 @@ fn golden_path() -> PathBuf {
 
 /// The scripted round's overlay, one Waking at a time, is the golden.
 /// `GIWRI_BLESS_GOLDENS=1` rewrites it; a blessed golden is read by hand
-/// against §2.3 before it is committed.
+/// against §2.3 before it is kept.
 #[test]
 fn the_scripted_round_overlays_as_its_golden() {
     let overlay = normalize(&overlay("1"));
@@ -196,7 +196,7 @@ fn the_scripted_round_overlays_as_its_golden() {
         fs::create_dir_all(golden_path().parent().unwrap()).unwrap();
         fs::write(golden_path(), &rendered).unwrap();
     }
-    let golden = fs::read_to_string(golden_path()).expect("the golden overlay is committed");
+    let golden = fs::read_to_string(golden_path()).expect("the golden overlay is present");
     assert_eq!(rendered, golden);
 }
 

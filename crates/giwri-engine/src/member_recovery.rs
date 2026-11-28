@@ -462,7 +462,7 @@ mod tests {
         let recovered =
             recover_group_members(&h.content, &h.registry, engine.path(), &records).unwrap();
         assert_eq!(recovered.closed, [h.member]);
-        assert!(recovered.published.is_empty());
+        assert_eq!(recovered.published, Vec::<RecordId>::new());
         assert!(
             !h.content.contains(&partial).unwrap(),
             "cancelled partial output never reaches the CAS"

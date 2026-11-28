@@ -220,7 +220,10 @@ fn a_lead_in_failure_mints_no_visit_and_strands_its_sibling() {
     assert_ne!(code, Some(0), "{run}");
     assert_eq!(attempted(&run, "prepare"), 0);
     assert_eq!(attempted(&run, "review"), 0);
-    assert!(family(root, RecordKind::LoopVisit, LoopVisitRecord::decode).is_empty());
+    assert_eq!(
+        family(root, RecordKind::LoopVisit, LoopVisitRecord::decode),
+        Vec::<LoopVisitRecord>::new()
+    );
     let mut leaves: Vec<(String, String)> = run["payload"]["outcome"]["leaves"]
         .as_array()
         .unwrap()
