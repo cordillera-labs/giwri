@@ -3340,6 +3340,65 @@ fn a_sibling_owned_activation_is_not_part_of_the_selected_branch() {
     assert!(!right_branch.contains(left_activation));
 }
 
+/// Y1 for every family a group occurrence and an admission write: the
+/// writer, not the shared scope continuation of the key, places the record,
+/// so a sibling resume never sees another sibling's decision, group result or
+/// member claim, though both keys name the same root.
+#[test]
+fn sibling_resumes_do_not_share_decisions_group_results_or_member_claims() {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let common_anchor = fixture.activation(root);
+    let left = fixture.child(graph, root, vec![common_anchor]);
+    let right = fixture.child(graph, root, vec![common_anchor]);
+    let member = fixture.activation(left);
+    let key = crate::GroupStopKey::new(
+        root,
+        Name::new("test_shards").unwrap(),
+        Vec::new(),
+        vec![common_anchor],
+    )
+    .unwrap();
+    let claim = crate::MemberClaimRecord::new(
+        RecordId::generate(RecordKind::MemberClaim),
+        left,
+        key.clone(),
+        member,
+        crate::MemberClaim::Launch,
+    )
+    .unwrap();
+    fixture.admit(
+        claim.id(),
+        crate::MemberClaimRecord::DOMAIN,
+        &claim.to_canonical_bytes(),
+    );
+    let result = crate::GroupResultRecord::new(
+        RecordId::generate(RecordKind::GroupResult),
+        left,
+        key,
+        vec![member],
+        vec![Name::new("pass").unwrap()],
+        None,
+    )
+    .unwrap();
+    fixture.admit(
+        result.id(),
+        crate::GroupResultRecord::DOMAIN,
+        &result.to_canonical_bytes(),
+    );
+
+    let left_branch = fixture.recover(left).expect("the writing sibling recovers");
+    let right_branch = fixture.recover(right).expect("the other sibling recovers");
+    for record in [fixture_decision(member), claim.id(), result.id()] {
+        assert!(left_branch.contains(record), "{record}");
+        assert!(!right_branch.contains(record), "{record}");
+    }
+    for shared in [common_anchor, fixture_decision(common_anchor)] {
+        assert!(left_branch.contains(shared));
+        assert!(right_branch.contains(shared));
+    }
+}
+
 /// Y1 regression: a shared scope-continuation key must not make a stop written
 /// by one resumed child appear in its sibling's lineage.
 #[test]

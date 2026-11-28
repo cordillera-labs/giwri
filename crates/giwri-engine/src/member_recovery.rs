@@ -436,6 +436,59 @@ mod tests {
         assert!(!h.recover().unwrap().wrote(), "the closure is not repeated");
     }
 
+    /// Crash after the stop won, while the stopped member had already
+    /// staged partial output: recovery closes the member `cancelled` and
+    /// publishes nothing of that staging, because no settlement claim names
+    /// it. The partial output stays out of the logical CAS across the crash,
+    /// and the staging is left alone, since it is not authority.
+    #[test]
+    fn a_stop_won_members_partial_staging_never_reaches_the_cas() {
+        let h = history();
+        h.launched();
+        h.stopped();
+        let fate = RecordId::generate(RecordKind::TerminalDisposition);
+        h.claim(&h.stop_claim(fate));
+        let engine = tempfile::tempdir().unwrap();
+        let waking = giwri_domain::WakingId::generate();
+        let staging = SettlementStaging::create(engine.path(), waking).unwrap();
+        let partial = staging
+            .content()
+            .preserve(giwri_domain::DigestDomain::FileContent, b"half a report")
+            .unwrap()
+            .digest();
+        drop(staging);
+
+        let records = h.registry.enumerate(None).unwrap();
+        let recovered =
+            recover_group_members(&h.content, &h.registry, engine.path(), &records).unwrap();
+        assert_eq!(recovered.closed, [h.member]);
+        assert!(recovered.published.is_empty());
+        assert!(
+            !h.content.contains(&partial).unwrap(),
+            "cancelled partial output never reaches the CAS"
+        );
+        let fate_body = h.registry.lookup(fate).unwrap().unwrap();
+        assert_eq!(
+            TerminalDisposition::decode(&h.content.load(&fate_body.digest()).unwrap())
+                .unwrap()
+                .disposition(),
+            Disposition::Cancelled
+        );
+        assert!(
+            SettlementStaging::directory_for(engine.path(), waking).exists(),
+            "unclaimed staging is left alone"
+        );
+        let again = recover_group_members(
+            &h.content,
+            &h.registry,
+            engine.path(),
+            &h.registry.enumerate(None).unwrap(),
+        )
+        .unwrap();
+        assert!(!again.wrote());
+        assert!(!h.content.contains(&partial).unwrap());
+    }
+
     /// Refuses every registry transaction once armed.
     #[derive(Debug, Default)]
     struct Refusing(std::sync::atomic::AtomicBool);

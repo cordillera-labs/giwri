@@ -621,6 +621,145 @@ fn an_empty_outcome_set_admits_no_labelled_consumer() {
     assert_eq!(run.count("join"), 1);
 }
 
+/// Conditional eligibility §4, visit 3: a branch selected in this visit
+/// that fails is never replaced by the same branch's success in an earlier
+/// visit. The reader is not admitted, and the failure is its leaf.
+#[test]
+fn a_selected_branch_that_fails_never_falls_back_to_an_earlier_visit() {
+    let run = run(REVENANCE, &[3], |node, ordinal| match (node, ordinal) {
+        ("classify", _) => resolved(&["auth"], &[]),
+        ("auth", 1) => resolved(&[], &["report"]),
+        ("auth", _) => failed(Disposition::ExecutionFailed),
+        ("join", _) => resolved(&["again"], &[]),
+        _ => resolved(&[], &[]),
+    });
+    for (node, count) in [("classify", 2), ("auth", 2), ("join", 1), ("done", 0)] {
+        assert_eq!(run.count(node), count, "{node}");
+    }
+    let first = run.of("join", 1);
+    assert!(matches!(
+        first.admission.inputs[1],
+        PinnedInput::Fact { fact, .. } if fact == run.of("auth", 1).id
+    ));
+    // Visit 2's join is never admitted on visit 1's report.
+    assert!(
+        run.admitted
+            .iter()
+            .all(|item| item.name != "join" || item.ordinal == 1)
+    );
+    assert_eq!(run.leaves(), (0, 1, 0), "the selected failure is the leaf");
+}
+
+/// The classifier and the selected producer of a guarded input are the ones
+/// of the reader's whole parent-qualified visit path: in `outer#2/inner#1`
+/// neither `outer#1/inner#1`'s classification nor its report is read.
+const NESTED_GUARD: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "nested-guard"
+entries = ["outer"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+default = 2
+[ritual.summon.outer]
+command = ["true"]
+max_visits = { from = "invocation.rounds" }
+again = { producer = "close", outcome = "again" }
+[ritual.summon.classify]
+command = ["true"]
+when = { producer = "outer", disposition = "resolved" }
+max_visits = { from = "invocation.rounds" }
+again = { producer = "join", outcome = "retry" }
+outcomes.pick = { exit = 0 }
+outcomes.other = { exit = 1 }
+[ritual.summon.work]
+command = ["true"]
+when = { producer = "classify", outcome = "pick" }
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+[ritual.summon.join]
+command = ["true"]
+input = [
+  { from = "work.report", target = "/in/report", access = "read", when = { producer = "classify", outcome = "pick" } },
+]
+outcomes.retry = { exit = 75 }
+outcomes.ok = { exit = 0 }
+[ritual.summon.close]
+command = ["true"]
+when = { any = [{ producer = "join", outcome = "ok" }, { exhausted = "classify" }] }
+outcomes.again = { exit = 0 }
+outcomes.done = { exit = 1 }
+"#;
+
+#[test]
+fn a_nested_guard_is_qualified_by_the_whole_parent_visit_path() {
+    use std::cell::Cell;
+    // Outer round 1 picks and reports; round 2's classification fails.
+    let classified = Cell::new(0);
+    let failed_classifier = run(NESTED_GUARD, &[2, 2], |node, _| match node {
+        "classify" => {
+            classified.set(classified.get() + 1);
+            if classified.get() == 1 {
+                resolved(&["pick"], &[])
+            } else {
+                failed(Disposition::ExecutionFailed)
+            }
+        }
+        "work" => resolved(&[], &["report"]),
+        "join" => resolved(&["ok"], &[]),
+        "close" => resolved(&["again"], &[]),
+        _ => resolved(&[], &[]),
+    });
+    for (node, count) in [
+        ("outer", 2),
+        ("classify", 2),
+        ("work", 1),
+        ("join", 1),
+        ("close", 1),
+    ] {
+        assert_eq!(failed_classifier.count(node), count, "{node}");
+    }
+
+    // Round 2 picks again, but its work fails: round 1's report is not read.
+    let worked = Cell::new(0);
+    let failed_work = run(NESTED_GUARD, &[2, 2], |node, _| match node {
+        "classify" => resolved(&["pick"], &[]),
+        "work" => {
+            worked.set(worked.get() + 1);
+            if worked.get() == 1 {
+                resolved(&[], &["report"])
+            } else {
+                failed(Disposition::ExecutionFailed)
+            }
+        }
+        "join" => resolved(&["ok"], &[]),
+        "close" => resolved(&["again"], &[]),
+        _ => resolved(&[], &[]),
+    });
+    for (node, count) in [("classify", 2), ("work", 2), ("join", 1), ("close", 1)] {
+        assert_eq!(failed_work.count(node), count, "{node}");
+    }
+    let join = failed_work
+        .admitted
+        .iter()
+        .find(|item| item.name == "join")
+        .unwrap();
+    let first_work = failed_work
+        .admitted
+        .iter()
+        .find(|item| item.name == "work")
+        .unwrap();
+    assert_eq!(join.admission.scope, first_work.admission.scope);
+    assert!(matches!(
+        join.admission.inputs[0],
+        PinnedInput::Fact { fact, guard: Some(GuardProof { selected: true, .. }), .. }
+            if fact == first_work.id
+    ));
+}
+
 #[test]
 fn unsupported_plans_and_budgets_are_refused_before_any_decision() {
     let retry = plan(RETRY);
