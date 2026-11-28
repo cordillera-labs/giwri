@@ -1032,15 +1032,10 @@ mod tests {
     fn typed_input(text: &str) -> TypedInput {
         let table: toml::Table = toml::from_str(text).expect("typed input table parses");
         let text_of = |key: &str| table.get(key).and_then(toml::Value::as_str);
-        let source = match (text_of("from"), text_of("evidence-from")) {
-            (Some(from), None) => giwri_grammar::InputValueSource::Semantic(
-                giwri_grammar::ValueSource::parse(from).expect("typed source parses"),
-            ),
-            (None, Some(evidence)) => giwri_grammar::InputValueSource::Evidence(
-                giwri_grammar::SlotRef::parse(evidence).expect("evidence source parses"),
-            ),
-            _ => panic!("a typed input names exactly one source"),
-        };
+        let source = giwri_grammar::InputValueSource::Semantic(
+            giwri_grammar::ValueSource::parse(text_of("from").expect("a typed source"))
+                .expect("typed source parses"),
+        );
         let delivery = match text_of("env") {
             Some(env) => giwri_grammar::InputDelivery::Environment(
                 giwri_grammar::EnvironmentVariableName::new(env).expect("environment name"),
@@ -1318,9 +1313,73 @@ mod tests {
                 encoding: TypedDeliveryEncoding::JsonEnvironmentUtf8,
             };
             let decoded = TypedDeliveryProvenance::decode(&recorded.to_canonical_value())
-                .unwrap_or_else(|error| panic!("{source} decodes: {error}"));
+                .expect("each recorded descriptor decodes");
             assert_eq!(decoded, recorded);
         }
+        // A spelling that names no value source at all is refused.
+        let recorded = TypedDeliveryProvenance {
+            source: source("visit.number"),
+            record: activation_resolution_record(),
+            semantic_content: content,
+            target,
+            encoding: TypedDeliveryEncoding::JsonEnvironmentUtf8,
+        };
+        let members: Vec<(String, CanonicalJson)> = recorded
+            .to_canonical_value()
+            .members()
+            .unwrap()
+            .iter()
+            .map(|(name, value)| {
+                let value = if name == "source" {
+                    CanonicalJson::string("nonsense")
+                } else {
+                    value.clone()
+                };
+                (name.clone(), value)
+            })
+            .collect();
+        let error =
+            TypedDeliveryProvenance::decode(&CanonicalJson::object_of_distinct_members(members))
+                .unwrap_err();
+        assert!(error.to_string().contains("source"), "{error}");
+    }
+
+    /// Several typed inputs are recorded in target order, however authored.
+    #[test]
+    fn typed_provenance_is_recorded_in_target_order() {
+        let content = store();
+        let mut values = Vec::new();
+        let mut declarations = Vec::new();
+        for (name, env) in [("zeta", "Z_VALUE"), ("alpha", "A_VALUE")] {
+            let canonical = CanonicalJson::string(name);
+            content
+                .preserve(DigestDomain::JsonValue, &canonical.to_canonical_bytes())
+                .unwrap();
+            values.push(
+                VerifiedTypedValue::json(
+                    source(&format!("invocation.{name}")),
+                    invocation_record(),
+                    canonical,
+                    JsonShape::String { max_bytes: 16 },
+                )
+                .unwrap(),
+            );
+            declarations.push(typed_input(&format!(
+                "from = 'invocation.{name}'\nenv = '{env}'"
+            )));
+        }
+        let prepared =
+            prepare_typed_inputs(&content, &declarations, &values, &BTreeMap::new(), &[], &[])
+                .unwrap();
+        let targets: Vec<String> = prepared
+            .provenance()
+            .iter()
+            .map(|reference| format!("{:?}", reference.target()))
+            .collect();
+        let mut sorted = targets.clone();
+        sorted.sort();
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets, sorted);
     }
 
     #[test]

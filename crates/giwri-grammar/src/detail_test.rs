@@ -94,6 +94,10 @@ mod tests {
                 .evidence,
             Some(DetailEvidence::Slot(Name::new("report").unwrap()))
         );
+        assert_eq!(
+            parse("code = 'signalled'\nsignal = 9").unwrap().evidence,
+            Some(DetailEvidence::Signal(9))
+        );
     }
 
     #[test]

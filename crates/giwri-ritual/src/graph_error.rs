@@ -11,14 +11,6 @@ use giwri_grammar::Name;
 use giwri_grammar::ViewPath;
 use std::fmt;
 
-/// Renders a chant-circle witness as `a -> b -> a`.
-fn render_cycle(path: &[Name]) -> String {
-    path.iter()
-        .map(Name::as_str)
-        .collect::<Vec<_>>()
-        .join(" -> ")
-}
-
 /// What was wrong about the graph the authored constructs describe.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GraphErrorKind {
@@ -46,10 +38,6 @@ pub enum GraphErrorKind {
         /// The Runtime whose declared capabilities grant the authority.
         runtime: Name,
     },
-    /// An entry must be a declared Summon.
-    UndeclaredEntry(Name),
-    /// A dependency cycle: the witness path returns to its own first node.
-    ChantCircle(Vec<Name>),
     /// Two declarations of one node of the view contradict each other. The
     /// node is the whole of the comparison: a trailing slash is inert, so
     /// `/x` and `/x/` reach this the same way two identical spellings do.
@@ -77,14 +65,6 @@ impl fmt::Display for GraphErrorKind {
             Self::EffectfulExactReuse { summon, runtime } => write!(
                 f,
                 "Summon '{summon}' declares reuse = \"exact\" and runs under Runtime '{runtime}', whose declared capabilities grant external effect authority; an asserted-deterministic Summon cannot also be one whose running changes the world outside its view"
-            ),
-            Self::UndeclaredEntry(entry) => {
-                write!(f, "entry '{entry}' is not a declared Summon")
-            }
-            Self::ChantCircle(path) => write!(
-                f,
-                "chant circle: dependencies cycle through {}",
-                render_cycle(path)
             ),
             Self::ContradictoryScopes { path, declared_at } => write!(
                 f,
@@ -152,17 +132,18 @@ mod tests {
     #[test]
     fn errors_render_their_location_and_kind() {
         let error = GraphError::new(
-            "ritual.entries[0]",
-            GraphErrorKind::UndeclaredEntry(name("start")),
+            "ritual.summon.build.runtime",
+            GraphErrorKind::UndeclaredRuntime(name("agent")),
         );
-        assert_eq!(error.location(), "ritual.entries[0]");
+        assert_eq!(error.location(), "ritual.summon.build.runtime");
         assert_eq!(
             error.kind(),
-            &GraphErrorKind::UndeclaredEntry(name("start"))
+            &GraphErrorKind::UndeclaredRuntime(name("agent"))
         );
-        assert_eq!(
-            error.to_string(),
-            "ritual.entries[0]: entry 'start' is not a declared Summon"
+        assert!(
+            error
+                .to_string()
+                .starts_with("ritual.summon.build.runtime: no Runtime definition named 'agent'")
         );
     }
 
@@ -197,10 +178,6 @@ mod tests {
                     "asserted-deterministic Summon cannot also be one whose running changes ",
                     "the world outside its view"
                 ),
-            ),
-            (
-                GraphErrorKind::ChantCircle(vec![name("a"), name("b"), name("a")]),
-                "chant circle: dependencies cycle through a -> b -> a",
             ),
             (
                 GraphErrorKind::ContradictoryScopes {

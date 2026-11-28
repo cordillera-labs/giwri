@@ -2,7 +2,7 @@
 //! `giwri-grammar` already rejects while parsing and validating.
 //!
 //! Every variant here follows the same house style as
-//! [`giwri_grammar::DefinitionError`] and [`giwri_ritual::GraphError`]:
+//! [`giwri_grammar::DefinitionError`] and [`giwri_ritual::ConsumerRefusal`]:
 //! a located message naming the authored or invoked construct that failed,
 //! never a byte offset.
 
@@ -11,7 +11,7 @@ use giwri_domain::{LogicalPathError, OperationMessageError, RecordIdError};
 use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
 use giwri_grammar::{DefinitionError, NameError};
 use giwri_lore::LoreError;
-use giwri_ritual::{ConsumerRefusal, GraphError, IdentityError, NormalizationError};
+use giwri_ritual::{ConsumerRefusal, IdentityError, NormalizationError};
 use std::fmt;
 
 /// What the CLI itself rejected: an argument shape it cannot resolve to one
@@ -192,7 +192,6 @@ impl std::error::Error for CliError {}
 #[derive(Debug, Clone, PartialEq)]
 pub enum GiwriError {
     Definition(DefinitionError),
-    Graph(GraphError),
     /// A consumer-declared Ritual broke a validation rule.
     Admission(ConsumerRefusal),
     Normalization(NormalizationError),
@@ -208,7 +207,6 @@ impl GiwriError {
     pub fn location(&self) -> &str {
         match self {
             Self::Definition(error) => error.location(),
-            Self::Graph(error) => error.location(),
             Self::Admission(error) => error.location(),
             Self::Normalization(error) => error.location(),
             Self::Cli(error) => error.location(),
@@ -222,7 +220,6 @@ impl fmt::Display for GiwriError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Definition(error) => write!(f, "{error}"),
-            Self::Graph(error) => write!(f, "{error}"),
             Self::Admission(error) => write!(f, "{error}"),
             Self::Normalization(error) => write!(f, "{error}"),
             Self::Cli(error) => write!(f, "{error}"),
@@ -237,12 +234,6 @@ impl std::error::Error for GiwriError {}
 impl From<DefinitionError> for GiwriError {
     fn from(error: DefinitionError) -> Self {
         Self::Definition(error)
-    }
-}
-
-impl From<GraphError> for GiwriError {
-    fn from(error: GraphError) -> Self {
-        Self::Graph(error)
     }
 }
 
@@ -424,13 +415,6 @@ mod tests {
             definition.to_string(),
             "ritual.name: required key is missing"
         );
-
-        let graph = GiwriError::from(GraphError::new(
-            "ritual",
-            giwri_ritual::GraphErrorKind::ChantCircle(vec![]),
-        ));
-        assert_eq!(graph.location(), "ritual");
-        assert!(graph.to_string().contains("chant circle"));
 
         let normalization = normalization_error();
         assert_eq!(normalization.location(), "metadata.started_at");

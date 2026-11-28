@@ -2555,6 +2555,11 @@ fn any_sandbox_delegates_a_stoppable_launch_to_the_selected_implementation() {
     let real = AnySandbox::Real(LinuxNamespaceSandbox::unconfined_at("/nonexistent/helper"));
     assert!(real.launch_stoppable(&spec, &stop).is_err());
     let none = AnySandbox::None(Unsandboxed::new());
+    assert_eq!(none.kind(), giwri_sandbox::SandboxKind::Unsandboxed);
+    assert_eq!(
+        AnySandbox::PanicsOnLaunch.kind(),
+        giwri_sandbox::SandboxKind::Unsandboxed
+    );
     assert_eq!(
         none.launch_stoppable(&spec, &stop).unwrap().wait().unwrap(),
         giwri_sandbox::TerminalOutcome::Exited { code: 4 }

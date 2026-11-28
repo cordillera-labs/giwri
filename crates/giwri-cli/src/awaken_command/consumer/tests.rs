@@ -853,6 +853,35 @@ fn an_unmapped_node_under_refuse_stops_a_0_6_instance_before_any_activation() {
 /// A consumer-declared root whose recorded identity its own pinned text
 /// cannot reproduce: here, a run-metadata digest the text never yields.
 fn admit_forged_consumer_root(root: &Path) -> ExecutionContinuationId {
+    admit_forged_root(root, |original| {
+        giwri_engine::GraphInstanceRecord::new(
+            giwri_domain::RecordId::generate(RecordKind::GraphInstance),
+            original.definition_text(),
+            original.normalized_ritual(),
+            original.normalized_fault_overlay(),
+            Some(giwri_domain::ContentDigest::compute(
+                giwri_domain::DigestDomain::NormalizedRunMetadata,
+                b"metadata this text never yields",
+            )),
+            original.effective_configuration(),
+            original.admission_capture(),
+            original.admission_tree(),
+            original.source().clone(),
+            original.started_at(),
+            original.executor_profile(),
+            original.giwri_version(),
+            original.ritual_revision(),
+        )
+        .unwrap()
+    })
+}
+
+/// A second root over the recorded `GraphInstance`'s own pins, except for
+/// whatever `forge` changes, admitted with its continuation and invocation.
+fn admit_forged_root(
+    root: &Path,
+    forge: impl FnOnce(&giwri_engine::GraphInstanceRecord) -> giwri_engine::GraphInstanceRecord,
+) -> ExecutionContinuationId {
     let objects = LocalObjectStore::open_existing(root).unwrap().unwrap();
     let content = Arc::new(ContentStore::new(objects));
     let registry = DurableRecordRegistry::create(root, content.clone()).unwrap();
@@ -866,25 +895,7 @@ fn admit_forged_consumer_root(root: &Path) -> ExecutionContinuationId {
         &content.load(&original.effective_configuration()).unwrap(),
     )
     .unwrap();
-    let forged = giwri_engine::GraphInstanceRecord::new(
-        giwri_domain::RecordId::generate(RecordKind::GraphInstance),
-        original.definition_text(),
-        original.normalized_ritual(),
-        original.normalized_fault_overlay(),
-        Some(giwri_domain::ContentDigest::compute(
-            giwri_domain::DigestDomain::NormalizedRunMetadata,
-            b"metadata this text never yields",
-        )),
-        original.effective_configuration(),
-        original.admission_capture(),
-        original.admission_tree(),
-        original.source().clone(),
-        original.started_at(),
-        original.executor_profile(),
-        original.giwri_version(),
-        original.ritual_revision(),
-    )
-    .unwrap();
+    let forged = forge(&original);
     let continuation = ExecutionContinuationRecord::root(
         giwri_domain::RecordId::generate(RecordKind::ExecutionContinuation),
         forged.id(),
@@ -942,6 +953,168 @@ fn resume_refuses_a_consumer_instance_its_pinned_text_does_not_reproduce() {
         error
             .to_string()
             .contains("does not reproduce the GraphInstance's recorded identity"),
+        "{error}"
+    );
+}
+
+/// Every record of `kind`, decoded; the registry handle is released on return.
+fn recorded<T>(root: &Path, kind: RecordKind, decode: impl Fn(&[u8]) -> T) -> Vec<T> {
+    let objects = LocalObjectStore::open_existing(root).unwrap().unwrap();
+    let content = Arc::new(ContentStore::new(objects));
+    let registry = DurableRecordRegistry::create(root, content.clone()).unwrap();
+    registry
+        .enumerate(Some(kind))
+        .unwrap()
+        .into_iter()
+        .map(|entry| decode(&content.load(&entry.digest()).unwrap()))
+        .collect()
+}
+
+const ONE_STEP: &str = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"pinned\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"true\"]\n";
+
+/// The recorded `GraphInstance` with one pin replaced.
+fn repinned(
+    original: &giwri_engine::GraphInstanceRecord,
+    admission: (giwri_domain::RecordId, giwri_domain::ContentDigest),
+    profile: &str,
+) -> giwri_engine::GraphInstanceRecord {
+    giwri_engine::GraphInstanceRecord::new(
+        giwri_domain::RecordId::generate(RecordKind::GraphInstance),
+        original.definition_text(),
+        original.normalized_ritual(),
+        original.normalized_fault_overlay(),
+        original.normalized_run_metadata(),
+        original.effective_configuration(),
+        admission.0,
+        admission.1,
+        original.source().clone(),
+        original.started_at(),
+        profile,
+        original.giwri_version(),
+        original.ritual_revision(),
+    )
+    .unwrap()
+}
+
+fn resume_refusal(root: &Path, continuation: ExecutionContinuationId) -> GiwriError {
+    super::super::run_resume_anchored_with_policy(
+        &held(root),
+        continuation,
+        &[],
+        super::super::AwakeningExecutionPolicy::default(),
+        &mut Vec::new(),
+    )
+    .expect_err("a damaged pin is refused before a child is admitted")
+}
+
+#[test]
+fn resume_refuses_an_executor_profile_this_build_does_not_support() {
+    let project = project();
+    assert!(awaken(project.path(), ONE_STEP).unwrap().1);
+    let forged = admit_forged_root(project.path(), |original| {
+        repinned(
+            original,
+            (original.admission_capture(), original.admission_tree()),
+            "unknown-executor-profile",
+        )
+    });
+    let error = resume_refusal(project.path(), forged);
+    assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
+    assert!(
+        error.to_string().contains("unsupported by this build"),
+        "{error}"
+    );
+}
+
+#[test]
+fn resume_refuses_an_instance_linked_to_a_direct_capture() {
+    let project = project();
+    assert!(awaken(project.path(), ONE_STEP).unwrap().1);
+    crate::capture_command::run(false, project.path(), &mut Vec::new())
+        .expect("a standalone Capture is admitted");
+    let direct = recorded(project.path(), RecordKind::Capture, |bytes| {
+        giwri_engine::CaptureRecord::decode(bytes).unwrap()
+    })
+    .into_iter()
+    .find(|capture| {
+        matches!(
+            capture.authority().invocation(),
+            giwri_domain::InvocationCause::Direct { .. }
+        )
+    })
+    .expect("the standalone Capture has a direct cause");
+    let forged = admit_forged_root(project.path(), |original| {
+        repinned(
+            original,
+            (direct.id(), direct.tree()),
+            original.executor_profile(),
+        )
+    });
+    let error = resume_refusal(project.path(), forged);
+    assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
+    assert!(
+        error
+            .to_string()
+            .contains("valid instance-admission Capture"),
+        "{error}"
+    );
+}
+
+/// Every value beneath the admission tree must still be present before a
+/// child continuation may read it; a value the tree names twice is checked
+/// once.
+#[test]
+fn resume_refuses_an_admission_tree_whose_values_are_gone() {
+    let project = project();
+    std::fs::create_dir(project.path().join("incoming")).unwrap();
+    for name in ["a.txt", "b.txt"] {
+        std::fs::write(project.path().join("incoming").join(name), b"twice-held\n").unwrap();
+    }
+    let (payload, sound) = awaken(project.path(), ONE_STEP).unwrap();
+    assert!(sound, "{payload:?}");
+    // A fresh root over the same pins has its whole frontier to run, so
+    // resume reaches the admission tree before anything else.
+    let root = admit_forged_root(project.path(), |original| {
+        repinned(
+            original,
+            (original.admission_capture(), original.admission_tree()),
+            original.executor_profile(),
+        )
+    });
+    let (healthy, _) = super::super::run_resume_anchored_with_policy(
+        &held(project.path()),
+        root,
+        &[],
+        super::super::AwakeningExecutionPolicy::default(),
+        &mut Vec::new(),
+    )
+    .expect("the intact tree, which names one value twice, admits the child");
+    assert!(healthy.resume.is_some(), "{healthy:?}");
+    let root = admit_forged_root(project.path(), |original| {
+        repinned(
+            original,
+            (original.admission_capture(), original.admission_tree()),
+            original.executor_profile(),
+        )
+    });
+    let mut removed = 0;
+    let mut pending = vec![project.path().join(".giwri")];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if std::fs::read(&path).unwrap() == b"twice-held\n" {
+                std::fs::remove_file(&path).unwrap();
+                removed += 1;
+            }
+        }
+    }
+    assert!(removed > 0, "the captured value is stored");
+    let error = resume_refusal(project.path(), root);
+    assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
+    assert!(
+        error.to_string().contains("required immutable value"),
         "{error}"
     );
 }

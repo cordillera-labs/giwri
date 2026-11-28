@@ -74,7 +74,7 @@ pub(super) fn run_resume_anchored_impl_with_observation_and_policy(
         continuation,
         &giwri_store::Promised::nothing(),
     )
-    .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
+    .map_err(refused_at(project_root))?;
     let parent = continuation_record_id(continuation);
     super::consumer::resume(
         super::consumer::ConsumerResume {
@@ -126,17 +126,22 @@ pub(super) fn resume_capture_config(
             "the GraphInstance does not link to a valid instance-admission Capture".to_owned(),
         ));
     }
-    validate_tree_closure(content, admission_capture.tree())
-        .map_err(|error| graph_instance_admission_error(project_root, error))?;
+    validate_tree_closure(content, admission_capture.tree()).map_err(refused_at(project_root))?;
     let config = capture_config_with_pinned_grant(
         current_config,
         admission_capture.source().include(),
         admission_capture.source().exclude(),
         admission_capture.source().reserved(),
     )
-    .map_err(|error| graph_instance_admission_error(project_root, error))?;
+    .map_err(refused_at(project_root))?;
     warnings.extend(crate::capture_warning_report::capture_warnings(&config));
     Ok(config)
+}
+
+/// The one refusal every pinned-history failure of a resume becomes, located
+/// at the project root: shared, so each failure path reaches the same code.
+fn refused_at<E: std::fmt::Display>(project_root: &Path) -> impl Fn(E) -> GiwriError + '_ {
+    move |error| graph_instance_admission_error(project_root, error.to_string())
 }
 
 /// Verifies that the admission tree and every value beneath it is
@@ -151,16 +156,19 @@ fn validate_tree_closure(
         if !seen.insert(digest) {
             continue;
         }
-        if digest.domain() == giwri_domain::DigestDomain::Tree {
-            let tree = content
-                .load_tree(&digest)
-                .map_err(|error| format!("required tree {digest} is unavailable: {error}"))?;
-            pending.extend(tree.entries().iter().map(|entry| *entry.child()));
+        // One refusal for either shape: what matters is the digest that is gone.
+        let children = if digest.domain() == giwri_domain::DigestDomain::Tree {
+            content.load_tree(&digest).map(|tree| {
+                tree.entries()
+                    .iter()
+                    .map(|entry| *entry.child())
+                    .collect::<Vec<_>>()
+            })
         } else {
-            content.load(&digest).map_err(|error| {
-                format!("required immutable value {digest} is unavailable: {error}")
-            })?;
+            content.load(&digest).map(|_| Vec::new())
         }
+        .map_err(|error| format!("required immutable value {digest} is unavailable: {error}"))?;
+        pending.extend(children);
     }
     Ok(())
 }
@@ -250,9 +258,7 @@ fn load_pinned_argument_value(
     digest: ContentDigest,
     project_root: &Path,
 ) -> Result<giwri_domain::CanonicalJson, GiwriError> {
-    let bytes = content
-        .load(&digest)
-        .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
+    let bytes = content.load(&digest).map_err(refused_at(project_root))?;
     decode_pinned_argument_bytes(name, digest, &bytes, project_root)
 }
 
@@ -341,7 +347,7 @@ pub(super) fn admit_child_continuation(
     )
     .expect("the public execution policy validates its worker cap");
     giwri_engine::admit_execution_continuation(content, registry, &child)
-        .map_err(|error| graph_instance_admission_error(project_root, error.to_string()))?;
+        .map_err(refused_at(project_root))?;
     let child_id = ExecutionContinuationId::from_uuid(child_id.as_uuid())
         .expect("a continuation RecordId contains a UUIDv7 identity");
     Ok((child, child_id))

@@ -978,15 +978,10 @@ mod tests {
     fn typed_input(text: &str) -> giwri_grammar::TypedInput {
         let table: toml::Table = toml::from_str(text).expect("typed input table parses");
         let text_of = |key: &str| table.get(key).and_then(toml::Value::as_str);
-        let source = match (text_of("from"), text_of("evidence-from")) {
-            (Some(from), None) => giwri_grammar::InputValueSource::Semantic(
-                giwri_grammar::ValueSource::parse(from).expect("typed source parses"),
-            ),
-            (None, Some(evidence)) => giwri_grammar::InputValueSource::Evidence(
-                giwri_grammar::SlotRef::parse(evidence).expect("evidence source parses"),
-            ),
-            _ => panic!("a typed input names exactly one source"),
-        };
+        let source = giwri_grammar::InputValueSource::Semantic(
+            giwri_grammar::ValueSource::parse(text_of("from").expect("a typed source"))
+                .expect("typed source parses"),
+        );
         let delivery = match text_of("env") {
             Some(env) => giwri_grammar::InputDelivery::Environment(
                 giwri_grammar::EnvironmentVariableName::new(env).expect("environment name"),

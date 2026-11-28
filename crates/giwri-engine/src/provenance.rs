@@ -2708,5 +2708,46 @@ mod tests {
         );
         assert_ne!(foreign, text);
         assert!(ActivationRecord::decode(foreign.as_bytes()).is_err());
+        assert_eq!(
+            ActivationRecord::decode(&rewrite_member(
+                &record.to_canonical_bytes(),
+                "visit",
+                Some(CanonicalJson::string("not-an-id")),
+            )),
+            Err(RecordDecodeError::UnreadableValue {
+                member: "visit".to_owned(),
+                value: "not-an-id".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn an_effective_configuration_names_only_a_known_selection_source() {
+        let snapshot = EffectiveConfigurationSnapshot::new(
+            &[Name::new("only").unwrap()],
+            EntrySelectionSource::Explicit,
+        );
+        assert_eq!(
+            EffectiveConfigurationSnapshot::decode(snapshot.canonical_bytes())
+                .unwrap()
+                .canonical_bytes(),
+            snapshot.canonical_bytes()
+        );
+        assert!(
+            EffectiveConfigurationSnapshot::decode(&rewrite_member(
+                snapshot.canonical_bytes(),
+                "selection_source",
+                Some(CanonicalJson::string("guessed")),
+            ))
+            .is_err()
+        );
+        assert!(
+            EffectiveConfigurationSnapshot::decode(&rewrite_member(
+                snapshot.canonical_bytes(),
+                "entries",
+                Some(CanonicalJson::array([CanonicalJson::integer(1)])),
+            ))
+            .is_err()
+        );
     }
 }

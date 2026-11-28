@@ -6584,16 +6584,17 @@ mod tests {
             None,
         )
         .unwrap();
-        let Resolution::Conflicted(conflict) = resolution else {
-            panic!("the fixture's inputs contradict");
-        };
-        giwri_engine::record_input_conflict(
-            content.as_ref(),
-            &registry,
-            &conflict,
-            &conflict.disposition(),
-        )
-        .unwrap();
+        // Coherent inputs record nothing, and the explanation below then
+        // finds no conflicted Activation.
+        if let Resolution::Conflicted(conflict) = resolution {
+            giwri_engine::record_input_conflict(
+                content.as_ref(),
+                &registry,
+                &conflict,
+                &conflict.disposition(),
+            )
+            .unwrap();
+        }
         activation
     }
 
@@ -8070,6 +8071,171 @@ mod tests {
                 .to_string()
                 .contains("continuation names no GraphInstance")
         );
+    }
+
+    /// A repeated Activation names the visit it lives in, and a history that
+    /// lost that visit cannot explain it.
+    #[test]
+    fn a_looped_activation_without_its_visit_is_refused() {
+        const LOOP: &str = concat!(
+            "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"retry\"\nentries = [\"attempt\"]\n",
+            "default-runtime = \"local\"\n[ritual.runtime.local]\n",
+            "[ritual.argument.limit]\nkind = \"json\"\nshape = { type = \"integer\", min = 1, max = 4 }\ndefault = 2\n",
+            "[ritual.summon.attempt]\ncommand = [\"sh\", \"-c\", \"exit 75\"]\n",
+            "max_visits = { from = \"invocation.limit\" }\n",
+            "again = { producer = \"attempt\", outcome = \"retry\" }\n",
+            "outcomes.ok = { exit = 0 }\noutcomes.retry = { exit = 75 }\n",
+        );
+        let (root, ritual) = project(LOOP);
+        awaken(root.path(), &ritual, &[]);
+        let mut recorded = reopen(root.path());
+        let looped = activation_for(&recorded, "attempt");
+        assert!(explain_activation(&recorded, &looped.to_string()).is_ok());
+        recorded.loop_visits.clear();
+        let error = explain_activation(&recorded, &looped.to_string()).unwrap_err();
+        assert!(
+            error.to_string().contains("Activation names no LoopVisit"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one renderer contract over an empty, an argument-bearing, a root-only and a branched instance"
+    )]
+    fn graph_instance_renderer_explains_empty_root_only_and_branched_instances() {
+        fn answer(activations: Vec<WhyGraphInstanceActivation>) -> WhyGraphInstance {
+            WhyGraphInstance {
+                graph_instance: "graph".to_owned(),
+                continuation: "continuation".to_owned(),
+                started_at_utc_ms: 1_724_700_000_000,
+                clock_quality: "synchronized".to_owned(),
+                executor_profile: "linux-namespaces".to_owned(),
+                giwri_version: "0.1.0".to_owned(),
+                project: "project".to_owned(),
+                admission_capture: "capture".to_owned(),
+                admission_tree: "tree".to_owned(),
+                admission_capture_observed_at_utc_ms: Some(1_724_700_000_002),
+                admission_capture_clock_quality: Some("unknown".to_owned()),
+                definition_text: WhyPinnedContent {
+                    identity: "definition".to_owned(),
+                    content: "source".to_owned(),
+                },
+                normalized_ritual: "ritual".to_owned(),
+                normalized_fault_overlay: None,
+                normalized_run_metadata: None,
+                effective_configuration: WhyPinnedContent {
+                    identity: "configuration".to_owned(),
+                    content: "{}".to_owned(),
+                },
+                invocation_arguments: Vec::new(),
+                source: WhyGraphInstanceSource {
+                    kind: "external_local_path".to_owned(),
+                    path: "/outside/ritual.toml".to_owned(),
+                    captured_kind: None,
+                    captured_value: None,
+                    matches_loaded_text: None,
+                },
+                ritual_revision: None,
+                continuations: Vec::new(),
+                branches: Vec::new(),
+                activations,
+            }
+        }
+
+        let empty = render_graph_instance(&answer(Vec::new()));
+        assert!(empty.contains("no Activation visits were recorded"));
+        assert!(empty.contains("external_local_path path '/outside/ritual.toml'"));
+
+        let mut with_arguments = answer(Vec::new());
+        with_arguments.invocation_arguments = vec![WhyInvocationArgument {
+            name: "region".to_owned(),
+            json: "\"west\"".to_owned(),
+            origin: "default".to_owned(),
+        }];
+        assert!(
+            render_graph_instance(&with_arguments)
+                .contains("invocation argument region (default) = \"west\"")
+        );
+
+        let admitted = WhyGraphInstanceActivation {
+            continuation: "continuation".to_owned(),
+            activation: "entry-activation".to_owned(),
+            summon: "build".to_owned(),
+            state: "resolved".to_owned(),
+            observed_at_utc_ms: Some(1_724_700_000_001),
+            clock_quality: Some("unknown".to_owned()),
+            provenance: WhyActivationProvenance {
+                graph_instance: "graph".to_owned(),
+                continuation: "continuation".to_owned(),
+                summon: "build".to_owned(),
+                decision: "admission-decision:1".to_owned(),
+                loop_visit: None,
+                admission: None,
+            },
+        };
+        let rendered = render_graph_instance(&answer(vec![admitted]));
+        assert!(rendered.contains("  Activations:"), "{rendered}");
+        assert!(
+            rendered.contains("admitted by AdmissionDecision admission-decision:1"),
+            "{rendered}"
+        );
+        assert!(
+            rendered
+                .contains("observed at 1724700000001 ms UTC (unknown; advisory, not causal order)")
+        );
+
+        let mut siblings = answer(Vec::new());
+        siblings.continuations = vec![
+            WhyGraphInstanceContinuation {
+                continuation: "root".to_owned(),
+                max_in_flight: Some(2),
+                observed_at_utc_ms: Some(1_724_700_000_002),
+                clock_quality: Some("unknown".to_owned()),
+                parent: None,
+                frontier: None,
+            },
+            WhyGraphInstanceContinuation {
+                continuation: "left".to_owned(),
+                max_in_flight: None,
+                observed_at_utc_ms: None,
+                clock_quality: None,
+                parent: Some("root".to_owned()),
+                frontier: Some(vec!["activation:root".to_owned()]),
+            },
+        ];
+        siblings.branches = vec![WhyGraphInstanceBranch {
+            leaf: "left".to_owned(),
+            lineage: vec!["root".to_owned(), "left".to_owned()],
+            segments: vec![
+                WhyContinuationSegment {
+                    continuation: "root".to_owned(),
+                    records: vec!["activation:root".to_owned()],
+                    activations: vec!["activation:root".to_owned()],
+                    wakings: Vec::new(),
+                },
+                WhyContinuationSegment {
+                    continuation: "left".to_owned(),
+                    records: vec!["waking:left".to_owned()],
+                    activations: Vec::new(),
+                    wakings: vec!["waking:left".to_owned()],
+                },
+            ],
+            activations: Vec::new(),
+        }];
+        let rendered = render_graph_instance(&siblings);
+        for expected in [
+            "worker cap: 2 Awakening(s) in flight",
+            "left is a child of root",
+            "parent cut: 1 direct record(s) [activation:root]",
+            "branch leaf left through [root -> left]",
+            "Activations: activation:root",
+            "Wakings: waking:left",
+            "no Activation visits were recorded on this branch",
+        ] {
+            assert!(rendered.contains(expected), "{expected}: {rendered}");
+        }
     }
 
     #[test]

@@ -415,7 +415,6 @@ pub use harvest::{
 pub use input_conflict::{
     ConflictGroupError, ConflictGroupOutcome, InputConflictFact, InputConflictFacts,
     OverlapWitness, TerminalDisposition, WitnessedOverlap, record_input_conflict,
-    record_terminal_disposition,
 };
 pub use input_resolution::{
     BoundInput, InputResolutionError, PredecessorValue, Resolution, ResolvedInput,

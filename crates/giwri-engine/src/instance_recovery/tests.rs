@@ -2187,6 +2187,7 @@ fn branch_recovery_refuses_undecodable_execution_segment_families() {
         (RecordKind::PublishAttempt, DigestDomain::PublishAttempt),
         (RecordKind::BoundaryFailure, DigestDomain::BoundaryFailure),
         (RecordKind::StdioFragment, DigestDomain::StdioFragment),
+        (RecordKind::LoopVisit, DigestDomain::LoopVisit),
     ];
 
     for (kind, domain) in cases {
@@ -4160,4 +4161,86 @@ fn a_consumer_branch_holds_only_lineage_its_admissions_state() {
     assert!(refusal(&activations, &stray).contains("not minted"));
     let unordered = consumer_control(vec![again.clone()], vec![second.clone()]);
     assert!(refusal(&activations[1..], &unordered).contains("not minted"));
+    // A visit keyed under any continuation but the lineage's root.
+    let elsewhere = RecordId::generate(RecordKind::ExecutionContinuation);
+    assert!(
+        validate_lineage(&activations, &sound, &continuations, elsewhere)
+            .expect_err("the visit is keyed under another root")
+            .to_string()
+            .contains("not the lineage's root")
+    );
+}
+
+/// A whole recovery refuses a branch whose lineage its admissions do not
+/// state: here, a well-formed visit no decision minted.
+#[test]
+fn branch_recovery_refuses_a_visit_no_admission_minted() {
+    let fixture = BranchFixture::new();
+    let (_, root) = fixture.graph_and_root();
+    let recovered = fixture.recover(root).unwrap();
+    let visit = crate::LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        recovered.graph_instance_record(),
+        recovered.root_continuation_record(),
+        recovered.root_continuation_record().id(),
+        Name::new("review").unwrap(),
+        None,
+        2,
+        crate::record_encoding::current_timestamp(),
+    )
+    .unwrap();
+    fixture.admit(
+        visit.id(),
+        DigestDomain::LoopVisit,
+        &visit.to_canonical_bytes(),
+    );
+    let error = fixture
+        .recover(root)
+        .expect_err("an unminted visit is refused");
+    assert!(error.to_string().contains("not minted"), "{error}");
+}
+
+/// Well-formed conflict and stdio facts are classified by what they name:
+/// a continuation-free conflict fact belongs to the root, and a stdio fragment
+/// naming no recorded Waking joins nothing and changes no lifecycle.
+#[test]
+fn branch_recovery_classifies_well_formed_conflict_and_stdio_facts() {
+    let conflict = {
+        let fixture = BranchFixture::new();
+        let (_, root) = fixture.graph_and_root();
+        let record = fixture::simple_conflict(&fixture.content);
+        fixture.admit(
+            record.id(),
+            DigestDomain::InputConflict,
+            &record.to_canonical_bytes(),
+        );
+        fixture.recover(root)
+    };
+    assert!(conflict.is_ok(), "{conflict:?}");
+
+    let fixture = BranchFixture::new();
+    let (_, root) = fixture.graph_and_root();
+    let stream = crate::StreamFact::new(
+        crate::CaptureRetention::Discard,
+        true,
+        false,
+        0,
+        0,
+        None,
+        None,
+    );
+    let fragment = crate::stdio_fragment::StdioFragment::new(
+        RecordId::generate(RecordKind::StdioFragment),
+        giwri_domain::WakingId::generate(),
+        &crate::StdioFacts::new(stream.clone(), stream),
+    );
+    fixture.admit(
+        fragment.id(),
+        DigestDomain::StdioFragment,
+        &fragment.to_canonical_bytes(),
+    );
+    let recovered = fixture
+        .recover(root)
+        .expect("an unjoined fragment is inert");
+    assert_eq!(recovered.frontier().unresolved().count(), 0);
 }

@@ -185,7 +185,6 @@ mod tests {
     fn layer(error: &GiwriError) -> &'static str {
         match error {
             GiwriError::Definition(_) => "definition",
-            GiwriError::Graph(_) => "graph",
             GiwriError::Admission(_) => "admission",
             GiwriError::Normalization(_) => "normalization",
             GiwriError::Cli(_) => "cli",

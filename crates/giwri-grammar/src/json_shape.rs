@@ -441,6 +441,13 @@ mod tests {
                 .kind,
             JsonShapeViolationKind::OutsideEnum
         );
+        assert_eq!(
+            enumeration
+                .validate(&CanonicalJson::integer(1))
+                .unwrap_err()
+                .kind,
+            JsonShapeViolationKind::WrongType
+        );
         for shape in [boolean, integer, string, enumeration, JsonShape::Any] {
             assert!(CanonicalJson::parse(&shape.to_canonical_json().to_canonical_bytes()).is_ok());
         }

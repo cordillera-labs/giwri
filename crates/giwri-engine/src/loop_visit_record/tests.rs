@@ -412,6 +412,18 @@ fn the_decoder_refuses_incoherent_or_noncanonical_bodies() {
         )
         .is_err()
     );
+    assert!(
+        LoopVisitRecord::decode(
+            &replace_member(
+                &first_body,
+                "scope_continuation",
+                CanonicalJson::string(record_id(RecordKind::Activation, "54").to_string()),
+            )
+            .to_canonical_bytes()
+        )
+        .is_err(),
+        "a visit is keyed only under a continuation"
+    );
     for parent in [
         CanonicalJson::integer(7),
         CanonicalJson::string(record_id(RecordKind::Activation, "52").to_string()),

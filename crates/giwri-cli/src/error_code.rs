@@ -14,7 +14,7 @@ use crate::exec_error::ExecErrorKind;
 use giwri_domain::CanonicalJsonError;
 use giwri_grammar::{CaptureWarningKind, DefinitionErrorKind};
 use giwri_lore::LoreErrorKind;
-use giwri_ritual::{ConsumerRefusalCode, GraphErrorKind, NormalizationErrorKind, TopologyReport};
+use giwri_ritual::{ConsumerRefusalCode, NormalizationErrorKind, TopologyReport};
 
 /// The stable machine code for one [`GiwriError`], whichever layer produced
 /// it.
@@ -22,7 +22,6 @@ use giwri_ritual::{ConsumerRefusalCode, GraphErrorKind, NormalizationErrorKind, 
 pub fn code(error: &GiwriError) -> &'static str {
     match error {
         GiwriError::Definition(error) => definition_code(error.kind()),
-        GiwriError::Graph(error) => graph_code(error.kind()),
         GiwriError::Admission(error) => admission_code(error.code()),
         GiwriError::Normalization(error) => normalization_code(error.kind()),
         GiwriError::Cli(error) => cli_code(error.kind()),
@@ -130,18 +129,6 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::StreamSlotKind => "stream_slot_kind",
         DefinitionErrorKind::InvalidByteLimit(_) => "invalid_byte_limit",
         DefinitionErrorKind::StdinEvidenceSource => "stdin_evidence_source",
-    }
-}
-
-fn graph_code(kind: &GraphErrorKind) -> &'static str {
-    match kind {
-        GraphErrorKind::UndeclaredRuntime(_) => "undeclared_runtime",
-        GraphErrorKind::UnselectedRuntime(_) => "unselected_runtime",
-        GraphErrorKind::EffectfulExactReuse { .. } => "effectful_exact_reuse",
-        GraphErrorKind::UndeclaredEntry(_) => "undeclared_entry",
-        GraphErrorKind::ChantCircle(_) => "chant_circle",
-        GraphErrorKind::ContradictoryScopes { .. } => "contradictory_scopes",
-        GraphErrorKind::IncoherentRefinement { .. } => "incoherent_refinement",
     }
 }
 
@@ -333,7 +320,6 @@ mod tests {
     use super::*;
     use crate::cli_error::CliError;
     use giwri_grammar::{DefinitionError, Name};
-    use giwri_ritual::GraphError;
 
     fn name(value: &str) -> Name {
         Name::new(value).unwrap()
@@ -701,16 +687,6 @@ mod tests {
         }
     }
 
-    /// The two graph-level refusals boundary Summons add.
-    #[test]
-    fn every_boundary_summon_graph_error_kind_has_a_stable_code() {
-        let cases: &[(GraphErrorKind, &str)] = &[];
-        for (kind, expected) in cases {
-            let error = GiwriError::Graph(GraphError::new("x", kind.clone()));
-            assert_eq!((kind, code(&error)), (kind, *expected));
-        }
-    }
-
     /// The V0.0.1 authored Gather surface's document-shape errors.
     #[test]
     fn every_gather_shape_error_kind_has_a_stable_code() {
@@ -730,62 +706,6 @@ mod tests {
         ];
         for (kind, expected) in cases {
             let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
-            assert_eq!((kind, code(&error)), (kind, *expected));
-        }
-    }
-
-    #[test]
-    fn every_reference_resolution_graph_error_kind_has_a_stable_code() {
-        let cases: &[(GraphErrorKind, &str)] = &[
-            (
-                GraphErrorKind::UndeclaredRuntime(name("agent")),
-                "undeclared_runtime",
-            ),
-            (
-                GraphErrorKind::UnselectedRuntime(name("a")),
-                "unselected_runtime",
-            ),
-            (
-                GraphErrorKind::EffectfulExactReuse {
-                    summon: name("a"),
-                    runtime: name("net"),
-                },
-                "effectful_exact_reuse",
-            ),
-        ];
-        for (kind, expected) in cases {
-            let error = GiwriError::Graph(GraphError::new("x", kind.clone()));
-            assert_eq!((kind, code(&error)), (kind, *expected));
-        }
-    }
-
-    #[test]
-    fn every_graph_shape_error_kind_has_a_stable_code() {
-        let cases: &[(GraphErrorKind, &str)] = &[
-            (
-                GraphErrorKind::UndeclaredEntry(name("a")),
-                "undeclared_entry",
-            ),
-            (GraphErrorKind::ChantCircle(vec![]), "chant_circle"),
-            (
-                GraphErrorKind::ContradictoryScopes {
-                    path: giwri_grammar::ViewPath::new("/a").unwrap(),
-                    declared_at: String::new(),
-                },
-                "contradictory_scopes",
-            ),
-            (
-                GraphErrorKind::IncoherentRefinement {
-                    broad: giwri_grammar::BindingKind::Create,
-                    broad_path: giwri_grammar::ViewPath::new("/a").unwrap(),
-                    narrow: giwri_grammar::BindingKind::Edit,
-                    narrow_path: giwri_grammar::ViewPath::new("/a/b").unwrap(),
-                },
-                "incoherent_refinement",
-            ),
-        ];
-        for (kind, expected) in cases {
-            let error = GiwriError::Graph(GraphError::new("x", kind.clone()));
             assert_eq!((kind, code(&error)), (kind, *expected));
         }
     }

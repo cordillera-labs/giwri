@@ -33,6 +33,7 @@ fn refuses_state_or_iteration_as_initial_or_previous_and_non_json_shapes() {
         "kind = 'tree'\ninitial = 'project.capture'\nprevious = 'entry.state.x'",
         "kind = 'tree'\ninitial = 'project.capture'\nprevious = 'invocation.plan'",
         "kind = 'tree'\nshape = { type = 'boolean' }\ninitial = 'project.capture'\nprevious = 'fold.plan'",
+        "kind = 'stream'\ninitial = 'project.capture'\nprevious = 'fold.plan'",
     ] {
         assert!(parse(source).is_err(), "{source}");
     }

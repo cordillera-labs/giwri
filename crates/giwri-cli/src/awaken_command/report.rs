@@ -602,6 +602,36 @@ mod tests {
         );
     }
 
+    /// A partial run names its unresolved visits and each loop's progress.
+    #[test]
+    fn a_partial_summary_names_its_failures_and_each_loops_visit() {
+        let mut report = outcome(OutcomeFrontier::Closed, 1, 1, 0, 0, Some("1/2"), None);
+        report.cycles.push(CycleProgress {
+            scope_continuation: "c".to_owned(),
+            entry: "review".to_owned(),
+            current_visit: 2,
+            budget: 3,
+        });
+        let summary = summary_line_for_visits(&AwakenPayload {
+            entries: Vec::new(),
+            sandbox: "linux".to_owned(),
+            visits: vec![AwakenVisit {
+                summon: "review".to_owned(),
+                disposition: "execution_failed".to_owned(),
+                attempted: true,
+                diagnostic: None,
+                created: None,
+            }],
+            outcome: report,
+            resume: None,
+        });
+        assert_eq!(
+            summary,
+            "ritual partially succeeded: 1 successes out of 2 leaves (1 failures; 0 exhausted, 0 blocked); \
+             not resolved: review (execution_failed); review visit 2/3"
+        );
+    }
+
     /// An outcome counts §6's leaves, and says so.
     #[test]
     fn summaries_count_leaves() {

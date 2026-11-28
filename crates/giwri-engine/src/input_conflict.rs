@@ -640,28 +640,6 @@ where
     .map_err(ConflictGroupOutcome::from)
 }
 
-/// Admits one Waking-free terminal disposition without additional evidence.
-///
-/// This is used for terminal outcomes such as a scheduler skip. The
-/// disposition is the complete durable fact; callers must not use it when a
-/// separate evidence record determines the outcome.
-///
-/// # Errors
-///
-/// Returns a storage failure if the disposition cannot be preserved and
-/// admitted atomically.
-pub fn record_terminal_disposition<P, R>(
-    content: &ContentStore<P>,
-    registry: &R,
-    disposition: &TerminalDisposition,
-) -> Result<Finalized, InputResolutionError>
-where
-    P: PhysicalObjectStore,
-    R: RecordRegistry,
-{
-    record_disposition(content, registry, None, disposition)
-}
-
 /// The record a terminal disposition is determined by, ready to be made
 /// durable: which identity it will be admitted under, which domain its body is
 /// digested in, and the canonical body itself.

@@ -44,6 +44,10 @@ fn a_runtime_must_be_selected_and_declared() {
     let code = |source: &str| validate(source).unwrap_err().code();
     assert_eq!(code(&one("runtime = \"other\"\n")), Code::UndeclaredRuntime);
     assert_eq!(
+        code(&one("").replace("default-runtime = \"local\"", "default-runtime = \"gone\"")),
+        Code::UndeclaredRuntime
+    );
+    assert_eq!(
         code(&one("").replace("default-runtime = \"local\"\n", "")),
         Code::UnselectedRuntime
     );
@@ -311,6 +315,30 @@ fn inputs_and_bindings_may_not_overlap() {
             ),
         ],
     );
+}
+
+/// Two bindings of one Summon compose only as their settled refinements
+/// allow, whichever is authored first.
+#[test]
+fn bindings_compose_only_by_their_settled_refinements() {
+    let bindings = |text: &str| summon("a", &format!("binding = [{text}]\n"));
+    for refused in [
+        "{ kind = \"create\", path = \"/w/\" }, { kind = \"edit\", path = \"/w/x/\" }",
+        "{ kind = \"edit\", path = \"/w/x/\" }, { kind = \"create\", path = \"/w/\" }",
+        "{ kind = \"create\", path = \"/w/\" }, { kind = \"scratch\", path = \"/w/\" }",
+    ] {
+        assert_refused(
+            Code::DeclaredScopeConflict,
+            "ritual.summon.a.binding[1].path",
+            &[&bindings(refused)],
+        );
+    }
+    for accepted in [
+        "{ kind = \"read\", path = \"/w/\" }, { kind = \"edit\", path = \"/w/\" }",
+        "{ kind = \"create\", path = \"/w/\" }, { kind = \"scratch\", path = \"/w/x/\" }",
+    ] {
+        assert_accepted(&[&bindings(accepted)]);
+    }
 }
 
 #[test]

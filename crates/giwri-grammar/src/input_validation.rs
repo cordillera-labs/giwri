@@ -270,12 +270,18 @@ mod tests {
             env: BTreeMap::from([("TOKEN".to_owned(), "runtime".to_owned())]),
             ..RuntimeDefinition::default()
         };
+        let collision =
+            validate_consumer_input_deliveries(&[input(environment("TOKEN"))], &runtime, &[]);
         assert_eq!(
-            validate_consumer_input_deliveries(&[input(environment("TOKEN"))], &runtime, &[]),
+            collision,
             Err(TypedInputDeliveryError::RuntimeEnvironmentCollision {
                 input_index: 0,
                 target: "TOKEN".to_owned(),
             })
+        );
+        assert_eq!(
+            collision.unwrap_err().to_string(),
+            "input[0] environment target 'TOKEN' collides with Runtime-authored env"
         );
     }
 

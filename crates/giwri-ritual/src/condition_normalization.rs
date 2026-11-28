@@ -141,28 +141,10 @@ fn push_optional_keyword(
 mod tests {
     use super::*;
     use giwri_domain::DetailCode;
-    use giwri_grammar::ConsumerControl;
-
-    fn condition(when: &str) -> giwri_grammar::AdmissionPredicate {
-        let table: toml::Value = toml::from_str(&format!("when = {when}")).unwrap();
-        ConsumerControl::from_authored(&table, "summon")
-            .unwrap()
-            .when
-            .unwrap()
-    }
 
     fn attempt(text: &str) -> AttemptTest {
-        match condition(&format!(
-            "{{ producer = \"p\", disposition = \"execution_failed\", attempt = {text} }}"
-        )) {
-            giwri_grammar::AdmissionPredicate::Atom(
-                giwri_grammar::AdmissionAtom::Disposition {
-                    attempt: Some(attempt),
-                    ..
-                },
-            ) => attempt,
-            other => panic!("not an attempt atom: {other:?}"),
-        }
+        let table: toml::Table = toml::from_str(&format!("attempt = {text}")).unwrap();
+        AttemptTest::from_authored(&table["attempt"], "attempt").unwrap()
     }
 
     /// Every physical-attempt and pre-launch variant has its own closed

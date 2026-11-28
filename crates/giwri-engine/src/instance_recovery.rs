@@ -629,40 +629,6 @@ impl BranchRecovery {
         &self.loop_visits
     }
 
-    /// The unique recorded visit for one causal cycle coordinate, if present.
-    ///
-    /// UUIDs and timestamps do not elect among duplicate claims for the same
-    /// `(continuation, entry, ordinal)`; such a branch is divergent and must
-    /// be reconciled before execution continues.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RecoveryFailure::InvalidBranch`] when multiple durable visits
-    /// claim the requested causal key.
-    pub fn loop_visit_for(
-        &self,
-        key: &crate::LoopVisitKey,
-    ) -> Result<Option<&crate::LoopVisitRecord>, RecoveryFailure> {
-        let mut matching = self
-            .loop_visits
-            .iter()
-            .filter(|visit| visit.causal_key() == *key);
-        let Some(first) = matching.next() else {
-            return Ok(None);
-        };
-        if let Some(rival) = matching.next() {
-            return Err(invalid_branch(format!(
-                "LoopVisit key for scope continuation {}, cycle entry '{}' at ordinal {} has competing claims {} and {}",
-                key.scope_continuation(),
-                key.cycle_entry(),
-                key.ordinal(),
-                first.id(),
-                rival.id()
-            )));
-        }
-        Ok(Some(first))
-    }
-
     /// The selected branch's composed Activation lifecycle projection.
     #[must_use]
     pub const fn frontier(&self) -> &ExecutionFrontier {
@@ -1110,7 +1076,7 @@ where
                 .clone()
         })
         .collect::<Vec<_>>();
-    let control = decode_selected_control_records(content, &selected_records, &ownership)?;
+    let control = selected_control_records(&selected_records, &ownership);
     validate_selected_substitution_outcomes(&control, &ownership.resolution_facts)?;
     validate_selected_attempt_outcomes(&control)?;
     validate_selected_group_stops(&control.group_stops, &member_ids, &continuations)?;
@@ -1561,6 +1527,7 @@ struct BranchOwnership {
     reuse_decisions: HashMap<RecordId, ReuseDecision>,
     admission_decisions: HashMap<RecordId, crate::AdmissionRecord>,
     group_stops: HashMap<RecordId, crate::GroupStopRecord>,
+    loop_visits: HashMap<RecordId, crate::LoopVisitRecord>,
 }
 
 impl BranchOwnership {
@@ -1675,8 +1642,10 @@ impl BranchOwnership {
                         crate::LoopVisitRecord::id,
                     )?;
                     let previous = value.previous();
+                    let owner = value.continuation();
+                    ownership.loop_visits.insert(registered.id(), value);
                     OwnerFact {
-                        owner: Some(value.continuation()),
+                        owner: Some(owner),
                         activation: None,
                         legacy_root_owner: false,
                         joined_record: previous.map(crate::PreviousLoopVisit::visit),
@@ -2050,24 +2019,6 @@ where
     })
 }
 
-fn decode_selected_family<P, T>(
-    content: &ContentStore<P>,
-    selected: &[RegisteredRecord],
-    kind: RecordKind,
-    decode: impl Fn(&[u8]) -> Result<T, RecordDecodeError>,
-    identity: impl Fn(&T) -> RecordId,
-) -> Result<Vec<T>, RecoveryFailure>
-where
-    P: PhysicalObjectStore,
-{
-    selected
-        .iter()
-        .copied()
-        .filter(|registered| registered.kind() == kind)
-        .map(|registered| decode_admitted_identity(content, registered, &decode, &identity))
-        .collect()
-}
-
 /// The selected records of one family, as `BranchOwnership` already decoded
 /// them from this same registry snapshot.
 fn decoded_by_ownership<T: Clone>(
@@ -2087,35 +2038,24 @@ fn decoded_by_ownership<T: Clone>(
         .collect()
 }
 
-fn decode_selected_control_records<P>(
-    content: &ContentStore<P>,
+/// The selected branch's control families, as ownership decoded them.
+fn selected_control_records(
     selected: &[RegisteredRecord],
     ownership: &BranchOwnership,
-) -> Result<SelectedControlRecords, RecoveryFailure>
-where
-    P: PhysicalObjectStore,
-{
-    Ok(SelectedControlRecords {
-        loop_visits: decode_selected_family(
-            content,
-            selected,
-            RecordKind::LoopVisit,
-            crate::LoopVisitRecord::decode,
-            crate::LoopVisitRecord::id,
-        )?,
+) -> SelectedControlRecords {
+    SelectedControlRecords {
+        loop_visits: decoded_by_ownership(selected, RecordKind::LoopVisit, &ownership.loop_visits),
         group_stops: decoded_by_ownership(selected, RecordKind::GroupStop, &ownership.group_stops),
         admission_decisions: decoded_by_ownership(
             selected,
             RecordKind::AdmissionDecision,
             &ownership.admission_decisions,
         ),
-        resolution_facts: decode_selected_family(
-            content,
+        resolution_facts: decoded_by_ownership(
             selected,
             RecordKind::ActivationResolution,
-            ActivationResolutionFacts::decode,
-            ActivationResolutionFacts::id,
-        )?,
+            &ownership.resolution_facts,
+        ),
         waking_results: decoded_by_ownership(
             selected,
             RecordKind::WakingResult,
@@ -2126,7 +2066,7 @@ where
             RecordKind::ReuseDecision,
             &ownership.reuse_decisions,
         ),
-    })
+    }
 }
 
 /// Validates that every selected group stop names an occurrence of its own
