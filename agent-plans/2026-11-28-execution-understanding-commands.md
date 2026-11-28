@@ -1,7 +1,7 @@
 # Plan: Execution-understanding commands for the pull model
 
 **Date:** 2026-11-28
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Read-only CLI questions that explain a recorded 0.6 run in the terms a Ritual author thinks in: Summon names, visit paths and facts. The questions are:
 - why a Summon ran, or did not run, in each scope;
 - where an Activation's inputs came from, transitively;
@@ -157,7 +157,7 @@ The JSON is a filtered view of the static document: the same types, with the sam
 - [x] 4.3 Decision-log entry recording format choices and any scan-cost note.
 
 ### Phase 5 — Validation
-- [ ] 5.1 Run the repository gate:
+- [x] 5.1 Run the repository gate:
   - architecture rules;
   - `cargo fmt --check`;
   - pedantic Clippy with warnings denied;
@@ -167,3 +167,5 @@ The JSON is a filtered view of the static document: the same types, with the sam
   - `scripts/portable-check.sh` and `scripts/dylint.sh`.
 
   Fix any failures, then `cargo clean` the worktree's own build tree per CLAUDE.md hygiene.
+
+  Gate green at `cd06e99c` (2026-11-28): fmt, clippy, rules, tests, duplication (production 445 lines, unchanged from the base `d826e091`), coverage (lines and functions 100%, regions 99.06%); `portable-check.sh` and `dylint.sh` pass. The build directory is the shared `CARGO_TARGET_DIR`, so the worktree has no `target/` of its own to clean.
