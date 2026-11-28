@@ -287,8 +287,7 @@ pub fn shards(populations: &[u32]) -> Ritual {
         .input("expansion.item")
         .out("pass", &["log"])
         .out("fail", &["log"])
-        .crash()
-        .conflicted();
+        .crash();
     r.group(
         "shards",
         &["shard_runs"],

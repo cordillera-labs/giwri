@@ -671,13 +671,13 @@ fn kind_scoped_enumeration_reports_one_family(
     let registry = new_registry();
     let waking = RecordId::generate(RecordKind::Waking);
     let result = RecordId::generate(RecordKind::WakingResult);
-    let conflict = RecordId::generate(RecordKind::InputConflict);
+    let disposition = RecordId::generate(RecordKind::TerminalDisposition);
     let mut failures = Vec::new();
 
     for (id, tag) in [
         (waking, "waking"),
         (result, "result"),
-        (conflict, "conflict"),
+        (disposition, "disposition"),
     ] {
         let preserved = body(bodies, "kind_scoped_enumeration_reports_one_family", tag)?;
         record_alone(registry.as_ref(), id, preserved)?;
@@ -704,17 +704,17 @@ fn kind_scoped_enumeration_reports_one_family(
             .any(|record| record.id() == result),
         "each family must be discoverable on its own",
     );
-    let conflicts = registry.enumerate(Some(RecordKind::InputConflict))?;
+    let dispositions = registry.enumerate(Some(RecordKind::TerminalDisposition))?;
     require(
         &mut failures,
-        conflicts.iter().any(|record| record.id() == conflict),
+        dispositions.iter().any(|record| record.id() == disposition),
         "a third family must be discoverable without disturbing the other two",
     );
     require(
         &mut failures,
-        conflicts
+        dispositions
             .iter()
-            .all(|record| record.kind() == RecordKind::InputConflict),
+            .all(|record| record.kind() == RecordKind::TerminalDisposition),
         "each family's scope must exclude every other family's admissions",
     );
     Ok(failures)

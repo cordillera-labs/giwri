@@ -11,7 +11,6 @@ pub enum Disposition {
     Resolved,
     ExecutionFailed,
     ContractFailed,
-    InputConflicted,
     Abandoned,
     PublishAmbiguous,
     Cancelled,
@@ -19,11 +18,10 @@ pub enum Disposition {
 
 impl Disposition {
     /// All registered dispositions, in stable vocabulary order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Resolved,
         Self::ExecutionFailed,
         Self::ContractFailed,
-        Self::InputConflicted,
         Self::Abandoned,
         Self::PublishAmbiguous,
         Self::Cancelled,
@@ -35,7 +33,6 @@ impl Disposition {
             Self::Resolved => "resolved",
             Self::ExecutionFailed => "execution_failed",
             Self::ContractFailed => "contract_failed",
-            Self::InputConflicted => "input_conflicted",
             Self::Abandoned => "abandoned",
             Self::PublishAmbiguous => "publish_ambiguous",
             Self::Cancelled => "cancelled",
@@ -55,7 +52,6 @@ pub enum EvidenceShape {
     ExitCode,
     Signal,
     Slot,
-    Bindings,
     GroupStop,
 }
 
@@ -69,7 +65,6 @@ pub enum DetailCode {
     SlotMissing,
     SlotKindMismatch,
     SlotAdapterFailed,
-    InputConflicted,
     AmbiguousRetryUnsafe,
     RetryLimitExhausted,
     SecretUnresolved,
@@ -82,7 +77,7 @@ pub enum DetailCode {
 
 impl DetailCode {
     /// All registered codes in stable vocabulary order.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 15] = [
         Self::NonzeroExit,
         Self::Signalled,
         Self::Timeout,
@@ -90,7 +85,6 @@ impl DetailCode {
         Self::SlotMissing,
         Self::SlotKindMismatch,
         Self::SlotAdapterFailed,
-        Self::InputConflicted,
         Self::AmbiguousRetryUnsafe,
         Self::RetryLimitExhausted,
         Self::SecretUnresolved,
@@ -111,7 +105,6 @@ impl DetailCode {
             Self::SlotMissing => "slot_missing",
             Self::SlotKindMismatch => "slot_kind_mismatch",
             Self::SlotAdapterFailed => "slot_adapter_failed",
-            Self::InputConflicted => "input_conflicted",
             Self::AmbiguousRetryUnsafe => "ambiguous_retry_unsafe",
             Self::RetryLimitExhausted => "retry_limit_exhausted",
             Self::SecretUnresolved => "secret_unresolved",
@@ -144,7 +137,6 @@ impl DetailCode {
             | Self::SlotAdapterFailed
             | Self::OutcomeUnmatched => Disposition::ContractFailed,
             Self::GroupStop => Disposition::Cancelled,
-            Self::InputConflicted => Disposition::InputConflicted,
             Self::AmbiguousRetryUnsafe | Self::RetryLimitExhausted => Disposition::Abandoned,
         }
     }
@@ -157,7 +149,6 @@ impl DetailCode {
             Self::SlotMissing | Self::SlotKindMismatch | Self::SlotAdapterFailed => {
                 EvidenceShape::Slot
             }
-            Self::InputConflicted => EvidenceShape::Bindings,
             Self::GroupStop => EvidenceShape::GroupStop,
             Self::Timeout
             | Self::SpawnFailed

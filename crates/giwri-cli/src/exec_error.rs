@@ -126,7 +126,7 @@ pub enum ExecErrorKind {
         /// What the parser said.
         message: String,
     },
-    /// `why waking`/`why activation`/`why input-conflict`: the given value is
+    /// `why waking`/`why activation`: the given value is
     /// not a durable observation identity at all.
     MalformedObservationId {
         /// What kind of identity the question wanted.
@@ -174,14 +174,6 @@ pub enum ExecErrorKind {
         asked: &'static str,
         /// The kind the recorded facts say it actually is.
         found: &'static str,
-    },
-    /// `why input-conflict`: the Activation exists and no contradiction
-    /// terminalized it.
-    ActivationNotConflicted {
-        /// The Activation that was asked about.
-        activation: String,
-        /// The frontier row its recorded facts put it on instead.
-        state: &'static str,
     },
     /// The Activation asked about crossed no filesystem boundary — no Capture
     /// observation and no Publish attempt names it.
@@ -355,11 +347,6 @@ impl fmt::Display for ExecErrorKind {
                 f,
                 "'{value}' identifies a recorded fact of the {found} family, and this question \
                  is about the {asked} family"
-            ),
-            Self::ActivationNotConflicted { activation, state } => write!(
-                f,
-                "no input-conflict fact terminalized Activation '{activation}'; its recorded \
-                 facts leave it '{state}'"
             ),
             Self::ActivationNotBoundary { activation, state } => write!(
                 f,
@@ -628,14 +615,6 @@ mod tests {
                  about the Activation family",
             ),
             (
-                ExecErrorKind::ActivationNotConflicted {
-                    activation: "018f".to_owned(),
-                    state: "resolved",
-                },
-                "no input-conflict fact terminalized Activation '018f'; its recorded facts \
-                 leave it 'resolved'",
-            ),
-            (
                 ExecErrorKind::ActivationNotBoundary {
                     activation: "018f".to_owned(),
                     state: "resolved",
@@ -730,10 +709,6 @@ mod tests {
                 value: "018f".to_owned(),
                 asked: "Activation",
                 found: "Waking",
-            },
-            ExecErrorKind::ActivationNotConflicted {
-                activation: "018f".to_owned(),
-                state: "resolved",
             },
             ExecErrorKind::ActivationNotBoundary {
                 activation: "018f".to_owned(),

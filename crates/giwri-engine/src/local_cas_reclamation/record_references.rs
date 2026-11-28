@@ -5,9 +5,9 @@ use crate::history_payload_refs;
 use crate::record_encoding::RecordDecodeError;
 use crate::{
     ActivationResolution, BoundaryFailure, CaptureRecord, ExecutionContinuationRecord,
-    GraphInstanceRecord, GraphInstanceSource, ImmutableValue, InputConflictFact,
-    InvocationValuesRecord, PublishAttempt, ResolvedInputSet, RuntimeResolution,
-    RuntimeResolutionResult, StdioFragment, TerminalDisposition, Waking, WakingResult,
+    GraphInstanceRecord, GraphInstanceSource, ImmutableValue, InvocationValuesRecord,
+    PublishAttempt, ResolvedInputSet, RuntimeResolution, RuntimeResolutionResult, StdioFragment,
+    TerminalDisposition, Waking, WakingResult,
 };
 use giwri_domain::{ContentDigest, DigestDomain, RecordId, RecordKind};
 use giwri_history::HistoryRecord;
@@ -63,7 +63,6 @@ fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationErro
         RecordKind::ExecutionContinuation => ExecutionContinuationRecord::DOMAIN,
         RecordKind::Activation => crate::ActivationRecord::DOMAIN,
         RecordKind::ResolvedInputSet => ResolvedInputSet::DOMAIN,
-        RecordKind::InputConflict => InputConflictFact::DOMAIN,
         RecordKind::RuntimeResolution => RuntimeResolution::DOMAIN,
         RecordKind::RuntimeResolutionResult => RuntimeResolutionResult::DOMAIN,
         RecordKind::ExpansionInstance
@@ -107,7 +106,7 @@ fn decode_typed_body(
         | RecordKind::ExecutionContinuation
         | RecordKind::LoopVisit
         | RecordKind::Activation => decode_provenance(kind, bytes),
-        RecordKind::ResolvedInputSet | RecordKind::InputConflict => decode_inputs(kind, bytes),
+        RecordKind::ResolvedInputSet => decode_inputs(kind, bytes),
         RecordKind::RuntimeResolution
         | RecordKind::RuntimeResolutionResult
         | RecordKind::Waking
@@ -260,23 +259,6 @@ fn decode_inputs(
                         .into_iter()
                         .flat_map(|stdin| input_value_references(stdin.value())),
                 )
-                .collect();
-            Ok((body.id(), references))
-        }
-        RecordKind::InputConflict => {
-            let body =
-                InputConflictFact::decode(bytes).map_err(|error| decode_error(kind, &error))?;
-            let references = body
-                .witness()
-                .overlaps()
-                .iter()
-                .flat_map(|overlap| {
-                    [overlap.first().value(), overlap.second().value()]
-                        .into_iter()
-                        .chain(overlap.overlap().held())
-                        .chain(std::iter::once(overlap.overlap().asserted()))
-                        .flat_map(input_value_references)
-                })
                 .collect();
             Ok((body.id(), references))
         }

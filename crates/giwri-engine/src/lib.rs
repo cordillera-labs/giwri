@@ -49,25 +49,23 @@
 //! Three further modules sit *before* view assembly rather than beneath it, and
 //! implement `docs/state-transition-and-dataflow-semantics.md` §§3–6:
 //!
-//! - [`projection`] is the composition algebra — whether two immutable values
-//!   bound into one view can both be true at once. Agreement composes,
-//!   disagreement is witnessed, and neither case merges anything.
-//! - [`input_resolution`] routes declared bindings to the exact values their
-//!   predecessors' recorded facts supply, and produces either one
-//!   [`ResolvedInputSet`] or the fact that the projections contradict — never a
-//!   partially valid set. A coherent set becomes durable through
-//!   [`record_resolved_inputs`] before the Waking that names it, because §4.1
-//!   requires an Activation's semantic inputs to be reconstructable rather than
-//!   rediscovered.
-//! - [`input_conflict`] carries that contradiction as a deterministic witness
-//!   and records it, atomically with the `input_conflicted` terminal
-//!   disposition, with no Waking anywhere in the picture.
+//! - [`projection`] is the immutable value bound into one view: the kind of
+//!   node it fills and the content identity that fills it.
+//! - [`input_resolution`] pairs declared bindings with the exact values their
+//!   predecessors' recorded facts supply, and produces one
+//!   [`ResolvedInputSet`]. Validation refuses overlapping input targets, so the
+//!   values of one set never describe one node. The set becomes durable
+//!   through [`record_resolved_inputs`] before the Waking that names it,
+//!   because §4.1 requires an Activation's semantic inputs to be
+//!   reconstructable rather than rediscovered.
+//! - [`terminal_disposition`] is the semantic fate of one Activation, and the
+//!   one way a Waking-free fate is recorded.
 //!
 //! [`record_encoding`] holds the canonical body frame those three share.
 //!
 //! Nothing here plans reuse, authorizes a Waking, or schedules anything. This
 //! layer answers only the question that must be settled first: *what immutable
-//! values does this Activation execute against, and can they all be true?*
+//! values does this Activation execute against?*
 
 //! # And before *that*: how anything becomes immutable at all
 //!
@@ -107,7 +105,7 @@
 //! `docs/control-execution-semantics.md` freezes:
 //!
 //! ```text
-//! resolve Activation inputs            (input_resolution, input_conflict)
+//! resolve Activation inputs            (input_resolution)
 //!         |
 //!  reuse planning                      (activation)
 //!         |
@@ -123,7 +121,7 @@
 //! ```
 //!
 //! - [`activation`] is the effective envelope one attempt executes under, and
-//!   the reuse decision that stands between a coherent input set and a Waking.
+//!   the reuse decision that stands between a resolved input set and a Waking.
 //! - [`exec_records`] holds the three execution record families and the two
 //!   moments they become authoritative: the Waking alone, and the terminal
 //!   group atomically.
@@ -219,7 +217,6 @@ mod git_provenance;
 mod group_stop_record;
 mod harvest;
 mod history_payload_refs;
-mod input_conflict;
 mod input_resolution;
 mod instance_recovery;
 mod invocation_record;
@@ -251,6 +248,7 @@ mod settlement_staging;
 mod slot_observation;
 mod stdio_fragment;
 mod terminal;
+mod terminal_disposition;
 mod typed_input_delivery;
 mod view_assembly;
 
@@ -412,13 +410,9 @@ pub use group_stop_record::{GroupStopKey, GroupStopRecord};
 pub use harvest::{
     CandidateChange, HarvestCandidate, HarvestError, harvest_candidates, harvestable_roots,
 };
-pub use input_conflict::{
-    ConflictGroupError, ConflictGroupOutcome, InputConflictFact, InputConflictFacts,
-    OverlapWitness, TerminalDisposition, WitnessedOverlap, record_input_conflict,
-};
 pub use input_resolution::{
-    BoundInput, InputResolutionError, PredecessorValue, Resolution, ResolvedInput,
-    ResolvedInputSet, ResolvedStdin, record_resolved_inputs, resolve_inputs,
+    BoundInput, InputResolutionError, PredecessorValue, ResolvedInput, ResolvedInputSet,
+    ResolvedStdin, record_resolved_inputs, resolve_inputs,
 };
 pub use instance_recovery::{
     ActivationFrontier, BranchRecovery, ContinuationSegment, ExecutionFrontier, FrontierState,
@@ -506,10 +500,7 @@ pub use runtime_cache_reclamation::{
 pub use exit_gate_classification::{
     OutcomeSetExitClassification, OutcomeSetExitError, classify_exit_outcome_set,
 };
-pub use projection::{
-    Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,
-    relation_keyword,
-};
+pub use projection::{ImmutableValue, ValueError};
 pub use secret_placement::{
     EphemeralCaptureDirectory, EphemeralSecretDirectory, PlacementBoundary, PlacementError,
     PlacementRefusal, SANDBOX_SECRET_FACILITY, SECRET_DIRECTORY_MODE, SECRET_FILE_MODE,
@@ -527,10 +518,11 @@ pub use slot_observation::{
     observe_stream,
 };
 pub use terminal::{
-    AttemptAuthority, AttemptOutcome, ConflictBinding, DetailCode, DispositionDetail,
-    EvidenceShape, PreLaunchFailure, RecordedAttempt, SecretUnavailable, TerminalClassification,
-    TerminalEvidence, classify,
+    AttemptAuthority, AttemptOutcome, DetailCode, DispositionDetail, EvidenceShape,
+    PreLaunchFailure, RecordedAttempt, SecretUnavailable, TerminalClassification, TerminalEvidence,
+    classify,
 };
+pub use terminal_disposition::TerminalDisposition;
 pub use typed_input_delivery::{
     PreparedTypedInputs, TypedDeliveryEncoding, TypedDeliveryProvenance, TypedDeliveryTarget,
     TypedInputDeliveryError, VerifiedTypedValue, VerifiedTypedValueKind,

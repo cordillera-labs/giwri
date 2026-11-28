@@ -9,9 +9,7 @@
 //! ```text
 //! resolve Activation inputs
 //!         |
-//!         +-- input conflict -> record input_conflicted terminal fact, stop before Waking
-//!         |
-//!         +-- coherent ResolvedInputSet
+//!         +-- ResolvedInputSet (targets disjoint by validation)
 //!                     |
 //!              select the pinned Runtime definition
 //!                     |
@@ -110,7 +108,6 @@ use crate::exec_records::{
 };
 use crate::execution_view::{ExecutionView, ResolvedScope};
 use crate::hermetic_provider::select_provider;
-use crate::input_conflict::TerminalDisposition;
 use crate::input_resolution::ResolvedInputSet;
 use crate::materialization_cache::MaterializationCache;
 use crate::member_arbitration::{SettlementArbitration, WakingAdmission};
@@ -140,6 +137,7 @@ use crate::terminal::{
     AttemptOutcome, DispositionDetail, PreLaunchFailure, SecretUnavailable,
     SecretUnavailableFromFailure, TerminalClassification, classify,
 };
+use crate::terminal_disposition::TerminalDisposition;
 use crate::view_assembly::{AssemblyError, assemble, composed_envelope_scopes};
 use giwri_domain::{
     ClockQuality, DigestDomain, ExecutorInstanceId, ObservationDuration, ObservationTimestamp,
@@ -6107,9 +6105,9 @@ mod tests {
                 .digest(),
         )
         .expect("a file value");
-        let routed = crate::dataflow_fixture::bound("out", "/in/source.txt", value);
-        let set = crate::dataflow_fixture::coherent_at(store, activation, &[routed])
-            .expect("one input never contradicts itself");
+        let bound = crate::dataflow_fixture::bound("out", "/in/source.txt", value);
+        let set = crate::dataflow_fixture::resolved_set_at(activation, &[bound])
+            .expect("one input never overlaps itself");
         crate::input_resolution::record_resolved_inputs(store, registry, &set)
             .expect("the set becomes durable");
         ActivationPlan::of_summon(

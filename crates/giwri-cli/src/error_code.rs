@@ -292,7 +292,6 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::MalformedSecretSelection(_) => "malformed_secret_selection",
         ExecErrorKind::InvocationArgument(_) => "invocation_argument_refused",
         ExecErrorKind::RecordKindMismatch { .. } => "record_kind_mismatch",
-        ExecErrorKind::ActivationNotConflicted { .. } => "activation_not_conflicted",
         ExecErrorKind::ActivationNotBoundary { .. } => "activation_not_boundary",
         ExecErrorKind::UnreadableRecordedHistory(_) => "unreadable_recorded_history",
         ExecErrorKind::Storage(_) => "unwritable_engine_substrate",
@@ -1321,13 +1320,6 @@ mod tests {
                     found: "Waking",
                 },
                 "record_kind_mismatch",
-            ),
-            (
-                ExecErrorKind::ActivationNotConflicted {
-                    activation: String::new(),
-                    state: "resolved",
-                },
-                "activation_not_conflicted",
             ),
             (
                 ExecErrorKind::ActivationNotBoundary {

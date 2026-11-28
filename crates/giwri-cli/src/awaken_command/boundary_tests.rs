@@ -31,9 +31,7 @@ fn public_json_shape_authored_decoder_accepts_and_rejects_values() {
 
 #[test]
 fn terminal_vocabulary_public_surface_is_exercised_by_a_consumer() {
-    use giwri_engine::{
-        AttemptOutcome, ConflictBinding, DispositionDetail, PreLaunchFailure, TerminalEvidence,
-    };
+    use giwri_engine::{AttemptOutcome, DispositionDetail, PreLaunchFailure, TerminalEvidence};
 
     let slot = giwri_grammar::Name::new("result").unwrap();
     let details = [
@@ -50,22 +48,11 @@ fn terminal_vocabulary_public_surface_is_exercised_by_a_consumer() {
         assert!(detail.to_canonical_value().members().is_some());
     }
 
-    let binding = ConflictBinding::new("review.plan", "/in/plan");
-    assert_eq!(binding.from(), "review.plan");
-    assert_eq!(binding.target(), "/in/plan");
-    let conflicted = DispositionDetail::input_conflicted(vec![binding]);
-    assert_eq!(
-        conflicted.evidence().shape(),
-        giwri_engine::EvidenceShape::Bindings
-    );
-    assert!(conflicted.to_canonical_value().members().is_some());
-
     for evidence in [
         TerminalEvidence::Absent,
         TerminalEvidence::ExitCode(1),
         TerminalEvidence::Signal(9),
         TerminalEvidence::Slot(slot.clone()),
-        TerminalEvidence::Bindings(Vec::new()),
     ] {
         let _ = evidence.shape();
     }
@@ -154,7 +141,7 @@ const CAPTURES_A_FILE: &str = concat!(
 );
 
 /// A build whose artifacts are published to a project destination, with a
-/// successor routed from each disposition the crossing can reach.
+/// successor admitted on each disposition the crossing can reach.
 fn publishes(destination: &str) -> String {
     format!(
         concat!(

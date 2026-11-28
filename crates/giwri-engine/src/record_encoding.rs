@@ -1,11 +1,11 @@
 //! The canonical body frame the pre-Waking dataflow records share.
 //!
-//! Three record families are written here — `ResolvedInputSet`,
-//! `InputConflict`, and `TerminalDisposition` — and all three are ordinary
+//! Two record families are written here — `ResolvedInputSet` and
+//! `TerminalDisposition` — and both are ordinary
 //! canonical CAS values under [`giwri_domain::CanonicalJson`], the one JCS
 //! encoder in the workspace. This module adds nothing to that encoder: it
 //! supplies the two shapes every body in this crate needs — a named member, and
-//! a top-level object already carrying the layout schema marker — so the three
+//! a top-level object already carrying the layout schema marker — so the
 //! modules above it state their own fields and nothing else.
 //!
 //! The marker is the *owning family's* layout version, not one number shared by

@@ -7,7 +7,6 @@ pub enum Disp {
     Resolved,
     ExecutionFailed,
     ContractFailed,
-    InputConflicted,
     Cancelled,
 }
 
@@ -18,7 +17,6 @@ impl Disp {
             Disp::Resolved => "resolved",
             Disp::ExecutionFailed => "execution_failed",
             Disp::ContractFailed => "contract_failed",
-            Disp::InputConflicted => "input_conflicted",
             Disp::Cancelled => "cancelled",
         }
     }
@@ -353,17 +351,6 @@ impl SummonDecl {
             detail: Some(detail.into()),
             slots: vec![],
             evidence: evidence.iter().map(|s| (*s).to_string()).collect(),
-        });
-        self
-    }
-    pub fn conflicted(&mut self) -> &mut Self {
-        self.alphabet.push(ResultSpec {
-            disp: Disp::InputConflicted,
-            outcome: None,
-            outcomes: vec![],
-            detail: None,
-            slots: vec![],
-            evidence: vec![],
         });
         self
     }

@@ -237,13 +237,12 @@ mod tests {
     }
 
     fn admission() -> (AdmissionRecord, ActivationRecord, ResolvedInputSet) {
-        let (store, _) = crate::dataflow_fixture::store();
         let activation_id = ActivationId::generate();
         let activation_record =
             RecordId::new(RecordKind::Activation, activation_id.as_uuid()).unwrap();
         let continuation = id(RecordKind::ExecutionContinuation);
-        let inputs = crate::dataflow_fixture::reading_at(&store, activation_id, &[], None)
-            .expect("an empty set cannot conflict");
+        let inputs = crate::dataflow_fixture::reading_at(activation_id, &[], None)
+            .expect("an empty set cannot overlap");
         let decision = AdmissionRecord::new(
             id(RecordKind::AdmissionDecision),
             AdmissionParts {

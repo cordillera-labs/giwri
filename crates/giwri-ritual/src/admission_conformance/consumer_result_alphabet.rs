@@ -142,20 +142,16 @@ fn derived_disposition_abstraction_adds_only_applicable_static_failures() {
         BTreeSet::from([Disposition::ExecutionFailed])
     );
 
-    let slot_and_overlap = worker(
+    let with_slot = worker(
         &format!(
-            "input=[{{from='up.a',target='/in/tree',access='read'}},{{from='up.b',target='/in/tree/file',access='read'}}]\nslots.output={{kind='file',path='/out/output'}}\n{SLOTLESS}"
+            "input=[{{from='up.a',target='/in/tree',access='read'}},{{from='up.b',target='/in/file',access='read'}}]\nslots.output={{kind='file',path='/out/output'}}\n{SLOTLESS}"
         ),
         &[],
     );
-    let results = derived(&slot_and_overlap, "worker");
+    let results = derived(&with_slot, "worker");
     assert_eq!(
         failures(&results),
-        BTreeSet::from([
-            Disposition::ExecutionFailed,
-            Disposition::ContractFailed,
-            Disposition::InputConflicted,
-        ])
+        BTreeSet::from([Disposition::ExecutionFailed, Disposition::ContractFailed])
     );
     assert_eq!(labelled(&results, "ok").slots, names(&["output"]));
 
@@ -295,11 +291,7 @@ fn alphabet_independent_overapprox_includes_reference_model_failures() {
     let alphabet = &found.all_failures[&name("worker")];
     assert_eq!(
         failures(alphabet),
-        BTreeSet::from([
-            Disposition::ExecutionFailed,
-            Disposition::InputConflicted,
-            Disposition::ContractFailed,
-        ])
+        BTreeSet::from([Disposition::ExecutionFailed, Disposition::ContractFailed,])
     );
     for (disposition, test) in [
         (Disposition::ContractFailed, 0),

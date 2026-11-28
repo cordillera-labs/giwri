@@ -1,13 +1,11 @@
 use super::*;
 use crate::activation::{ActivationPlan, AttemptCoordinates};
 use crate::attribution_fixture::fixture_project;
-use crate::dataflow_fixture as fixture;
 use crate::exec_records::{
     ActivationResolution, Basis, CleanupOutcome, EvidenceRetention, WakingAdmissions, WakingResult,
     record_terminal,
 };
 use crate::execution_specimen::{Project, ambiguously, name, runtime_of, shell, summon};
-use crate::input_conflict::record_input_conflict;
 
 use crate::reuse_decision::{ReuseAnswer, ReuseDecision};
 use crate::reuse_key::ReuseKey;
@@ -428,52 +426,7 @@ fn every_unresolved_boundary_terminal_round_trips_without_a_waking() {
     }
 }
 
-/// Row two. A conflict fact and its `input_conflicted` disposition make the
-/// Activation terminal with no Waking anywhere, and resume must not convert
-/// it into an incomplete or retryable one.
-#[test]
-fn an_input_conflicted_activation_survives_resume_without_becoming_retryable() {
-    let project = Project::new();
-    let activation = project.with(|open| {
-        let conflict = fixture::simple_conflict(open.content());
-        let disposition = conflict.disposition();
-        record_input_conflict(open.content(), open.registry(), &conflict, &disposition)
-            .expect("the conflict group finalizes");
-        conflict.activation()
-    });
-
-    let frontier = project.frontier();
-    let state = frontier.of(activation);
-    assert!(
-        matches!(state, FrontierState::InputConflicted { .. }),
-        "the contradiction is terminal, not an incomplete attempt: {state}"
-    );
-    assert_eq!(state.keyword(), "input_conflicted");
-    assert!(state.is_terminal());
-    assert!(
-        !state.authorizes_attempt(),
-        "an Activation with no Waking has no physical attempt to repeat"
-    );
-    assert_eq!(state.ambiguity(), None);
-    assert!(state.to_string().contains("contradicted before execution"));
-    assert_eq!(
-        frontier.unresolved().count(),
-        0,
-        "and it is not work a resume would pick up"
-    );
-    assert_eq!(
-        frontier.resume().activations(),
-        &[],
-        "so no continuation resumes it"
-    );
-    assert_eq!(
-        project.frontier(),
-        frontier,
-        "reconstruction is a read: asking twice changes nothing"
-    );
-}
-
-/// Row three. A Waking whose terminal group never finalized is ambiguous,
+/// Row two. A Waking whose terminal group never finalized is ambiguous,
 /// and stays that way.
 #[test]
 fn a_waking_with_no_result_is_ambiguous_rather_than_failed() {
@@ -501,7 +454,7 @@ fn a_waking_with_no_result_is_ambiguous_rather_than_failed() {
     );
 }
 
-/// Row four. A terminal result that does not settle its Activation records
+/// Row three. A terminal result that does not settle its Activation records
 /// alone, and the Activation is left open to another attempt on purpose.
 #[test]
 fn a_result_that_leaves_the_activation_unresolved_is_a_terminal_attempt_observed() {
@@ -532,7 +485,7 @@ fn a_result_that_leaves_the_activation_unresolved_is_a_terminal_attempt_observed
     assert_eq!(frontier.unresolved().count(), 1);
 }
 
-/// Row five. A satisfied attempt resolves its Activation for downstream
+/// Row four. A satisfied attempt resolves its Activation for downstream
 /// dataflow.
 #[test]
 fn an_activation_resolution_is_resolved_for_downstream_dataflow() {
@@ -556,7 +509,7 @@ fn an_activation_resolution_is_resolved_for_downstream_dataflow() {
     assert_eq!(frontier.unresolved().count(), 0);
 }
 
-/// Row five's sibling. An Activation resolved by exact substitution is
+/// Row four's sibling. An Activation resolved by exact substitution is
 /// resolved for downstream dataflow with no attempt behind it at all — its
 /// own row, because `Resolved`'s `basis` is a non-optional attempt
 /// identity and a substituted Activation has none.
@@ -641,7 +594,7 @@ fn a_substituted_activation_is_resolved_without_any_attempt() {
     assert!(format!("{state:?}").contains("SubstitutionResolved"));
 }
 
-/// Row six. A terminal disposition with no resolution beside it is terminal
+/// Row five. A terminal disposition with no resolution beside it is terminal
 /// without a semantic result value.
 #[test]
 fn a_terminal_disposition_without_a_resolution_has_no_semantic_value() {
@@ -993,55 +946,6 @@ fn a_partially_visible_atomic_group_fails_closed() {
     );
 }
 
-/// The same invalid state, found without anybody remembering a promise: the
-/// conflict evidence and its disposition are always one transaction, so one
-/// of them alone is a group that came apart.
-#[test]
-fn a_conflict_disposition_without_its_evidence_fails_closed() {
-    let project = Project::new();
-    let (conflict, disposition) = project.with(|open| {
-        let conflict = fixture::simple_conflict(open.content());
-        let disposition = conflict.disposition();
-        (conflict, disposition)
-    });
-
-    // The disposition alone, which `record_input_conflict` could not have
-    // produced and only a group that came apart can leave.
-    project.with(|open| {
-        let body = open
-            .content()
-            .preserve(
-                DigestDomain::TerminalDisposition,
-                &disposition.to_canonical_bytes(),
-            )
-            .expect("preserves");
-        open.record(&[(disposition.id(), body)]).expect("finalizes");
-    });
-    assert_eq!(
-        project.recovered(&Promised::nothing()),
-        Err(RecoveryFailure::Integrity(
-            IntegrityFailureKind::PartiallyVisibleGroup
-        ))
-    );
-
-    // And the evidence alone, which is the same group missing its other
-    // half from the other side.
-    let other = Project::new();
-    other.with(|open| {
-        let body = open
-            .content()
-            .preserve(DigestDomain::InputConflict, &conflict.to_canonical_bytes())
-            .expect("preserves");
-        open.record(&[(conflict.id(), body)]).expect("finalizes");
-    });
-    assert_eq!(
-        other.recovered(&Promised::nothing()),
-        Err(RecoveryFailure::Integrity(
-            IntegrityFailureKind::PartiallyVisibleGroup
-        ))
-    );
-}
-
 /// §9: an acknowledged Preserve whose value is gone after recovery.
 #[test]
 fn an_acknowledged_value_that_disappeared_fails_closed() {
@@ -1197,7 +1101,6 @@ fn a_record_body_that_will_not_decode_fails_closed() {
         RecordKind::WakingResult,
         RecordKind::ActivationResolution,
         RecordKind::TerminalDisposition,
-        RecordKind::InputConflict,
         // A Capture observation is read back like every other family, and
         // one whose body will not decode is refused the same way: a
         // boundary Activation's resolution fact lives in that body, so a
@@ -2168,7 +2071,6 @@ fn activation_loop_visit_must_belong_to_its_continuation_lineage() {
 #[test]
 fn branch_recovery_refuses_undecodable_execution_segment_families() {
     let cases = [
-        (RecordKind::InputConflict, DigestDomain::InputConflict),
         (RecordKind::ReuseDecision, DigestDomain::ReuseDecision),
         (
             RecordKind::ActivationResolution,
@@ -4200,24 +4102,10 @@ fn branch_recovery_refuses_a_visit_no_admission_minted() {
     assert!(error.to_string().contains("not minted"), "{error}");
 }
 
-/// Well-formed conflict and stdio facts are classified by what they name:
-/// a continuation-free conflict fact belongs to the root, and a stdio fragment
+/// A well-formed stdio fact is classified by what it names: a fragment
 /// naming no recorded Waking joins nothing and changes no lifecycle.
 #[test]
-fn branch_recovery_classifies_well_formed_conflict_and_stdio_facts() {
-    let conflict = {
-        let fixture = BranchFixture::new();
-        let (_, root) = fixture.graph_and_root();
-        let record = fixture::simple_conflict(&fixture.content);
-        fixture.admit(
-            record.id(),
-            DigestDomain::InputConflict,
-            &record.to_canonical_bytes(),
-        );
-        fixture.recover(root)
-    };
-    assert!(conflict.is_ok(), "{conflict:?}");
-
+fn branch_recovery_classifies_a_well_formed_stdio_fact() {
     let fixture = BranchFixture::new();
     let (_, root) = fixture.graph_and_root();
     let stream = crate::StreamFact::new(

@@ -654,10 +654,10 @@ fn an_acknowledgement_naming_no_report_is_refused() {
     refused(
         &[
             &a,
-            "[ritual.acknowledge.a]\nunhandled_failure = [\"input_conflicted\"]\n",
+            "[ritual.acknowledge.a]\nunhandled_failure = [\"contract_failed\"]\n",
         ],
         "ritual.acknowledge.a.unhandled_failure",
-        "'a' has no unhandled_failure report for 'input_conflicted'",
+        "'a' has no unhandled_failure report for 'contract_failed'",
     );
     refused(
         &[&a, "[ritual.acknowledge.a]\nunhandled_exhaustion = true\n"],

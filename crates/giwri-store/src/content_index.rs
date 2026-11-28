@@ -55,7 +55,6 @@ impl ContentKind {
             | DigestDomain::ExecutionContinuation
             | DigestDomain::Activation
             | DigestDomain::ResolvedInputSet
-            | DigestDomain::InputConflict
             | DigestDomain::RuntimeResolution
             | DigestDomain::RuntimeResolutionResult
             | DigestDomain::Waking

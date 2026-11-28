@@ -6,21 +6,20 @@
 //! ```text
 //! causal predecessors resolve
 //!         |
-//! assemble declared immutable input projections
+//! assemble declared immutable input projections at disjoint targets
 //!         |
-//!         +-- contradictory -> input_conflicted, no ResolvedInputSet, no Waking
-//!         |
-//!         +-- coherent -> construct immutable ResolvedInputSet
+//!         +-- construct immutable ResolvedInputSet
 //! ```
 //!
-//! [`resolve_inputs`] is that fork, and its return type is the whole point:
-//! [`Resolution`] is one or the other and never a partially valid set. §4.2 is
-//! explicit that "a failed input resolution is not represented as though a valid
-//! `ResolvedInputSet` had existed", so there is no constructor anywhere that can
-//! produce a [`ResolvedInputSet`] holding inputs that were never proved to
-//! cohere.
+//! Validation refuses two inputs of one Summon whose targets are identical or
+//! nested (`overlapping_input_targets`), so no two values of one set ever
+//! describe one node of the execution view, and nothing about their values can
+//! make an admitted Activation's inputs contradict. [`resolve_inputs`] still
+//! refuses an overlapping set as a fault of its caller rather than assume the
+//! property away: there is no constructor anywhere that can produce a
+//! [`ResolvedInputSet`] whose targets overlap.
 //!
-//! # Routing is by immutable value reference
+//! # Dataflow is by immutable value reference
 //!
 //! > **Data flows through a Ritual by immutable value reference, never by
 //! > mutable pathname, producer name, scheduler order, or "latest result."**
@@ -62,8 +61,7 @@ use giwri_store::{
 };
 use std::fmt;
 
-use crate::input_conflict::{InputConflictFact, OverlapWitness, WitnessedOverlap};
-use crate::projection::{Coherence, ImmutableValue, Projection, compose};
+use crate::projection::ImmutableValue;
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, activation_observation_members, body, current_timestamp, member,
     optional_timestamp, parsed, record_identity,
@@ -86,13 +84,11 @@ const fn provenance_kind(source: ValueSource) -> RecordKind {
     }
 }
 
-/// Failure of one Activation's input resolution that is *not* a contradiction.
+/// Failure of one Activation's input resolution.
 ///
-/// A contradiction is a legitimate terminal control outcome and travels as
-/// [`Resolution::Conflicted`]; everything here is a routing or storage fault
-/// instead. §4.2 draws that line deliberately: input conflict "fails
-/// semantically rather than as an engine/staging error", so the two must not
-/// share a channel.
+/// Every variant is a fault of the caller or of the store, never a semantic
+/// outcome of the Activation: an admitted Activation's inputs cannot
+/// contradict, because their targets are disjoint by validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputResolutionError {
     /// A value was offered for a source class its provenance record cannot
@@ -118,7 +114,16 @@ pub enum InputResolutionError {
         /// The slot the offered value carries.
         offered: Name,
     },
-    /// The store could not answer while the projections were being composed.
+    /// Two inputs offered for one set land on one node of the view, or one
+    /// beneath the other. Validation refuses every such Ritual, so a caller
+    /// that offers them has bypassed it.
+    OverlappingTargets {
+        /// The target of the input that sorts first.
+        first: ViewPath,
+        /// The target that overlaps it.
+        second: ViewPath,
+    },
+    /// The store could not answer while the set was being made durable.
     Storage(StoreError),
 }
 
@@ -141,6 +146,10 @@ impl fmt::Display for InputResolutionError {
                 f,
                 "this binding declares slot '{declared}' but the offered value is slot '{offered}'"
             ),
+            Self::OverlappingTargets { first, second } => write!(
+                f,
+                "the inputs at {first} and {second} overlap; the inputs of one Summon must have disjoint targets"
+            ),
             Self::Storage(error) => error.fmt(f),
         }
     }
@@ -157,7 +166,7 @@ impl From<StoreError> for InputResolutionError {
 /// One immutable value a realized causal predecessor supplies, and the recorded
 /// fact that made it authoritative.
 ///
-/// `provenance` is the immutable value reference dataflow routes by. It names
+/// `provenance` is the immutable value reference a consumer pulls. It names
 /// *which recorded fact says so*, never a producer whose current state could be
 /// looked up again later.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,14 +242,15 @@ pub struct BoundInput {
 }
 
 impl BoundInput {
-    /// Pairs a declared binding with the value routed into it.
+    /// Pairs a declared binding with the value its consumer pulled for it.
     ///
     /// # Errors
     ///
     /// Returns [`InputResolutionError::MismatchedSourceClass`] or
     /// [`InputResolutionError::MismatchedSlot`] when the offered value is not
     /// the one this binding declares. Static validation established that the
-    /// route *can* carry this class of value; this is the runtime half, which
+    /// declared source *can* supply this class of value; this is the runtime
+    /// half, which
     /// establishes that the value actually offered is that one.
     pub fn new(
         binding: EdgeBinding,
@@ -301,9 +311,9 @@ fn decode_provenance(
 /// A near-sibling of [`ResolvedInput`] with two members deliberately missing:
 /// there is no `target` and no `access`, because a stdin declaration
 /// contributes no projection at any node of the execution view. The bytes reach
-/// the payload as an ephemeral descriptor, which is why the overlap and
-/// conflict walks have nothing of this value to see — a value with no target
-/// cannot overlap one that has a target.
+/// the payload as an ephemeral descriptor, which is why the disjoint-target
+/// rule has nothing of this value to see — a value with no target cannot
+/// overlap one that has a target.
 ///
 /// What it keeps is what makes it dataflow: which class supplied it, the
 /// recorded fact it is authoritative through, the slot it came from, and the
@@ -387,10 +397,6 @@ impl ResolvedStdin {
 
 /// One input of a resolved set: the exact value, where it lands, how it is
 /// exposed, and the recorded fact it is authoritative through.
-///
-/// This is also the shape a conflict witness names its participating sources
-/// with, so `--why` describes a contradicting input in exactly the vocabulary a
-/// coherent one is recorded in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedInput {
     source: ValueSource,
@@ -435,13 +441,7 @@ impl ResolvedInput {
         self.value
     }
 
-    /// The projection this input contributes to the execution view.
-    #[must_use]
-    pub fn projection(&self) -> Projection {
-        Projection::new(self.target.clone(), self.value, self.access)
-    }
-
-    /// The order inputs are composed and recorded in.
+    /// The order inputs are recorded in.
     ///
     /// Every component is declared or recorded rather than observed, so the
     /// order is the same on every replica and every rerun. Scheduler order,
@@ -793,96 +793,49 @@ where
     Ok(transaction.finalize()?)
 }
 
-/// What assembling an Activation's declared immutable inputs decided.
-///
-/// There is no third arm and no partial one. Either the projections compose
-/// into one execution view, or they contradict and the Activation is terminal
-/// before a Waking could exist.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Resolution {
-    /// The projections compose. Reuse planning may now be reached.
-    Coherent(ResolvedInputSet),
-    /// The projections contradict. No `ResolvedInputSet` exists, no reuse
-    /// planning is reached, and no Waking is authorized.
-    Conflicted(InputConflictFact),
-}
-
-impl Resolution {
-    /// The coherent input set, or `None` when the projections contradicted.
-    #[must_use]
-    pub fn coherent(self) -> Option<ResolvedInputSet> {
-        match self {
-            Self::Coherent(set) => Some(set),
-            Self::Conflicted(_) => None,
-        }
-    }
-}
-
-/// Assembles one Activation's declared immutable inputs into a coherent
-/// execution view, or into the fact that they contradict.
-///
-/// Every pair of inputs is composed, in canonical order, and *every*
-/// contradiction is witnessed rather than only the first: a user asking why an
-/// Activation conflicted deserves the whole disagreement, and collecting all of
-/// them keeps the witness independent of which pair happened to be examined
-/// first.
+/// Assembles one Activation's declared immutable inputs into its resolved
+/// input set, in canonical order.
 ///
 /// # Errors
 ///
-/// Returns [`InputResolutionError::Storage`] when the store could not answer
-/// while a broad projection was being walked. A contradiction is not an error:
-/// it is [`Resolution::Conflicted`].
-pub fn resolve_inputs<P: PhysicalObjectStore>(
-    content: &ContentStore<P>,
+/// Returns [`InputResolutionError::OverlappingTargets`] when two inputs land on
+/// one node of the view or one beneath the other. Validation refuses every such
+/// Ritual, so this is a caller's fault and never a semantic outcome.
+pub fn resolve_inputs(
     activation: ActivationId,
-    routed: &[BoundInput],
+    bound: &[BoundInput],
     stdin: Option<ResolvedStdin>,
-) -> Result<Resolution, InputResolutionError> {
-    let mut inputs: Vec<ResolvedInput> = routed.iter().map(BoundInput::resolved).collect();
+) -> Result<ResolvedInputSet, InputResolutionError> {
+    let mut inputs: Vec<ResolvedInput> = bound.iter().map(BoundInput::resolved).collect();
     inputs.sort_by(|left, right| left.canonical_key().cmp(&right.canonical_key()));
-
-    let mut overlaps = Vec::new();
     for (index, first) in inputs.iter().enumerate() {
-        for second in &inputs[index + 1..] {
-            if let Coherence::Contradict(overlap) =
-                compose(content, &first.projection(), &second.projection())?
-            {
-                overlaps.push(WitnessedOverlap::new(
-                    first.clone(),
-                    second.clone(),
-                    overlap,
-                ));
-            }
+        if let Some(second) = inputs[index + 1..]
+            .iter()
+            .find(|second| containment(first.target(), second.target()).is_some())
+        {
+            return Err(InputResolutionError::OverlappingTargets {
+                first: first.target().clone(),
+                second: second.target().clone(),
+            });
         }
     }
-
-    if overlaps.is_empty() {
-        Ok(Resolution::Coherent(ResolvedInputSet {
-            id: RecordId::generate(RecordKind::ResolvedInputSet),
-            activation,
-            continuation: None,
-            observed_at: Some(current_timestamp()),
-            inputs,
-            stdin,
-            typed_deliveries: Vec::new(),
-            admission: None,
-        }))
-    } else {
-        Ok(Resolution::Conflicted(InputConflictFact::new(
-            RecordId::generate(RecordKind::InputConflict),
-            activation,
-            OverlapWitness::new(overlaps),
-        )))
-    }
+    Ok(ResolvedInputSet {
+        id: RecordId::generate(RecordKind::ResolvedInputSet),
+        activation,
+        continuation: None,
+        observed_at: Some(current_timestamp()),
+        inputs,
+        stdin,
+        typed_deliveries: Vec::new(),
+        admission: None,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::dataflow_fixture as fixture;
-    use crate::projection::Disagreement;
     use crate::{VerifiedTypedValue, prepare_typed_inputs};
-    use giwri_grammar::Containment;
     use std::collections::BTreeMap;
 
     /// The source-class law holds in the read direction too: a recorded input
@@ -893,14 +846,11 @@ mod tests {
     fn a_recorded_input_reads_back_whole_and_refuses_a_misattributed_provenance() {
         let (store, _) = fixture::store();
         let payload = fixture::file(&store, b"hello");
-        let set = fixture::coherent(
-            &store,
-            &[fixture::bound(
-                "artifacts",
-                "/app/out.txt",
-                fixture::file_value(payload),
-            )],
-        )
+        let set = fixture::resolved_set(&[fixture::bound(
+            "artifacts",
+            "/app/out.txt",
+            fixture::file_value(payload),
+        )])
         .expect("one input composes with nothing");
 
         let round_trip = ResolvedInputSet::decode(&set.to_canonical_bytes())
@@ -938,7 +888,7 @@ mod tests {
         // that merely parsed.
         let written = String::from_utf8(set.to_canonical_bytes()).expect("canonical JSON is UTF-8");
         for foreign in [
-            RecordKind::InputConflict,
+            RecordKind::TerminalDisposition,
             RecordKind::Capture,
             RecordKind::WakingResult,
         ] {
@@ -1014,7 +964,7 @@ mod tests {
             &[],
         )
         .unwrap();
-        let set = fixture::reading(&content, &[], None)
+        let set = fixture::reading(&[], None)
             .unwrap()
             .with_typed_deliveries(prepared.provenance().to_vec());
         let rendered = String::from_utf8(set.to_canonical_bytes()).unwrap();
@@ -1085,36 +1035,31 @@ mod tests {
         assert!(validate_typed_deliveries(&[], &[reserved]).is_err());
     }
 
-    /// §20.3 and §20.4 through the whole path: converging bindings and a
-    /// broad/narrow pair that agrees both yield one set, and that set records
-    /// exactly what was routed.
+    /// Disjoint inputs become one set, recorded in canonical order and
+    /// exactly as bound.
     #[test]
-    fn coherent_projections_become_one_resolved_input_set() {
+    fn disjoint_projections_become_one_resolved_input_set() {
         let (store, _) = fixture::store();
         let config = fixture::file(&store, b"{}");
         let workspace = fixture::tree(&store, &[("config.json", config)]);
 
-        let set = fixture::coherent(
-            &store,
-            &[
-                fixture::bound("workspace", "/app", fixture::tree_value(workspace)),
-                // The same file, asserted narrowly inside that tree.
-                fixture::bound("config", "/app/config.json", fixture::file_value(config)),
-                // And a disjoint target that never meets either.
-                fixture::bound("notes", "/notes.md", fixture::file_value(config)),
-            ],
-        )
-        .expect("every projection composes");
+        let set = fixture::resolved_set(&[
+            fixture::bound("workspace", "/app", fixture::tree_value(workspace)),
+            // A sibling that shares the text prefix of the tree, not its node.
+            fixture::bound("config", "/apple.json", fixture::file_value(config)),
+            fixture::bound("notes", "/notes.md", fixture::file_value(config)),
+        ])
+        .expect("disjoint targets always resolve");
 
         assert_eq!(set.inputs().len(), 3);
         assert_eq!(set.id().kind(), RecordKind::ResolvedInputSet);
-        // Canonical order is by target node, not by the order routed.
+        // Canonical order is by target node, not by the order bound.
         assert_eq!(
             set.inputs()
                 .iter()
                 .map(|input| input.target().as_node())
                 .collect::<Vec<_>>(),
-            ["/app", "/app/config.json", "/notes.md"]
+            ["/app", "/apple.json", "/notes.md"]
         );
 
         let first = &set.inputs()[0];
@@ -1124,19 +1069,6 @@ mod tests {
         assert_eq!(first.value().content(), workspace);
         assert_eq!(first.provenance().kind(), RecordKind::ActivationResolution);
         assert!(first.to_string().contains("resolution workspace -> /app"));
-        // And the same routing yields no conflict fact at all.
-        assert!(
-            fixture::conflicted(
-                &store,
-                &[fixture::bound(
-                    "workspace",
-                    "/app",
-                    fixture::tree_value(workspace)
-                )]
-            )
-            .is_none(),
-            "a coherent resolution records no contradiction"
-        );
         assert!(format!("{set:?}").contains("ResolvedInputSet"));
         assert_eq!(
             ResolvedInputSet::DOMAIN,
@@ -1144,78 +1076,45 @@ mod tests {
         );
     }
 
-    /// §20.5 and §20.6 through the whole path: a contradiction never produces a
-    /// set, and the witness names both participating sources.
+    /// Validation refuses overlapping input targets, so a set that offers
+    /// them is a caller's fault: refused whatever the values, never a set, and
+    /// never a semantic outcome.
     #[test]
-    fn contradictory_projections_never_produce_a_resolved_input_set() {
+    fn overlapping_targets_never_produce_a_resolved_input_set() {
         let (store, _) = fixture::store();
         let held = fixture::file(&store, b"{}");
-        let other = fixture::file(&store, b"{\"changed\":true}");
         let workspace = fixture::tree(&store, &[("config.json", held)]);
-
-        let fact = fixture::conflicted(
-            &store,
-            &[
-                fixture::bound("workspace", "/app", fixture::tree_value(workspace)),
-                fixture::bound("config", "/app/config.json", fixture::file_value(other)),
-            ],
-        )
-        .expect("the narrow value is not what the tree holds");
-
-        // The name of this test, asserted: no set exists on this path.
-        assert!(
-            fixture::coherent(
-                &store,
+        // Canonical order is by node, then slot: `config` sorts before
+        // `workspace` when both name one node.
+        for (broad, narrow, first, second) in [
+            ("/app", "/app/config.json", "/app", "/app/config.json"),
+            ("/app", "/app/", "/app/", "/app"),
+        ] {
+            // Even a narrow value the tree already holds is refused.
+            let fault = resolve_inputs(
+                ActivationId::generate(),
                 &[
-                    fixture::bound("workspace", "/app", fixture::tree_value(workspace)),
-                    fixture::bound("config", "/app/config.json", fixture::file_value(other)),
-                ]
+                    fixture::bound("config", narrow, fixture::file_value(held)),
+                    fixture::bound("workspace", broad, fixture::tree_value(workspace)),
+                ],
+                None,
             )
-            .is_none(),
-            "a contradiction never yields a ResolvedInputSet"
-        );
-
-        assert_eq!(fact.witness().overlaps().len(), 1);
-        let witnessed = &fact.witness().overlaps()[0];
-        assert_eq!(witnessed.first().slot().as_str(), "workspace");
-        assert_eq!(witnessed.second().slot().as_str(), "config");
-        assert_eq!(witnessed.overlap().relation(), Containment::Contains);
-        assert_eq!(witnessed.overlap().disagreement(), Disagreement::Content);
-        assert_eq!(witnessed.overlap().held().expect("held").content(), held);
-        assert_eq!(witnessed.overlap().asserted().content(), other);
-        // The witness carries both source classes and both access semantics.
-        assert_eq!(witnessed.first().source(), ValueSource::Resolution);
-        assert_eq!(witnessed.first().access(), AccessMode::Read);
-    }
-
-    /// Every contradiction is witnessed, not only the first pair examined.
-    #[test]
-    fn a_witness_carries_every_contradicting_pair() {
-        let (store, _) = fixture::store();
-        let held = fixture::file(&store, b"{}");
-        let first_other = fixture::file(&store, b"one");
-        let second_other = fixture::file(&store, b"two");
-        let workspace = fixture::tree(&store, &[("config.json", held)]);
-
-        let fact = fixture::conflicted(
-            &store,
-            &[
-                fixture::bound("workspace", "/app", fixture::tree_value(workspace)),
-                fixture::bound(
-                    "config",
-                    "/app/config.json",
-                    fixture::file_value(first_other),
-                ),
-                fixture::bound(
-                    "review",
-                    "/app/config.json",
-                    fixture::file_value(second_other),
-                ),
-            ],
-        )
-        .expect("three pairs, all contradicting");
-        // broad/config, broad/review, and config/review: three disagreements.
-        assert_eq!(fact.witness().overlaps().len(), 3);
+            .expect_err("overlapping targets are refused");
+            assert_eq!(
+                fault,
+                InputResolutionError::OverlappingTargets {
+                    first: ViewPath::new(first).unwrap(),
+                    second: ViewPath::new(second).unwrap(),
+                },
+                "reported in canonical order"
+            );
+            assert!(
+                fault
+                    .to_string()
+                    .contains("the inputs of one Summon must have disjoint targets"),
+                "{fault}"
+            );
+        }
     }
 
     /// §6 and §20.8: a retry executes against the recorded set, and newer
@@ -1226,23 +1125,20 @@ mod tests {
         let original = fixture::file(&store, b"original");
         let newer = fixture::file(&store, b"newer");
 
-        let routed = [fixture::bound(
+        let bound = [fixture::bound(
             "workspace",
             "/app",
             fixture::file_value(original),
         )];
-        let set = fixture::coherent(&store, &routed).expect("one input always coheres");
+        let set = fixture::resolved_set(&bound).expect("one input never overlaps");
         let recorded: Vec<_> = set.inputs().to_vec();
 
         // Another branch records a newer value at the same declared target.
-        let later = fixture::coherent(
-            &store,
-            &[fixture::bound(
-                "workspace",
-                "/app",
-                fixture::file_value(newer),
-            )],
-        )
+        let later = fixture::resolved_set(&[fixture::bound(
+            "workspace",
+            "/app",
+            fixture::file_value(newer),
+        )])
         .expect("and so does the newer one");
         assert_eq!(later.inputs()[0].value().content(), newer);
 
@@ -1257,7 +1153,8 @@ mod tests {
     }
 
     /// The runtime half of the source-class law. Static validation established
-    /// the route can carry this class; this establishes the value offered is it.
+    /// the declared source can supply this class; this establishes the value
+    /// offered is it.
     #[test]
     fn a_value_must_arrive_through_the_source_class_that_can_supply_it() {
         let (store, _) = fixture::store();
@@ -1307,9 +1204,8 @@ mod tests {
             (ValueSource::Evidence, RecordKind::ActivationResolution),
             (ValueSource::Capture, RecordKind::ActivationResolution),
             (ValueSource::Resolution, RecordKind::Capture),
-            // Nor may an input_conflicted Activation supply either class: it
-            // has neither an ActivationResolution nor a triggering Waking.
-            (ValueSource::Resolution, RecordKind::InputConflict),
+            // Nor may a bare terminal disposition supply either class.
+            (ValueSource::Resolution, RecordKind::TerminalDisposition),
             (ValueSource::Evidence, RecordKind::TerminalDisposition),
         ] {
             let fault = PredecessorValue::new(
@@ -1388,38 +1284,8 @@ mod tests {
     }
 
     #[test]
-    fn a_store_that_cannot_answer_is_a_fault_rather_than_a_contradiction() {
-        let (store, _) = fixture::store();
-        let payload = fixture::file(&store, b"{}");
-        let inner = fixture::tree(&store, &[("main.rs", payload)]);
-        let workspace = fixture::tree(&store, &[("src", inner)]);
-
-        let (partial, _) = fixture::store();
-        let orphan = store.load_tree(&workspace).expect("loads");
-        partial
-            .preserve(giwri_domain::DigestDomain::Tree, &orphan.encode())
-            .expect("the parent alone");
-
-        let fault = resolve_inputs(
-            &partial,
-            ActivationId::generate(),
-            &[
-                fixture::bound("workspace", "/app", fixture::tree_value(workspace)),
-                fixture::bound("source", "/app/src/main.rs", fixture::file_value(payload)),
-            ],
-            None,
-        )
-        .expect_err("an unanswerable store is not a semantic conflict");
-        assert!(matches!(fault, InputResolutionError::Storage(_)));
-        assert_ne!(fault.to_string(), "");
-        let as_error: &dyn std::error::Error = &fault;
-        assert_ne!(as_error.to_string(), "");
-    }
-
-    #[test]
     fn an_activation_with_no_declared_inputs_resolves_to_an_empty_set() {
-        let (store, _) = fixture::store();
-        let set = fixture::coherent(&store, &[]).expect("nothing contradicts nothing");
+        let set = fixture::resolved_set(&[]).expect("nothing overlaps nothing");
         assert_eq!(set.inputs(), []);
         assert!(
             String::from_utf8(set.to_canonical_bytes())
@@ -1432,15 +1298,12 @@ mod tests {
     fn a_resolved_input_set_body_is_pinned_to_exactly_these_bytes() {
         let (store, _) = fixture::store();
         let payload = fixture::file(&store, b"{}");
-        let set = fixture::coherent(
-            &store,
-            &[fixture::bound(
-                "workspace",
-                "/app/",
-                fixture::file_value(payload),
-            )],
-        )
-        .expect("one input coheres");
+        let set = fixture::resolved_set(&[fixture::bound(
+            "workspace",
+            "/app/",
+            fixture::file_value(payload),
+        )])
+        .expect("one input never overlaps");
         let encoded = String::from_utf8(set.to_canonical_bytes()).expect("UTF-8");
         let observed_at = set.observed_at().expect("new facts have a timestamp");
         assert_eq!(observed_at.clock(), giwri_domain::ClockQuality::Unknown);
@@ -1497,8 +1360,8 @@ mod tests {
         assert_eq!(stdin.slot(), &fixture::name("value"));
         assert_eq!(stdin.value(), fixture::file_value(payload));
 
-        let set = fixture::reading(&content, &[], Some(stdin.clone()))
-            .expect("one value with no target contradicts nothing");
+        let set = fixture::reading(&[], Some(stdin.clone()))
+            .expect("one value with no target overlaps nothing");
 
         let rendered = String::from_utf8(set.to_canonical_bytes()).expect("canonical bytes");
         assert!(rendered.contains(r#""stdin":{"provenance""#), "{rendered}");
@@ -1511,7 +1374,7 @@ mod tests {
         assert_eq!(read.stdin(), Some(&stdin));
         assert_eq!(read, set);
 
-        let none = fixture::reading(&content, &[], None).expect("nothing contradicts nothing");
+        let none = fixture::reading(&[], None).expect("nothing overlaps nothing");
         assert_eq!(none.stdin(), None);
         assert!(
             !String::from_utf8(none.to_canonical_bytes())
@@ -1545,11 +1408,10 @@ mod tests {
         );
 
         let set = fixture::reading(
-            &content,
             &[],
             Some(ResolvedStdin::new(fixture::name("value"), &supply).unwrap()),
         )
-        .expect("one value contradicts nothing");
+        .expect("one value overlaps nothing");
         let misattributed = String::from_utf8(set.to_canonical_bytes())
             .unwrap()
             .replace("activation_resolution:", "capture:");

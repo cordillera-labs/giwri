@@ -11435,11 +11435,6 @@ disposition = "execution_failed"
 labels = []
 slots = []
 [[case.result]]
-summon = "shard"
-disposition = "input_conflicted"
-labels = []
-slots = []
-[[case.result]]
 summon = "ship"
 disposition = "resolved"
 labels = []
@@ -19349,11 +19344,6 @@ disposition = "execution_failed"
 labels = []
 slots = []
 [[case.result]]
-summon = "shard"
-disposition = "input_conflicted"
-labels = []
-slots = []
-[[case.result]]
 summon = "ship"
 disposition = "resolved"
 labels = []
@@ -20552,11 +20542,6 @@ disposition = "execution_failed"
 labels = []
 slots = []
 [[case.result]]
-summon = "shard"
-disposition = "input_conflicted"
-labels = []
-slots = []
-[[case.result]]
 summon = "ship"
 disposition = "resolved"
 labels = []
@@ -21465,11 +21450,6 @@ slots = ["log"]
 [[case.result]]
 summon = "shard"
 disposition = "execution_failed"
-labels = []
-slots = []
-[[case.result]]
-summon = "shard"
-disposition = "input_conflicted"
 labels = []
 slots = []
 [[case.result]]

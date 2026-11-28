@@ -8,8 +8,7 @@
 //! >    exhaustion, infrastructure error, etc.
 //! > 2. **Contract failure** — process ran but declared outputs/result contract
 //! >    were not satisfied.
-//! > 3. **Input conflict** — [decided before a Waking exists].
-//! > 4. **Declared semantic outcome** — process produced a valid result whose
+//! > 3. **Declared semantic outcome** — process produced a valid result whose
 //! >    meaning may be positive or negative.
 //!
 //! and states the consequence this module exists to enforce:
@@ -23,7 +22,7 @@
 //!
 //! # Two layers, and only one of them is open
 //!
-//! The top layer is [`Disposition`], the closed seven-class vocabulary
+//! The top layer is [`Disposition`], the closed six-class vocabulary
 //! shared from `giwri-domain`. Beneath it,
 //! `docs/gather-population-record-encoding.md` freezes a **registry** of detail
 //! codes, each with a fixed evidence shape:
@@ -36,7 +35,6 @@
 //! contract_failed   slot_missing            {"slot": <declared slot name>}
 //! contract_failed   slot_kind_mismatch      {"slot": <declared slot name>}
 //! contract_failed   slot_adapter_failed     {"slot": <declared slot name>}
-//! input_conflicted  input_conflicted        {"bindings": [{"from":…,"target":…}]}
 //! abandoned         ambiguous_retry_unsafe  null
 //! abandoned         retry_limit_exhausted   null
 //! execution_failed  secret_unresolved       null      <- added by M2.1
@@ -86,43 +84,6 @@ use std::fmt;
 
 pub use giwri_domain::{DetailCode, EvidenceShape};
 
-/// One binding that participated in an input contradiction.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConflictBinding {
-    from: String,
-    target: String,
-}
-
-impl ConflictBinding {
-    /// The binding of `from` into `target`.
-    #[must_use]
-    pub fn new(from: impl Into<String>, target: impl Into<String>) -> Self {
-        Self {
-            from: from.into(),
-            target: target.into(),
-        }
-    }
-
-    /// The input source reference.
-    #[must_use]
-    pub fn from(&self) -> &str {
-        &self.from
-    }
-
-    /// The declared target path.
-    #[must_use]
-    pub fn target(&self) -> &str {
-        &self.target
-    }
-
-    fn to_canonical_value(&self) -> CanonicalJson {
-        CanonicalJson::object_of_distinct_members(vec![
-            member("from", CanonicalJson::string(&self.from)),
-            member("target", CanonicalJson::string(&self.target)),
-        ])
-    }
-}
-
 /// The typed evidence one detail code carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalEvidence {
@@ -134,8 +95,6 @@ pub enum TerminalEvidence {
     Signal(i32),
     /// The declared slot that was not satisfied.
     Slot(Name),
-    /// Every binding that could not hold at once.
-    Bindings(Vec<ConflictBinding>),
 }
 
 impl TerminalEvidence {
@@ -147,7 +106,6 @@ impl TerminalEvidence {
             Self::ExitCode(_) => EvidenceShape::ExitCode,
             Self::Signal(_) => EvidenceShape::Signal,
             Self::Slot(_) => EvidenceShape::Slot,
-            Self::Bindings(_) => EvidenceShape::Bindings,
         }
     }
 
@@ -165,10 +123,6 @@ impl TerminalEvidence {
             Self::Slot(slot) => CanonicalJson::object_of_distinct_members(vec![member(
                 "slot",
                 CanonicalJson::string(slot.as_str()),
-            )]),
-            Self::Bindings(bindings) => CanonicalJson::object_of_distinct_members(vec![member(
-                "bindings",
-                CanonicalJson::array(bindings.iter().map(ConflictBinding::to_canonical_value)),
             )]),
         }
     }
@@ -213,19 +167,6 @@ impl TerminalEvidence {
             EvidenceShape::Slot => BodyReader::item(member_name, value, |evidence| {
                 Ok(Self::Slot(
                     evidence.named("slot", |slot| Name::new(slot).ok())?,
-                ))
-            }),
-            EvidenceShape::Bindings => BodyReader::item(member_name, value, |evidence| {
-                Ok(Self::Bindings(
-                    evidence
-                        .array("bindings")?
-                        .iter()
-                        .map(|binding| {
-                            BodyReader::item("bindings", binding, |one| {
-                                Ok(ConflictBinding::new(one.text("from")?, one.text("target")?))
-                            })
-                        })
-                        .collect::<Result<Vec<_>, _>>()?,
                 ))
             }),
         }
@@ -386,15 +327,6 @@ impl DispositionDetail {
         Self {
             code: DetailCode::SlotAdapterFailed,
             evidence: TerminalEvidence::Slot(slot),
-        }
-    }
-
-    /// `bindings` could not all hold in one execution view.
-    #[must_use]
-    pub const fn input_conflicted(bindings: Vec<ConflictBinding>) -> Self {
-        Self {
-            code: DetailCode::InputConflicted,
-            evidence: TerminalEvidence::Bindings(bindings),
         }
     }
 
@@ -1327,12 +1259,6 @@ mod tests {
                 EvidenceShape::Slot,
             ),
             (
-                DetailCode::InputConflicted,
-                "input_conflicted",
-                Disposition::InputConflicted,
-                EvidenceShape::Bindings,
-            ),
-            (
                 DetailCode::AmbiguousRetryUnsafe,
                 "ambiguous_retry_unsafe",
                 Disposition::Abandoned,
@@ -1490,7 +1416,6 @@ mod tests {
             DispositionDetail::slot_missing(name("report")),
             DispositionDetail::slot_kind_mismatch(name("report")),
             DispositionDetail::slot_adapter_failed(name("report")),
-            DispositionDetail::input_conflicted(vec![ConflictBinding::new("build.out", "/app")]),
             DispositionDetail::ambiguous_retry_unsafe(),
             DispositionDetail::retry_limit_exhausted(),
             DispositionDetail::secret_unresolved(),
@@ -1521,10 +1446,6 @@ mod tests {
         }
         assert!(format!("{:?}", details[0]).contains("DispositionDetail"));
         assert_ne!(details[0], details[1]);
-        assert_eq!(
-            TerminalEvidence::Bindings(Vec::new()).shape(),
-            EvidenceShape::Bindings
-        );
         assert_eq!(DetailCode::GroupStop.disposition(), Disposition::Cancelled);
         assert_eq!(
             DetailCode::GroupStop.evidence_shape(),
@@ -1539,7 +1460,7 @@ mod tests {
             matches!(group_stop, Err(RecordDecodeError::Malformed(_))),
             "GroupStop evidence belongs to its group-specific record schema"
         );
-        assert!(EvidenceShape::Absent < EvidenceShape::Bindings);
+        assert!(EvidenceShape::Absent < EvidenceShape::GroupStop);
     }
 
     /// The envelope is exactly two always-present members, and
@@ -1563,27 +1484,11 @@ mod tests {
                 DispositionDetail::slot_missing(name("report")),
                 r#"{"code":"slot_missing","terminal_evidence":{"slot":"report"}}"#,
             ),
-            (
-                DispositionDetail::input_conflicted(vec![ConflictBinding::new(
-                    "build.out",
-                    "/app",
-                )]),
-                concat!(
-                    r#"{"code":"input_conflicted","terminal_evidence":"#,
-                    r#"{"bindings":[{"from":"build.out","target":"/app"}]}}"#
-                ),
-            ),
         ];
 
         for (detail, expected) in cases {
             assert_eq!(encoded(&detail.to_canonical_value()), expected);
         }
-
-        let binding = ConflictBinding::new("build.out", "/app");
-        assert_eq!(binding.from(), "build.out");
-        assert_eq!(binding.target(), "/app");
-        assert_eq!(binding, ConflictBinding::new("build.out", "/app"));
-        assert!(format!("{binding:?}").contains("ConflictBinding"));
     }
 
     /// The load-bearing rule: a zero exit is permission to ask the contract,

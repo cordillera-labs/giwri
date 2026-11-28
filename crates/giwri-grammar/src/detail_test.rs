@@ -54,7 +54,7 @@ impl DetailTest {
                 .optional(detail_test::SLOT)
                 .map(|entry| entry.name().map(DetailEvidence::Slot))
                 .transpose()?,
-            EvidenceShape::Absent | EvidenceShape::Bindings | EvidenceShape::GroupStop => None,
+            EvidenceShape::Absent | EvidenceShape::GroupStop => None,
         };
         reader.finish()?;
         Ok(Self { code, evidence })

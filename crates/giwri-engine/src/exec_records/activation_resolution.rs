@@ -1,10 +1,10 @@
 use crate::capture::CaptureRecord;
-use crate::input_conflict::TerminalDisposition;
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, activation_observation_members, body_with_schema,
     current_timestamp, member, optional_timestamp, parsed, record_identity,
 };
 use crate::slot_observation::{SlotCandidate, SlotObservation};
+use crate::terminal_disposition::TerminalDisposition;
 use giwri_domain::{
     ActivationId, CanonicalJson, ContentDigest, DigestDomain, ExecutionContinuationId,
     ObservationTimestamp, RecordId, RecordKind, WakingId,

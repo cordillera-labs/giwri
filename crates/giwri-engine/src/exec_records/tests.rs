@@ -3045,10 +3045,6 @@ fn every_registered_evidence_and_harvested_shape_is_held_to_the_shape_it_registe
         DispositionDetail::signalled(9),
         DispositionDetail::timeout(),
         DispositionDetail::slot_missing(name("report")),
-        DispositionDetail::input_conflicted(vec![crate::ConflictBinding::new(
-            "build.artifacts",
-            "/in",
-        )]),
     ] {
         let outcome = outcome_for_evidence_shape(detail.code());
         let shaped = WakingResult::new(
@@ -3125,9 +3121,7 @@ fn outcome_for_evidence_shape(code: DetailCode) -> AttemptOutcome {
         DetailCode::Timeout => TerminalOutcome::TimedOut {
             limit: std::time::Duration::from_millis(1),
         },
-        DetailCode::SlotMissing | DetailCode::InputConflicted => {
-            TerminalOutcome::Exited { code: 0 }
-        }
+        DetailCode::SlotMissing => TerminalOutcome::Exited { code: 0 },
         _ => unreachable!("the fixture enumerates only these registered detail codes"),
     };
     AttemptOutcome::Ended(terminal)

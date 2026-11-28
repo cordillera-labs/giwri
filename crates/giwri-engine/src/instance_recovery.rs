@@ -14,9 +14,6 @@
 //! Activation exists, no Waking, no terminal disposition
 //!     -> no physical attempt is authorized yet
 //!
-//! Activation input-conflict fact + input_conflicted terminal disposition
-//!     -> immutable inputs contradicted before execution; no Waking is expected
-//!
 //! Waking exists, no WakingResult
 //!     -> attempt may have executed; outcome is incomplete/ambiguous
 //!
@@ -32,7 +29,7 @@
 //!
 //! # Nothing is inferred from absence except the row that says so
 //!
-//! The third row is the one that costs something. A recorded Waking with no
+//! The second row is the one that costs something. A recorded Waking with no
 //! `WakingResult` is *potentially executed*, and the engine may not decide
 //! otherwise:
 //!
@@ -45,11 +42,6 @@
 //! owns what that decides. Reconstruction writes nothing at all: it is a read
 //! of durable state, so there is no moment at which it could invent a fact to
 //! make the frontier tidier.
-//!
-//! The second row costs the opposite thing. An `input_conflicted` Activation is
-//! *already terminal* and "must not be converted into an incomplete or
-//! retryable Waking state on resume", so it is matched before any attempt
-//! reasoning is reached.
 //!
 //! # Verification is the ordinary verifier
 //!
@@ -111,7 +103,6 @@ use crate::capture::CaptureRecord;
 use crate::exec_records::{
     ActivationResolutionFacts, Waking, WakingResultConditionFacts, WakingResultFacts, misadmitted,
 };
-use crate::input_conflict::{InputConflictFacts, TerminalDisposition};
 use crate::input_resolution::ResolvedInputSet;
 use crate::invocation_record::InvocationValuesRecord;
 use crate::provenance::{
@@ -123,6 +114,7 @@ use crate::record_encoding::RecordDecodeError;
 use crate::reuse_decision::ReuseDecision;
 use crate::runtime_resolution::{RuntimeResolution, RuntimeResolutionResult};
 use crate::stdio_fragment::StdioFragment;
+use crate::terminal_disposition::TerminalDisposition;
 use giwri_domain::{
     ActivationId, ContentDigest, ExecutionContinuationId, RecordId, RecordKind, WakingId,
 };
@@ -217,12 +209,6 @@ pub enum FrontierState {
     /// No Waking and no terminal disposition: no physical attempt is
     /// authorized yet.
     NoAttemptAuthorized,
-    /// The immutable inputs contradicted before execution. Terminal, with no
-    /// Waking expected and nothing to retry.
-    InputConflicted {
-        /// The durable conflict evidence that decided it.
-        conflict: RecordId,
-    },
     /// A Waking exists and never reported. The attempt may have executed, and
     /// the effective policy it recorded decides whether another may follow.
     Ambiguous(ReplayDecision),
@@ -276,7 +262,6 @@ impl FrontierState {
     pub const fn keyword(&self) -> &'static str {
         match self {
             Self::NoAttemptAuthorized => "no_attempt_authorized",
-            Self::InputConflicted { .. } => "input_conflicted",
             Self::Ambiguous(_) => "ambiguous",
             Self::AttemptObserved { .. } => "attempt_observed",
             Self::Resolved { .. } => "resolved",
@@ -291,8 +276,7 @@ impl FrontierState {
     pub const fn is_terminal(&self) -> bool {
         matches!(
             self,
-            Self::InputConflicted { .. }
-                | Self::Resolved { .. }
+            Self::Resolved { .. }
                 | Self::SubstitutionResolved { .. }
                 | Self::TerminalWithoutValue { .. }
                 | Self::BoundaryResolved { .. }
@@ -318,8 +302,7 @@ impl FrontierState {
         match self {
             Self::NoAttemptAuthorized | Self::AttemptObserved { .. } => true,
             Self::Ambiguous(decision) => decision.replays(),
-            Self::InputConflicted { .. }
-            | Self::Resolved { .. }
+            Self::Resolved { .. }
             | Self::SubstitutionResolved { .. }
             | Self::TerminalWithoutValue { .. }
             | Self::BoundaryResolved { .. } => false,
@@ -331,10 +314,6 @@ impl fmt::Display for FrontierState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoAttemptAuthorized => f.write_str("no physical attempt is authorized yet"),
-            Self::InputConflicted { conflict } => write!(
-                f,
-                "immutable inputs contradicted before execution, witnessed by {conflict}"
-            ),
             Self::Ambiguous(decision) => decision.fmt(f),
             Self::AttemptObserved {
                 waking,
@@ -1667,21 +1646,6 @@ impl BranchOwnership {
                         other_joined_record: None,
                     }
                 }
-                RecordKind::InputConflict => {
-                    let value = decode_admitted_identity(
-                        content,
-                        registered,
-                        InputConflictFacts::decode,
-                        super::input_conflict::InputConflictFacts::id,
-                    )?;
-                    OwnerFact {
-                        owner: value.continuation().map(continuation_record_id),
-                        activation: Some(value.activation()),
-                        legacy_root_owner: true,
-                        joined_record: None,
-                        other_joined_record: None,
-                    }
-                }
                 RecordKind::ReuseDecision => {
                     let value = decode_admitted_identity(
                         content,
@@ -1738,7 +1702,7 @@ impl BranchOwnership {
                         content,
                         registered,
                         TerminalDisposition::decode,
-                        super::input_conflict::TerminalDisposition::id,
+                        super::terminal_disposition::TerminalDisposition::id,
                     )?;
                     OwnerFact {
                         owner: value.continuation().map(continuation_record_id),
@@ -2563,7 +2527,6 @@ struct Recorded {
     results: Vec<WakingResultFacts>,
     resolutions: Vec<ActivationResolutionFacts>,
     dispositions: Vec<TerminalDisposition>,
-    conflicts: Vec<InputConflictFacts>,
     /// Every recorded Capture observation, of which only the boundary-caused
     /// ones name an Activation. A standalone or admission Capture is an
     /// ordinary observation of the same family and belongs to no Activation at
@@ -2751,12 +2714,6 @@ fn frontier(
             TerminalDisposition::decode,
             TerminalDisposition::id,
         )?,
-        conflicts: identified(
-            history,
-            RecordKind::InputConflict,
-            InputConflictFacts::decode,
-            InputConflictFacts::id,
-        )?,
         captures: identified(
             history,
             RecordKind::Capture,
@@ -2790,12 +2747,6 @@ fn frontier(
             .dispositions
             .iter()
             .map(TerminalDisposition::activation),
-    );
-    activations.extend(
-        recorded
-            .conflicts
-            .iter()
-            .map(InputConflictFacts::activation),
     );
     activations.extend(recorded.captures.iter().filter_map(boundary_activation));
 
@@ -2880,40 +2831,11 @@ fn boundary_activation(record: &CaptureRecord) -> Option<ActivationId> {
 
 /// The row of the inferred-state table one Activation's recorded facts are on.
 ///
-/// The order of the questions is the semantics. Input conflict is asked first
-/// because an `input_conflicted` Activation "must not be converted into an
-/// incomplete or retryable Waking state on resume", and asking about attempts
-/// first would be doing exactly that. A semantic fate is asked next, because a
-/// settled Activation is settled whatever its attempts did. Only then are the
+/// The order of the questions is the semantics. A semantic fate is asked
+/// first, because a settled Activation is settled whatever its attempts did. Only then are the
 /// attempt rows reached, ambiguity before observation, because a Waking that
 /// never reported is the state nothing may be inferred from.
 fn row(activation: ActivationId, recorded: &Recorded) -> Result<FrontierState, RecoveryFailure> {
-    let conflict = recorded
-        .conflicts
-        .iter()
-        .find(|conflict| conflict.activation() == activation);
-    let conflicted = recorded.dispositions.iter().any(|disposition| {
-        disposition.activation() == activation
-            && disposition.disposition() == Disposition::InputConflicted
-    });
-    match (conflict, conflicted) {
-        (Some(conflict), true) => {
-            return Ok(FrontierState::InputConflicted {
-                conflict: conflict.id(),
-            });
-        }
-        // The conflict evidence and its disposition are admitted in one
-        // transaction, so exactly one of them surviving is a partially visible
-        // atomic group — the store's own invalid state, reported with the
-        // store's own name for it.
-        (Some(_), false) | (None, true) => {
-            return Err(RecoveryFailure::Integrity(
-                IntegrityFailureKind::PartiallyVisibleGroup,
-            ));
-        }
-        (None, false) => {}
-    }
-
     if let Some(resolution) = recorded
         .resolutions
         .iter()

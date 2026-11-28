@@ -313,51 +313,6 @@ fn json_input_reference_keeps_semantic_and_projected_file_content() {
 }
 
 #[test]
-fn input_conflict_witness_keeps_both_operands_and_all_overlap_values() {
-    let (_root, content) = local_store();
-    let id = RecordId::generate(RecordKind::InputConflict);
-    let capture = RecordId::generate(RecordKind::Capture);
-    let first_value = digest(DigestDomain::FileContent, b"first operand");
-    let second_value = digest(DigestDomain::FileContent, b"second operand");
-    let held_value = digest(DigestDomain::FileContent, b"held overlap");
-    let asserted_value = digest(DigestDomain::FileContent, b"asserted overlap");
-    let overlap = CanonicalJson::object_of_distinct_members(vec![
-        member(
-            "asserted",
-            immutable_value(TreeEntryKind::File, asserted_value),
-        ),
-        member("disagreement", text("content")),
-        member("held", immutable_value(TreeEntryKind::File, held_value)),
-        member("node", text("/workspace/conflict.txt")),
-        member("relation", text("equal")),
-    ]);
-    let bytes = body(vec![
-        member("activation", text(&ActivationId::generate())),
-        member("id", text(&id)),
-        member(
-            "witness",
-            CanonicalJson::array([CanonicalJson::object_of_distinct_members(vec![
-                member(
-                    "first",
-                    resolved_input(capture, "first", "/one", first_value),
-                ),
-                member("overlap", overlap),
-                member(
-                    "second",
-                    resolved_input(capture, "second", "/two", second_value),
-                ),
-            ])]),
-        ),
-    ]);
-
-    assert_eq!(
-        decode_body(&content, id, InputConflictFact::DOMAIN, &bytes)
-            .expect("the complete conflict witness is valid"),
-        vec![first_value, second_value, held_value, asserted_value]
-    );
-}
-
-#[test]
 fn waking_result_validated_projection_includes_candidate_harvested_and_stdio() {
     let (_root, content) = local_store();
     let id = RecordId::generate(RecordKind::WakingResult);
@@ -1037,7 +992,6 @@ fn every_record_family_refuses_malformed_bodies_at_its_typed_decoder() {
         RecordKind::ExecutionContinuation,
         RecordKind::Activation,
         RecordKind::ResolvedInputSet,
-        RecordKind::InputConflict,
         RecordKind::RuntimeResolution,
         RecordKind::RuntimeResolutionResult,
         RecordKind::Waking,

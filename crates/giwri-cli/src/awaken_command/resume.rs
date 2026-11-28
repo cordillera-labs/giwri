@@ -182,31 +182,17 @@ pub(super) fn load_pinned_invocation_facts(
 ) -> Result<
     (
         giwri_engine::InvocationValues,
-        Option<giwri_engine::InvocationValuesRecord>,
+        giwri_engine::InvocationValuesRecord,
     ),
     GiwriError,
 > {
-    let Some(arguments) = effective.arguments() else {
-        return Ok((
-            giwri_engine::InvocationValues::from_pinned(&BTreeMap::new(), &BTreeMap::new())
-                .expect("an empty legacy invocation set is valid"),
-            None,
-        ));
-    };
-    let Some(record) = record else {
-        if !arguments.is_empty() {
-            return Err(graph_instance_admission_error(
-                project_root,
-                "the selected GraphInstance has no validated root InvocationValues fact".to_owned(),
-            ));
-        }
-        // Pre-typed-input histories can carry the V2 empty-argument
-        // configuration shape without an InvocationValues observation.  They
-        // cannot possibly deliver an invocation value, so retain readability.
-        return Ok((
-            giwri_engine::InvocationValues::from_pinned(&BTreeMap::new(), &BTreeMap::new())
-                .expect("an empty legacy invocation set is valid"),
-            None,
+    // Every consumer-declared root pins typed invocation values and admits
+    // their InvocationValues fact beside it. A history without either predates
+    // typed inputs and is not resumable: no compatibility is kept for it.
+    let (Some(arguments), Some(record)) = (effective.arguments(), record) else {
+        return Err(graph_instance_admission_error(
+            project_root,
+            "the selected GraphInstance has no validated root InvocationValues fact".to_owned(),
         ));
     };
     if !record.matches_configuration(effective) {
@@ -249,7 +235,7 @@ pub(super) fn load_pinned_invocation_facts(
         })
         .collect::<Result<BTreeMap<_, _>, GiwriError>>()?;
     let values = invocation_values_from_pinned(&declarations, &pinned, project_root)?;
-    Ok((values, Some(record.clone())))
+    Ok((values, record.clone()))
 }
 
 fn load_pinned_argument_value(
@@ -420,46 +406,43 @@ mod tests {
             .expect("the bounded resume test Ritual is valid")
     }
 
+    /// A history that predates typed inputs, with no pinned arguments or no
+    /// InvocationValues fact, is refused rather than read as having none.
     #[test]
-    fn pinned_invocation_loading_preserves_legacy_and_empty_argument_histories() {
+    fn a_history_without_typed_invocation_facts_is_not_resumable() {
         let root = tempfile::TempDir::new().unwrap();
         let content = ContentStore::new(LocalObjectStore::create(root.path()).unwrap());
         let graph = bounded_graph();
         let entries = graph.ritual().entries.clone();
 
-        let legacy = EffectiveConfigurationSnapshot::new(
+        let untyped = EffectiveConfigurationSnapshot::new(
             &entries,
             giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
         );
-        let (legacy_values, legacy_record) = load_pinned_invocation_facts(
-            &content,
-            None,
-            &legacy,
-            &graph.ritual().arguments,
-            root.path(),
-        )
-        .expect("legacy V1 histories have no typed argument record");
-        assert_eq!(legacy_values.values().len(), 0);
-        assert!(legacy_record.is_none());
-
         let empty_values =
             giwri_engine::InvocationValues::from_pinned(&BTreeMap::new(), &BTreeMap::new())
                 .expect("an empty typed argument set is valid");
-        let empty_v2 = EffectiveConfigurationSnapshot::with_invocation_values(
+        let unrecorded = EffectiveConfigurationSnapshot::with_invocation_values(
             &entries,
             giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
             &empty_values,
         );
-        let (v2_values, v2_record) = load_pinned_invocation_facts(
-            &content,
-            None,
-            &empty_v2,
-            &graph.ritual().arguments,
-            root.path(),
-        )
-        .expect("pre-typed histories with no arguments remain readable");
-        assert_eq!(v2_values.values().len(), 0);
-        assert!(v2_record.is_none());
+        for effective in [untyped, unrecorded] {
+            let error = load_pinned_invocation_facts(
+                &content,
+                None,
+                &effective,
+                &graph.ritual().arguments,
+                root.path(),
+            )
+            .expect_err("no compatibility is kept for pre-typed histories");
+            assert!(
+                error
+                    .to_string()
+                    .contains("no validated root InvocationValues fact"),
+                "{error}"
+            );
+        }
     }
 
     #[test]

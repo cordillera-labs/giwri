@@ -3,7 +3,7 @@
 use crate::{CohortAnalysis, MemberResult, ResultAlphabets, analyze_cohort_outcomes};
 use giwri_grammar::{
     AmbiguousRetry, BoundarySummon, CohortOutcome, ConsumerGroup, ConsumerRitual, ConsumerSummon,
-    CriterionAtom, FailFast, GateSelector, InputDelivery, Name, containment,
+    CriterionAtom, FailFast, GateSelector, Name,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -240,8 +240,8 @@ pub(crate) fn validate_fenceable(
 
 /// Static disposition classes for an ordinary command Summon. These are the
 /// plan's abstraction classes, not predictions about a particular process
-/// attempt. Input conflicts are possible only when materialized targets
-/// overlap; environment deliveries do not have view targets.
+/// attempt. Validation refuses overlapping input targets, so no Activation
+/// can fail on its inputs before a Waking.
 pub(crate) fn command_failure_dispositions(
     summon: &ConsumerSummon,
 ) -> BTreeSet<giwri_domain::Disposition> {
@@ -256,23 +256,6 @@ pub(crate) fn command_failure_dispositions(
         })
     {
         results.insert(Disposition::ContractFailed);
-    }
-    let targets: Vec<_> = summon
-        .control
-        .inputs
-        .iter()
-        .filter_map(|input| match &input.delivery {
-            InputDelivery::Materialized { target, .. } => Some(target),
-            InputDelivery::Environment(_) => None,
-        })
-        .collect();
-    if targets.iter().enumerate().any(|(i, target)| {
-        targets
-            .iter()
-            .skip(i + 1)
-            .any(|other| containment(target, other).is_some())
-    }) {
-        results.insert(Disposition::InputConflicted);
     }
     results
 }

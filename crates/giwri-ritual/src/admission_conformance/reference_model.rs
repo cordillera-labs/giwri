@@ -86,11 +86,7 @@ fn model_alphabets(
     }
     for (summon, results) in given {
         let mut every = results.clone();
-        for disposition in [
-            Disposition::ExecutionFailed,
-            Disposition::ContractFailed,
-            Disposition::InputConflicted,
-        ] {
+        for disposition in [Disposition::ExecutionFailed, Disposition::ContractFailed] {
             let plain = NodeResult {
                 disposition,
                 labels: BTreeSet::new(),

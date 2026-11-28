@@ -40,17 +40,15 @@
 //!   from CAS and re-selecting any required secrets with repeatable `--secret`.
 //!   A settled branch reports no-work without admitting a child; mapped
 //!   Expansion/Gather and unresolved Publish reconciliation are not supported.
-//! - `giwri why waking <waking-id>` / `giwri why activation <activation-id>` /
-//!   `giwri why input-conflict <activation-id>` — a causal explanation over
-//!   the project's *recorded execution facts*: one attempt, one Activation's
-//!   place on the reconstructed frontier, or the deterministic witness of one
-//!   input contradiction. These name no Ritual document — they read recorded
+//! - `giwri why waking <waking-id>` / `giwri why activation <activation-id>` —
+//!   a causal explanation over the project's *recorded execution facts*: one
+//!   attempt, or one Activation's place on the reconstructed frontier. These
+//!   name no Ritual document — they read recorded
 //!   history rather than a definition — and read `--project` as the project
 //!   root, exactly as `awaken`/`capture`/`publish` do. `--json` prints
 //!   [`giwri_protocol::MachineEnvelope`] around
-//!   [`why_execution_command::WhyWaking`],
-//!   [`why_execution_command::WhyActivation`], or
-//!   [`why_execution_command::WhyInputConflict`] respectively.
+//!   [`why_execution_command::WhyWaking`] or
+//!   [`why_execution_command::WhyActivation`] respectively.
 //! - `giwri status` — read the initialized project's current Capture
 //!   classification: included, excluded and unmapped host roots, project-
 //!   reserved paths, reachable grant entries that match nothing, and the

@@ -18,11 +18,10 @@ use crate::ritual::FailFast;
 /// Every disposition spelling, reserved as an outcome name on every Summon
 /// and cohort. The model's own `Disp` has only the dispositions it explores;
 /// production derives this list from its domain `Disposition` enum.
-pub const DISPOSITION_NAMES: [&str; 8] = [
+pub const DISPOSITION_NAMES: [&str; 7] = [
     "resolved",
     "execution_failed",
     "contract_failed",
-    "input_conflicted",
     "publish_ambiguous",
     "abandoned",
     "skipped",

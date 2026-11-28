@@ -1264,30 +1264,9 @@ impl<'r> Driver<'r, '_> {
                 .at(&location)?,
             );
         }
-        // Validation admits overlapping inputs, since only their values can
-        // say whether they cohere. Settling a contradiction as an
-        // `input_conflicted` fact is not built for this runtime yet
-        // (DEFERRED.md), so it refuses the run, located here, rather than
-        // assume the contradiction away.
-        let set = match resolve_inputs(self.content, activation, &bound, stdin).at(&location)? {
-            giwri_engine::Resolution::Coherent(set) => set,
-            giwri_engine::Resolution::Conflicted(conflict) => {
-                let targets: BTreeSet<String> = conflict
-                    .witness()
-                    .overlaps()
-                    .iter()
-                    .map(|overlap| overlap.second().target().to_string())
-                    .collect();
-                return Err(GiwriError::from(ExecError::new(
-                    location,
-                    ExecErrorKind::InputResolution(format!(
-                        "the declared inputs contradict at {}, and this runtime does not yet \
-                         settle an Activation as input_conflicted",
-                        targets.into_iter().collect::<Vec<_>>().join(", ")
-                    )),
-                )));
-            }
-        };
+        // Validation refuses overlapping input targets, so the resolver's
+        // refusal of them is a fault of this caller, reported as one.
+        let set = resolve_inputs(activation, &bound, stdin).at(&location)?;
         pins.extend(
             admission
                 .states
@@ -2505,7 +2484,7 @@ pub(crate) struct PinnedRun {
     /// The definition digest of the pinned text (schema-scoped).
     normalized_definition: ContentDigest,
     invocation_values: InvocationValues,
-    invocation_record: Option<InvocationValuesRecord>,
+    invocation_record: InvocationValuesRecord,
     selected: BTreeSet<Name>,
 }
 
@@ -2754,10 +2733,7 @@ pub(super) fn resume(
         stops,
         attempts,
         invocation: invocation_values,
-        invocation_record: invocation_record
-            .as_ref()
-            .expect("a consumer-declared root always admits its InvocationValues")
-            .id(),
+        invocation_record: invocation_record.id(),
         capture: (admission_capture.id(), admission_capture.tree()),
         captured,
         crossings: super::Crossings {

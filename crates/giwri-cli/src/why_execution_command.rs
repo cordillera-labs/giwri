@@ -1,4 +1,4 @@
-//! `giwri why waking|activation|input-conflict`: causal explanation over
+//! `giwri why waking|activation|boundary|…`: causal explanation over
 //! recorded execution facts, and nothing else.
 //!
 //! It explains what actually happened: every claim rendered here traces to a
@@ -50,10 +50,10 @@ use giwri_domain::{assurance_keyword, principal_kind_keyword, selection_source_k
 use giwri_engine::{
     ActivationRecord, ActivationResolutionFacts, BoundaryFailure, CaptureRecord,
     ExecutionContinuationRecord, ExecutionFrontier, GraphInstanceRecord, GraphInstanceSource,
-    InputConflictFact, InvocationValuesRecord, LoopVisitRecord, ProjectAnchor, ProviderFacts,
-    PublishAttempt, RealizationIdentity, RecordedSlot, ResolutionOutcome, ResolvedInput,
-    ResolvedInputSet, ReuseDecision, RuntimeResolution, RuntimeResolutionResult, StdioFragment,
-    TerminalDisposition, Waking, WakingResultEvidence, relation_keyword,
+    InvocationValuesRecord, LoopVisitRecord, ProjectAnchor, ProviderFacts, PublishAttempt,
+    RealizationIdentity, RecordedSlot, ResolutionOutcome, ResolvedInput, ResolvedInputSet,
+    ReuseDecision, RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition,
+    Waking, WakingResultEvidence,
 };
 use giwri_engine::{AdmissionRecord, ExhaustionRecord, GroupResultRecord, MemberClaimRecord};
 use giwri_history::{HistoryClosure, HistoryIdentity, RitualRevisionId};
@@ -74,8 +74,6 @@ pub enum RecordedQuestion {
     Waking,
     /// Where the recorded facts leave one Activation.
     Activation,
-    /// The deterministic witness of one Activation's input contradiction.
-    InputConflict,
     /// What one engine-side boundary crossing did at the mutable filesystem.
     Boundary,
     /// What one Runtime-provider operation recorded.
@@ -92,7 +90,6 @@ impl RecordedQuestion {
         match self {
             Self::Waking => "why.waking",
             Self::Activation => "why.activation",
-            Self::InputConflict => "why.input-conflict",
             Self::Boundary => "why.boundary",
             Self::RuntimeResolution => "why.runtime-resolution",
             Self::GraphInstance => "why.graph-instance",
@@ -545,10 +542,6 @@ pub struct WhyActivation {
     /// — which is what a `reuse = "never"` Summon looks like.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reuse: Option<WhyReuse>,
-    /// The contradiction that terminalized it, present only for an
-    /// `input_conflicted` Activation.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conflict: Option<WhyConflictSummary>,
     /// The durable run and scheduler origin, when this Activation belongs to
     /// a provenance-bearing `GraphInstance`. Older histories omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -805,49 +798,6 @@ const AMBIGUITY_GUIDANCE: &str = "the destination may differ from both its prior
                                   Capture of the destination, notification, or human review, \
                                   never a second Publish";
 
-/// The short form of a contradiction: which record witnesses it, and which
-/// nodes disagree. The whole witness is `why input-conflict`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyConflictSummary {
-    pub record: String,
-    pub nodes: Vec<String>,
-    /// Advisory wall-clock observation; absent on legacy conflict records.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub observed_at_utc_ms: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clock_quality: Option<String>,
-}
-
-/// One contradicting pair of the deterministic overlap witness.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyOverlap {
-    pub first: WhyInput,
-    pub second: WhyInput,
-    pub relation: String,
-    pub node: String,
-    pub disagreement: String,
-    /// What the containing projection holds at the node, absent when it holds
-    /// nothing there at all.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub held: Option<WhyValue>,
-    pub asserted: WhyValue,
-    /// The engine's own account of the disagreement.
-    pub statement: String,
-}
-
-/// The answer to `why input-conflict <activation-id>`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyInputConflict {
-    pub activation: String,
-    pub record: String,
-    /// Advisory wall-clock observation; absent on legacy conflict records.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub observed_at_utc_ms: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clock_quality: Option<String>,
-    pub overlaps: Vec<WhyOverlap>,
-}
-
 /// The answer to `why runtime-resolution <record-id>`: what one authoritative
 /// Runtime-provider operation recorded, distinct from either Waking class —
 /// a `RuntimeResolution` failure means provider setup produced no Waking at
@@ -896,7 +846,6 @@ pub struct Recorded {
     wakings: Vec<Waking>,
     evidence: Vec<WakingResultEvidence>,
     resolutions: Vec<ActivationResolutionFacts>,
-    conflicts: Vec<InputConflictFact>,
     input_sets: Vec<ResolvedInputSet>,
     runtime_resolutions: Vec<RuntimeResolution>,
     runtime_resolution_results: Vec<RuntimeResolutionResult>,
@@ -1065,7 +1014,6 @@ impl Recorded {
         let evidence = reads.family(RecordKind::WakingResult, validated_waking_result)?;
         let facts = ActivationResolutionFacts::decode;
         let resolutions = reads.family(RecordKind::ActivationResolution, facts)?;
-        let conflicts = reads.family(RecordKind::InputConflict, InputConflictFact::decode)?;
         let input_sets = reads.family(RecordKind::ResolvedInputSet, ResolvedInputSet::decode)?;
         let runtime_resolutions =
             reads.family(RecordKind::RuntimeResolution, RuntimeResolution::decode)?;
@@ -1115,7 +1063,6 @@ impl Recorded {
             wakings,
             evidence,
             resolutions,
-            conflicts,
             input_sets,
             runtime_resolutions,
             runtime_resolution_results,
@@ -1857,28 +1804,6 @@ pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, Giw
     })
 }
 
-fn conflict_summary(recorded: &Recorded, activation: ActivationId) -> Option<WhyConflictSummary> {
-    recorded
-        .conflicts
-        .iter()
-        .find(|conflict| conflict.activation() == activation)
-        .map(|conflict| {
-            let (observed_at_utc_ms, clock_quality) =
-                observation_timestamp_parts(conflict.observed_at());
-            WhyConflictSummary {
-                record: conflict.id().to_string(),
-                nodes: conflict
-                    .witness()
-                    .overlaps()
-                    .iter()
-                    .map(|overlap| overlap.overlap().node().as_node().to_owned())
-                    .collect(),
-                observed_at_utc_ms,
-                clock_quality,
-            }
-        })
-}
-
 /// Answers `why activation <activation-id>`: the frontier row its recorded
 /// facts place it on, and every attempt beneath it.
 ///
@@ -1959,7 +1884,6 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
             .iter()
             .find(|decision| decision.activation() == id)
             .map(why_reuse),
-        conflict: conflict_summary(recorded, id),
         provenance,
     })
 }
@@ -2852,60 +2776,6 @@ pub fn render_boundary(answer: &WhyBoundary) -> String {
     lines.join("\n")
 }
 
-/// Answers `why input-conflict <activation-id>`: the whole deterministic
-/// witness §4.2 preserves for exactly this question.
-///
-/// # Errors
-///
-/// Returns [`GiwriError`] when the identity is unreadable, names no recorded
-/// Activation, names a recorded fact of another family, or names an
-/// Activation no contradiction terminalized.
-pub fn explain_input_conflict(
-    recorded: &Recorded,
-    value: &str,
-) -> Result<WhyInputConflict, GiwriError> {
-    let id = resolve_activation(recorded, RecordedQuestion::InputConflict.location(), value)?;
-    let conflict = recorded
-        .conflicts
-        .iter()
-        .find(|conflict| conflict.activation() == id)
-        .ok_or_else(|| {
-            GiwriError::from(ExecError::new(
-                RecordedQuestion::InputConflict.location(),
-                ExecErrorKind::ActivationNotConflicted {
-                    activation: id.to_string(),
-                    state: recorded.frontier.of(id).keyword(),
-                },
-            ))
-        })?;
-    Ok(WhyInputConflict {
-        activation: id.to_string(),
-        record: conflict.id().to_string(),
-        observed_at_utc_ms: conflict.observed_at().map(ObservationTimestamp::utc_ms),
-        clock_quality: conflict
-            .observed_at()
-            .map(|time| clock_quality_keyword(time.clock()).to_owned()),
-        overlaps: conflict
-            .witness()
-            .overlaps()
-            .iter()
-            .map(|witnessed| {
-                let overlap = witnessed.overlap();
-                WhyOverlap {
-                    first: input_of(witnessed.first()),
-                    second: input_of(witnessed.second()),
-                    relation: relation_keyword(overlap.relation()).to_owned(),
-                    node: overlap.node().as_node().to_owned(),
-                    disagreement: overlap.disagreement().keyword().to_owned(),
-                    held: overlap.held().map(value_of),
-                    asserted: value_of(overlap.asserted()),
-                    statement: overlap.to_string(),
-                }
-            })
-            .collect(),
-    })
-}
-
 /// One stream's line in the effective envelope: what the payload itself could
 /// observe of that stream, and the ceiling it was enforced under.
 fn render_stream_envelope(
@@ -2989,7 +2859,7 @@ pub fn render_waking(answer: &WhyWaking) -> String {
     ));
     match &answer.inputs {
         Some(inputs) if inputs.is_empty() => lines.push(format!(
-            "  inputs: resolved input set {} routes no value",
+            "  inputs: resolved input set {} holds no value",
             answer.resolved_input_set
         )),
         Some(inputs) => {
@@ -3236,21 +3106,6 @@ pub fn render_activation(answer: &WhyActivation) -> String {
             reuse.clock_quality.as_deref(),
         );
     }
-    if let Some(conflict) = &answer.conflict {
-        lines.push(format!(
-            "  input conflict {} witnesses {} contradicting pair(s) at: {}",
-            conflict.record,
-            conflict.nodes.len(),
-            conflict.nodes.join(", ")
-        ));
-        append_observation_time(
-            &mut lines,
-            "  ",
-            "input conflict",
-            conflict.observed_at_utc_ms,
-            conflict.clock_quality.as_deref(),
-        );
-    }
     if let Some(provenance) = &answer.provenance {
         render_activation_provenance(provenance, &mut lines);
     }
@@ -3473,35 +3328,6 @@ fn render_graph_instance_activation(
     ));
 }
 
-/// Renders the human-readable answer to `why input-conflict`.
-#[must_use]
-pub fn render_input_conflict(answer: &WhyInputConflict) -> String {
-    let mut lines = vec![format!(
-        "activation {} was terminalized 'input_conflicted' by {}",
-        answer.activation, answer.record
-    )];
-    append_observation_time(
-        &mut lines,
-        "  ",
-        "input conflict",
-        answer.observed_at_utc_ms,
-        answer.clock_quality.as_deref(),
-    );
-    lines.push(format!(
-        "  {} contradicting pair(s):",
-        answer.overlaps.len()
-    ));
-    for overlap in &answer.overlaps {
-        lines.push(format!("    {}", overlap.first.statement));
-        lines.push(format!("    {}", overlap.second.statement));
-        lines.push(format!(
-            "      {} [{}]",
-            overlap.statement, overlap.relation
-        ));
-    }
-    lines.join("\n")
-}
-
 /// Runs one recorded-history `why` question against the project beneath
 /// `project_root` and returns the rendered report.
 ///
@@ -3567,11 +3393,6 @@ pub(crate) fn run_anchored(
         RecordedQuestion::Activation => {
             answered(json, explain_activation(&recorded, id)?, render_activation)
         }
-        RecordedQuestion::InputConflict => answered(
-            json,
-            explain_input_conflict(&recorded, id)?,
-            render_input_conflict,
-        ),
         RecordedQuestion::Boundary => {
             answered(json, explain_boundary(&recorded, id)?, render_boundary)
         }
@@ -4322,10 +4143,10 @@ mod tests {
         assert_eq!(serde_json::from_str::<WhyWaking>(&json).unwrap(), answer);
     }
 
-    /// An entry Summon routes nothing, and its recorded set says exactly that
+    /// An entry Summon reads nothing, and its recorded set says exactly that
     /// rather than being absent.
     #[test]
-    fn an_entry_waking_renders_a_recorded_set_that_routes_no_value() {
+    fn an_entry_waking_renders_a_recorded_set_that_holds_no_value() {
         let (root, ritual) = project(LINEAR);
         assert!(
             awaken(root.path(), &ritual, &[]),
@@ -4336,7 +4157,7 @@ mod tests {
         let answer = explain_waking(&recorded, &waking_of(&recorded, "build").to_string()).unwrap();
         assert_eq!(answer.inputs, Some(Vec::new()));
         let rendered = render_waking(&answer);
-        assert!(rendered.contains("routes no value"), "{rendered}");
+        assert!(rendered.contains("holds no value"), "{rendered}");
         assert!(
             rendered.contains(&format!(
                 "payload identity: uid {} gid {} ({})",
@@ -6218,7 +6039,6 @@ mod tests {
             resolution.basis_kind, "waking",
             "a reader routing on which kind of basis this is reads a field that says so"
         );
-        assert!(answer.conflict.is_none());
         assert!(
             answer.reuse.is_none(),
             "a `never` Summon records no decision, and that absence is the explanation"
@@ -6436,19 +6256,13 @@ mod tests {
                 observed_at_utc_ms: None,
                 clock_quality: None,
             }),
-            conflict: Some(WhyConflictSummary {
-                record: "conflict".to_owned(),
-                nodes: Vec::new(),
-                observed_at_utc_ms: None,
-                clock_quality: None,
-            }),
             provenance: None,
         };
 
         let machine = serde_json::to_value(&answer).unwrap();
         assert!(machine.get("observed_at_utc_ms").is_none());
         assert!(machine.get("terminal_observed_at_utc_ms").is_none());
-        for fact in ["resolution", "reuse", "conflict"] {
+        for fact in ["resolution", "reuse"] {
             assert!(machine[fact].get("observed_at_utc_ms").is_none());
             assert!(machine[fact].get("clock_quality").is_none());
         }
@@ -6513,201 +6327,6 @@ mod tests {
             rendered.contains("attempt 1, following waking "),
             "{rendered}"
         );
-    }
-
-    /// Records, through the engine's own resolution and conflict recording,
-    /// the witnessed contradiction of one Activation's four inputs: two
-    /// files that disagree at `/shared.txt`, and a tree at `/t/` that holds
-    /// nothing at `/t/missing.txt`, where a file is asserted.
-    fn record_conflict(root: &Path) -> giwri_domain::ActivationId {
-        use giwri_engine::{BoundInput, ImmutableValue, PredecessorValue, Resolution};
-        let observation = giwri_store::DurabilityObservation::unobserved();
-        let (content, index) =
-            crate::content_substrate::open_content_substrate(root, &observation).unwrap();
-        let registry = giwri_store::DurableRecordRegistry::observed_by_with_content_index(
-            content.clone(),
-            observation,
-            index.as_ref(),
-        );
-        let file = |bytes: &[u8]| {
-            content
-                .preserve(giwri_domain::DigestDomain::FileContent, bytes)
-                .unwrap()
-        };
-        let held = file(b"x\n");
-        let directory = giwri_domain::TreeRecord::new([giwri_domain::TreeEntry::new(
-            "f.txt",
-            giwri_domain::TreeEntryKind::File,
-            held.digest(),
-        )
-        .unwrap()])
-        .unwrap();
-        let held_tree = content.preserve_tree(&directory, &[held]).unwrap();
-        let forest = giwri_domain::TreeRecord::new([giwri_domain::TreeEntry::new(
-            "held",
-            giwri_domain::TreeEntryKind::Directory,
-            held_tree.digest(),
-        )
-        .unwrap()])
-        .unwrap();
-        let forest = content.preserve_tree(&forest, &[held_tree]).unwrap();
-        let bound = |slot: &str, target: &str, value: ImmutableValue| {
-            let slot = giwri_grammar::Name::new(slot).unwrap();
-            BoundInput::new(
-                giwri_ritual::EdgeBinding {
-                    slot: slot.clone(),
-                    source: giwri_ritual::ValueSource::Resolution,
-                    target: giwri_grammar::ViewPath::new(target).unwrap(),
-                    access: giwri_grammar::AccessMode::Read,
-                },
-                PredecessorValue::new(
-                    giwri_ritual::ValueSource::Resolution,
-                    RecordId::generate(RecordKind::ActivationResolution),
-                    slot,
-                    value,
-                )
-                .unwrap(),
-            )
-            .unwrap()
-        };
-        let file_value = |bytes: &[u8]| ImmutableValue::file(file(bytes).digest()).unwrap();
-        let activation = giwri_domain::ActivationId::generate();
-        let resolution = giwri_engine::resolve_inputs(
-            content.as_ref(),
-            activation,
-            &[
-                bound("a", "/shared.txt", file_value(b"a\n")),
-                bound("b", "/shared.txt", file_value(b"b\n")),
-                bound("c", "/t/", ImmutableValue::tree(forest.digest()).unwrap()),
-                bound("d", "/t/missing.txt", file_value(b"d\n")),
-            ],
-            None,
-        )
-        .unwrap();
-        // Coherent inputs record nothing, and the explanation below then
-        // finds no conflicted Activation.
-        if let Resolution::Conflicted(conflict) = resolution {
-            giwri_engine::record_input_conflict(
-                content.as_ref(),
-                &registry,
-                &conflict,
-                &conflict.disposition(),
-            )
-            .unwrap();
-        }
-        activation
-    }
-
-    #[test]
-    fn an_input_conflicted_activation_renders_its_whole_deterministic_witness() {
-        let (root, ritual) = project(LINEAR);
-        assert!(
-            awaken(root.path(), &ritual, &[]),
-            "a linear Ritual resolves"
-        );
-        let activation = record_conflict(root.path());
-        let recorded = reopen(root.path());
-
-        let row = explain_activation(&recorded, &activation.to_string()).unwrap();
-        assert_eq!(row.state, "input_conflicted");
-        assert!(row.terminal);
-        assert!(!row.authorizes_attempt);
-        assert!(
-            row.attempts.is_empty(),
-            "an input conflict is decided before any Waking exists"
-        );
-        assert!(row.resolution.is_none());
-        let summary = row.conflict.as_ref().expect("a witnessed contradiction");
-        assert_eq!(summary.nodes, vec!["/shared.txt", "/t/missing.txt"]);
-        assert_timestamp(summary.observed_at_utc_ms, summary.clock_quality.as_deref());
-        assert_timestamp(
-            row.terminal_observed_at_utc_ms,
-            row.terminal_clock_quality.as_deref(),
-        );
-        let rendered_row = render_activation(&row);
-        assert!(
-            rendered_row.contains("no Waking was ever authorized for it"),
-            "{rendered_row}"
-        );
-        assert!(
-            rendered_row
-                .contains("witnesses 2 contradicting pair(s) at: /shared.txt, /t/missing.txt"),
-            "{rendered_row}"
-        );
-        assert_timestamp_rendering(&rendered_row, &["input conflict", "terminal disposition"]);
-
-        let row_json = serde_json::to_string(&row).unwrap();
-        let row_machine: serde_json::Value = serde_json::from_str(&row_json).unwrap();
-        assert_timestamp_json(
-            &row_machine,
-            "terminal_observed_at_utc_ms",
-            "terminal_clock_quality",
-        );
-        assert_timestamp_json(
-            &row_machine["conflict"],
-            "observed_at_utc_ms",
-            "clock_quality",
-        );
-        assert_eq!(
-            serde_json::from_str::<WhyActivation>(&row_json).unwrap(),
-            row
-        );
-
-        let answer = explain_input_conflict(&recorded, &activation.to_string()).unwrap();
-        assert_eq!(answer.record, summary.record);
-        assert_eq!(answer.overlaps.len(), 2);
-        assert_timestamp(answer.observed_at_utc_ms, answer.clock_quality.as_deref());
-
-        let same_node = &answer.overlaps[0];
-        assert_eq!(same_node.relation, "equal");
-        assert_eq!(same_node.node, "/shared.txt");
-        assert_eq!(same_node.disagreement, "content");
-        assert_eq!(same_node.first.target, "/shared.txt");
-        assert_eq!(same_node.second.target, "/shared.txt");
-        assert_eq!(same_node.first.access, "read");
-        assert_eq!(same_node.first.source, "resolution");
-        let held = same_node.held.as_ref().expect("the node holds a value");
-        assert_eq!(held.kind, "file");
-        assert_ne!(held.content, same_node.asserted.content);
-
-        let inside_tree = &answer.overlaps[1];
-        assert_eq!(inside_tree.relation, "contains");
-        assert_eq!(inside_tree.node, "/t/missing.txt");
-        assert_eq!(inside_tree.disagreement, "absent");
-        assert!(
-            inside_tree.held.is_none(),
-            "a witness must not spell absence as a value"
-        );
-        assert_eq!(inside_tree.first.value.kind, "directory");
-
-        let rendered = render_input_conflict(&answer);
-        assert!(
-            rendered.starts_with(&format!("activation {activation} was terminalized")),
-            "{rendered}"
-        );
-        assert!(rendered.contains("2 contradicting pair(s):"), "{rendered}");
-        assert!(rendered.contains("[equal]"), "{rendered}");
-        assert!(rendered.contains("[contains]"), "{rendered}");
-        assert_timestamp_rendering(&rendered, &["input conflict"]);
-        assert!(rendered.contains("holds nothing but"), "{rendered}");
-
-        let json = serde_json::to_string(&answer).unwrap();
-        let machine: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_timestamp_json(&machine, "observed_at_utc_ms", "clock_quality");
-        assert_eq!(
-            serde_json::from_str::<WhyInputConflict>(&json).unwrap(),
-            answer
-        );
-
-        let surface = run(
-            true,
-            root.path(),
-            RecordedQuestion::InputConflict,
-            &activation.to_string(),
-        )
-        .unwrap();
-        let value: serde_json::Value = serde_json::from_str(&surface).unwrap();
-        assert_eq!(value["payload"]["overlaps"][1]["disagreement"], "absent");
     }
 
     /// Recording a value and publishing it are separate facts with separate
@@ -6789,9 +6408,6 @@ mod tests {
             crate::error_code::code(&activation),
             "malformed_observation_id"
         );
-
-        let conflict = explain_input_conflict(&recorded, "not-an-identity").unwrap_err();
-        assert_eq!(conflict.location(), "why.input-conflict");
     }
 
     #[test]
@@ -6840,13 +6456,6 @@ mod tests {
             "{asked_activation}"
         );
 
-        let asked_conflict = explain_input_conflict(&recorded, &waking).unwrap_err();
-        assert_eq!(asked_conflict.location(), "why.input-conflict");
-        assert_eq!(
-            crate::error_code::code(&asked_conflict),
-            "record_kind_mismatch"
-        );
-
         let asked_waking = explain_waking(&recorded, &activation).unwrap_err();
         assert_eq!(
             crate::error_code::code(&asked_waking),
@@ -6856,21 +6465,6 @@ mod tests {
             asked_waking.to_string().contains("Activation family"),
             "{asked_waking}"
         );
-    }
-
-    #[test]
-    fn asking_for_a_conflict_an_activation_never_had_names_the_row_it_is_on() {
-        let (root, ritual) = project(LINEAR);
-        assert!(
-            awaken(root.path(), &ritual, &[]),
-            "a linear Ritual resolves"
-        );
-        let recorded = reopen(root.path());
-        let activation = activation_on(&recorded, "resolved");
-
-        let error = explain_input_conflict(&recorded, &activation.to_string()).unwrap_err();
-        assert_eq!(crate::error_code::code(&error), "activation_not_conflicted");
-        assert!(error.to_string().contains("leave it 'resolved'"), "{error}");
     }
 
     /// Both halves of the substrate are opened before any question is asked,
@@ -7169,18 +6763,6 @@ mod tests {
         let row_json = run(true, root.path(), RecordedQuestion::Activation, &activation).unwrap();
         let value: serde_json::Value = serde_json::from_str(&row_json).unwrap();
         assert_eq!(value["payload"]["state"], "resolved");
-
-        let refused = run(
-            true,
-            root.path(),
-            RecordedQuestion::InputConflict,
-            &activation,
-        )
-        .unwrap_err();
-        assert_eq!(
-            crate::error_code::code(&refused),
-            "activation_not_conflicted"
-        );
 
         let waking_record = recorded
             .wakings
@@ -8243,7 +7825,6 @@ mod tests {
         for (question, location) in [
             (RecordedQuestion::Waking, "why.waking"),
             (RecordedQuestion::Activation, "why.activation"),
-            (RecordedQuestion::InputConflict, "why.input-conflict"),
             (
                 RecordedQuestion::RuntimeResolution,
                 "why.runtime-resolution",
@@ -8259,7 +7840,6 @@ mod tests {
         let locations = [
             RecordedQuestion::Waking.location(),
             RecordedQuestion::Activation.location(),
-            RecordedQuestion::InputConflict.location(),
             RecordedQuestion::RuntimeResolution.location(),
             RecordedQuestion::GraphInstance.location(),
         ];

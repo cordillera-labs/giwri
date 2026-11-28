@@ -1,5 +1,5 @@
 //! Everything one physical attempt is planned from, and the reuse decision
-//! that stands between a coherent input set and a Waking.
+//! that stands between a resolved input set and a Waking.
 //!
 //! `docs/state-transition-and-dataflow-semantics.md` §5 freezes the order:
 //!

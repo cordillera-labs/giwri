@@ -1199,13 +1199,11 @@ fn a_downstream_summon_may_read_a_file_kind_slot() {
     );
 }
 
-/// Two entries whose Summons disagree at one shared target contradict.
-/// Validation admits overlapping inputs, because only their values can say
-/// whether they cohere, and this runtime does not yet settle the consumer
-/// as `input_conflicted` (DEFERRED.md), so the run refuses, located at the
-/// consumer, rather than reach a contradiction it assumed impossible.
+/// Two inputs of one Summon at one target are refused by validation, before
+/// anything runs: overlap is decided from the declared targets, never from the
+/// values a run happens to produce.
 #[test]
-fn contradicting_inputs_at_one_target_are_refused_at_the_consumer() {
+fn inputs_at_one_target_are_refused_before_anything_runs() {
     let project = project();
     let text = concat!(
         "giwri_schema = \"0.6.0\"\n\n",
@@ -1234,11 +1232,14 @@ fn contradicting_inputs_at_one_target_are_refused_at_the_consumer() {
         &mut Vec::new(),
     )
     .unwrap_err();
-    assert_eq!(crate::error_code::code(&error), "input_resolution_failed");
+    assert_eq!(crate::error_code::code(&error), "overlapping_input_targets");
     let message = error.to_string();
-    assert!(message.starts_with("ritual.summon.consume: "), "{message}");
     assert!(
-        message.contains("the declared inputs contradict at /shared.txt"),
+        message.contains("ritual.summon.consume.input[1].target"),
+        "{message}"
+    );
+    assert!(
+        message.contains("overlaps input[0] target /shared.txt at /shared.txt"),
         "{message}"
     );
 }
@@ -2580,10 +2581,6 @@ fn every_disposition_keyword_is_stable() {
     assert_eq!(
         disposition_keyword(Disposition::ContractFailed),
         "contract_failed"
-    );
-    assert_eq!(
-        disposition_keyword(Disposition::InputConflicted),
-        "input_conflicted"
     );
     assert_eq!(disposition_keyword(Disposition::Abandoned), "abandoned");
     assert_eq!(

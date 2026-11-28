@@ -285,7 +285,6 @@ fn all_failures(m: &Model, x: usize) -> Vec<ResultSpec> {
         evidence: vec![],
     };
     v.push(fail(Disp::ExecutionFailed, None));
-    v.push(fail(Disp::InputConflicted, None));
     v.push(fail(Disp::ContractFailed, None));
     let mut details: BTreeSet<String> = BTreeSet::new();
     for alt in m.alts.iter().chain(m.again_alts.iter()).flatten() {

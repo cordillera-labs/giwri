@@ -83,7 +83,6 @@ pub enum RecordKind {
     ExecutionContinuation,
     Activation,
     ResolvedInputSet,
-    InputConflict,
     RuntimeResolution,
     RuntimeResolutionResult,
     ExpansionInstance,
@@ -128,7 +127,7 @@ pub enum RecordKind {
 
 impl RecordKind {
     /// Every record family, for exhaustive traversal and conformance checks.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 33] = [
         Self::Grimoire,
         Self::RitualRevision,
         Self::TetherResolution,
@@ -141,7 +140,6 @@ impl RecordKind {
         Self::ExecutionContinuation,
         Self::Activation,
         Self::ResolvedInputSet,
-        Self::InputConflict,
         Self::RuntimeResolution,
         Self::RuntimeResolutionResult,
         Self::ExpansionInstance,
@@ -181,7 +179,6 @@ impl RecordKind {
             Self::ExecutionContinuation => "execution_continuation",
             Self::Activation => "activation",
             Self::ResolvedInputSet => "resolved_input_set",
-            Self::InputConflict => "input_conflict",
             Self::RuntimeResolution => "runtime_resolution",
             Self::RuntimeResolutionResult => "runtime_resolution_result",
             Self::ExpansionInstance => "expansion_instance",
@@ -330,7 +327,6 @@ mod tests {
             (RecordKind::ExecutionContinuation, "execution_continuation"),
             (RecordKind::Activation, "activation"),
             (RecordKind::ResolvedInputSet, "resolved_input_set"),
-            (RecordKind::InputConflict, "input_conflict"),
             (RecordKind::RuntimeResolution, "runtime_resolution"),
             (
                 RecordKind::RuntimeResolutionResult,

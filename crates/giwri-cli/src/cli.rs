@@ -423,8 +423,6 @@ pub enum WhyQuestion {
     Waking { id: String },
     /// Where the recorded facts leave one Activation.
     Activation { id: String },
-    /// The deterministic witness of one Activation's input contradiction.
-    InputConflict { id: String },
     /// What one engine-side boundary Activation did at the mutable
     /// filesystem: which direction it crossed, what it observed or created,
     /// and — for an ambiguous Publish — what may be done about it.
@@ -478,7 +476,6 @@ impl WhyQuestion {
         match self {
             Self::Waking { id } => WhyTarget::Recorded(RecordedQuestion::Waking, id),
             Self::Activation { id } => WhyTarget::Recorded(RecordedQuestion::Activation, id),
-            Self::InputConflict { id } => WhyTarget::Recorded(RecordedQuestion::InputConflict, id),
             Self::Boundary { id } => WhyTarget::Recorded(RecordedQuestion::Boundary, id),
             Self::RuntimeResolution { id } => {
                 WhyTarget::Recorded(RecordedQuestion::RuntimeResolution, id)
@@ -515,7 +512,6 @@ mod tests {
                 match question {
                     WhyQuestion::Waking { .. } => "waking",
                     WhyQuestion::Activation { .. } => "activation",
-                    WhyQuestion::InputConflict { .. } => "input-conflict",
                     WhyQuestion::Boundary { .. } => "boundary",
                     WhyQuestion::RuntimeResolution { .. } => "runtime-resolution",
                     WhyQuestion::GraphInstance { .. } => "graph-instance",
@@ -715,10 +711,6 @@ mod tests {
                 "recorded why.boundary i",
             ),
             (
-                WhyQuestion::InputConflict { id: named("i") },
-                "recorded why.input-conflict i",
-            ),
-            (
                 WhyQuestion::RuntimeResolution { id: named("i") },
                 "recorded why.runtime-resolution i",
             ),
@@ -751,7 +743,6 @@ mod tests {
         for (argument, shape_name) in [
             ("waking", "why.waking"),
             ("activation", "why.activation"),
-            ("input-conflict", "why.input-conflict"),
             ("boundary", "why.boundary"),
             ("runtime-resolution", "why.runtime-resolution"),
             ("graph-instance", "why.graph-instance"),

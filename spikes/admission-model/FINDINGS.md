@@ -2169,3 +2169,24 @@ The C1 and C5 witnesses are intentionally awkward to defeat any
 implementation that looks for the "most recent value" without carrying
 its exact scope and eligibility proof. They test a *reference semantic
 contract*, not an already-landed 0.6 schema.
+
+## 17. `input_conflicted` removed (2026-11-27)
+
+Owner decision: overlapping input targets are a static rejection in
+production (`overlapping_input_targets`), so no Activation can end
+`input_conflicted`, and the disposition is gone from the product. The model
+follows: `input_conflicted` leaves `DISPOSITION_NAMES`, the `Disp` enum, the
+`conflicted()` builder, the `shards` specimen's alphabet, and the lifted
+`checker::all_failures` set. `cohort_arith.rs` keeps its two tests of an
+uncounted disposition below the stop's tolerance, with `abandoned` (stopped on
+by nothing and counted by no outcome) in the role `input_conflicted` had.
+Earlier sections that mention `input_conflicted` (§4 property 8, §10 S3) are
+the record of what was checked then.
+
+**Verdicts are unchanged.** The whole suite was recorded before and after
+the edit: all 7,244 recorded cases have identical names, Rituals, `codes`, and
+`refined` sets. Only the 42 `shards` recordings differ, and only in their
+result alphabet (no `input_conflicted` member result).
+`reference_model_expectations.toml` was regenerated from the new recording
+(the old recording reproduces the committed file byte for byte); the change
+is the four removed `input_conflicted` result blocks.

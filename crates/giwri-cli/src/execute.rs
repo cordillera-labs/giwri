@@ -2448,18 +2448,6 @@ mod tests {
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_FAILURE))
         );
-
-        let (conflict, _, _) = run_args_with_status(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "why",
-            "input-conflict",
-            "not-an-identity",
-        ]);
-        let value: serde_json::Value = serde_json::from_str(&conflict).unwrap();
-        assert_eq!(value["error"]["code"], "malformed_observation_id");
     }
 
     /// One recorded-history question answered successfully, all the way

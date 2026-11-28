@@ -186,19 +186,19 @@ fn specimen_cohorts_are_exclusive_for_every_feasible_n() {
     let v = validate(
         &shards,
         &ns,
-        &s(&["pass", "fail", "execution_failed", "input_conflicted"]),
+        &s(&["pass", "fail", "execution_failed", "abandoned"]),
         Some(&ff),
         false,
     );
     assert_eq!(
         v.sets,
         BTreeSet::from([set(&[]), set(&["fail"]), set(&["pass"])]),
-        "an input conflict below the stop's tolerance resolves with no label"
+        "an uncounted disposition below the stop's tolerance resolves with no label"
     );
 }
 
 #[test]
-fn coverage_report_names_input_conflicted_gap() {
+fn coverage_report_names_an_uncounted_disposition_gap() {
     let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
     let ff = fail_fast(
         &["fail", "execution_failed", "contract_failed"],
@@ -212,17 +212,17 @@ fn coverage_report_names_input_conflicted_gap() {
     let v = validate(
         &shards,
         &[100],
-        &s(&["pass", "fail", "input_conflicted"]),
+        &s(&["pass", "fail", "abandoned"]),
         Some(&ff),
         false,
     );
     assert!(
-        v.uncounted.contains(&"input_conflicted".to_string()),
+        v.uncounted.contains(&"abandoned".to_string()),
         "{v:?}"
     );
     let gap = BTreeMap::from([
         ("fail+resolved".to_string(), 2),
-        ("input_conflicted".to_string(), 1),
+        ("abandoned".to_string(), 1),
         ("pass+resolved".to_string(), 97),
     ]);
     assert!(
@@ -315,7 +315,7 @@ fn symmetric_fail_fast_at_100_is_order_free() {
             BTreeMap::from([
                 ("pass".into(), 97),
                 ("fail".into(), 2),
-                ("input_conflicted".into(), 1),
+                ("abandoned".into(), 1),
             ]),
             set(&[]),
         ),

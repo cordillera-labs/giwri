@@ -74,9 +74,6 @@ pub enum DigestDomain {
     /// Canonical `ResolvedInputSet` record bodies: the exact immutable inputs
     /// one Activation and every retry of it execute against.
     ResolvedInputSet,
-    /// Canonical input-resolution conflict record bodies, carrying the
-    /// deterministic overlap witness of projections that could not coexist.
-    InputConflict,
     /// Canonical `RuntimeResolution` record bodies: one durable authorization
     /// for runtime-provider activity against one exact Runtime definition.
     /// Recording one is the boundary before which no externally observable
@@ -156,7 +153,7 @@ pub enum DigestDomain {
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 40] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -180,7 +177,6 @@ impl DigestDomain {
         Self::HistoryBloodlineAdvance,
         Self::HistoryGrimoireDerivation,
         Self::ResolvedInputSet,
-        Self::InputConflict,
         Self::RuntimeResolution,
         Self::RuntimeResolutionResult,
         Self::Waking,
@@ -226,7 +222,6 @@ impl DigestDomain {
             Self::HistoryBloodlineAdvance => "history-bloodline-advance",
             Self::HistoryGrimoireDerivation => "history-grimoire-derivation",
             Self::ResolvedInputSet => "resolved-input-set",
-            Self::InputConflict => "input-conflict",
             Self::RuntimeResolution => "runtime-resolution",
             Self::RuntimeResolutionResult => "runtime-resolution-result",
             Self::Waking => "waking",
@@ -278,7 +273,6 @@ impl DigestDomain {
             Self::HistoryBloodlineAdvance => "giwri:v1:history-bloodline-advance",
             Self::HistoryGrimoireDerivation => "giwri:v1:history-grimoire-derivation",
             Self::ResolvedInputSet => "giwri:v1:resolved-input-set",
-            Self::InputConflict => "giwri:v1:input-conflict",
             Self::RuntimeResolution => "giwri:v1:runtime-resolution",
             Self::RuntimeResolutionResult => "giwri:v1:runtime-resolution-result",
             Self::Waking => "giwri:v1:waking",
@@ -642,7 +636,6 @@ mod tests {
             ),
             (DigestDomain::Activation, "activation"),
             (DigestDomain::ResolvedInputSet, "resolved-input-set"),
-            (DigestDomain::InputConflict, "input-conflict"),
             (DigestDomain::RuntimeResolution, "runtime-resolution"),
             (
                 DigestDomain::RuntimeResolutionResult,

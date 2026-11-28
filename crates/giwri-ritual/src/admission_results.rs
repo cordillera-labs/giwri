@@ -143,11 +143,7 @@ pub fn derive_result_alphabets(
         let tests = alphabets.tests.get(name).cloned().unwrap_or_default();
         let resolved = resolved_results(name, summon, &tests)?;
         let derived = with_failures(name, summon, &resolved, possible_failures(summon), &tests)?;
-        let mut every = BTreeSet::from([
-            Disposition::ExecutionFailed,
-            Disposition::ContractFailed,
-            Disposition::InputConflicted,
-        ]);
+        let mut every = BTreeSet::from([Disposition::ExecutionFailed, Disposition::ContractFailed]);
         every.extend(possible_failures(summon));
         let all_failures = with_failures(name, summon, &resolved, every, &tests)?;
         alphabets.derived.insert(name.clone(), derived);

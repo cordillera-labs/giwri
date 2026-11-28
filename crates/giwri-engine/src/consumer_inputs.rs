@@ -239,7 +239,6 @@ fn resolution_of_keyword(text: &str) -> Option<InputResolution> {
 mod tests {
     use super::*;
     use crate::ResolvedInputSet;
-    use crate::dataflow_fixture as fixture;
 
     fn id(kind: RecordKind) -> RecordId {
         RecordId::generate(kind)
@@ -255,14 +254,8 @@ mod tests {
     }
 
     fn empty_set() -> ResolvedInputSet {
-        let (store, _) = fixture::store();
-        crate::dataflow_fixture::reading_at(
-            &store,
-            giwri_domain::ActivationId::generate(),
-            &[],
-            None,
-        )
-        .expect("an empty set cannot conflict")
+        crate::dataflow_fixture::reading_at(giwri_domain::ActivationId::generate(), &[], None)
+            .expect("an empty set cannot overlap")
     }
 
     #[test]

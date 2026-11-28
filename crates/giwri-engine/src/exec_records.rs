@@ -95,8 +95,6 @@ use crate::execution_view::{ExecutionView, leaf_content};
 #[cfg(test)]
 use crate::harvest::{CandidateChange, HarvestError, harvest_candidates};
 #[cfg(test)]
-use crate::input_conflict::TerminalDisposition;
-#[cfg(test)]
 use crate::process_environment::{EffectiveEnvironment, EnvironmentVariableSource};
 #[cfg(test)]
 use crate::record_encoding::{
@@ -115,6 +113,8 @@ use crate::secret_resolution::SecretDeliveryProvenance;
 use crate::slot_observation::{SlotCandidate, SlotFailure, SlotObservation};
 #[cfg(test)]
 use crate::terminal::{AttemptOutcome, DetailCode, TerminalClassification};
+#[cfg(test)]
+use crate::terminal_disposition::TerminalDisposition;
 #[cfg(test)]
 use giwri_domain::CanonicalJson;
 #[cfg(test)]
