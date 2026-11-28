@@ -5,17 +5,18 @@
 //! implementation, `<kind>:<uuid>`; this is the inverse every question
 //! uses, so any printed identity can be pasted back into the question
 //! about its family. A typed identity of another family is refused with
-//! [`ExecErrorKind::IdKindMismatch`] before anything is looked up. The bare
-//! UUIDs `why waking` and `why activation` accepted before typed identities
-//! existed are still accepted where a question names the family they are
-//! read as.
+//! [`ExecErrorKind::IdKindMismatch`] before anything is looked up — by the
+//! execution questions and by the workflow-history questions (`why
+//! grimoire`, `why ritual-revision`, `why bloodline`) alike. The bare UUIDs
+//! `why waking` and `why activation` accepted before typed identities existed
+//! are still accepted where a question names the family they are read as.
 
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use giwri_domain::{ActivationId, RecordId, RecordKind};
 
 /// What one question accepts.
-pub(super) struct Accepts {
+pub(crate) struct Accepts {
     /// The families a typed identity may spell.
     pub(super) kinds: &'static [RecordKind],
     /// The family a bare UUID is read as, where one is accepted.
@@ -46,11 +47,7 @@ impl Accepts {
                 .map_err(|error: giwri_domain::RecordIdError| {
                     Refused::Malformed(error.to_string())
                 })?;
-            return if self.kinds.contains(&id.kind()) {
-                Ok(id)
-            } else {
-                Err(Refused::Mismatch(id.kind()))
-            };
+            return self.family(id);
         }
         let Some(kind) = self.bare else {
             return Err(Refused::Malformed(
@@ -62,6 +59,33 @@ impl Accepts {
             .map_err(|error| Refused::Malformed(error.to_string()))?
             .as_uuid();
         Ok(RecordId::new(kind, uuid).expect("a parsed observation identity is a UUIDv7"))
+    }
+
+    /// `id` when its family is one this question accepts.
+    fn family(&self, id: RecordId) -> Result<RecordId, Refused> {
+        if self.kinds.contains(&id.kind()) {
+            Ok(id)
+        } else {
+            Err(Refused::Mismatch(id.kind()))
+        }
+    }
+
+    /// `id`, already parsed from `value`, when its family is one this
+    /// question accepts; otherwise the located
+    /// [`ExecErrorKind::IdKindMismatch`] refusal. For a question that
+    /// diagnoses a malformed value itself.
+    ///
+    /// # Errors
+    ///
+    /// As above.
+    pub(crate) fn admit(
+        &self,
+        location: &str,
+        value: &str,
+        id: RecordId,
+    ) -> Result<RecordId, GiwriError> {
+        self.family(id)
+            .map_err(|_| self.mismatch(location, value, id.kind()))
     }
 
     /// The identity `value` names, or the located refusal: a malformed
@@ -85,7 +109,7 @@ impl Accepts {
     }
 
     /// The refusal of a typed identity of family `found`.
-    pub(super) fn mismatch(&self, location: &str, value: &str, found: RecordKind) -> GiwriError {
+    pub(crate) fn mismatch(&self, location: &str, value: &str, found: RecordKind) -> GiwriError {
         GiwriError::from(ExecError::new(
             location.to_owned(),
             ExecErrorKind::IdKindMismatch {
@@ -130,6 +154,27 @@ pub(super) const FACT: Accepts = Accepts {
     ],
     bare: Some(RecordKind::Activation),
     asked: "an Activation, Exhaustion or GroupResult",
+};
+
+/// `why grimoire`.
+pub(crate) const GRIMOIRE: Accepts = Accepts {
+    kinds: &[RecordKind::Grimoire],
+    bare: None,
+    asked: "a Grimoire",
+};
+
+/// `why ritual-revision`.
+pub(crate) const RITUAL_REVISION: Accepts = Accepts {
+    kinds: &[RecordKind::RitualRevision],
+    bare: None,
+    asked: "a RitualRevision",
+};
+
+/// `why bloodline`.
+pub(crate) const BLOODLINE: Accepts = Accepts {
+    kinds: &[RecordKind::Bloodline],
+    bare: None,
+    asked: "a Bloodline",
 };
 
 /// `why exhaustion`.

@@ -2192,7 +2192,7 @@ fn load_graph_instance_invocation_arguments(
 mod admission;
 mod overlay;
 mod pins;
-mod typed_id;
+pub(crate) mod typed_id;
 mod understanding;
 pub(crate) use overlay::run_graph_overlay_anchored;
 pub use understanding::ExplainedQuestion;

@@ -3,6 +3,7 @@
 
 use crate::cli::WorkflowQuestion;
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
+use crate::why_execution_command::typed_id;
 use giwri_domain::{Assurance, PrincipalRef, RecordId};
 use giwri_engine::ProjectAnchor;
 use giwri_history::{
@@ -119,7 +120,8 @@ enum RequestedIdentity {
 ///
 /// # Errors
 ///
-/// Returns a typed argument error for malformed or wrong-family identities,
+/// Returns a typed argument error for malformed or wrong-family identities
+/// (`malformed_history_id`, `id_kind_mismatch`),
 /// a missing-local-record error for unknown identities, or the read-only
 /// store's integrity/availability error.
 pub fn run_anchored(
@@ -128,18 +130,25 @@ pub fn run_anchored(
     question: WorkflowQuestion,
     text_id: &str,
 ) -> Result<String, GiwriError> {
-    let requested =
-        match question {
-            WorkflowQuestion::Grimoire => {
-                RequestedIdentity::Grimoire(parse_identity::<GrimoireId>("grimoire", text_id)?)
-            }
-            WorkflowQuestion::RitualRevision => RequestedIdentity::RitualRevision(
-                parse_identity::<RitualRevisionId>("ritual-revision", text_id)?,
-            ),
-            WorkflowQuestion::Bloodline => {
-                RequestedIdentity::Bloodline(parse_identity::<BloodlineId>("bloodline", text_id)?)
-            }
-        };
+    let requested = match question {
+        WorkflowQuestion::Grimoire => RequestedIdentity::Grimoire(parse_identity::<GrimoireId>(
+            "grimoire",
+            &typed_id::GRIMOIRE,
+            text_id,
+        )?),
+        WorkflowQuestion::RitualRevision => {
+            RequestedIdentity::RitualRevision(parse_identity::<RitualRevisionId>(
+                "ritual-revision",
+                &typed_id::RITUAL_REVISION,
+                text_id,
+            )?)
+        }
+        WorkflowQuestion::Bloodline => RequestedIdentity::Bloodline(parse_identity::<BloodlineId>(
+            "bloodline",
+            &typed_id::BLOODLINE,
+            text_id,
+        )?),
+    };
     let store = LoreStore::open_read_only(&anchored.descriptor_path())?;
     let closure = store.history();
     match requested {
@@ -162,17 +171,27 @@ fn answered<T: Serialize>(json: bool, payload: T, human: impl FnOnce(&T) -> Stri
     crate::execute::render_success(json, Vec::new(), payload, human)
 }
 
-fn parse_identity<T: HistoryIdentity>(entity: &str, text: &str) -> Result<T, GiwriError> {
+/// The identity `text` names: a malformed value is `malformed_history_id`,
+/// and a typed identity of another family is refused by the one parser every
+/// `why` question shares ([`typed_id`]), as `id_kind_mismatch`, before any
+/// store is opened.
+fn parse_identity<T: HistoryIdentity>(
+    entity: &str,
+    accepts: &typed_id::Accepts,
+    text: &str,
+) -> Result<T, GiwriError> {
+    let location = format!("why.{entity}");
     let id = text.parse::<RecordId>().map_err(|source| {
         CliError::new(
-            format!("why.{entity}"),
+            location.clone(),
             CliErrorKind::MalformedHistoryId {
                 entity: entity.to_owned(),
                 source,
             },
         )
     })?;
-    T::adopt(format!("why.{entity}"), id).map_err(history_error)
+    let id = accepts.admit(&location, text, id)?;
+    Ok(T::adopt(location, id).expect("an admitted identity is of the question's family"))
 }
 
 fn history_error(error: HistoryError) -> GiwriError {
