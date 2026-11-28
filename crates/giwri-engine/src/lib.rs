@@ -133,8 +133,8 @@
 //!   terminal view, per slot and independently.
 //! - [`waking`] is the lifecycle itself — the one place in GIWRI a process
 //!   comes into being, and the only place a `SandboxSpec` is built.
-//! - [`scheduler`] walks the elaborated graph's derived edges, one Activation
-//!   at a time, routing each producer's effective output policy.
+//! - [`consumer_admission`] decides, from recorded facts alone, which
+//!   consumer-declared Summons are admitted, and in which visit and branch.
 //!
 //! This is where the crate stops being able to say it is not a sandbox: it
 //! composes one. The mechanism still is not here — `giwri-sandbox` owns
@@ -209,8 +209,8 @@ mod consumer_admission_record;
 mod consumer_group_records;
 mod consumer_inputs;
 mod consumer_record_writes;
-mod edge_obligation_record;
 mod engine_private_location;
+mod entry_selection;
 mod exec_records;
 mod execution_view;
 mod exhaustion_record;
@@ -224,13 +224,13 @@ mod input_resolution;
 mod instance_recovery;
 mod invocation_record;
 mod invocation_values;
-mod join_decision_record;
 mod local_cas_reclamation;
 mod loop_visit_record;
 mod materialization_cache;
 mod member_arbitration;
 mod member_recovery;
 mod name_acquisition;
+mod observed_condition;
 mod process_environment;
 mod projection;
 mod provenance;
@@ -242,11 +242,8 @@ mod resource_ceilings;
 mod reuse_decision;
 mod reuse_key;
 mod reuse_lookup;
-mod route_decision_record;
-mod route_evaluator;
 mod runtime_realization;
 mod runtime_resolution;
-mod scheduler;
 mod secret_placement;
 mod secret_resolution;
 mod semantic_delivery;
@@ -254,7 +251,6 @@ mod settlement_staging;
 mod slot_observation;
 mod stdio_fragment;
 mod terminal;
-mod terminal_occurrence_record;
 mod typed_input_delivery;
 mod view_assembly;
 
@@ -359,6 +355,7 @@ pub use activation::{
     ActivationPlan, AttemptCoordinates, OutcomeContract, ReuseOutcome, plan_reuse,
 };
 pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
+pub use observed_condition::observed_condition_holds;
 // One name, and it is this crate's own vocabulary rather than the walk's:
 // `EnginePrivateLocation` says which half of a path is somebody's claim about
 // where their storage is and which half is nobody's. The mechanism that
@@ -395,18 +392,15 @@ pub use consumer_inputs::{AdmittedInput, InputGuardProof};
 pub use consumer_record_writes::{
     ConsumerAdmissionWrite, ConsumerFactWrite, record_consumer_admission, record_consumer_fact,
 };
-pub use edge_obligation_record::{
-    EdgeBindingDestination, EdgeBindingReference, EdgeBindingSourceReference, EdgeObligationOrigin,
-    EdgeObligationRecord, VisitValueReference,
-};
 pub use engine_private_location::EnginePrivateLocation;
+pub use entry_selection::{EntrySelectionError, EntrySelectionSource, resolve_entry_selection};
 pub use exec_records::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, Basis, CaptureRetention,
     CleanupOutcome, EnvelopeScope, EnvelopeSummary, EvidenceRetention, ExecutionRecordError,
     HarvestEvidenceError, HarvestedChange, HarvestedValue, ObtainedRuntimeReference,
     OutcomeSelectionEvidence, RecordedSlot, StdioFacts, StreamEnvelope, StreamFact,
     TerminalGroupError, WAKING_RECORD_SCHEMA, Waking, WakingAdmissions, WakingResult,
-    WakingResultEvidence, WakingResultFacts, WakingResultRoutingFacts, harvest_evidence,
+    WakingResultConditionFacts, WakingResultEvidence, WakingResultFacts, harvest_evidence,
     publish_staged_terminal, record_terminal, record_waking, recorded_slot_values, stage_terminal,
 };
 pub use execution_view::{
@@ -424,8 +418,8 @@ pub use input_conflict::{
     record_terminal_disposition,
 };
 pub use input_resolution::{
-    InputResolutionError, PredecessorValue, Resolution, ResolvedInput, ResolvedInputSet,
-    ResolvedStdin, RoutedInput, record_resolved_inputs, resolve_inputs,
+    BoundInput, InputResolutionError, PredecessorValue, Resolution, ResolvedInput,
+    ResolvedInputSet, ResolvedStdin, record_resolved_inputs, resolve_inputs,
 };
 pub use instance_recovery::{
     ActivationFrontier, BranchRecovery, ContinuationSegment, ExecutionFrontier, FrontierState,
@@ -438,17 +432,12 @@ pub use invocation_values::{
     ArgumentDeclaration, EffectiveInvocationValue, InvocationValueOrigin, InvocationValues,
     InvocationValuesError,
 };
-pub use join_decision_record::{
-    JoinBranchEvidence, JoinDecisionKey, JoinDecisionOutcome, JoinDecisionRecord, JoinPathClosure,
-    JoinRequiredBranch,
-};
 pub use local_cas_reclamation::{
     LocalCasReclamationCandidate, LocalCasReclamationError, LocalCasReclamationPlan,
     LocalCasReclamationReport, apply_local_cas_reclamation, plan_local_cas_reclamation,
 };
 pub use loop_visit_record::{
-    LoopCarryOrigin, LoopCarryStage, LoopCarryValueOrigin, LoopCarryValueReference, LoopVisitKey,
-    LoopVisitParent, LoopVisitRecord, MAX_LOOP_VISITS, PreviousLoopVisit,
+    LoopVisitKey, LoopVisitParent, LoopVisitRecord, MAX_LOOP_VISITS, PreviousLoopVisit,
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
 pub use member_arbitration::{GroupArbiter, MemberGate, SettlementArbitration, WakingAdmission};
@@ -471,9 +460,7 @@ pub use provenance::{
     ActivationRecord, EffectiveArgumentReference, EffectiveConfigurationSnapshot,
     ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource,
     admit_execution_continuation, admit_execution_root, admit_execution_root_with_invocation,
-    record_activation, record_join_activation, record_loop_visit, record_obligation_activation,
-    record_route_admission, record_route_admission_with_next_visit,
-    record_route_admission_with_outcome, record_skipped_join_activation, source_path_spelling,
+    source_path_spelling,
 };
 
 pub use record_encoding::RecordDecodeError;
@@ -490,20 +477,8 @@ pub use reuse_decision::{
 };
 pub use reuse_key::{KeyedInput, REUSE_KEY_LAYOUT, ReuseKey, ReuseKeyBody};
 pub use reuse_lookup::{FaultPresence, LookupFailure, Substitution, find_substitution};
-pub use route_decision_record::{
-    CanonicalRouteRuleIdentity, EvaluatedRouteFact, RouteDecisionKey, RouteDecisionMatch,
-    RouteDecisionRecord, RouteDetailEvidenceMember, RouteValueSelector, VisitValueSelector,
-};
-pub use route_evaluator::{
-    RouteEvaluation, RouteEvaluationError, RouteFactInputs, SuccessfulJsonOutput, evaluate_route,
-    observed_condition_holds,
-};
 pub use semantic_delivery::{
     SemanticDeliveryEncodingError, canonical_json_file_bytes, encode_process_environment_value,
-};
-pub use terminal_occurrence_record::{
-    TerminalOccurrenceCategory, TerminalOccurrenceCause, TerminalOccurrenceKey,
-    TerminalOccurrencePath, TerminalOccurrenceRecord,
 };
 
 pub use runtime_realization::{
@@ -535,14 +510,6 @@ pub use exit_gate_classification::{
 pub use projection::{
     Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,
     relation_keyword,
-};
-pub use scheduler::{
-    ActivationContext, ActivationDecider, ActivationEdgeOrigin, ActivationOrigin, DecisionDispatch,
-    EntrySelectionError, EntrySelectionSource, ResumedActivation, RouteTargetSelection, Traversal,
-    TraversalError, UnsupportedExecution, Visit, reachable_from, resolve_declared_entry_selection,
-    resolve_entry_selection, traverse, traverse_bounded_routed, traverse_bounded_routed_resuming,
-    traverse_resuming, traverse_routed, traverse_routed_resuming, unsupported_execution,
-    unsupported_execution_bounded_routed, unsupported_execution_routed,
 };
 pub use secret_placement::{
     EphemeralCaptureDirectory, EphemeralSecretDirectory, PlacementBoundary, PlacementError,

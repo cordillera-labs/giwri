@@ -52,7 +52,6 @@ fn graph_instance_with_configuration(
             DigestDomain::NormalizedRunMetadata,
             b"identity only: metadata",
         )),
-        digest(DigestDomain::ElaboratedGraph, b"identity only: graph"),
         configuration,
         RecordId::generate(RecordKind::Capture),
         tree,

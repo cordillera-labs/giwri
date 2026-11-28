@@ -711,7 +711,7 @@ impl AdmissionRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_grammar::{RouteAttempt, RouteComparison};
+    use giwri_grammar::{AttemptTest, ValueComparison};
 
     fn name(text: &str) -> Name {
         Name::new(text).unwrap()
@@ -748,7 +748,7 @@ mod tests {
                     producer: name("classify"),
                     disposition: Disposition::ExecutionFailed,
                     detail: None,
-                    attempt: Some(RouteAttempt::TimedOut),
+                    attempt: Some(AttemptTest::TimedOut),
                 })
                 .unwrap(),
             ],
@@ -973,7 +973,7 @@ mod tests {
             producer: producer.clone(),
             disposition: Disposition::ExecutionFailed,
             detail: None,
-            attempt: Some(RouteAttempt::TimedOut),
+            attempt: Some(AttemptTest::TimedOut),
         });
         assert!(
             matches!(&recorded, Some(AdmittedCondition::Observed(test))
@@ -995,7 +995,7 @@ mod tests {
                     source: giwri_grammar::AdmissionValueSource::Invocation(producer.clone()),
                     fields: Vec::new(),
                 },
-                comparison: RouteComparison::Lt(1),
+                comparison: ValueComparison::Lt(1),
             })
             .is_none()
         );

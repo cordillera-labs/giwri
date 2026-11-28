@@ -255,7 +255,7 @@ impl ReuseKeyBody {
     /// The same contract, classified into outcome sets by `contract`.
     ///
     /// Absent for every Activation with no outcome contract, so the key of
-    /// every such Activation — every 0.5.1 Summon among them — is
+    /// every such Activation is
     /// byte-identical to the one this layout always computed.
     #[must_use]
     pub fn classified_by(mut self, contract: &OutcomeContract) -> Self {

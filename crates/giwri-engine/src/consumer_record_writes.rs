@@ -319,7 +319,7 @@ mod tests {
                 activation.id(),
                 activation.continuation(),
                 Name::new("join").unwrap(),
-                id(RecordKind::RouteDecision),
+                id(RecordKind::Capture),
                 None,
                 crate::record_encoding::current_timestamp(),
             )

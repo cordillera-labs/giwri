@@ -418,20 +418,6 @@ impl<'body> BodyReader<'body> {
             .ok_or_else(|| Self::shape(member, "an array"))
     }
 
-    /// The items of this array member, when the member is present.
-    pub(crate) fn optional_array(
-        &self,
-        member: &str,
-    ) -> Result<Option<&'body [CanonicalJson]>, RecordDecodeError> {
-        match self.claim(member) {
-            None => Ok(None),
-            Some(value) => value
-                .items()
-                .ok_or_else(|| Self::shape(member, "an array"))
-                .map(Some),
-        }
-    }
-
     /// Reads one item of an array as an object, refusing anything left over.
     pub(crate) fn item<T>(
         member: &str,
@@ -1161,13 +1147,6 @@ mod tests {
             "a nested object member that is not an object"
         );
         assert_eq!(reader.array("shape"), Err(shape("an array")));
-        assert_eq!(
-            reader.optional_array("name"),
-            Err(RecordDecodeError::UnexpectedShape {
-                member: "name".to_owned(),
-                expected: "an array",
-            })
-        );
         let frame = CanonicalJson::object_of_distinct_members(Vec::new());
         assert_eq!(
             BodyReader::item("frame", &frame, checked),

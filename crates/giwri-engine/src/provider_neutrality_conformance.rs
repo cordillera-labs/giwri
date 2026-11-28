@@ -58,7 +58,7 @@ use giwri_domain::{
     ClockQuality, ContentDigest, ExecutionContinuationId, ExecutorInstanceId, RecordId,
 };
 use giwri_grammar::Name;
-use giwri_ritual::{ValidatedRitual, effective_runtime};
+use giwri_ritual::{ValidatedConsumerRitual, effective_runtime};
 use giwri_sandbox::{NetworkAuthority, RuntimeProjection, SandboxSpec};
 use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry};
 use oci_client::config::{Architecture, Config as ImageConfig, ConfigFile, Os, Rootfs};
@@ -122,7 +122,7 @@ struct GenericLifecycle {
 /// own state goes, and is stated by the caller only because a realization
 /// beneath a GIWRI sandbox facility is refused for a reason that has nothing to
 /// do with provider neutrality.
-fn drive<V, Z>(provider: &V, graph: &ValidatedRitual, ground: &Path) -> GenericLifecycle
+fn drive<V, Z>(provider: &V, graph: &ValidatedConsumerRitual, ground: &Path) -> GenericLifecycle
 where
     V: RuntimeProvider<Realization = Z>,
     Z: RuntimeRealization,
@@ -131,7 +131,7 @@ where
     let records = MemoryRecordRegistry::new();
     let summon = name(SUMMON);
     let request = ResolutionRequest::new(
-        effective_runtime(graph, &summon).expect("the workload declares this Summon"),
+        effective_runtime(graph.ritual(), &summon).expect("the workload declares this Summon"),
         ExecutionContinuationId::generate(),
         ExecutorInstanceId::generate(),
     );
@@ -152,7 +152,8 @@ where
     let result = obtained.result();
     let facts = RealizationFacts::of(realization);
     let contributed = provider_default(realization);
-    let runtime = effective_runtime(graph, &summon).expect("the workload declares this Summon");
+    let runtime =
+        effective_runtime(graph.ritual(), &summon).expect("the workload declares this Summon");
     let spec = spec_for(
         graph,
         &summon,
@@ -209,7 +210,7 @@ fn oci_workload(
 ) -> (
     FixtureRegistry,
     OciRuntimeProvider,
-    ValidatedRitual,
+    ValidatedConsumerRitual,
     PathBuf,
 ) {
     let registry = FixtureRegistry::start();
@@ -246,7 +247,13 @@ fn oci_workload(
 
 /// The Nix half: a scripted Nix realizing an executable environment with a
 /// three-member runtime closure, over a store beneath `ground`.
-fn nix_workload(ground: &Path) -> (Arc<ScriptedNix>, NixRuntimeProvider, ValidatedRitual) {
+fn nix_workload(
+    ground: &Path,
+) -> (
+    Arc<ScriptedNix>,
+    NixRuntimeProvider,
+    ValidatedConsumerRitual,
+) {
     let nix = Arc::new(ScriptedNix::stored_beneath(ground));
     nix.realizing("aaa-workload", 3);
     let graph = authored("{ nix = \"./workload#tool\" }");
@@ -262,9 +269,9 @@ fn nix_workload(ground: &Path) -> (Arc<ScriptedNix>, NixRuntimeProvider, Validat
 /// The same authored workload for both: one Summon, one command, one authored
 /// environment entry, no declared capability. Only `source` differs, which is
 /// the one difference the comparison is about.
-fn authored(source: &str) -> ValidatedRitual {
+fn authored(source: &str) -> ValidatedConsumerRitual {
     crate::hermetic_provider::tests::graph(&format!(
-        "giwri_schema = \"0.5.1\"\n[ritual]\n\
+        "giwri_schema = \"0.6.0\"\n[ritual]\n\
          runtime.local = {{ source = {source}, capabilities = [], \
          env = {{ {AUTHORED} = \"equivalent\" }} }}\n\
          default-runtime = \"local\"\nname = \"neutrality\"\nentries = [\"{SUMMON}\"]\n\

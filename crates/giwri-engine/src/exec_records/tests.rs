@@ -6,8 +6,8 @@ use crate::slot_observation::SlotFailure;
 use crate::terminal::{DispositionDetail, RecordedAttempt, TerminalClassification};
 use crate::view_assembly::{BoundScope, MaterializationSource, ViewSpec, assemble};
 use giwri_domain::{ClockQuality, ExecutionContinuationId, TreeEntry, TreeRecord};
-use giwri_grammar::{RitualDocument, RuntimeDefinition, Summon};
-use giwri_ritual::ValidatedRitual;
+use giwri_grammar::{ConsumerRitualDocument, ConsumerSummon, RuntimeDefinition};
+use giwri_ritual::ValidatedConsumerRitual;
 use giwri_sandbox::TerminalOutcome;
 use giwri_store::AssumedDurable;
 use giwri_store::{
@@ -337,19 +337,19 @@ fn encoded(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).expect("canonical bytes are UTF-8")
 }
 
-fn fixture(body: &str) -> ValidatedRitual {
+fn fixture(body: &str) -> ValidatedConsumerRitual {
     let document = format!(
-        "giwri_schema = \"0.5.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+        "giwri_schema = \"0.6.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
     );
-    let ritual = RitualDocument::parse(&document)
+    let ritual = ConsumerRitualDocument::parse(&document)
         .expect("the document parses")
         .ritual;
-    ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
+    ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph")
 }
 
 /// The Summon this fixture declares.
-fn summon(body: &str) -> Summon {
+fn summon(body: &str) -> ConsumerSummon {
     fixture(body).ritual().summons[&name("build")].clone()
 }
 
@@ -996,7 +996,7 @@ fn record_terminal_accepts_a_resolved_nonzero_exit_gate_outcome() {
     WakingResult::validate_body(&bytes)
         .expect("the canonical body validator accepts resolved plus nonzero exit");
     assert_eq!(
-        WakingResultRoutingFacts::decode(&bytes)
+        WakingResultConditionFacts::decode(&bytes)
             .expect("routing facts decode")
             .attempt(),
         RecordedAttempt::Exited(7)
@@ -1944,7 +1944,7 @@ fn a_group_whose_records_disagree_is_refused_and_preserves_nothing() {
 #[test]
 fn capture_fates_expose_their_record_identity_domain_and_canonical_body() {
     let config = giwri_grammar::ProjectConfig::parse(
-        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n[capture]\ninclude = []\n",
+        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n[capture]\ninclude = []\n",
     )
     .unwrap();
     let source = crate::SourceRootEvidence::new(
@@ -2812,9 +2812,9 @@ fn a_recorded_environment_provenance_this_build_cannot_read_is_refused() {
 #[test]
 fn a_waking_result_carries_the_non_secret_provenance_of_its_secret_delivery() {
     let plan = planned();
-    let graph = giwri_ritual::ValidatedRitual::validate(
-        giwri_grammar::RitualDocument::parse(
-            "giwri_schema = \"0.5.1\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+    let graph = giwri_ritual::ValidatedConsumerRitual::validate(
+        giwri_grammar::ConsumerRitualDocument::parse(
+            "giwri_schema = \"0.6.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
                  name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n\
                  secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\
                  [ritual.summon.only]\ncommand = [\"true\"]\n",
@@ -2918,7 +2918,7 @@ fn a_waking_result_body_is_validated_whole_before_any_projection_is_believed() {
     );
     let mismatched = written.replace(
         r#""disposition":"execution_failed""#,
-        r#""disposition":"skipped""#,
+        r#""disposition":"cancelled""#,
     );
 
     for (why, body) in [
@@ -2970,11 +2970,11 @@ fn structured_prelaunch_reason_must_agree_with_terminal_detail() {
         Err(crate::RecordDecodeError::UnexpectedShape { member, .. })
             if member == "outcome.reason"
     ));
-    assert!(WakingResultRoutingFacts::decode(&contradictory.to_canonical_bytes()).is_err());
+    assert!(WakingResultConditionFacts::decode(&contradictory.to_canonical_bytes()).is_err());
 }
 
 #[test]
-fn route_projection_reads_validated_attempt_without_reconstructing_sandbox_error() {
+fn condition_facts_read_the_validated_attempt_without_reconstructing_sandbox_error() {
     let plan = planned();
     let outcome = AttemptOutcome::NeverLaunched(crate::PreLaunchFailure::Sandbox(
         giwri_sandbox::SandboxError::Refused("free-form host text".to_owned()),
@@ -2996,7 +2996,7 @@ fn route_projection_reads_validated_attempt_without_reconstructing_sandbox_error
     );
     let bytes = result.to_canonical_bytes();
     assert!(!String::from_utf8_lossy(&bytes).contains("free-form host text"));
-    let facts = WakingResultRoutingFacts::decode(&bytes).unwrap();
+    let facts = WakingResultConditionFacts::decode(&bytes).unwrap();
     assert_eq!(facts.id(), result.id());
     assert_eq!(facts.activation(), plan.activation());
     assert_eq!(

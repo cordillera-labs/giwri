@@ -366,7 +366,7 @@ impl CaptureTransport {
     /// drops what it read rather than that the payload wrote to `/dev/null`.
     /// That is what keeps the process-visible contract identical across the two
     /// — see `docs/state-transition-and-dataflow-semantics.md` §3.1.
-    fn routed(&self) -> StreamRouting {
+    fn bound(&self) -> StreamRouting {
         StreamRouting {
             stdin: self
                 .stdin
@@ -1335,7 +1335,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             projections,
             environment,
             secrets,
-            &streams.routed(),
+            &streams.bound(),
         );
         // The readers are attached between the launch and the wait, because
         // they have to be running while the payload does: a ceiling enforced
@@ -2474,16 +2474,16 @@ mod tests {
     use crate::resource_ceilings::{DEFAULT_CEILING, EffectiveResourceCeilings};
     use crate::reuse_decision::{MissReason, ReuseAnswer};
     use crate::runtime_fixture::any_effective_runtime;
-    use crate::scheduler::{ActivationDecider, traverse};
     use crate::terminal::{AttemptAuthority, DetailCode, DispositionDetail};
     use crate::view_assembly::{BoundScope, ViewSpec};
     use giwri_domain::{
         ActivationId, ContentDigest, DigestDomain, ExecutionContinuationId, RecordId, RecordKind,
     };
     use giwri_grammar::{
-        AmbiguousRetry, BindingKind, Name, RitualDocument, RuntimeDefinition, Summon, ViewPath,
+        AmbiguousRetry, BindingKind, ConsumerRitualDocument, ConsumerSummon, Name,
+        RuntimeDefinition, ViewPath,
     };
-    use giwri_ritual::ValidatedRitual;
+    use giwri_ritual::ValidatedConsumerRitual;
     use giwri_sandbox::{SandboxError, SandboxSpec, Unsandboxed};
     use giwri_store::AssumedDurable;
     use giwri_store::RecordTransaction as _;
@@ -2738,22 +2738,22 @@ mod tests {
 
     /// A graph whose Runtime declares `secrets`, and whose one Summon runs
     /// `script`.
-    fn secret_fixture(secrets: &str, script: &str) -> ValidatedRitual {
+    fn secret_fixture(secrets: &str, script: &str) -> ValidatedConsumerRitual {
         let document = format!(
-            "giwri_schema = \"0.5.1\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"0.6.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"build\"]\n[ritual.runtime.agent]\n{secrets}\
              [ritual.summon.build]\ncommand = [\"/bin/sh\", \"-c\", \"{script}\"]\n\
              ambiguous_retry = \"unsafe\"\n"
         );
-        let ritual = RitualDocument::parse(&document)
+        let ritual = ConsumerRitualDocument::parse(&document)
             .expect("the document parses")
             .ritual;
-        ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
+        ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph")
     }
 
     /// The plan and the pinned Runtime one secret fixture produces, which have
     /// to be built together because the plan borrows the graph's own Runtime.
-    fn secret_plan(graph: &ValidatedRitual) -> ActivationPlan {
+    fn secret_plan(graph: &ValidatedConsumerRitual) -> ActivationPlan {
         ActivationPlan::of_summon(
             ActivationId::generate(),
             ExecutionContinuationId::generate(),
@@ -2808,19 +2808,19 @@ mod tests {
         }
     }
 
-    fn fixture(body: &str) -> ValidatedRitual {
+    fn fixture(body: &str) -> ValidatedConsumerRitual {
         let document = format!(
-            "giwri_schema = \"0.5.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.6.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\n{body}"
         );
-        let ritual = RitualDocument::parse(&document)
+        let ritual = ConsumerRitualDocument::parse(&document)
             .expect("the document parses")
             .ritual;
-        ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
+        ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph")
     }
 
     /// The Summon this fixture declares.
-    fn summon(body: &str) -> Summon {
+    fn summon(body: &str) -> ConsumerSummon {
         fixture(body).ritual().summons[&name("build")].clone()
     }
 
@@ -2957,16 +2957,17 @@ mod tests {
         );
 
         let document = concat!(
-            "giwri_schema = \"0.5.1\"\n\n[ritual]\n",
+            "giwri_schema = \"0.6.0\"\n\n[ritual]\n",
             "runtime.hermetic = { source = { oci = \"example.test/base:v1\" } }\n",
             "default-runtime = \"hermetic\"\nname = \"r\"\nentries = [\"only\"]\n\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
         );
-        let ritual = RitualDocument::parse(document)
+        let ritual = ConsumerRitualDocument::parse(document)
             .expect("the document parses")
             .ritual;
-        let graph = ValidatedRitual::validate(ritual).expect("the fixture is a valid graph");
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("only"))
+        let graph =
+            ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph");
+        let runtime = giwri_ritual::effective_runtime(graph.ritual(), &name("only"))
             .expect("the fixture declares this Summon");
 
         let plan = shell("printf ran > /dev/null", "");
@@ -3491,7 +3492,7 @@ mod tests {
         assert!(std::env::var_os("CARGO_PKG_NAME").is_some());
 
         let document = concat!(
-            "giwri_schema = \"0.5.1\"\n\n[ritual]\n",
+            "giwri_schema = \"0.6.0\"\n\n[ritual]\n",
             "runtime.envful = { capabilities = [], env = { GREETING = \"hi\" } }\n",
             "default-runtime = \"envful\"\nname = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -3501,10 +3502,11 @@ mod tests {
             "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n",
             "slots.anchor = { path = \"/dist/anchor.txt\", kind = \"file\" }\n",
         );
-        let ritual = RitualDocument::parse(document)
+        let ritual = ConsumerRitualDocument::parse(document)
             .expect("the document parses")
             .ritual;
-        let graph = ValidatedRitual::validate(ritual).expect("the fixture is a valid graph");
+        let graph =
+            ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph");
         let summon = graph.ritual().summons[&name("build")].clone();
         let runtime = graph
             .runtime(&name("build"))
@@ -4231,15 +4233,16 @@ mod tests {
     fn the_specification_is_told_the_selected_runtimes_authored_environment() {
         let engine = engine();
         let document = concat!(
-            "giwri_schema = \"0.5.1\"\n\n[ritual]\n",
+            "giwri_schema = \"0.6.0\"\n\n[ritual]\n",
             "runtime.envful = { capabilities = [], env = { GREETING = \"hi\" } }\n",
             "default-runtime = \"envful\"\nname = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"/bin/true\"]\n",
         );
-        let ritual = RitualDocument::parse(document)
+        let ritual = ConsumerRitualDocument::parse(document)
             .expect("the document parses")
             .ritual;
-        let graph = ValidatedRitual::validate(ritual).expect("the fixture is a valid graph");
+        let graph =
+            ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph");
         let summon = graph.ritual().summons[&name("build")].clone();
         let runtime = graph
             .runtime(&name("build"))
@@ -4280,235 +4283,10 @@ mod tests {
         drop(view.discard());
     }
 
-    /// A decider that runs each Summon's Activation through the executor, so
-    /// the traversal and the lifecycle are exercised as one.
-    struct Running<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> {
-        executor: &'engine Executor<'engine, P, R, S>,
-        graph: &'engine ValidatedRitual,
-        continuation: ExecutionContinuationId,
-        attempts: Vec<Attempt>,
-        skipped: Vec<Name>,
-    }
-
-    impl<P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> ActivationDecider
-        for Running<'_, P, R, S>
-    {
-        type Error = String;
-
-        fn decide(
-            &mut self,
-            summon: &Name,
-            activation: ActivationId,
-        ) -> Result<Disposition, Self::Error> {
-            let declared = self
-                .graph
-                .ritual()
-                .summons
-                .get(summon)
-                .expect("the traversal only ever decides Summons the graph declares");
-            let scopes: Vec<BoundScope> = declared
-                .bindings
-                .iter()
-                .map(|binding| BoundScope::fresh(binding.kind, binding.path.clone()))
-                .collect();
-            let plan = ActivationPlan::of_summon(
-                activation,
-                self.continuation,
-                summon.clone(),
-                declared,
-                self.graph
-                    .runtime(summon)
-                    .expect("every declared Summon resolves to one Runtime"),
-                None,
-                RecordId::generate(RecordKind::ResolvedInputSet),
-                ViewSpec::new(scopes),
-            );
-            let runtime = giwri_ritual::effective_runtime(self.graph, summon)
-                .expect("every declared Summon resolves to one Runtime");
-            let attempt = self
-                .executor
-                .execute(&plan, runtime)
-                .map_err(|failure| failure.to_string())?
-                .expect_attempted();
-            let disposition = attempt.disposition();
-            self.attempts.push(attempt);
-            Ok(disposition)
-        }
-
-        fn skip(&mut self, summon: &Name, _activation: ActivationId) -> Result<(), Self::Error> {
-            self.skipped.push(summon.clone());
-            Ok(())
-        }
-    }
-
-    /// End to end: a two-Summon graph runs real shell commands through the
-    /// scheduler and leaves verifiable records. No network, no fixture beyond
-    /// `/bin/sh`, and nothing that needs a terminal.
+    /// An executor that refuses to stage a view returns the failure rather
+    /// than inventing a disposition for an Activation nothing decided.
     #[test]
-    fn a_two_summon_graph_executes_through_the_scheduler_into_verifiable_records() {
-        let engine = engine();
-        let registry = MemoryRecordRegistry::new();
-        let timeline: Timeline = Arc::default();
-        let sandbox = Watched::running(&timeline);
-        let executor = Executor::new(
-            &engine.store,
-            &registry,
-            &sandbox,
-            &engine.cache,
-            engine.workspace(),
-            ExecutorInstanceId::generate(),
-        );
-
-        let graph = ValidatedRitual::validate(
-            RitualDocument::parse(concat!(
-                "giwri_schema = \"0.5.1\"\n\n",
-                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"pipeline\"\nentries = [\"build\"]\n\n",
-                "[ritual.summon.build]\n",
-                "command = [\"/bin/sh\", \"-c\", \"printf hello > dist/report.txt\"]\n",
-                "binding = [{ kind = \"create\", path = \"/dist\" }]\n",
-                "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n\n",
-                "[ritual.summon.check]\n",
-                "command = [\"/bin/sh\", \"-c\", \"printf '[1]' > out/items.json\"]\n",
-                "binding = [{ kind = \"create\", path = \"/out\" }]\n",
-                "slots.items = { path = \"/out/items.json\", kind = \"collection\" }\n",
-                "input = [{ from = \"build.report\", target = \"/in\", access = \"read\" }]\n",
-            ))
-            .expect("the document parses")
-            .ritual,
-        )
-        .expect("the graph validates");
-
-        let mut runner = Running {
-            executor: &executor,
-            graph: &graph,
-            continuation: ExecutionContinuationId::generate(),
-            attempts: Vec::new(),
-            skipped: Vec::new(),
-        };
-        let traversal = traverse(&graph, &BTreeSet::new(), &mut runner).expect("the graph runs");
-
-        assert_eq!(
-            traversal
-                .visits()
-                .iter()
-                .map(|visit| (visit.summon().as_str(), visit.disposition()))
-                .collect::<Vec<_>>(),
-            [
-                ("build", Disposition::Resolved),
-                ("check", Disposition::Resolved)
-            ]
-        );
-        assert_eq!(runner.skipped, [] as [giwri_grammar::Name; 0]);
-        assert_eq!(runner.attempts.len(), 2);
-
-        // Every record the two attempts produced is authoritative, and every
-        // value they named is in the store the records point at.
-        for attempt in &runner.attempts {
-            assert!(registry.lookup(attempt.waking().id()).unwrap().is_some());
-            assert!(registry.lookup(attempt.result().id()).unwrap().is_some());
-            let fate = attempt
-                .fate()
-                .expect("a resolved attempt settles its Activation");
-            assert!(registry.lookup(fate.id()).unwrap().is_some());
-            for value in attempt.result().referenced_values() {
-                assert!(engine.store.contains(&value).unwrap());
-            }
-            assert_eq!(attempt.result().cleanup(), &CleanupOutcome::Removed);
-        }
-
-        // The values the processes actually wrote are the values the records
-        // name.
-        let report = ContentDigest::compute(DigestDomain::FileContent, b"hello");
-        let items = ContentDigest::compute(DigestDomain::CollectionValue, b"[1]");
-        let resolved: BTreeMap<&str, ContentDigest> = runner
-            .attempts
-            .iter()
-            .filter_map(|attempt| attempt.fate().and_then(ActivationFate::resolution))
-            .flat_map(ActivationResolution::slots)
-            .map(|candidate| (candidate.slot().as_str(), candidate.value()))
-            .collect();
-        assert_eq!(resolved["report"], report);
-        assert_eq!(resolved["items"], items);
-        assert!(engine.store.contains(&report).unwrap());
-        assert!(engine.store.contains(&items).unwrap());
-
-        assert_eq!(
-            registry.enumerate(Some(RecordKind::Waking)).unwrap().len(),
-            2,
-            "one Waking per Activation, run one at a time"
-        );
-    }
-
-    /// A failure upstream skips downstream, and a skipped Activation has no
-    /// Waking to have failed.
-    #[test]
-    fn a_failed_producer_leaves_its_consumer_skipped_with_no_waking_of_its_own() {
-        let engine = engine();
-        let registry = MemoryRecordRegistry::new();
-        let timeline: Timeline = Arc::default();
-        let sandbox = Watched::running(&timeline);
-        let executor = Executor::new(
-            &engine.store,
-            &registry,
-            &sandbox,
-            &engine.cache,
-            engine.workspace(),
-            ExecutorInstanceId::generate(),
-        );
-
-        let graph = ValidatedRitual::validate(
-            RitualDocument::parse(concat!(
-                "giwri_schema = \"0.5.1\"\n\n",
-                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"pipeline\"\nentries = [\"build\"]\n\n",
-                "[ritual.summon.build]\ncommand = [\"/bin/sh\", \"-c\", \"exit 4\"]\n",
-                "binding = [{ kind = \"create\", path = \"/dist\" }]\n",
-                "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n\n",
-                "[ritual.summon.check]\ncommand = [\"/bin/true\"]\n",
-                "input = [{ from = \"build.report\", target = \"/in\", access = \"read\" }]\n",
-            ))
-            .expect("the document parses")
-            .ritual,
-        )
-        .expect("the graph validates");
-
-        let mut runner = Running {
-            executor: &executor,
-            graph: &graph,
-            continuation: ExecutionContinuationId::generate(),
-            attempts: Vec::new(),
-            skipped: Vec::new(),
-        };
-        let traversal = traverse(&graph, &BTreeSet::new(), &mut runner).expect("the graph runs");
-
-        assert_eq!(
-            traversal.disposition(&name("build")),
-            Some(Disposition::ExecutionFailed)
-        );
-        assert_eq!(
-            traversal.disposition(&name("check")),
-            Some(Disposition::Skipped)
-        );
-        assert_eq!(runner.skipped, [name("check")]);
-        assert_eq!(
-            registry.enumerate(Some(RecordKind::Waking)).unwrap().len(),
-            1,
-            "a skipped Activation never had a Waking to skip"
-        );
-        assert_eq!(runner.attempts.len(), 1);
-        assert_eq!(
-            runner.attempts[0]
-                .result()
-                .classification()
-                .detail()
-                .map(DispositionDetail::code),
-            Some(DetailCode::NonzeroExit)
-        );
-    }
-
-    /// A decider whose executor refuses stops the traversal rather than
-    /// inventing a disposition for an Activation nothing decided.
-    #[test]
-    fn an_execution_failure_stops_the_traversal_rather_than_becoming_a_disposition() {
+    fn an_execution_failure_is_returned_rather_than_becoming_a_disposition() {
         let engine = engine();
         let registry = MemoryRecordRegistry::new();
         let timeline: Timeline = Arc::default();
@@ -4524,32 +4302,12 @@ mod tests {
             ExecutorInstanceId::generate(),
         );
 
-        let graph = ValidatedRitual::validate(
-            RitualDocument::parse(concat!(
-                "giwri_schema = \"0.5.1\"\n\n",
-                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"one\"\nentries = [\"build\"]\n\n",
-                "[ritual.summon.build]\ncommand = [\"/bin/true\"]\n",
-                "binding = [{ kind = \"create\", path = \"/dist\" }]\n",
-            ))
-            .expect("the document parses")
-            .ritual,
-        )
-        .expect("the graph validates");
-
-        let mut runner = Running {
-            executor: &executor,
-            graph: &graph,
-            continuation: ExecutionContinuationId::generate(),
-            attempts: Vec::new(),
-            skipped: Vec::new(),
-        };
-        let stopped = traverse(&graph, &BTreeSet::new(), &mut runner)
-            .expect_err("the view aliases engine-private storage");
-        assert!(matches!(
-            stopped,
-            crate::scheduler::TraversalError::Decision(_)
-        ));
-        assert_eq!(runner.attempts, [] as [crate::waking::Attempt; 0]);
+        assert!(
+            executor
+                .execute(&plan_of("command = [\"true\"]\n"), any_effective_runtime())
+                .is_err(),
+            "the view aliases engine-private storage"
+        );
         assert!(
             registry
                 .enumerate(Some(RecordKind::Waking))
@@ -4744,7 +4502,8 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4832,7 +4591,8 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4895,7 +4655,8 @@ mod tests {
             "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n",
             "exit 0",
         );
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
 
         // Another attempt is authorized: the failure records alone and leaves
         // the Activation open, exactly as any other known failure would.
@@ -4962,7 +4723,8 @@ mod tests {
              $GIWRI_SECRET_FILE_GITHUB > dist/received",
         );
         let plan = secret_plan(&graph);
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -5131,7 +4893,8 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -5200,7 +4963,8 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -5243,7 +5007,8 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -5372,7 +5137,8 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -5566,7 +5332,8 @@ mod tests {
             "printf leaked >&2 ; exit 3",
         );
         let plan = secret_plan(&graph);
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
         let attempt = executor
             .execute(&plan, runtime)
             .expect("a known outcome")
@@ -6340,7 +6107,7 @@ mod tests {
                 .digest(),
         )
         .expect("a file value");
-        let routed = crate::dataflow_fixture::routed("out", "/in/source.txt", value);
+        let routed = crate::dataflow_fixture::bound("out", "/in/source.txt", value);
         let set = crate::dataflow_fixture::coherent_at(store, activation, &[routed])
             .expect("one input never contradicts itself");
         crate::input_resolution::record_resolved_inputs(store, registry, &set)
@@ -6639,7 +6406,7 @@ mod tests {
                         slot: name("verdict"),
                         fields: Vec::new(),
                     },
-                    comparison: giwri_grammar::RouteComparison::Lt(1),
+                    comparison: giwri_grammar::ValueComparison::Lt(1),
                 },
                 slots: None,
             },

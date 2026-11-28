@@ -19,7 +19,7 @@
 //! # The policy is read, never recomputed
 //!
 //! The effective policy is the one **recorded on the Waking**. S13 derives it
-//! once, through [`giwri_grammar::Summon::effective_ambiguous_retry`] — the
+//! once, through [`giwri_grammar::ConsumerSummon::effective_ambiguous_retry`] — the
 //! single place AR-INV-05 and AR-INV-06 live — and writes it into the record
 //! that authorized the attempt. Recovery reads that member back and obeys it.
 //!
@@ -257,8 +257,10 @@ mod tests {
     use giwri_domain::{
         ActivationId, ClockQuality, ExecutorInstanceId, ObservationTimestamp, RecordId, RecordKind,
     };
-    use giwri_grammar::{BindingKind, Name, RitualDocument, RuntimeDefinition, Summon, ViewPath};
-    use giwri_ritual::ValidatedRitual;
+    use giwri_grammar::{
+        BindingKind, ConsumerRitualDocument, ConsumerSummon, Name, RuntimeDefinition, ViewPath,
+    };
+    use giwri_ritual::ValidatedConsumerRitual;
     use giwri_sandbox::{NetworkAuthority, SandboxKind};
     use std::time::Duration;
 
@@ -268,19 +270,19 @@ mod tests {
 
     /// A real Summon, parsed from a real document, so the effective policy is
     /// derived by the one place that derives it rather than chosen here.
-    fn fixture(body: &str) -> ValidatedRitual {
+    fn fixture(body: &str) -> ValidatedConsumerRitual {
         let document = format!(
-            "giwri_schema = \"0.5.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.6.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
         );
-        let ritual = RitualDocument::parse(&document)
+        let ritual = ConsumerRitualDocument::parse(&document)
             .expect("the document parses")
             .ritual;
-        ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
+        ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph")
     }
 
     /// The Summon this fixture declares.
-    fn summon(body: &str) -> Summon {
+    fn summon(body: &str) -> ConsumerSummon {
         fixture(body).ritual().summons[&name("build")].clone()
     }
 

@@ -26,14 +26,14 @@
 //! > mutable pathname, producer name, scheduler order, or "latest result."**
 //!
 //! Nothing in this module searches for a value. A caller hands over
-//! [`RoutedInput`]s, each pairing one declared [`EdgeBinding`] with the exact
+//! [`BoundInput`]s, each pairing one declared [`EdgeBinding`] with the exact
 //! [`PredecessorValue`] its producer's recorded fact supplies — the value, and
 //! the [`RecordId`] of the record that made it authoritative. There is no map
 //! from producer names to current state to consult, no ordering to prefer, and
 //! no "most recent" anything. That is a structural property of the interface
 //! rather than a rule this code remembers to follow.
 //!
-//! [`RoutedInput::new`] enforces the runtime half of the source-class law that
+//! [`BoundInput::new`] enforces the runtime half of the source-class law that
 //! `giwri-ritual` already enforces statically: an ordinary `from` input
 //! resolves against a producer's `ActivationResolution`, an `evidence-from`
 //! input resolves against a failed Waking's retained candidates, and a Capture
@@ -62,7 +62,6 @@ use giwri_store::{
 };
 use std::fmt;
 
-use crate::edge_obligation_record::EdgeBindingDestination;
 use crate::input_conflict::{InputConflictFact, OverlapWitness, WitnessedOverlap};
 use crate::projection::{Coherence, ImmutableValue, Projection, compose};
 use crate::record_encoding::{
@@ -70,7 +69,6 @@ use crate::record_encoding::{
     optional_timestamp, parsed, record_identity,
 };
 use crate::typed_input_delivery::{TypedDeliveryProvenance, TypedDeliveryTarget};
-use crate::{EdgeBindingReference, EdgeBindingSourceReference};
 
 /// The record family whose recorded fact makes a value of one source class
 /// authoritative.
@@ -229,12 +227,12 @@ impl PredecessorValue {
 /// test constructs them directly. Neither can express "whatever is at this path
 /// now", because there is no field in which to write it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoutedInput {
+pub struct BoundInput {
     binding: EdgeBinding,
     supply: PredecessorValue,
 }
 
-impl RoutedInput {
+impl BoundInput {
     /// Pairs a declared binding with the value routed into it.
     ///
     /// # Errors
@@ -261,38 +259,6 @@ impl RoutedInput {
             });
         }
         Ok(Self { binding, supply })
-    }
-
-    /// Project this realized input into the exact typed source selector an
-    /// `EdgeObligation` must retain before dispatch. The projection uses the
-    /// provenance already paired with the value; it performs no producer or
-    /// registry lookup.
-    ///
-    /// # Errors
-    ///
-    /// Returns a record-shape error if the already-validated source and
-    /// provenance cannot form a closed obligation selector.
-    pub fn edge_binding_reference(&self) -> Result<EdgeBindingReference, RecordDecodeError> {
-        let source = match self.supply.source() {
-            ValueSource::Resolution => EdgeBindingSourceReference::ActivationResolution {
-                resolution: self.supply.provenance(),
-                slot: self.binding.slot.clone(),
-            },
-            ValueSource::Capture => EdgeBindingSourceReference::Capture {
-                capture: self.supply.provenance(),
-            },
-            ValueSource::Evidence => EdgeBindingSourceReference::Evidence {
-                waking_result: self.supply.provenance(),
-                slot: self.binding.slot.clone(),
-            },
-        };
-        EdgeBindingReference::new(
-            EdgeBindingDestination::View {
-                target: self.binding.target.clone(),
-                access: self.binding.access,
-            },
-            source,
-        )
     }
 
     fn resolved(&self) -> ResolvedInput {
@@ -754,11 +720,7 @@ impl ResolvedInputSet {
                 },
             })
         })?;
-        validate_typed_deliveries(
-            &decoded.inputs,
-            &decoded.typed_deliveries,
-            decoded.stdin.is_some(),
-        )?;
+        validate_typed_deliveries(&decoded.inputs, &decoded.typed_deliveries)?;
         Ok(decoded)
     }
 }
@@ -766,7 +728,6 @@ impl ResolvedInputSet {
 fn validate_typed_deliveries(
     ordinary: &[ResolvedInput],
     typed: &[TypedDeliveryProvenance],
-    has_resolved_stdin: bool,
 ) -> Result<(), RecordDecodeError> {
     let invalid = || RecordDecodeError::UnexpectedShape {
         member: "typed_inputs".to_owned(),
@@ -781,7 +742,6 @@ fn validate_typed_deliveries(
     }
     let mut targets = Vec::new();
     let mut environment = std::collections::BTreeSet::new();
-    let mut has_stdin = has_resolved_stdin;
     for delivery in typed {
         match delivery.target() {
             TypedDeliveryTarget::View(target) => {
@@ -800,12 +760,6 @@ fn validate_typed_deliveries(
                 if name.as_str().starts_with("GIWRI_") || !environment.insert(name.as_str()) {
                     return Err(invalid());
                 }
-            }
-            TypedDeliveryTarget::Stdin => {
-                if has_stdin {
-                    return Err(invalid());
-                }
-                has_stdin = true;
             }
         }
     }
@@ -881,10 +835,10 @@ impl Resolution {
 pub fn resolve_inputs<P: PhysicalObjectStore>(
     content: &ContentStore<P>,
     activation: ActivationId,
-    routed: &[RoutedInput],
+    routed: &[BoundInput],
     stdin: Option<ResolvedStdin>,
 ) -> Result<Resolution, InputResolutionError> {
-    let mut inputs: Vec<ResolvedInput> = routed.iter().map(RoutedInput::resolved).collect();
+    let mut inputs: Vec<ResolvedInput> = routed.iter().map(BoundInput::resolved).collect();
     inputs.sort_by(|left, right| left.canonical_key().cmp(&right.canonical_key()));
 
     let mut overlaps = Vec::new();
@@ -941,7 +895,7 @@ mod tests {
         let payload = fixture::file(&store, b"hello");
         let set = fixture::coherent(
             &store,
-            &[fixture::routed(
+            &[fixture::bound(
                 "artifacts",
                 "/app/out.txt",
                 fixture::file_value(payload),
@@ -1021,6 +975,31 @@ mod tests {
         );
     }
 
+    fn typed_input(text: &str) -> giwri_grammar::TypedInput {
+        let table: toml::Table = toml::from_str(text).expect("typed input table parses");
+        let text_of = |key: &str| table.get(key).and_then(toml::Value::as_str);
+        let source = match (text_of("from"), text_of("evidence-from")) {
+            (Some(from), None) => giwri_grammar::InputValueSource::Semantic(
+                giwri_grammar::ValueSource::parse(from).expect("typed source parses"),
+            ),
+            (None, Some(evidence)) => giwri_grammar::InputValueSource::Evidence(
+                giwri_grammar::SlotRef::parse(evidence).expect("evidence source parses"),
+            ),
+            _ => panic!("a typed input names exactly one source"),
+        };
+        let delivery = match text_of("env") {
+            Some(env) => giwri_grammar::InputDelivery::Environment(
+                giwri_grammar::EnvironmentVariableName::new(env).expect("environment name"),
+            ),
+            None => giwri_grammar::InputDelivery::Materialized {
+                target: giwri_grammar::ViewPath::new(text_of("target").expect("a target"))
+                    .expect("view path"),
+                access: giwri_grammar::AccessMode::Read,
+            },
+        };
+        giwri_grammar::TypedInput { source, delivery }
+    }
+
     #[test]
     fn typed_delivery_descriptors_are_canonical_and_fail_closed() {
         let (content, _) = fixture::store();
@@ -1029,20 +1008,11 @@ mod tests {
         let value =
             VerifiedTypedValue::opaque_json(source.clone(), record, CanonicalJson::string("high"))
                 .unwrap();
-        let declaration = giwri_grammar::TypedInput::from_authored(
-            &toml::Value::Table(
-                toml::from_str(
-                    "from = 'invocation.tier'\ntarget = '/in/tier.json'\naccess = 'read'",
-                )
-                .unwrap(),
-            ),
-            "input",
-        )
-        .unwrap();
+        let declaration =
+            typed_input("from = 'invocation.tier'\ntarget = '/in/tier.json'\naccess = 'read'");
         let prepared = prepare_typed_inputs(
             &content,
             &[declaration],
-            None,
             &[value],
             &BTreeMap::new(),
             &[],
@@ -1077,60 +1047,6 @@ mod tests {
     }
 
     #[test]
-    fn typed_stdin_descriptor_round_trips_without_a_duplicate_resolved_stdin() {
-        use crate::{VerifiedTypedValue, prepare_typed_inputs};
-
-        let (content, _) = fixture::store();
-        let source = giwri_grammar::ValueSource::Visit(giwri_grammar::VisitValue::Carry(
-            fixture::name("payload"),
-        ));
-        let record = RecordId::generate(RecordKind::LoopVisit);
-        let payload = fixture::file(&content, b"typed stdin");
-        let supplied = VerifiedTypedValue::file(source.clone(), record, payload).unwrap();
-        let typed_stdin = giwri_grammar::TypedStdin::from_authored(
-            &toml::Value::Table(toml::from_str("from = 'visit.payload'").unwrap()),
-            "stdin",
-        )
-        .unwrap();
-        let prepared = prepare_typed_inputs(
-            &content,
-            &[],
-            Some(&typed_stdin),
-            &[supplied],
-            &BTreeMap::new(),
-            &[],
-            &[],
-        )
-        .unwrap();
-        assert!(matches!(
-            prepared.provenance()[0].target(),
-            TypedDeliveryTarget::Stdin
-        ));
-
-        let set = fixture::reading(&content, &[], None)
-            .unwrap()
-            .with_typed_deliveries(prepared.provenance().to_vec());
-        let decoded = ResolvedInputSet::decode(&set.to_canonical_bytes())
-            .expect("the typed descriptor is the authoritative stdin delivery");
-        assert_eq!(decoded.typed_deliveries(), prepared.provenance());
-        assert_eq!(decoded.stdin(), None);
-
-        let resolved_payload = fixture::file(&content, b"resolved stdin");
-        let predecessor = PredecessorValue::new(
-            ValueSource::Resolution,
-            fixture::provenance(),
-            fixture::name("value"),
-            fixture::file_value(resolved_payload),
-        )
-        .unwrap();
-        let resolved_stdin = ResolvedStdin::new(fixture::name("value"), &predecessor).unwrap();
-        let contradictory = fixture::reading(&content, &[], Some(resolved_stdin))
-            .unwrap()
-            .with_typed_deliveries(prepared.provenance().to_vec());
-        assert!(ResolvedInputSet::decode(&contradictory.to_canonical_bytes()).is_err());
-    }
-
-    #[test]
     fn typed_delivery_validation_refuses_colliding_paths_and_environment_names() {
         use crate::{VerifiedTypedValue, prepare_typed_inputs};
 
@@ -1145,21 +1061,10 @@ mod tests {
             )
             .unwrap();
             let authored = format!("from = 'invocation.{argument}'\n{delivery}");
-            let input = giwri_grammar::TypedInput::from_authored(
-                &toml::Value::Table(toml::from_str(&authored).unwrap()),
-                "input",
-            )
-            .unwrap();
-            let prepared = prepare_typed_inputs(
-                &content,
-                &[input],
-                None,
-                &[value],
-                &BTreeMap::new(),
-                &[],
-                &[],
-            )
-            .unwrap();
+            let input = typed_input(&authored);
+            let prepared =
+                prepare_typed_inputs(&content, &[input], &[value], &BTreeMap::new(), &[], &[])
+                    .unwrap();
             prepared.provenance()[0].clone()
         };
 
@@ -1168,21 +1073,21 @@ mod tests {
             prepare_one("beta", "target = '/in/shared.json'\naccess = 'read'"),
         ];
         colliding_paths.sort_by_key(TypedDeliveryProvenance::canonical_bytes);
-        assert!(validate_typed_deliveries(&[], &colliding_paths, false).is_err());
+        assert!(validate_typed_deliveries(&[], &colliding_paths).is_err());
 
         let mut colliding_environment = vec![
             prepare_one("alpha", "env = 'MODEL_TIER'"),
             prepare_one("beta", "env = 'MODEL_TIER'"),
         ];
         colliding_environment.sort_by_key(TypedDeliveryProvenance::canonical_bytes);
-        assert!(validate_typed_deliveries(&[], &colliding_environment, false).is_err());
+        assert!(validate_typed_deliveries(&[], &colliding_environment).is_err());
 
         let valid_environment = prepare_one("gamma", "env = 'MODEL_TIER'");
         let encoded = String::from_utf8(valid_environment.canonical_bytes()).unwrap();
         let reserved = encoded.replace("MODEL_TIER", "GIWRI_INTERNAL");
         let reserved = CanonicalJson::parse(reserved.as_bytes()).unwrap();
         let reserved = TypedDeliveryProvenance::decode(&reserved).unwrap();
-        assert!(validate_typed_deliveries(&[], &[reserved], false).is_err());
+        assert!(validate_typed_deliveries(&[], &[reserved]).is_err());
     }
 
     /// §20.3 and §20.4 through the whole path: converging bindings and a
@@ -1197,11 +1102,11 @@ mod tests {
         let set = fixture::coherent(
             &store,
             &[
-                fixture::routed("workspace", "/app", fixture::tree_value(workspace)),
+                fixture::bound("workspace", "/app", fixture::tree_value(workspace)),
                 // The same file, asserted narrowly inside that tree.
-                fixture::routed("config", "/app/config.json", fixture::file_value(config)),
+                fixture::bound("config", "/app/config.json", fixture::file_value(config)),
                 // And a disjoint target that never meets either.
-                fixture::routed("notes", "/notes.md", fixture::file_value(config)),
+                fixture::bound("notes", "/notes.md", fixture::file_value(config)),
             ],
         )
         .expect("every projection composes");
@@ -1228,7 +1133,7 @@ mod tests {
         assert!(
             fixture::conflicted(
                 &store,
-                &[fixture::routed(
+                &[fixture::bound(
                     "workspace",
                     "/app",
                     fixture::tree_value(workspace)
@@ -1256,8 +1161,8 @@ mod tests {
         let fact = fixture::conflicted(
             &store,
             &[
-                fixture::routed("workspace", "/app", fixture::tree_value(workspace)),
-                fixture::routed("config", "/app/config.json", fixture::file_value(other)),
+                fixture::bound("workspace", "/app", fixture::tree_value(workspace)),
+                fixture::bound("config", "/app/config.json", fixture::file_value(other)),
             ],
         )
         .expect("the narrow value is not what the tree holds");
@@ -1267,8 +1172,8 @@ mod tests {
             fixture::coherent(
                 &store,
                 &[
-                    fixture::routed("workspace", "/app", fixture::tree_value(workspace)),
-                    fixture::routed("config", "/app/config.json", fixture::file_value(other)),
+                    fixture::bound("workspace", "/app", fixture::tree_value(workspace)),
+                    fixture::bound("config", "/app/config.json", fixture::file_value(other)),
                 ]
             )
             .is_none(),
@@ -1300,13 +1205,13 @@ mod tests {
         let fact = fixture::conflicted(
             &store,
             &[
-                fixture::routed("workspace", "/app", fixture::tree_value(workspace)),
-                fixture::routed(
+                fixture::bound("workspace", "/app", fixture::tree_value(workspace)),
+                fixture::bound(
                     "config",
                     "/app/config.json",
                     fixture::file_value(first_other),
                 ),
-                fixture::routed(
+                fixture::bound(
                     "review",
                     "/app/config.json",
                     fixture::file_value(second_other),
@@ -1326,7 +1231,7 @@ mod tests {
         let original = fixture::file(&store, b"original");
         let newer = fixture::file(&store, b"newer");
 
-        let routed = [fixture::routed(
+        let routed = [fixture::bound(
             "workspace",
             "/app",
             fixture::file_value(original),
@@ -1337,7 +1242,7 @@ mod tests {
         // Another branch records a newer value at the same declared target.
         let later = fixture::coherent(
             &store,
-            &[fixture::routed(
+            &[fixture::bound(
                 "workspace",
                 "/app",
                 fixture::file_value(newer),
@@ -1446,7 +1351,7 @@ mod tests {
         let value = fixture::file_value(fixture::file(&store, b"x"));
         let binding = fixture::binding("workspace", "/app", ValueSource::Resolution);
 
-        let wrong_class = RoutedInput::new(
+        let wrong_class = BoundInput::new(
             binding.clone(),
             PredecessorValue::new(
                 ValueSource::Evidence,
@@ -1466,7 +1371,7 @@ mod tests {
         );
         assert!(wrong_class.to_string().contains("declares 'resolution'"));
 
-        let wrong_slot = RoutedInput::new(
+        let wrong_slot = BoundInput::new(
             binding,
             PredecessorValue::new(
                 ValueSource::Resolution,
@@ -1488,45 +1393,6 @@ mod tests {
     }
 
     #[test]
-    fn realized_inputs_project_to_exact_obligation_binding_sources() {
-        let (store, _) = fixture::store();
-        let value = fixture::file_value(fixture::file(&store, b"payload"));
-        for (source, kind) in [
-            (ValueSource::Resolution, RecordKind::ActivationResolution),
-            (ValueSource::Capture, RecordKind::Capture),
-            (ValueSource::Evidence, RecordKind::WakingResult),
-        ] {
-            let provenance = RecordId::generate(kind);
-            let routed = RoutedInput::new(
-                fixture::binding("workspace", "/app", source),
-                PredecessorValue::new(source, provenance, fixture::name("workspace"), value)
-                    .unwrap(),
-            )
-            .unwrap();
-            let binding = routed.edge_binding_reference().unwrap();
-            assert!(matches!(
-                binding.destination(),
-                EdgeBindingDestination::View { target, access }
-                    if target.as_node() == "/app" && *access == AccessMode::Read
-            ));
-            let expected = match source {
-                ValueSource::Resolution => EdgeBindingSourceReference::ActivationResolution {
-                    resolution: provenance,
-                    slot: fixture::name("workspace"),
-                },
-                ValueSource::Capture => EdgeBindingSourceReference::Capture {
-                    capture: provenance,
-                },
-                ValueSource::Evidence => EdgeBindingSourceReference::Evidence {
-                    waking_result: provenance,
-                    slot: fixture::name("workspace"),
-                },
-            };
-            assert_eq!(binding.source(), &expected);
-        }
-    }
-
-    #[test]
     fn a_store_that_cannot_answer_is_a_fault_rather_than_a_contradiction() {
         let (store, _) = fixture::store();
         let payload = fixture::file(&store, b"{}");
@@ -1543,8 +1409,8 @@ mod tests {
             &partial,
             ActivationId::generate(),
             &[
-                fixture::routed("workspace", "/app", fixture::tree_value(workspace)),
-                fixture::routed("source", "/app/src/main.rs", fixture::file_value(payload)),
+                fixture::bound("workspace", "/app", fixture::tree_value(workspace)),
+                fixture::bound("source", "/app/src/main.rs", fixture::file_value(payload)),
             ],
             None,
         )
@@ -1573,7 +1439,7 @@ mod tests {
         let payload = fixture::file(&store, b"{}");
         let set = fixture::coherent(
             &store,
-            &[fixture::routed(
+            &[fixture::bound(
                 "workspace",
                 "/app/",
                 fixture::file_value(payload),

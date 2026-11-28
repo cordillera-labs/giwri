@@ -18,8 +18,8 @@ use crate::runtime_realization::{
     EnvironmentContribution, EnvironmentText, ProviderAuthority, ProviderFacts, ProviderRefusal,
     ProviderText, RealizationIdentity, RuntimeProvider, RuntimeRealization, UserspaceProjection,
 };
-use giwri_grammar::{Name, RitualDocument};
-use giwri_ritual::{EffectiveRuntime, ValidatedRitual, effective_runtime};
+use giwri_grammar::{ConsumerRitualDocument, Name};
+use giwri_ritual::{EffectiveRuntime, ValidatedConsumerRitual, effective_runtime};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -34,23 +34,24 @@ use std::sync::OnceLock;
 /// unsandboxed Waking resolves *a* bootstrap Runtime before it launches, not
 /// that every fixture thread its own graph through to prove it. Tests that
 /// do care what the definition says build their own graph instead.
-pub(crate) fn shared_graph() -> &'static ValidatedRitual {
-    static GRAPH: OnceLock<ValidatedRitual> = OnceLock::new();
+pub(crate) fn shared_graph() -> &'static ValidatedConsumerRitual {
+    static GRAPH: OnceLock<ValidatedConsumerRitual> = OnceLock::new();
     GRAPH.get_or_init(|| {
-        let document = "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\n\
+        let document = "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n";
-        let ritual = RitualDocument::parse(document)
+        let ritual = ConsumerRitualDocument::parse(document)
             .expect("the fixture parses")
             .ritual;
-        ValidatedRitual::validate(ritual).expect("the fixture validates")
+        ValidatedConsumerRitual::validate(ritual).expect("the fixture validates")
     })
 }
 
 /// The Runtime any fixture Waking may be resolved under, when the test's own
 /// point is elsewhere.
 pub(crate) fn any_effective_runtime() -> EffectiveRuntime<'static> {
-    effective_runtime(shared_graph(), &name("only")).expect("the fixture declares this Summon")
+    effective_runtime(shared_graph().ritual(), &name("only"))
+        .expect("the fixture declares this Summon")
 }
 
 /// The Runtime-realization reference any fixture Waking records, when the
@@ -364,7 +365,7 @@ pub(crate) fn provider_default(realization: &dyn RuntimeRealization) -> BTreeMap
 /// `realization`, delivering nothing.
 #[cfg(target_os = "linux")]
 pub(crate) fn spec_for(
-    graph: &ValidatedRitual,
+    graph: &ValidatedConsumerRitual,
     summon_name: &Name,
     root: &Path,
     realization: &dyn RuntimeRealization,
@@ -394,7 +395,7 @@ pub(crate) fn spec_for(
 /// anything (Milestone 2.3 N5).
 #[cfg(target_os = "linux")]
 pub(crate) fn spec_delivering(
-    graph: &ValidatedRitual,
+    graph: &ValidatedConsumerRitual,
     summon_name: &Name,
     root: &Path,
     realization: &dyn RuntimeRealization,
@@ -406,7 +407,7 @@ pub(crate) fn spec_delivering(
         .summons
         .get(summon_name)
         .expect("the summon is declared");
-    let runtime = effective_runtime(graph, summon_name).expect("declared Summon");
+    let runtime = effective_runtime(graph.ritual(), summon_name).expect("declared Summon");
     let plan = ActivationPlan::of_summon(
         ActivationId::generate(),
         ExecutionContinuationId::generate(),

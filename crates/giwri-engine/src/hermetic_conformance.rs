@@ -36,7 +36,7 @@ use crate::runtime_resolution::{
 use giwri_domain::{
     ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp,
 };
-use giwri_ritual::{ValidatedRitual, effective_runtime};
+use giwri_ritual::{ValidatedConsumerRitual, effective_runtime};
 use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry};
 use oci_client::config::{Architecture, Config as ImageConfig, ConfigFile, Os, Rootfs};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -84,7 +84,7 @@ fn provider(cache: &Path) -> OciRuntimeProvider {
 /// Realizes `source` through one provider, as a Waking would.
 fn realize(
     provider: &OciRuntimeProvider,
-    graph: &ValidatedRitual,
+    graph: &ValidatedConsumerRitual,
 ) -> Result<<OciRuntimeProvider as RuntimeProvider>::Realization, ProviderRefusal> {
     provider.realize(&authority(provider, graph))
 }
@@ -160,7 +160,7 @@ fn not_one_registry_request_precedes_the_durable_resolution() {
 
     let graph = sourced_graph(&registry.reference("v1"));
     let request = ResolutionRequest::new(
-        effective_runtime(&graph, &name("only")).expect("declared Summon"),
+        effective_runtime(graph.ritual(), &name("only")).expect("declared Summon"),
         ExecutionContinuationId::generate(),
         ExecutorInstanceId::generate(),
     );
@@ -429,7 +429,7 @@ fn a_mutable_tag_may_resolve_differently_and_both_results_are_retained() {
 
     let first = registry.publish_image(Some("latest"), vec![layer(&[("bin/tool", b"AAA")])]);
     let graph = sourced_graph(&registry.reference("latest"));
-    let runtime = effective_runtime(&graph, &name("only")).expect("declared Summon");
+    let runtime = effective_runtime(graph.ritual(), &name("only")).expect("declared Summon");
     let request = ResolutionRequest::new(
         runtime,
         ExecutionContinuationId::generate(),
@@ -523,7 +523,7 @@ fn a_provider_failure_records_a_failed_result_and_no_waking() {
     registry.publish_image(Some("v1"), vec![layer(&[("bin/tool", b"only")])]);
 
     let graph = sourced_graph(&registry.reference("v1"));
-    let runtime = effective_runtime(&graph, &name("only")).expect("declared Summon");
+    let runtime = effective_runtime(graph.ritual(), &name("only")).expect("declared Summon");
     let request = ResolutionRequest::new(
         runtime,
         ExecutionContinuationId::generate(),
@@ -793,7 +793,7 @@ fn no_credential_text_reaches_any_durable_record() {
     registry.publish_image(Some("v1"), vec![layer(&[("bin/tool", b"only")])]);
 
     let graph = sourced_graph(&registry.reference("v1"));
-    let runtime = effective_runtime(&graph, &name("only")).expect("declared Summon");
+    let runtime = effective_runtime(graph.ritual(), &name("only")).expect("declared Summon");
     let request = ResolutionRequest::new(
         runtime,
         ExecutionContinuationId::generate(),
@@ -1152,7 +1152,7 @@ fn a_released_materialization_is_rebuilt_from_cached_blobs_and_repulled_when_the
         &records,
         &provider,
         &ResolutionRequest::new(
-            effective_runtime(&graph, &name("only")).expect("declared Summon"),
+            effective_runtime(graph.ritual(), &name("only")).expect("declared Summon"),
             ExecutionContinuationId::generate(),
             ExecutorInstanceId::generate(),
         ),

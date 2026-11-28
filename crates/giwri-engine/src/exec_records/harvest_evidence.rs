@@ -165,7 +165,7 @@ impl HarvestedValue {
 /// than a field nobody can write.
 ///
 /// The default retains for every disposition, and that is not laxity: an
-/// `evidence-from` binding routed on `execution_failed` or `contract_failed`
+/// `evidence-from` binding of a consumer admitted on `execution_failed` or `contract_failed`
 /// has nothing to bind unless the failing attempt's eligible state was kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EvidenceRetention {

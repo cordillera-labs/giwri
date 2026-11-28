@@ -121,7 +121,7 @@ use crate::secret_resolution::{
 };
 use giwri_domain::{ClockQuality, ExecutionContinuationId, ExecutorInstanceId};
 use giwri_grammar::Name;
-use giwri_ritual::{ValidatedRitual, effective_runtime};
+use giwri_ritual::{ValidatedConsumerRitual, effective_runtime};
 use giwri_sandbox::{NetworkAuthority, RuntimeProjection, SandboxSpec};
 use giwri_store::{
     ContentStore, LocalObjectStore, MemoryRecordRegistry, PhysicalObjectStore, RecordRegistry,
@@ -191,9 +191,9 @@ impl SecretSource for Vault {
 /// §11's graph, Nix-shaped: the three Runtimes
 /// `docs/runtime-environment-and-secret-semantics.md` §12 separates, all
 /// realized from one installable, differing only in the authority they carry.
-fn separated_graph() -> ValidatedRitual {
+fn separated_graph() -> ValidatedConsumerRitual {
     ritual(&format!(
-        "giwri_schema = \"0.5.1\"\n\
+        "giwri_schema = \"0.6.0\"\n\
          [ritual]\nname = \"nix-least-authority\"\ndefault-runtime = \"offline-test\"\n\
          entries = [\"agent\", \"offline-test\", \"publish\"]\n\
          [ritual.runtime.agent]\n\
@@ -219,12 +219,12 @@ fn spec_of<P: PhysicalObjectStore, R: RecordRegistry>(
     content: &ContentStore<P>,
     registry: &R,
     provider: &NixRuntimeProvider,
-    graph: &ValidatedRitual,
+    graph: &ValidatedConsumerRitual,
     summon_name: &Name,
     root: &Path,
     vault: &Vault,
 ) -> SandboxSpec {
-    let runtime = effective_runtime(graph, summon_name).expect("declared Summon");
+    let runtime = effective_runtime(graph.ritual(), summon_name).expect("declared Summon");
     let realization = provider
         .realize(&authority_for(provider, graph, summon_name))
         .expect("the installable realizes");
@@ -485,7 +485,7 @@ fn cache_credentials_the_nix_child_really_read_reach_no_payload_surface() {
     let host = AuthenticatedHost::stating(CACHE_CREDENTIAL);
     let graph = separated_graph();
     let summon_name = name("agent");
-    let runtime = effective_runtime(&graph, &summon_name).expect("declared Summon");
+    let runtime = effective_runtime(graph.ritual(), &summon_name).expect("declared Summon");
     let content = ContentStore::new(
         LocalObjectStore::create(&host.engine.path().join("content"))
             .expect("a writable engine root"),
@@ -681,7 +681,7 @@ fn a_cache_url_nix_echoes_while_refusing_reaches_no_refusal_detail_or_durable_re
     );
     let graph = separated_graph();
     let summon_name = name("agent");
-    let runtime = effective_runtime(&graph, &summon_name).expect("declared Summon");
+    let runtime = effective_runtime(graph.ritual(), &summon_name).expect("declared Summon");
     let content = ContentStore::new(
         LocalObjectStore::create(&engine.path().join("content")).expect("a writable engine root"),
     );
@@ -772,7 +772,7 @@ fn the_specification_carries_no_unrelated_store_path_or_engine_private_location(
     let graph = separated_graph();
     let provider = provider(&nix);
     let summon_name = name("offline-test");
-    let runtime = effective_runtime(&graph, &summon_name).expect("declared Summon");
+    let runtime = effective_runtime(graph.ritual(), &summon_name).expect("declared Summon");
     let engine = workspace();
 
     let realization = provider

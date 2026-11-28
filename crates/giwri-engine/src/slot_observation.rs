@@ -38,7 +38,7 @@
 //! # Absent is not unreadable
 //!
 //! A slot whose path is not there is [`SlotFailure::Missing`] — an ordinary
-//! contract outcome the workflow may route. A slot whose path is there and
+//! contract outcome a consumer may declare. A slot whose path is there and
 //! cannot be read is not: the engine failed to observe, which is
 //! infrastructure, and [`SlotObservationError`] carries it out rather than
 //! letting it masquerade as a declared output the workflow simply did not
@@ -874,7 +874,7 @@ mod tests {
     }
 
     /// The load-bearing independence rule: one slot failing never stops
-    /// another from yielding the candidate a failure route will bind.
+    /// another from yielding the candidate a consumer of the failure will bind.
     #[test]
     fn one_slots_failure_leaves_every_other_slots_candidate_intact() {
         let scratch = tempfile::tempdir().unwrap();
@@ -907,7 +907,7 @@ mod tests {
     }
 
     /// A path that is there and cannot be read is the engine's failure, never
-    /// a contract outcome the workflow could route.
+    /// a contract outcome a consumer could declare.
     #[test]
     fn an_unreadable_declared_path_is_infrastructure_rather_than_a_contract_outcome() {
         let scratch = tempfile::tempdir().unwrap();

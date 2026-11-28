@@ -27,8 +27,10 @@ use giwri_domain::{
     ActivationId, ClockQuality, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind,
     WakingId,
 };
-use giwri_grammar::{BindingKind, Name, RitualDocument, RuntimeDefinition, Summon, ViewPath};
-use giwri_ritual::ValidatedRitual;
+use giwri_grammar::{
+    BindingKind, ConsumerRitualDocument, ConsumerSummon, Name, RuntimeDefinition, ViewPath,
+};
+use giwri_ritual::ValidatedConsumerRitual;
 use giwri_sandbox::Unsandboxed;
 use giwri_store::{
     CrashProject, DurabilityObservation, DurabilityPoint, InterruptedAt, OpenProject, Promised,
@@ -135,19 +137,19 @@ impl Project {
     }
 }
 
-pub(crate) fn ritual(body: &str) -> ValidatedRitual {
+pub(crate) fn ritual(body: &str) -> ValidatedConsumerRitual {
     let document = format!(
-        "giwri_schema = \"0.5.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+        "giwri_schema = \"0.6.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
          [ritual.summon.build]\n{body}"
     );
-    let parsed = RitualDocument::parse(&document)
+    let parsed = ConsumerRitualDocument::parse(&document)
         .expect("the document parses")
         .ritual;
-    ValidatedRitual::validate(parsed).expect("the fixture is a valid graph")
+    ValidatedConsumerRitual::validate(parsed).expect("the fixture is a valid graph")
 }
 
 /// The Summon this fixture declares.
-pub(crate) fn summon(body: &str) -> Summon {
+pub(crate) fn summon(body: &str) -> ConsumerSummon {
     ritual(body).ritual().summons[&name("build")].clone()
 }
 

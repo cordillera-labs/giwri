@@ -39,7 +39,6 @@
 //! input_conflicted  input_conflicted        {"bindings": [{"from":…,"target":…}]}
 //! abandoned         ambiguous_retry_unsafe  null
 //! abandoned         retry_limit_exhausted   null
-//! skipped           upstream_not_activated  null
 //! execution_failed  secret_unresolved       null      <- added by M2.1
 //! ```
 //!
@@ -460,15 +459,6 @@ impl DispositionDetail {
         }
     }
 
-    /// A Summon-produced incoming edge was decided as not activated.
-    #[must_use]
-    pub const fn upstream_not_activated() -> Self {
-        Self {
-            code: DetailCode::UpstreamNotActivated,
-            evidence: TerminalEvidence::Absent,
-        }
-    }
-
     #[must_use]
     pub const fn code(&self) -> DetailCode {
         self.code
@@ -626,7 +616,7 @@ impl SecretUnavailableFromFailure for SecretUnavailable {
 }
 
 impl PreLaunchFailure {
-    /// The closed cause and subtype persisted for route predicates.
+    /// The closed cause and subtype persisted for consumer attempt tests.
     #[must_use]
     pub fn reason(&self) -> PreLaunchReason {
         match self {
@@ -819,16 +809,16 @@ impl RecordedAttempt {
     /// Evaluate one authored physical-attempt predicate. A historical
     /// pre-launch record lacking a typed cause satisfies none of them.
     #[must_use]
-    pub fn matches(self, predicate: giwri_grammar::RouteAttempt) -> bool {
+    pub fn matches(self, predicate: giwri_grammar::AttemptTest) -> bool {
         match (self, predicate) {
-            (Self::Exited(actual), giwri_grammar::RouteAttempt::Exited(expected))
-            | (Self::Signalled(actual), giwri_grammar::RouteAttempt::Signalled(expected)) => {
+            (Self::Exited(actual), giwri_grammar::AttemptTest::Exited(expected))
+            | (Self::Signalled(actual), giwri_grammar::AttemptTest::Signalled(expected)) => {
                 actual == expected
             }
-            (Self::TimedOut(_), giwri_grammar::RouteAttempt::TimedOut) => true,
+            (Self::TimedOut(_), giwri_grammar::AttemptTest::TimedOut) => true,
             (
                 Self::NeverLaunched(Some(reason)),
-                giwri_grammar::RouteAttempt::NeverLaunched(predicate),
+                giwri_grammar::AttemptTest::NeverLaunched(predicate),
             ) => predicate.matches(reason),
             _ => false,
         }
@@ -1033,7 +1023,7 @@ impl fmt::Display for TerminalClassification {
 /// never ran, was killed, timed out, or chose a non-zero status has already
 /// failed physically, and asking its contract would be asking a question its
 /// outcome makes meaningless — the slots are still *observed*, because
-/// per-slot candidates are evidence a failure route may bind, but they do not
+/// per-slot candidates are evidence a consumer of the failure may bind, but they do not
 /// classify. Only a process that ran to a zero exit reaches the contract, and
 /// there the first unsatisfied slot in canonical order decides.
 #[must_use]
@@ -1162,10 +1152,10 @@ mod tests {
             fact,
             RecordedAttempt::NeverLaunched(Some(PreLaunchReason::SandboxRefused))
         );
-        assert!(fact.matches(giwri_grammar::RouteAttempt::NeverLaunched(
+        assert!(fact.matches(giwri_grammar::AttemptTest::NeverLaunched(
             giwri_grammar::PreLaunchMatch::SandboxRefused
         )));
-        assert!(!fact.matches(giwri_grammar::RouteAttempt::NeverLaunched(
+        assert!(!fact.matches(giwri_grammar::AttemptTest::NeverLaunched(
             giwri_grammar::PreLaunchMatch::SandboxSpawnFailed
         )));
         let legacy = outcome("never_launched", CanonicalJson::string("historical prose"));
@@ -1174,7 +1164,7 @@ mod tests {
             Ok(RecordedAttempt::NeverLaunched(None))
         );
         assert!(!RecordedAttempt::NeverLaunched(None).matches(
-            giwri_grammar::RouteAttempt::NeverLaunched(
+            giwri_grammar::AttemptTest::NeverLaunched(
                 giwri_grammar::PreLaunchMatch::SandboxRefused
             )
         ));
@@ -1182,13 +1172,13 @@ mod tests {
         assert!(
             RecordedAttempt::decode(&exited.to_canonical_value())
                 .unwrap()
-                .matches(giwri_grammar::RouteAttempt::Exited(2))
+                .matches(giwri_grammar::AttemptTest::Exited(2))
         );
         let signalled = AttemptOutcome::Ended(TerminalOutcome::Signalled { signal: 9 });
         assert!(
             RecordedAttempt::decode(&signalled.to_canonical_value())
                 .unwrap()
-                .matches(giwri_grammar::RouteAttempt::Signalled(9))
+                .matches(giwri_grammar::AttemptTest::Signalled(9))
         );
         let timed_out = AttemptOutcome::Ended(TerminalOutcome::TimedOut {
             limit: Duration::from_millis(37),
@@ -1196,7 +1186,7 @@ mod tests {
         assert!(
             RecordedAttempt::decode(&timed_out.to_canonical_value())
                 .unwrap()
-                .matches(giwri_grammar::RouteAttempt::TimedOut)
+                .matches(giwri_grammar::AttemptTest::TimedOut)
         );
     }
 
@@ -1354,12 +1344,6 @@ mod tests {
                 Disposition::Abandoned,
                 EvidenceShape::Absent,
             ),
-            (
-                DetailCode::UpstreamNotActivated,
-                "upstream_not_activated",
-                Disposition::Skipped,
-                EvidenceShape::Absent,
-            ),
             // Registered by M2.1 R6, additively and at the end: widening the
             // registry is an additive schema change, and reordering the codes
             // this build already listed would not be.
@@ -1509,7 +1493,6 @@ mod tests {
             DispositionDetail::input_conflicted(vec![ConflictBinding::new("build.out", "/app")]),
             DispositionDetail::ambiguous_retry_unsafe(),
             DispositionDetail::retry_limit_exhausted(),
-            DispositionDetail::upstream_not_activated(),
             DispositionDetail::secret_unresolved(),
             DispositionDetail::stdio_capture_limit_exceeded(),
             DispositionDetail::capture_unenforceable(),

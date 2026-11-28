@@ -21,8 +21,8 @@ use giwri_engine::{
     ActivationPlan, BoundScope, CopyMechanism, Executor, GroupArbiter, GroupStopKey,
     MaterializationCache, MaterializationSource, MemberGate, StagedOutcome, ViewSpec,
 };
-use giwri_grammar::{BindingKind, Name, RitualDocument, ViewPath};
-use giwri_ritual::{ValidatedRitual, effective_runtime};
+use giwri_grammar::{BindingKind, ConsumerRitualDocument, Name, ViewPath};
+use giwri_ritual::{ValidatedConsumerRitual, effective_runtime};
 use giwri_sandbox::{Availability, LinuxNamespaceSandbox, STOP_REQUEST_GRACE, probe};
 use giwri_store::{
     AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry, RecordRegistry,
@@ -86,7 +86,7 @@ fn a_running_sandboxed_member_whose_stop_wins_is_cancelled_and_publishes_nothing
         println!("SKIPPED: this host has no static busybox to run inside the sandbox");
         return;
     };
-    let document = "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\n\
+    let document = "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\n\
         default-runtime = \"local\"\nname = \"r\"\nentries = [\"slow\"]\n\
         [ritual.summon.slow]\n\
         command = [\"/bin/busybox\", \"sh\", \"-c\", \"printf partial > /dist/report.txt; \
@@ -94,9 +94,13 @@ fn a_running_sandboxed_member_whose_stop_wins_is_cancelled_and_publishes_nothing
         while : ; do /bin/busybox sleep 0.05 ; done\"]\n\
         slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n";
     let ritual =
-        ValidatedRitual::validate(RitualDocument::parse(document).unwrap().ritual).unwrap();
+        ValidatedConsumerRitual::validate(ConsumerRitualDocument::parse(document).unwrap().ritual)
+            .unwrap();
     let summon = ritual.ritual().summons[&name("slow")].clone();
-    let definition = ritual.runtime(&name("slow")).unwrap().clone();
+    let definition = effective_runtime(ritual.ritual(), &name("slow"))
+        .unwrap()
+        .definition()
+        .clone();
     let activation = ActivationId::generate();
     let store = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
     let busybox = store
@@ -123,7 +127,7 @@ fn a_running_sandboxed_member_whose_stop_wins_is_cancelled_and_publishes_nothing
             BoundScope::fresh(BindingKind::Create, ViewPath::new("/dist").unwrap()),
         ]),
     );
-    let runtime = effective_runtime(&ritual, &name("slow")).unwrap();
+    let runtime = effective_runtime(ritual.ritual(), &name("slow")).unwrap();
 
     let project = scratch.path().join("project");
     std::fs::create_dir_all(&project).unwrap();

@@ -45,8 +45,8 @@ use giwri_domain::{
     ActivationId, ContentDigest, ExecutionContinuationId, RecordId, RecordKind, WakingId,
 };
 use giwri_grammar::{
-    AmbiguousRetry, AuthoredDuration, Capability, DiagnosticCapture, Name, ReusePolicy,
-    RuntimeDefinition, SecretRequirement, SlotRef, StreamName, Summon, SummonSlot,
+    AmbiguousRetry, AuthoredDuration, Capability, ConsumerSummon, DiagnosticCapture, Name,
+    ReusePolicy, RuntimeDefinition, SecretRequirement, StreamName, SummonSlot,
 };
 use giwri_sandbox::{CaptureMode, SandboxKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -246,7 +246,6 @@ pub struct ActivationPlan {
     secrets: Vec<SecretRequirement>,
     ambiguous_retry: AmbiguousRetry,
     diagnostic_capture: DiagnosticCapture,
-    stdin: Option<SlotRef>,
     stdin_value: Option<ContentDigest>,
     reuse: ReusePolicy,
     ceiling: Option<AuthoredDuration>,
@@ -353,7 +352,7 @@ impl ActivationPlan {
     ///
     /// Every derived value is derived *here*, once, through the definition
     /// layer's own accessors: the effective `ambiguous_retry` comes from
-    /// [`Summon::effective_ambiguous_retry`] rather than from a second copy of
+    /// [`ConsumerSummon::effective_ambiguous_retry`] rather than from a second copy of
     /// that rule, and the reuse policy and ceiling are read rather than
     /// guessed.
     #[must_use]
@@ -369,7 +368,7 @@ impl ActivationPlan {
         activation: ActivationId,
         continuation: ExecutionContinuationId,
         summon_name: Name,
-        summon: &Summon,
+        summon: &ConsumerSummon,
         runtime: &RuntimeDefinition,
         ritual_capture: Option<DiagnosticCapture>,
         resolved_inputs: RecordId,
@@ -388,7 +387,6 @@ impl ActivationPlan {
             secrets: runtime.secrets.clone(),
             ambiguous_retry: summon.effective_ambiguous_retry(runtime),
             diagnostic_capture: summon.effective_diagnostic_capture(ritual_capture, runtime),
-            stdin: summon.stdin.clone(),
             stdin_value: None,
             reuse: summon.reuse.unwrap_or_default(),
             ceiling: summon.timeout,
@@ -556,20 +554,13 @@ impl ActivationPlan {
         self.diagnostic_capture
     }
 
-    /// The producer slot whose immutable file value this payload reads on its
-    /// standard input, absent for a payload whose standard input is empty.
-    #[must_use]
-    pub const fn stdin(&self) -> Option<&SlotRef> {
-        self.stdin.as_ref()
-    }
-
     /// The same plan, whose payload reads `value` on its standard input.
     ///
     /// A builder step because the *declaration* is a fact of the Summon and the
     /// *value* is a fact of the resolved input set: the plan is built from the
     /// document and told the resolution, rather than resolving one itself.
-    /// Nothing here re-derives which slot was named — the caller resolved the
-    /// reference this plan already carries.
+    /// Nothing here re-derives which value was named — the caller resolved
+    /// the Summon's declared `stdin` source.
     #[must_use]
     pub const fn reading(mut self, value: ContentDigest) -> Self {
         self.stdin_value = Some(value);
@@ -647,31 +638,34 @@ impl ActivationPlan {
 mod tests {
     use super::*;
     use crate::view_assembly::BoundScope;
-    use giwri_grammar::{BindingKind, RitualDocument, RuntimeDefinition, ViewPath};
-    use giwri_ritual::ValidatedRitual;
+    use giwri_grammar::{
+        BindingKind, ConsumerRitual, ConsumerRitualDocument, RuntimeDefinition, ViewPath,
+    };
+    use giwri_ritual::ValidatedConsumerRitual;
 
-    fn fixture(body: &str) -> ValidatedRitual {
+    fn fixture(body: &str) -> ConsumerRitual {
         let document = format!(
-            "giwri_schema = \"0.5.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net = {{ capabilities = [\"network\"], env = {{ GIWRI_AGENT = \"one\" }} }}\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.6.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net = {{ capabilities = [\"network\"], env = {{ GIWRI_AGENT = \"one\" }} }}\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
         );
-        let ritual = RitualDocument::parse(&document)
+        let ritual = ConsumerRitualDocument::parse(&document)
             .expect("the document parses")
             .ritual;
-        ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
+        ValidatedConsumerRitual::validate(ritual.clone()).expect("the fixture is a valid Ritual");
+        ritual
     }
 
     /// The Summon this fixture declares.
-    fn summon(body: &str) -> Summon {
-        fixture(body).ritual().summons[&Name::new("build").unwrap()].clone()
+    fn summon(body: &str) -> ConsumerSummon {
+        fixture(body).summons[&Name::new("build").unwrap()].clone()
     }
 
     /// The Runtime that Summon selects, resolved by the same graph rule
     /// execution uses rather than by a second copy of it.
     fn runtime_of(body: &str) -> RuntimeDefinition {
-        fixture(body)
-            .runtime(&Name::new("build").unwrap())
+        giwri_ritual::effective_runtime(&fixture(body), &Name::new("build").unwrap())
             .expect("every declared Summon resolves to one Runtime")
+            .definition()
             .clone()
     }
 
@@ -914,14 +908,13 @@ mod tests {
     fn a_plan_resolves_its_stdio_declaration_and_its_retention_policy_once() {
         let bare = plan("");
         assert_eq!(bare.diagnostic_capture(), DiagnosticCapture::Retain);
-        assert_eq!(bare.stdin(), None);
         assert_eq!(bare.stdin_value(), None);
 
         // The plan is built from the Summon rather than from a graph, so the
         // declaration is read straight off one that names a producer this
         // fixture's single Summon has no reason to declare.
-        let summon = giwri_grammar::RitualDocument::parse(
-            "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\n\
+        let summon = ConsumerRitualDocument::parse(
+            "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n\
              diagnostic_capture = \"discard\"\nstdin = { from = \"produce.value\" }\n",
@@ -941,10 +934,6 @@ mod tests {
             ViewSpec::new(Vec::new()),
         );
         assert_eq!(declared.diagnostic_capture(), DiagnosticCapture::Discard);
-        assert_eq!(
-            declared.stdin().map(ToString::to_string),
-            Some("produce.value".to_owned())
-        );
 
         let value = giwri_domain::ContentDigest::compute(
             giwri_domain::DigestDomain::FileContent,

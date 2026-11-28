@@ -56,7 +56,7 @@ use giwri_domain::{
     RecordId, RecordKind,
 };
 use giwri_grammar::Name;
-use giwri_ritual::{ValidatedRitual, effective_runtime};
+use giwri_ritual::{ValidatedConsumerRitual, effective_runtime};
 use giwri_sandbox::{NetworkAuthority, SecretDelivery as SandboxSecretDelivery, Writability};
 use giwri_store::{
     AssumedDurable, ContentStore, LocalObjectStore, MemoryObjectStore, MemoryRecordRegistry,
@@ -81,13 +81,13 @@ fn provider(nix: &Arc<ScriptedNix>) -> NixRuntimeProvider {
 }
 
 /// A Ritual pinning a Nix-sourced Runtime.
-fn graph() -> ValidatedRitual {
+fn graph() -> ValidatedConsumerRitual {
     nix_sourced_graph(INSTALLABLE)
 }
 
-fn request(graph: &ValidatedRitual) -> ResolutionRequest<'_> {
+fn request(graph: &ValidatedConsumerRitual) -> ResolutionRequest<'_> {
     ResolutionRequest::new(
-        effective_runtime(graph, &name("only")).expect("declared Summon"),
+        effective_runtime(graph.ritual(), &name("only")).expect("declared Summon"),
         ExecutionContinuationId::generate(),
         ExecutorInstanceId::generate(),
     )
@@ -1210,7 +1210,7 @@ fn a_store_shaped_realization_leaves_the_workflows_writable_state_and_harvest_un
         .summons
         .get(&summon_name)
         .expect("the summon is declared");
-    let runtime = effective_runtime(&graph, &summon_name).expect("declared Summon");
+    let runtime = effective_runtime(graph.ritual(), &summon_name).expect("declared Summon");
     let plan = ActivationPlan::of_summon(
         ActivationId::generate(),
         ExecutionContinuationId::generate(),
@@ -1274,9 +1274,9 @@ fn a_store_shaped_realization_leaves_the_workflows_writable_state_and_harvest_un
 /// The two Runtimes N4's least-authority half separates, both Nix-sourced and
 /// both realized from the same installable: what differs between them is the
 /// authority they carry, which is the whole of what is being measured.
-fn separated_graph() -> ValidatedRitual {
+fn separated_graph() -> ValidatedConsumerRitual {
     crate::hermetic_provider::tests::graph(&format!(
-        "giwri_schema = \"0.5.1\"\n\
+        "giwri_schema = \"0.6.0\"\n\
          [ritual]\nname = \"nix-authority\"\ndefault-runtime = \"offline\"\n\
          entries = [\"agent\", \"offline\"]\n\
          [ritual.runtime.agent]\n\
@@ -1388,7 +1388,7 @@ fn no_ambient_engine_environment_reaches_a_nix_backed_payload() {
     let graph = separated_graph();
     let provider = provider(&nix);
     let summon_name = name("agent");
-    let runtime = effective_runtime(&graph, &summon_name).expect("declared Summon");
+    let runtime = effective_runtime(graph.ritual(), &summon_name).expect("declared Summon");
     let realization = provider
         .realize(&authority_for(&provider, &graph, &summon_name))
         .expect("the installable realizes");
@@ -1473,7 +1473,7 @@ fn provider_acquisition_network_is_independent_of_the_payloads_network_authority
             asked.iter().any(|invocation| invocation.contains("build")),
             "the substituting command really ran: {asked:?}"
         );
-        let runtime = effective_runtime(&graph, &summon_name).expect("declared Summon");
+        let runtime = effective_runtime(graph.ritual(), &summon_name).expect("declared Summon");
         let environment = EffectiveEnvironment::compose(
             &provider_default(&realization),
             &runtime.definition().env,
@@ -1552,7 +1552,7 @@ fn a_delivered_secret_reaches_the_payload_and_no_durable_record_of_the_realizati
     );
     let records = MemoryRecordRegistry::new();
     let summon_name = name("agent");
-    let runtime = effective_runtime(&graph, &summon_name).expect("declared Summon");
+    let runtime = effective_runtime(graph.ritual(), &summon_name).expect("declared Summon");
 
     let obtained = resolve_runtime(
         &content,

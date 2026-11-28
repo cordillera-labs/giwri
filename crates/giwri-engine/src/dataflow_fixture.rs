@@ -18,7 +18,7 @@ use giwri_store::{
 
 use crate::input_conflict::InputConflictFact;
 use crate::input_resolution::{
-    PredecessorValue, Resolution, ResolvedInputSet, RoutedInput, resolve_inputs,
+    BoundInput, PredecessorValue, Resolution, ResolvedInputSet, resolve_inputs,
 };
 use crate::projection::{Coherence, ImmutableValue, Overlap, Projection, compose};
 
@@ -130,18 +130,18 @@ pub(crate) fn provenance() -> RecordId {
 }
 
 /// One binding paired with the value a fresh predecessor supplies for it.
-pub(crate) fn routed(slot: &str, target: &str, value: ImmutableValue) -> RoutedInput {
-    routed_from(provenance(), slot, target, value)
+pub(crate) fn bound(slot: &str, target: &str, value: ImmutableValue) -> BoundInput {
+    bound_from(provenance(), slot, target, value)
 }
 
 /// The same, with the predecessor's recorded identity pinned by the caller.
-pub(crate) fn routed_from(
+pub(crate) fn bound_from(
     provenance: RecordId,
     slot: &str,
     target: &str,
     value: ImmutableValue,
-) -> RoutedInput {
-    RoutedInput::new(
+) -> BoundInput {
+    BoundInput::new(
         binding(slot, target, ValueSource::Resolution),
         PredecessorValue::new(ValueSource::Resolution, provenance, name(slot), value)
             .expect("a resolution value"),
@@ -149,14 +149,14 @@ pub(crate) fn routed_from(
     .expect("the binding declares exactly this value")
 }
 
-fn resolve<P: PhysicalObjectStore>(store: &ContentStore<P>, routed: &[RoutedInput]) -> Resolution {
+fn resolve<P: PhysicalObjectStore>(store: &ContentStore<P>, routed: &[BoundInput]) -> Resolution {
     resolve_inputs(store, ActivationId::generate(), routed, None).expect("the store answers")
 }
 
 /// The set a resolution produces, or `None` when it conflicted instead.
 pub(crate) fn coherent<P: PhysicalObjectStore>(
     store: &ContentStore<P>,
-    routed: &[RoutedInput],
+    routed: &[BoundInput],
 ) -> Option<ResolvedInputSet> {
     reading(store, routed, None)
 }
@@ -164,7 +164,7 @@ pub(crate) fn coherent<P: PhysicalObjectStore>(
 /// The same, additionally resolving one payload standard input.
 pub(crate) fn reading<P: PhysicalObjectStore>(
     store: &ContentStore<P>,
-    routed: &[RoutedInput],
+    routed: &[BoundInput],
     stdin: Option<crate::input_resolution::ResolvedStdin>,
 ) -> Option<ResolvedInputSet> {
     reading_at(store, ActivationId::generate(), routed, stdin)
@@ -175,7 +175,7 @@ pub(crate) fn reading<P: PhysicalObjectStore>(
 pub(crate) fn coherent_at<P: PhysicalObjectStore>(
     store: &ContentStore<P>,
     activation: ActivationId,
-    routed: &[RoutedInput],
+    routed: &[BoundInput],
 ) -> Option<ResolvedInputSet> {
     reading_at(store, activation, routed, None)
 }
@@ -185,7 +185,7 @@ pub(crate) fn coherent_at<P: PhysicalObjectStore>(
 pub(crate) fn reading_at<P: PhysicalObjectStore>(
     store: &ContentStore<P>,
     activation: ActivationId,
-    routed: &[RoutedInput],
+    routed: &[BoundInput],
     stdin: Option<crate::input_resolution::ResolvedStdin>,
 ) -> Option<ResolvedInputSet> {
     resolve_inputs(store, activation, routed, stdin)
@@ -196,7 +196,7 @@ pub(crate) fn reading_at<P: PhysicalObjectStore>(
 /// The fact a resolution produces, or `None` when it cohered instead.
 pub(crate) fn conflicted<P: PhysicalObjectStore>(
     store: &ContentStore<P>,
-    routed: &[RoutedInput],
+    routed: &[BoundInput],
 ) -> Option<InputConflictFact> {
     match resolve(store, routed) {
         Resolution::Conflicted(fact) => Some(fact),
@@ -215,8 +215,8 @@ pub(crate) fn simple_conflict<P: PhysicalObjectStore>(
     conflicted(
         store,
         &[
-            routed("workspace", "/app", tree_value(workspace)),
-            routed("config", "/app/config.json", file_value(other)),
+            bound("workspace", "/app", tree_value(workspace)),
+            bound("config", "/app/config.json", file_value(other)),
         ],
     )
     .expect("a narrow value the broad tree contradicts")

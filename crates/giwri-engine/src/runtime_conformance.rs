@@ -82,7 +82,6 @@ use crate::runtime_resolution::{
     HeldRuntimes, ProviderOperation, ProviderOperationState, ResolutionRequest,
     provider_operations, record_runtime_resolution,
 };
-use crate::scheduler::{ActivationDecider, traverse};
 use crate::secret_resolution::{SecretAuthority, SecretSource, SecretUnresolved, SecretValue};
 use crate::terminal::AttemptAuthority;
 use crate::view_assembly::{BoundScope, ViewSpec};
@@ -91,8 +90,8 @@ use giwri_domain::{
     ActivationId, ClockQuality, ContentDigest, ExecutionContinuationId, ExecutorInstanceId,
     ObservationTimestamp, RecordId, RecordKind,
 };
-use giwri_grammar::{Disposition, Name, RitualDocument};
-use giwri_ritual::{ValidatedRitual, effective_runtime, runtime_definition_identity};
+use giwri_grammar::{ConsumerRitualDocument, Disposition, Name};
+use giwri_ritual::{ValidatedConsumerRitual, effective_runtime, runtime_definition_identity};
 use giwri_sandbox::{
     NetworkAuthority, Sandbox, SandboxError, SandboxHandle, SandboxKind, SandboxSpec, Unsandboxed,
 };
@@ -128,7 +127,7 @@ fn payload(slot: &str) -> String {
 }
 
 /// The §12 graph itself.
-fn specimen_graph() -> ValidatedRitual {
+fn specimen_graph() -> ValidatedConsumerRitual {
     graph_with_repair(&payload("dist/patch"))
 }
 
@@ -139,9 +138,9 @@ fn specimen_graph() -> ValidatedRitual {
 /// ones. That is what lets the resumed-run specimen change what a Summon *does*
 /// between two attempts without changing the environment contract it does it
 /// under.
-fn graph_with_repair(repair: &str) -> ValidatedRitual {
+fn graph_with_repair(repair: &str) -> ValidatedConsumerRitual {
     let document = format!(
-        r#"giwri_schema = "0.5.1"
+        r#"giwri_schema = "0.6.0"
 
 [ritual]
 name = "least-authority"
@@ -186,10 +185,10 @@ input = [{{ from = "test.report", target = "/in", access = "read" }}]
         test = payload("out/report"),
         publish = payload("published/receipt"),
     );
-    let ritual = RitualDocument::parse(&document)
+    let ritual = ConsumerRitualDocument::parse(&document)
         .expect("the specimen document parses")
         .ritual;
-    ValidatedRitual::validate(ritual).expect("the specimen is a valid graph")
+    ValidatedConsumerRitual::validate(ritual).expect("the specimen is a valid graph")
 }
 
 fn name(value: &str) -> Name {
@@ -341,11 +340,14 @@ impl Specimen {
         self.crash.opened().expect("the project opens")
     }
 
-    /// Runs the whole graph once, in dependency order, through one continuation.
+    /// Runs the whole graph once, in dependency order, through one
+    /// continuation. Each Summon reads its predecessor's resolved output, so
+    /// a Summon whose producer did not resolve is never admitted and never
+    /// runs.
     fn run_graph(
         &self,
         sandbox: &Recording,
-        graph: &ValidatedRitual,
+        graph: &ValidatedConsumerRitual,
         continuation: ExecutionContinuationId,
     ) -> Run {
         let open = self.opened();
@@ -361,31 +363,33 @@ impl Specimen {
         .resolving_secrets(&vault)
         .clocked(ClockQuality::Synchronized);
 
-        let mut running = Running {
-            executor: &executor,
-            graph,
-            continuation,
+        let mut run = Run {
+            visited: Vec::new(),
             attempts: Vec::new(),
-            skipped: Vec::new(),
         };
-        let traversal = traverse(graph, &BTreeSet::new(), &mut running)
-            .expect("the specimen graph runs to completion");
-        Run {
-            visited: traversal
-                .visits()
-                .iter()
-                .map(|visit| (visit.summon().to_string(), visit.disposition()))
-                .collect(),
-            attempts: running.attempts,
-            skipped: running.skipped,
+        for summon in ["repair", "test", "publish"].map(name) {
+            let plan = plan_for(graph, &summon, ActivationId::generate(), continuation);
+            let runtime = effective_runtime(graph.ritual(), &summon)
+                .expect("every declared Summon selects one Runtime");
+            let attempt = executor
+                .execute(&plan, runtime)
+                .expect("every specimen attempt reaches a known outcome")
+                .expect_attempted();
+            let disposition = attempt.disposition();
+            run.visited.push((summon.to_string(), disposition));
+            run.attempts.push(attempt);
+            if disposition != Disposition::Resolved {
+                break;
+            }
         }
+        run
     }
 
     /// Runs exactly the one attempt `plan` describes, alone.
     fn run_attempt(
         &self,
         sandbox: &Recording,
-        graph: &ValidatedRitual,
+        graph: &ValidatedConsumerRitual,
         plan: &ActivationPlan,
     ) -> Attempt {
         let open = self.opened();
@@ -403,18 +407,18 @@ impl Specimen {
         executor
             .execute(
                 plan,
-                effective_runtime(graph, plan.summon()).expect("the Summon selects one Runtime"),
+                effective_runtime(graph.ritual(), plan.summon())
+                    .expect("the Summon selects one Runtime"),
             )
             .expect("the attempt reached a known outcome")
             .expect_attempted()
     }
 }
 
-/// What one traversal of the specimen graph came to.
+/// What one run of the specimen graph came to.
 struct Run {
     visited: Vec<(String, Disposition)>,
     attempts: Vec<Attempt>,
-    skipped: Vec<String>,
 }
 
 impl Run {
@@ -430,7 +434,6 @@ impl Run {
             ],
             "the least-authority graph runs agent, then offline test, then publish"
         );
-        assert_eq!(self.skipped, [] as [std::string::String; 0]);
         self.attempts
     }
 }
@@ -438,7 +441,7 @@ impl Run {
 /// The plan one declared Summon produces, with its declared bindings as the
 /// scopes of its private view.
 fn plan_for(
-    graph: &ValidatedRitual,
+    graph: &ValidatedConsumerRitual,
     summon: &Name,
     activation: ActivationId,
     continuation: ExecutionContinuationId,
@@ -449,7 +452,9 @@ fn plan_for(
         continuation,
         summon.clone(),
         declared,
-        graph.runtime(summon).expect("one pinned Runtime"),
+        effective_runtime(graph.ritual(), summon)
+            .expect("one pinned Runtime")
+            .definition(),
         None,
         RecordId::generate(RecordKind::ResolvedInputSet),
         ViewSpec::new(
@@ -460,48 +465,6 @@ fn plan_for(
                 .collect::<Vec<_>>(),
         ),
     )
-}
-
-/// Runs each visited Activation through the real lifecycle, so the traversal
-/// and the Runtime path are exercised as one.
-struct Running<'engine, S: Sandbox> {
-    executor: &'engine Executor<
-        'engine,
-        giwri_store::LocalObjectStore,
-        giwri_store::DurableRecordRegistry,
-        S,
-    >,
-    graph: &'engine ValidatedRitual,
-    continuation: ExecutionContinuationId,
-    attempts: Vec<Attempt>,
-    skipped: Vec<String>,
-}
-
-impl<S: Sandbox> ActivationDecider for Running<'_, S> {
-    type Error = String;
-
-    fn decide(
-        &mut self,
-        summon: &Name,
-        activation: ActivationId,
-    ) -> Result<Disposition, Self::Error> {
-        let plan = plan_for(self.graph, summon, activation, self.continuation);
-        let runtime = effective_runtime(self.graph, summon)
-            .expect("every declared Summon selects one Runtime");
-        let attempt = self
-            .executor
-            .execute(&plan, runtime)
-            .expect("every specimen attempt reaches a known outcome")
-            .expect_attempted();
-        let disposition = attempt.disposition();
-        self.attempts.push(attempt);
-        Ok(disposition)
-    }
-
-    fn skip(&mut self, summon: &Name, _activation: ActivationId) -> Result<(), Self::Error> {
-        self.skipped.push(summon.to_string());
-        Ok(())
-    }
 }
 
 /// What one payload wrote about the environment it actually ran in.
@@ -888,7 +851,7 @@ fn no_credential_becomes_a_graph_value() {
 }
 
 /// The least-authority claim §12 makes about what *does not* run: when the
-/// agent Summon fails, nothing downstream of it is attempted, so the publishing
+/// agent Summon fails, nothing that reads its output is admitted, so the publishing
 /// credential is never resolved, no publishing Waking exists, and the publishing
 /// Runtime's provider operation was never even authorized.
 #[test]
@@ -900,13 +863,8 @@ fn a_failed_repair_never_reaches_the_publishing_runtime() {
 
     assert_eq!(
         run.visited,
-        [
-            ("repair".to_owned(), Disposition::ExecutionFailed),
-            ("test".to_owned(), Disposition::Skipped),
-            ("publish".to_owned(), Disposition::Skipped),
-        ]
+        [("repair".to_owned(), Disposition::ExecutionFailed)]
     );
-    assert_eq!(run.skipped, ["test".to_owned(), "publish".to_owned()]);
     assert_eq!(run.attempts.len(), 1);
     assert_eq!(
         sandbox.specs().len(),
@@ -919,7 +877,7 @@ fn a_failed_repair_never_reaches_the_publishing_runtime() {
     assert_eq!(
         wakings.keys().collect::<Vec<_>>(),
         ["repair"],
-        "a skipped Summon never had a Waking to skip"
+        "a Summon that was never admitted has no Waking"
     );
     assert_eq!(
         provider_operations(open.content(), open.registry())
@@ -1071,7 +1029,7 @@ fn a_resumed_activation_names_a_later_result_for_the_same_pinned_definition() {
 /// and then one refusal that authorizes no Waking at all.
 fn mutable_provider_history(
     specimen: &Specimen,
-    graph: &ValidatedRitual,
+    graph: &ValidatedConsumerRitual,
     summon: &Name,
     activation: ActivationId,
     continuation: ExecutionContinuationId,
@@ -1086,7 +1044,7 @@ fn mutable_provider_history(
         ],
     );
     let open = specimen.opened();
-    let runtime = effective_runtime(graph, summon).expect("one Runtime");
+    let runtime = effective_runtime(graph.ritual(), summon).expect("one Runtime");
     let request = ResolutionRequest::new(runtime, continuation, executor);
     let mut held = HeldRuntimes::new();
     for _ in 0..2u32 {

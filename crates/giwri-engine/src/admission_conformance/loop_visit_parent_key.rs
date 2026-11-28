@@ -30,5 +30,4 @@ fn same_inner_loop_ordinal_under_distinct_parent_visits_has_distinct_keys() {
     let root = LoopVisitKey::new(scope, Name::new("review").unwrap(), None, 1);
     assert_ne!(root, under_a);
     assert_eq!(root.parent_visit(), None);
-    assert!(!root.is_legacy_unqualified());
 }

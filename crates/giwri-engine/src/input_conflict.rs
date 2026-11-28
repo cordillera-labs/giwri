@@ -472,7 +472,7 @@ impl TerminalDisposition {
     ///
     /// `input_conflicted` is decided while assembling immutable inputs, before
     /// a Waking is authorized, so it is never retryable physical execution.
-    /// `skipped` never ran either. Retry applies to attempts, and these have
+    /// Retry applies to attempts, and it has
     /// none. `cancelled` can be either started or not, so a disposition
     /// alone cannot establish a retryable Waking for it.
     #[must_use]
@@ -485,7 +485,6 @@ impl TerminalDisposition {
             // resolves an Activation with none — so it is not claimed here.
             Disposition::Resolved
             | Disposition::InputConflicted
-            | Disposition::Skipped
             | Disposition::Cancelled
             | Disposition::PublishAmbiguous => false,
         }
@@ -770,8 +769,8 @@ mod tests {
         let other = fixture::file(&store, b"{\"changed\":true}");
         let workspace = fixture::tree(&store, &[("config.json", held)]);
         let routed = [
-            fixture::routed("workspace", "/app", fixture::tree_value(workspace)),
-            fixture::routed("config", "/app/config.json", fixture::file_value(other)),
+            fixture::bound("workspace", "/app", fixture::tree_value(workspace)),
+            fixture::bound("config", "/app/config.json", fixture::file_value(other)),
         ];
         assert_eq!(
             fixture::reading_at(
@@ -860,8 +859,8 @@ mod tests {
 
         let witness_of = |order: [usize; 2]| {
             let routed = [
-                fixture::routed_from(broad, "workspace", "/app", fixture::tree_value(workspace)),
-                fixture::routed_from(
+                fixture::bound_from(broad, "workspace", "/app", fixture::tree_value(workspace)),
+                fixture::bound_from(
                     narrow,
                     "config",
                     "/app/config.json",
@@ -890,8 +889,8 @@ mod tests {
         let different = fixture::conflicted(
             &store,
             &[
-                fixture::routed_from(broad, "workspace", "/app", fixture::tree_value(workspace)),
-                fixture::routed_from(
+                fixture::bound_from(broad, "workspace", "/app", fixture::tree_value(workspace)),
+                fixture::bound_from(
                     narrow,
                     "config",
                     "/app/config.json",
@@ -917,8 +916,8 @@ mod tests {
         let fact = fixture::conflicted(
             &store,
             &[
-                fixture::routed("workspace", "/app", fixture::tree_value(workspace)),
-                fixture::routed("config", "/app/config.json", fixture::file_value(other)),
+                fixture::bound("workspace", "/app", fixture::tree_value(workspace)),
+                fixture::bound("config", "/app/config.json", fixture::file_value(other)),
             ],
         )
         .expect("the narrow value is not what the tree holds");
@@ -945,8 +944,8 @@ mod tests {
         let absent = fixture::conflicted(
             &store,
             &[
-                fixture::routed("workspace", "/app", fixture::tree_value(workspace)),
-                fixture::routed("missing", "/app/absent", fixture::file_value(other)),
+                fixture::bound("workspace", "/app", fixture::tree_value(workspace)),
+                fixture::bound("missing", "/app/absent", fixture::file_value(other)),
             ],
         )
         .expect("the tree has no such path");
@@ -1175,7 +1174,6 @@ mod tests {
             (Disposition::ContractFailed, true),
             (Disposition::InputConflicted, false),
             (Disposition::Abandoned, true),
-            (Disposition::Skipped, false),
             (Disposition::PublishAmbiguous, false),
             (Disposition::Cancelled, false),
         ] {
@@ -1195,7 +1193,7 @@ mod tests {
                     .contains(disposition.key())
             );
         }
-        assert_eq!(Disposition::ALL.len(), 8);
+        assert_eq!(Disposition::ALL.len(), 7);
     }
 
     #[test]
@@ -1369,7 +1367,7 @@ mod tests {
         let owned = TerminalDisposition::new(
             RecordId::generate(RecordKind::TerminalDisposition),
             ActivationId::generate(),
-            Disposition::Skipped,
+            Disposition::Cancelled,
         )
         .in_continuation(continuation);
         let owned_read = TerminalDisposition::decode(&owned.to_canonical_bytes())
@@ -1379,11 +1377,14 @@ mod tests {
         let unknown = TerminalDisposition::new(
             RecordId::generate(RecordKind::TerminalDisposition),
             ActivationId::generate(),
-            Disposition::Skipped,
+            Disposition::Cancelled,
         );
         let tampered = String::from_utf8(unknown.to_canonical_bytes())
             .expect("canonical bytes are UTF-8")
-            .replace(r#""disposition":"skipped""#, r#""disposition":"invented""#);
+            .replace(
+                r#""disposition":"cancelled""#,
+                r#""disposition":"invented""#,
+            );
         assert_eq!(
             TerminalDisposition::decode(tampered.as_bytes()).expect_err("refused"),
             RecordDecodeError::UnreadableValue {

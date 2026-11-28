@@ -50,7 +50,7 @@ pub struct WakingResult {
     elapsed: ObservationDuration,
 }
 
-// clone-accepted: The full durable result and the routing-safe projection expose matching identity accessors; mirroring them lets callers inspect each without converting a projection back into the full record.
+// clone-accepted: The full durable result and the condition-safe projection expose matching identity accessors; mirroring them lets callers inspect each without converting a projection back into the full record.
 impl WakingResult {
     /// The identity domain this family's canonical bodies are digested in.
     pub const DOMAIN: DigestDomain = DigestDomain::WakingResult;
@@ -188,7 +188,7 @@ impl WakingResult {
     /// # Why this exists beside the projections
     ///
     /// [`WakingResultFacts`] and [`WakingResultEvidence`] are *projections*:
-    /// they read the members their own caller routes on and, by construction,
+    /// they read the members their own caller decides on and, by construction,
     /// do not close the body. That is the right shape for a reader that needs
     /// three fields and has no business refusing a body over a fourth — but it
     /// is the wrong shape for the moment history is first trusted. A projection
@@ -342,11 +342,12 @@ impl WakingResult {
     }
 }
 
-/// The closed facts a route may inspect from one authoritative attempt.
-/// Full-body validation runs first, so the classification and attempt agree
-/// with the record's terminal detail before either is used to select edges.
+/// The closed facts a consumer's admission condition may inspect from one
+/// authoritative attempt. Full-body validation runs first, so the
+/// classification and attempt agree with the record's terminal detail before
+/// either decides a condition.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WakingResultRoutingFacts {
+pub struct WakingResultConditionFacts {
     id: RecordId,
     waking: WakingId,
     activation: ActivationId,
@@ -354,9 +355,9 @@ pub struct WakingResultRoutingFacts {
     attempt: RecordedAttempt,
 }
 
-// clone-accepted: Routing-safe facts deliberately mirror WakingResult identity getters while excluding candidate evidence and other non-routing state.
-impl WakingResultRoutingFacts {
-    /// Project route-safe physical facts from a validated durable result.
+// clone-accepted: Condition-safe facts deliberately mirror WakingResult identity getters while excluding candidate evidence and other state no condition reads.
+impl WakingResultConditionFacts {
+    /// Project condition-safe physical facts from a validated durable result.
     ///
     /// # Errors
     ///
@@ -416,7 +417,7 @@ impl WakingResultRoutingFacts {
 /// The retained evidence a `WakingResult` also carries — per-slot candidates,
 /// harvested values, cleanup, timing — is read by the evidence-binding path
 /// that needs it, against the members its own bindings name. The frontier does
-/// not route evidence, so it does not read it.
+/// not admit on evidence, so it does not read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WakingResultFacts {
     id: RecordId,
@@ -554,7 +555,7 @@ impl RecordedSlot {
 /// opposed to which attempt it was.
 ///
 /// [`WakingResultFacts`] beside it answers the frontier's three questions and
-/// stops there, deliberately: the frontier routes no evidence, so it reads
+/// stops there, deliberately: the frontier admits on no evidence, so it reads
 /// none. This is the other half its documentation names — "per-slot
 /// candidates, harvested values, cleanup, timing … read by the [path] that
 /// needs it, against the members its own bindings name" — read here by the
@@ -598,7 +599,7 @@ impl WakingResultEvidence {
             } else {
                 Some(BodyReader::item("disposition_detail", stated, |detail| {
                     // The registered evidence value is the full decoder's to
-                    // police; this projection routes on the code alone, and
+                    // police; this projection decides on the code alone, and
                     // claims the evidence member only so the nested object
                     // reads completely.
                     let _ = detail.optional_member("terminal_evidence");
