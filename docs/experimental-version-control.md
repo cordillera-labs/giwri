@@ -52,7 +52,7 @@ A GraphInstance may therefore bind together references to:
 
 ```text
 workflow-definition revision
-canonical elaborated graph
+normalized definition identity
 source/project state
 input datasets/artifacts
 resolved Activation inputs

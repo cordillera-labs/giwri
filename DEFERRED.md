@@ -28,9 +28,21 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Status:** Pending
 
 ## `--events` and a GraphInstance handle for 0.6 runs (2026-11-27)
-- **Deferred from:** phase 8 of `agent-plans/2026-11-07-consumer-declared-admission.md` (found while migrating the examples); decision log 2026-11-27 phase 8 entry.
-- **What remains:** `giwri awaken --events` on a 0.6.0 Ritual writes no NDJSON events: the consumer driver (`awaken_command/consumer.rs`) never receives the events writer, so the flag is silently ignored. The awaken payload names no GraphInstance either. Every example README used `--events` to find Waking and GraphInstance ids; they now go through the `--json` outcome's leaves and `giwri why activation`, which names both. Decide whether 0.6 emits the 0.5.1 event kinds (`waking_terminal`, `boundary_terminal`) plus admission events, or refuses `--events` until it does. Separately, `why activation` takes a bare UUID while every outcome `fact` is a typed `activation:<uuid>` id, so a leaf cannot be pasted back as given.
-- **Why deferred:** It is a CLI-surface decision for the owner (plan item 7.1 territory), not an example migration.
+- **Deferred from:** phase 8 of `agent-plans/2026-11-07-consumer-declared-admission.md` (found while migrating the examples); decision log 2026-11-27 phase 8 entry; narrowed by the push-model removal (plan item 6.6, 2026-11-27).
+- **What remains:** An NDJSON event stream for consumer-declared runs. The push-model removal made `giwri awaken --events` and `giwri resume --events` refuse with a usage error (exit 2, before any project is resolved) rather than silently write nothing: the plan defines no 0.6 event kinds, and the 0.5.1 kinds (`waking_terminal`, `boundary_terminal`) were removed with the producer-routed driver. Define admission/settlement event kinds, then accept the flag again. Separately, the awaken payload names no GraphInstance, and `why activation` takes a bare UUID while every outcome `fact` is a typed `activation:<uuid>` id, so a leaf cannot be pasted back as given.
+- **Why deferred:** It is a CLI-surface contract the plan does not define; refusing is the fail-closed answer until it does.
+- **Status:** Pending
+
+## Cross-schema Ritual lineage and explicit schema migration (2026-11-27)
+- **Deferred from:** the push-model removal (plan item 6.6 of `agent-plans/2026-11-07-consumer-declared-admission.md`), owner decision 2026-11-27.
+- **What remains:** Each `RitualRevision` records the normalization schema that produced it, and this build has one normalizer (`giwri_ritual::NORMALIZATION_SCHEMA`, `0.6.0`), so a revision recorded under any other schema fails `verify` closed (`unsupported_normalization_schema`). Two things are hypothetical and not built: (1) a build that keeps more than one normalizer, so a Bloodline can span a schema change and each revision verifies under its own schema; (2) an explicit, recorded schema-migration operation that records a *new* revision of an old one under the newer schema, linked to the original by an ancestry edge, and never rewrites the original record.
+- **Why deferred:** No released history exists under another schema, and the owner chose fail-closed over keeping the 0.5.1 normalizer alive.
+- **Status:** Pending
+
+## `input_conflicted` settlement in the consumer-declared driver (2026-11-27)
+- **Deferred from:** the push-model removal (plan item 6.6 of `agent-plans/2026-11-07-consumer-declared-admission.md`), found while porting its input-conflict tests.
+- **What remains:** Validation admits overlapping input targets, because only their values can say whether they cohere, but the consumer driver (`crates/giwri-cli/src/awaken_command/consumer.rs`) assumed resolution could never contradict and `expect`ed a coherent set, so contradicting values panicked (also true of the base revision). It now refuses the run, located at the consumer, as `input_resolution_failed`. What the model calls for instead is the push driver's behaviour: record the `InputConflictFact` and its `input_conflicted` disposition through `giwri_engine::record_input_conflict`, settle the fact as a terminal result with no Waking, and let consumers that declare `input_conflicted` claim it. The engine recording, the frontier's `InputConflicted` state, and `giwri why input-conflict` all remain and are covered against engine-recorded facts; only the driver's settlement is missing.
+- **Why deferred:** It is a new settlement path through the admission projection (a fate that is neither a Waking nor a boundary crossing), not a removal; the fail-closed refusal is safe until it is built.
 - **Status:** Pending
 
 ## IDE graph view of Ritual topology and runs (2026-11-07)
@@ -41,7 +53,7 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
   - Layout belongs to the view.
   - Optionally, later: streaming overlay updates instead of re-reading a snapshot.
   - *Added 2026-11-27 (item 7.2):* both contracts now exist: `giwri graph <path> --json` (`StaticTopology`) and `giwri graph graph_instance:<uuid> --json` (`RuntimeOverlay`, which carries its static document). The view can be built on them.
-  - *Added 2026-11-27 (phase 8):* the existing desktop viewer still renders the producer-routed static plan (`giwri_cli::load` + `inspect_payload`), which refuses a 0.6.0 Ritual. Since every shipped example is 0.6.0, `scripts/desktop-screenshot.sh` photographs the frozen 0.5.1 copy `crates/giwri-cli/tests/fixtures/legacy-0.5.1/boundary-summons.toml`. When the view renders the static topology document, point the screenshot back at `examples/boundary-summons/ritual.toml` (and the workflow's path filter with it).
+  - *Added 2026-11-27 (phase 8; resolved by the push-model removal):* the desktop viewer rendered the producer-routed static plan. Its definition probe now reads the static topology document (`giwri_cli::static_topology`), ranking nodes by longest forward-dependency path and typing each edge as a value or an order dependency, and `scripts/desktop-screenshot.sh` photographs `examples/boundary-summons/ritual.toml` again; the frozen 0.5.1 copy is gone.
 - **Why deferred:** The engine has to compute and publish the topology first, and that is what the admission plan does. The view is a consumer of the contract and adds no control semantics. Building it before the contract and the scheduler land would mean rendering a model that doesn't exist yet.
 - **Status:** Pending
 

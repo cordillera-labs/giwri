@@ -2,6 +2,7 @@
 
 **Status:** roadmap/design note  
 **Scope:** define the generic static-analysis surface that should follow the fault-injection milestone, identify prior art, and distinguish analyses inherited from ordinary graph/workflow verification from analyses enabled by GIWRI's stronger execution semantics.
+**Current state (2026-11-27):** part of this surface now exists for the consumer-declared `giwri_schema = "0.6.0"` surface. Validation runs a reachable-state analysis of every scope (exclusivity, decided-at-the-anchor optional inputs, gate-anchored loops and exits, satisfiability, the work ceiling), and `giwri check` reports the advisory findings — unhandled outcomes, failures, and exhaustions, cohort coverage gaps, timing-dependent inputs — as diagnostics of the static topology document that `giwri graph --json` emits ([consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md) §7). The milestone below is the broader analyzer that would build on it.
 
 ## Why this belongs in the roadmap
 
@@ -9,7 +10,7 @@ GIWRI already treats a Ritual as an explicit, versioned executable graph rather 
 
 The immediate motivation is **Agentproof: Static Verification of Agent Workflow Graphs** (Xavier et al., arXiv:2603.20356, 2026). Agentproof demonstrates that useful agent-workflow properties can be checked before execution by extracting framework-specific workflow objects into a common graph, running ordinary structural checks, and evaluating a restricted temporal-policy language over the graph.
 
-For GIWRI, the main lesson is not that another extractor is needed. GIWRI already owns the authored and elaborated graph representation. The lesson is:
+For GIWRI, the main lesson is not that another extractor is needed. GIWRI already owns the authored definition and the validated graph computed from it. The lesson is:
 
 > **A structured workflow system should expose useful static analyses directly rather than stopping at syntactic graph validity.**
 
@@ -47,7 +48,7 @@ GIWRI analogue: a reachable control point or result disposition that has no vali
 
 Agentproof verifies that router nodes only emit edges marked conditional.
 
-GIWRI should generalize this as **control-shape validation** over GIWRI's own typed control constructs rather than import a semantic `router` role. Examples include validating that conditional dispositions, mapped expansion sites, gathers, recurrence edges, and Vigil continuations have only legal edge shapes.
+GIWRI should generalize this as **control-shape validation** over GIWRI's own typed control constructs rather than import a semantic `router` role. Examples include validating that conditional admission conditions, mapped expansion sites, gathers, loop back-edge dependencies, and the consumers of Vigil outcomes have only legal dependency shapes.
 
 ### 5. Human-in-the-loop presence and coverage
 
@@ -122,7 +123,7 @@ Classical model checkers such as **SPIN** and **NuSMV** already provide reachabi
 
 Agentproof's practical contribution is largely to remove that modeling step for supported agent frameworks by extracting a graph automatically and restricting the verification target to properties visible in that abstraction.
 
-GIWRI occupies an even cleaner position: the exact normalized/elaborated Ritual graph is already an authoritative executable input. For graph-level properties, there should be no manually maintained second model and no framework extractor whose fidelity becomes part of the trusted computing base.
+GIWRI occupies an even cleaner position: the exact validated Ritual graph is already an authoritative executable input. For graph-level properties, there should be no manually maintained second model and no framework extractor whose fidelity becomes part of the trusted computing base.
 
 ### Workflow nets and business-process soundness
 
@@ -154,15 +155,15 @@ That is the clearest antecedent for Agentproof's graph × automaton policy check
 
 The main research/design opportunity is to exploit semantic information that an extractor over LangGraph/CrewAI/AutoGen-style objects may not have, or may only infer approximately.
 
-### Exact authored/elaborated graph identity
+### Exact definition identity
 
-Every analysis can name the exact RitualRevision and elaborated-graph revision it checked. A verification result cannot silently drift when the workflow source changes.
+Every analysis can name the exact RitualRevision and normalized-definition identity it checked. A verification result cannot silently drift when the workflow source changes.
 
 Potential consequence: verification results themselves can be immutable derived artifacts keyed by graph identity + analyzer version + policy version.
 
 ### No extraction gap
 
-Agentproof must trust framework-specific extraction and classify heterogeneous objects into common node/edge kinds. GIWRI can analyze the same normalized/elaborated representation used by execution.
+Agentproof must trust framework-specific extraction and classify heterogeneous objects into common node/edge kinds. GIWRI can analyze the same validated representation used by execution.
 
 This makes a strong possible invariant:
 
@@ -208,7 +209,7 @@ Candidate built-in analyses:
 - `minimal_vigil_cut(source, targets)`;
 - identify a concrete bypass witness when a path avoids required review.
 
-Because a Vigil selects among declared continuations and does not mutate Waking authority, the analysis can reason over a stable declared control boundary rather than an arbitrary callback convention.
+Because a Vigil records one of its declared outcomes, which only declared consumers act on, and does not mutate Waking authority, the analysis can reason over a stable declared control boundary rather than an arbitrary callback convention.
 
 ### External-effect and capability reachability
 
@@ -297,7 +298,7 @@ Static analysis should not be folded into EAGE as though formal verification and
 The useful relationship is:
 
 ```text
-authored/elaborated Ritual
+validated Ritual
         |
         +--> static analysis / model checking
         |       what paths and properties are possible?
@@ -330,9 +331,9 @@ Insert immediately after the fault-engine / initial EAGE publication milestone:
 
 Minimum milestone scope:
 
-- implement a versioned analyzer over the exact normalized/elaborated Ritual graph, with no framework extraction layer;
+- implement a versioned analyzer over the exact validated Ritual and its static topology document, with no framework extraction layer;
 - implement reachability, reverse reachability, dead-end, SCC/cycle, dominance/post-dominance, and witness-path infrastructure;
-- implement GIWRI-aware control-shape checks for conditional routing, recurrence, mapped expansion/gather, and terminal dispositions;
+- implement GIWRI-aware control-shape checks for conditional admission, recurrence, mapped expansion/gather, and terminal dispositions;
 - implement bounded-recurrence checks that distinguish retry from semantic recurrence and verify finite recurrence/exhaustion structure where statically decidable;
 - implement mapped expansion/gather template checks, with a second membership-aware validation hook for concrete recorded expansion instances;
 - implement Vigil path/dominance analysis, including whether a selected target/effect boundary is reachable without crossing a Vigil;

@@ -2,6 +2,8 @@
 
 **Status (2026-11-13):** Controlling **candidate implementation/record protocol** for the planned 0.6 semantic amendment, pending real-binary classifier, Registry crash/recovery, and `why` proof conformance. The behavioral rules here are the agreed tests-first target, while record ownership and exact canonical bytes remain **unfrozen**. This document does not assert that the staged codec is production authority.
 
+> **Superseded in part (2026-11-27).** Where this record says 0.5.1-era records "remain readable" or "decode" — historical singleton outcomes, `skipped`/`upstream_not_activated` records, and the producer-routed record families — that is no longer true: the 0.5.1 surface and every legacy-read path were removed, and nothing reads 0.5.1 histories. The 0.6 protocol below is otherwise unchanged. See [persistence-schema-freeze-requirements.md](persistence-schema-freeze-requirements.md) §16A for the landed families.
+
 **Related:** [outcomes and negative eligibility](conditional-outcomes-and-causal-eligibility.md),
 [record freeze checklist](persistence-schema-freeze-requirements.md),
 [0.6 implementation plan](../agent-plans/2026-11-07-consumer-declared-admission.md),
@@ -48,7 +50,8 @@ outcome-set classification as its compatible source.
 This is a deliberate change from the earlier singleton-gate rule that
 required exactly one match and classified an unclaimed exit zero as
 `execution_failed`. Historical 0.5.1/early 0.6 record decoding remains
-unchanged and never retroactively reinterprets old bytes.
+unchanged and never retroactively reinterprets old bytes. *(Superseded
+2026-11-27: 0.5.1 record decoding was removed; see the note at the top.)*
 
 ## 2. The minimum authoritative fact closure
 
@@ -98,7 +101,8 @@ singleton selection should be adapted, not overwritten. The unwired
 ReuseKey layout-4 gate-selector draft was removed (decision log,
 2026-11-26); exact reuse on the 0.6 surface stays refused until its key is
 designed against the outcome-set contract. Original versioned record bodies remain readable with
-their original meaning.
+their original meaning. *(Superseded 2026-11-27 for 0.5.1-era bodies, which
+are no longer read.)*
 
 **`ResolvedInputSet` successor schema.** Each input is either an
 unconditional value binding, an ordinary historical optional binding,
@@ -220,7 +224,7 @@ frozen, require:
 | Record atomicity | crash before/after CAS Preserve, before/after registry admission; no partial authoritative admission |
 | Lineage isolation | two sibling resumes with different classifier results, same visit ordinal and even equal payload digest never borrow the other's proof |
 | Exact substitution | current ActivationResolution pins the verified full label set and references a reusable source in its selected cut |
-| Compatibility | historical singleton outcome and skipped records decode, while new pull admission never mints synthetic skipped records |
+| Compatibility | historical singleton outcome and skipped records decode, while new pull admission never mints synthetic skipped records *(superseded 2026-11-27: no legacy decoding is kept; the remaining obligation is that pull admission never mints synthetic skipped records)* |
 | Explanation | `giwri why` shows classifier fact, label membership, occurrence and selected/absent binding without inferring missing history |
 
 The experimental [PR #157](https://github.com/cordillera-labs/giwri/pull/157) contains specimens for the first four cases; its current consolidated head additionally contains staged production code and **real-binary conformance tests intended to fail until wired**. None of these cases is established as **production-conformant** by the earlier green standalone spike. Actual Registry authority, crash cuts, continuation isolation, exact-reuse and `why` rendering must be verified against production records before claiming completion.

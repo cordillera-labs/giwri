@@ -127,9 +127,9 @@ This yields a critical invariant:
 
 ---
 
-## 3. Dataflow is immutable value routing
+## 3. Dataflow is by immutable value reference
 
-A graph dependency does not mean “read whatever currently exists at this pathname.” It means “bind this exact immutable semantic value selected through this causal edge.”
+A graph dependency does not mean “read whatever currently exists at this pathname.” It means “bind this exact immutable semantic value, selected by the consumer's declared input from its own causal history” ([consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md) §5.4).
 
 The same process-visible path may therefore contain different immutable content in different activations:
 
@@ -148,7 +148,7 @@ Activation A19:
 
 This distinction is essential for parallel branch execution: many branch states may coexist in CAS while each downstream activation receives only the values selected by its realized causal predecessors.
 
-**[Amended 2026-09-05]** A `stdin` declaration is dataflow and is *not* an input binding. It selects one immutable file value through a causal edge exactly as an `input` entry does — the producer is ordered before the consumer, and the value is routable only from a `resolved` producer — but it states no `target` and no `access`, and it therefore contributes **no projection**. The bytes reach the payload as an ephemeral descriptor and are never a node of the execution view, so nothing about them participates in the overlap and compatibility rules below: a value with no target cannot overlap one that has a target, and two Summons reading the same value on standard input are not a conflict of any kind. The derived edge carries the ordering and the explanation; it carries no binding.
+**[Amended 2026-09-05]** A `stdin` declaration is dataflow and is *not* an input binding. It selects one immutable file value exactly as an `input` entry does — it is a requirement of the consumer's admission, and it resolves only against a `resolved` producer's `ActivationResolution` — but it states no `target` and no `access`, and it therefore contributes **no projection**. The bytes reach the payload as an ephemeral descriptor and are never a node of the execution view, so nothing about them participates in the overlap and compatibility rules below: a value with no target cannot overlap one that has a target, and two Summons reading the same value on standard input are not a conflict of any kind. The dependency carries the ordering and the explanation; it carries no binding.
 
 An input binding contributes a deterministic materialization projection at its declared target. Several bindings may name overlapping scopes without introducing priority or merge semantics. They are compatible exactly when every process-visible node in their overlap is described identically by all projections. Exact same-target/same-value convergence is the trivial case; a broad tree and a narrower file/tree value can also agree when the narrower value is already exactly the corresponding state inside the broad tree. If the projections require different content, different node kinds, or presence versus absence at any common path, they conflict.
 
@@ -213,7 +213,7 @@ That law is deliberate and is load-bearing. `discard` is a *retention* decision,
 
 There is no live inter-Waking pipe or channel edge. GIWRI does not define cross-node backpressure, stream fan-out, consumer offsets, partial-stream checkpointing, or restart semantics for connected processes. An implementation may observe or display bytes while a Waking is running, but that observation is not authoritative execution state.
 
-GIWRI also does not resume an arbitrary process in the middle of a Waking. Recovery occurs at durable graph boundaries: a later policy decision may authorize another Waking, reconcile an ambiguous attempt, or choose another declared control path. A new Waking starts from its Activation's exact immutable resolved inputs rather than from a process-memory image, descriptor set, pipe cursor, or partially consumed stream.
+GIWRI also does not resume an arbitrary process in the middle of a Waking. Recovery occurs at durable graph boundaries: a later recovery decision may authorize another Waking or reconcile an ambiguous attempt, and a declared consumer may be admitted on the recorded outcome. A new Waking starts from its Activation's exact immutable resolved inputs rather than from a process-memory image, descriptor set, pipe cursor, or partially consumed stream.
 
 > **GIWRI resumes workflows, not processes.**
 
@@ -263,7 +263,7 @@ The exact persisted type name remains a schema decision, but this role is frozen
 
 ### 4.2 Input-resolution conflict
 
-If all required incoming control edges have activated and their immutable source values are available, but those values cannot form one coherent execution view, input resolution fails **semantically** rather than as an engine/staging error.
+If an Activation has been admitted and its required immutable source values are available, but those values cannot form one coherent execution view, input resolution fails **semantically** rather than as an engine/staging error.
 
 GIWRI records a durable input-conflict fact and terminalizes the Activation as `input_conflicted`. The conflict fact preserves the exact participating source references/source classes, target paths, access semantics, immutable values, and a deterministic overlap witness sufficient for `--why` and later analysis. A failed input resolution is not represented as though a valid `ResolvedInputSet` had existed.
 
@@ -344,7 +344,7 @@ This ordering is required because exact reuse can only be evaluated against the 
 
 A cache lookup must never decide which inputs an Activation receives. Likewise, materialization conflict is not discovered by allowing an arbitrary filesystem overlay order to win: coherence is a semantic property of the declared immutable projections and is decided before the Waking execution view is staged.
 
-An input conflict is deterministic for a pinned definition and exact incoming values. It is therefore a legitimate terminal control outcome, not an infrastructure crash. The Summon's `input_conflicted` output policy may route an order-only recovery edge. Because the conflicted Activation has neither an `ActivationResolution` nor a triggering Waking, recovery must obtain operands directly from their original producers rather than pretending the conflicted node produced a value or evidence.
+An input conflict is deterministic for a pinned definition and exact incoming values. It is therefore a legitimate terminal control outcome, not an infrastructure crash. A recovery Summon may name it in its own `when` (`{ producer = "<p>", disposition = "input_conflicted" }`). Because the conflicted Activation has neither an `ActivationResolution` nor a triggering Waking, recovery must obtain operands directly from their original producers rather than pretending the conflicted node produced a value or evidence.
 
 Boundary Summons do not enter command reuse planning. An explicit Capture performs a fresh mutable observation per Activation; a Publish performs its engine-side transition per Activation.
 
@@ -360,7 +360,7 @@ If unrelated branches produce newer/different values while a retry is pending, t
 
 If an execution should consume different upstream values, it requires a new Activation.
 
-An `input_conflicted` Activation has no Waking and therefore nothing to retry. Recovery either follows an explicitly routed downstream path or causes a new Activation to be created through ordinary recurrence/revenance with a newly resolved causal input set.
+An `input_conflicted` Activation has no Waking and therefore nothing to retry. Recovery is either a declared consumer admitted on the `input_conflicted` fact or a new Activation to be created through ordinary recurrence/revenance with a newly resolved causal input set.
 
 A revenance is such a new Activation. A command Activation resolves its inputs again at the new semantic visit and then undergoes ordinary reuse planning when its inputs are coherent. An explicit Capture revenance performs another fresh Capture at its new causal visit. A Publish revenance is a new external transition, not a retry of an earlier Publish attempt; `publish_ambiguous` may never automatically create one.
 
@@ -463,7 +463,7 @@ R1 = canonical whole /app tree after retained edits
 
 The implementation need only create novel Merkle nodes along changed paths; unchanged files/subtrees retain their existing content identities.
 
-This makes downstream state routing simple:
+This makes downstream state flow simple:
 
 ```text
 Activation C.workspace -> TreeDigest R1 -> /app
@@ -570,7 +570,7 @@ Publish exists both as a standalone user operation and as a dedicated built-in g
 
 Publish mutates shared external filesystem reality, but it is **not Waking effect authority**. Its provenance is a `PublishAttempt` caused either by direct invocation or, for graph-authored Publish, by the boundary Activation.
 
-A Publish boundary Summon has no value slots: it is a dataflow sink. It may still route ordinary order/control successors from its terminal outcome.
+A Publish boundary Summon has no value slots: it is a dataflow sink. Consumers may still be admitted on its recorded disposition (`after`, `when`).
 
 ---
 
@@ -753,7 +753,7 @@ mutable project root
 
 A workflow is equally valid with no Publish node at all.
 
-A Publish Summon has no output slots and is therefore a **dataflow sink**, but it may route ordinary control successors from its terminal outcome. A notification or human-review path after `publish_ambiguous` is therefore valid; consuming “the published files” as an implicit value is not.
+A Publish Summon has no output slots and is therefore a **dataflow sink**, but consumers may still be admitted on its recorded disposition. A notification or human-review Summon whose `when` names `publish_ambiguous` is therefore valid; consuming “the published files” as an implicit value is not.
 
 > **A GraphInstance does not inherently modify the user's working tree. Only an explicit engine-side external transition such as Publish does.**
 
@@ -781,7 +781,7 @@ If external mutation fails after an immutable merge result or source was preserv
 
 `publish_ambiguous` means mutation may have occurred but GIWRI cannot establish that the destination reached the complete intended state. A safe Publish that created several paths and then loses power can therefore be `publish_ambiguous` even though safe mode never overwrites an existing path.
 
-The `PublishAttempt` retains whatever progress facts GIWRI established before ambiguity. There is no automatic replay and no automatic cleanup. Control may route diagnosis, a later explicit Capture, notification, or human review, but `publish_ambiguous` must not automatically trigger a second Publish as a retry shortcut.
+The `PublishAttempt` retains whatever progress facts GIWRI established before ambiguity. There is no automatic replay and no automatic cleanup. Diagnosis, a later explicit Capture, notification, or human review may be admitted on it, but `publish_ambiguous` must not automatically admit a second Publish as a retry shortcut: validation refuses a Publish any of whose alternatives an upstream `publish_ambiguous` can satisfy (plan §7.3).
 
 This is separate from Waking `ambiguous_retry`: no Waking exists and the uncertainty concerns destination state relative to Publish intent rather than whether arbitrary payload code may have exercised Waking external-effect authority.
 
@@ -836,7 +836,7 @@ Before the first durable state-transition schema is frozen, executable fixtures 
 4. a broad tree input and a narrower input inside it compose when the narrow projection exactly matches the broad tree at that path;
 5. the same broad/narrow pair terminalizes the Activation as `input_conflicted` before Waking when the narrow value differs or the broad tree lacks the asserted path;
 6. two different tree values at the same target never recursively union; they produce `input_conflicted`;
-7. an `input_conflicted` policy may route an order-only recovery successor that explicitly consumes the divergent operands from their original producers;
+7. a recovery Summon admitted on `input_conflicted` explicitly consumes the divergent operands from their original producers;
 8. a retry receives exactly the same resolved inputs as the original Waking even if other branches record newer states;
 9. an input-conflicted Activation creates no Waking and is never treated as retryable physical execution;
 10. a revenant command Activation may resolve a different input tree and then independently exact-reuse, execute, or input-conflict;
@@ -851,7 +851,7 @@ Before the first durable state-transition schema is frozen, executable fixtures 
 19. Capture Summon include/exclude syntax remains path-scope based and cannot widen project exclusions or use alias/symlink escape to gain authority;
 20. safe Publish refuses an established overwrite collision as `execution_failed` without mutating that colliding destination state and without requiring a destination pre-Capture;
 21. safe Publish interrupted after creating some paths records `publish_ambiguous` when complete intended destination state cannot be established, while retaining established progress and immutable source identity;
-22. `publish_ambiguous` may route diagnosis/notification/review control but never an automatic second Publish;
+22. `publish_ambiguous` may admit diagnosis/notification/review Summons but never an automatic second Publish;
 23. Publish has no value outputs; downstream computation that needs the same immutable value binds its original producer;
 24. merge Publish internally captures the current destination, preserves the successful merged state, records the merge result, and only then mutates the destination;
 25. merge conflict preserves base, source, and captured destination state and leaves the mutable destination unchanged;
@@ -881,4 +881,4 @@ This freeze does not determine:
 
 Whether Capture/Publish boundary Summons may be expansion templates is no longer open either: [`boundary-summon-expansion-template-decision.md`](boundary-summon-expansion-template-decision.md) prohibits it for `0.3.0`, graph validation enforces the prohibition, and the frozen GatherPopulation disposition encoding is therefore unchanged.
 
-The Ritual-facing Capture/Publish semantics themselves — admission Capture, explicit Capture refinement, safe-only initial Publish, no Publish value slots, control routing, `publish_ambiguous`, and internal preservation Capture for destructive modes — are no longer open; they are frozen in [`boundary-summon-semantics.md`](boundary-summon-semantics.md).
+The Ritual-facing Capture/Publish semantics themselves — admission Capture, explicit Capture refinement, safe-only initial Publish, no Publish value slots, consumer admission on boundary outcomes, `publish_ambiguous`, and internal preservation Capture for destructive modes — are no longer open; they are frozen in [`boundary-summon-semantics.md`](boundary-summon-semantics.md).

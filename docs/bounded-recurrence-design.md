@@ -1,6 +1,8 @@
 # Bounded recurrence: first control-flow design proposal
 
-**Status:** Historical design rationale, 2026-10-02. Its explicit region syntax was superseded by the owner-approved inline-Summon syntax in [bounded-recurrence-v1-contract.md](bounded-recurrence-v1-contract.md). The v1 contract is authoritative; its syntax and core runtime are implemented on the current working branch but are not publicly released.
+> **Superseded (2026-11-27).** This is a historical design record of the producer-routed (push) recurrence model: scheduler-evaluated `route` rules on the producer, `carry`, a single identified back edge, edge obligations, and structured-fork AND-joins. That model, its `giwri_schema = "0.5.1"` surface, and its record families have been removed from the codebase; nothing reads their histories. GIWRI now uses consumer-declared admission: each Summon declares its inputs and `when` condition, loop entries declare `max_visits`, `again`, and `state`, and the scheduler admits from recorded facts. See the [consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md) (§3.1, §4.4, §5, §8) and the rewritten [bounded-recurrence-v1-contract.md](bounded-recurrence-v1-contract.md). The text below is unchanged history.
+
+**Status:** Historical design rationale, 2026-10-02. Its explicit region syntax was superseded by the owner-approved inline-Summon syntax in the producer-routed v1 contract, itself superseded on 2026-11-27 (above).
 **Scope:** The smallest general bounded loop that can eventually host the plan-review process and an evaluator-driven revision workflow, using the extended slot/input-binding model proposed in `typed-value-flow-design.md`.
 **Sequencing:** Design and implement this narrow control slice ahead of mapped fan-out if the owner retains the current priority. The roadmap currently places general M5 control after M4; this proposal does not silently change that roadmap.
 

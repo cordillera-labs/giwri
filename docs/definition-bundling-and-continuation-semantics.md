@@ -230,7 +230,7 @@ ExecutionContinuation
 
 The root omits both `ParentContinuationId` and `frontier`; a child requires both. `frontier` is a canonical, strictly sorted, duplicate-free list of admitted record identities from the closed set of resumable execution families. It is one immediate-parent segment from a complete point-in-time registry snapshot, not a digest, scheduler queue, wall-clock cutoff, or flattened ancestry copy. The selected lineage follows parent links and composes each immutable segment. This keeps descendant records local while freezing precisely what each child observed.
 
-For the static V1 resume slice, the segment includes Activation origins and the authoritative input, runtime, reuse, Waking, result, resolution, terminal, Capture/Publish boundary, failure, and retained-stdio facts needed to recover routing and lifecycle state. A required fact with missing, contradictory, or non-unique ownership fails closed. Mapped Expansion/Gather facts are not yet resumable.
+For the static V1 resume slice, the segment includes Activation origins and the authoritative input, runtime, reuse, Waking, result, resolution, terminal, Capture/Publish boundary, failure, and retained-stdio facts needed to recover admission and lifecycle state, including each Activation's `AdmissionDecision` and the loop and cohort control facts it depends on. A required fact with missing, contradictory, or non-unique ownership fails closed. Mapped Expansion/Gather facts are not yet resumable.
 
 Resume then reconstructs the wake list from those facts.
 
@@ -273,7 +273,7 @@ When project histories later merge, common ancestral observations converge by st
 
 GIWRI must surface the divergence rather than treating the combined observations as though one scheduler had produced a single linear continuation.
 
-Branch inspection uses one immutable registry snapshot for the continuation tree and each leaf's recovery projection. Facts admitted under one sibling do not become lifecycle or routing facts in another sibling merely because both are present in the project's merged registry.
+Branch inspection uses one immutable registry snapshot for the continuation tree and each leaf's recovery projection. Facts admitted under one sibling do not become lifecycle or admission facts in another sibling merely because both are present in the project's merged registry.
 
 This closes the basic identity mechanism previously left open in [`decentralized-project-state.md`](decentralized-project-state.md). Policy for selecting, abandoning, reconciling, or otherwise acting on divergent continuations may remain deferred.
 

@@ -30,6 +30,21 @@ layout/digest context capable of representing every terminal outcome of that
 template. No seventh disposition may be inserted into schema 1 under the
 existing digest domain.
 
+**Consumer-declared admission reconciliation (2026-11-27).** This remains
+a frozen *record-format* statement and nothing more. The producer-routed
+control model that could produce a `skipped` member with
+`upstream_not_activated` has been removed: the 0.6 runtime never admits a
+synthetic `skipped` Activation, so no new population can contain that member
+shape, and no path reads 0.5.1-era population records. The vocabulary rows
+below stay byte-for-byte as the schema-1 encoding defines them. Runtime
+Expansion/Gather does not exist yet: `giwri validate` accepts the authored
+surface, and `giwri awaken` refuses it. The contract that runtime must meet is
+the [consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md)
+§4.9, including a **schema-2** population under a new layout and digest
+context that records each member's key, disposition, outcome labels,
+`cancelled` detail, and selected `member-slot` value, plus the Gather's
+cohort `outcomes`. Schema 2 is not built, and nothing here specifies it.
+
 ## Marking convention
 
 Every decision below is marked:
@@ -202,7 +217,7 @@ skipped
 ```
 
 This is the population vocabulary frozen on 2026-08-25 and spelled exactly as
-the corresponding command-Summon policy classes. No seventh class may be
+the engine's `Disposition` keywords. No seventh class may be
 introduced by this encoding. In particular, the later generic boundary outcome
 `publish_ambiguous` is **not** silently legal here; representing it requires a
 new population layout/digest context if boundary Publish templates are ever
@@ -516,7 +531,8 @@ A three-member keyed population from an expansion site declaring
 `key = "scenario_id"`, whose template Summon declares two slots, `log`
 (`kind = "file"`) and `result` (`kind = "collection"`). One member resolved, one
 failed execution with a retained log, one was skipped because its upstream did
-not activate.
+not activate. (The `skipped` member is a schema-1 byte shape kept to pin the
+encoding; no current run produces it.)
 
 The digests below are well-formed placeholders standing in for real content
 identities; the population digest at the end is computed over the exact bytes
@@ -635,10 +651,12 @@ fixture bytes**:
 This document fixes bytes. It decides none of the following, and none of these
 concerns should be read into the encoding:
 
-- **No join or acceptance policy.** Whether a population is acceptable — all
-  resolved, a threshold, top-k, a quality gate — is ordinary downstream Summon
-  computation. Gather remains a projection declaration with no acceptance
-  semantics, no winner selection, and no control-flow role.
+- **No acceptance decision in the population bytes.** Whether a population is
+  acceptable — all resolved, a threshold, top-k, a quality gate — is not
+  encoded in schema 1. Under the consumer-declared surface a Gather may declare
+  count outcomes (plan §4.7, §4.9), whose cohort result belongs to the planned
+  schema-2 resolution, not to this encoding; anything richer remains ordinary
+  downstream Summon computation, with no winner selection.
 - **No CAS-facing query API.** Reverse lookup from a population digest to the
   manifests that observed it is a derived index whose shape and interface are
   out of scope. Nothing here grants workflow code the ability to address a

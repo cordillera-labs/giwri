@@ -130,12 +130,14 @@ Consequently two definitions differing only in the ordering of an order-free col
 
 Authored schemas will keep changing, and a Ritual's history must stay one history across those changes. The difference is **recorded, not severed**:
 
-- **A revision carries the schema its identities were taken under.** A `RitualRevision`'s normalization schema names the authored-surface normalizer that produced its normalized digests — `0.5.1` for the producer-routed surface, `0.6.0` for the consumer-declared surface — not the version the recording build happens to execute. A later surface adds its own normalizer and version; nothing recorded earlier is re-identified.
+- **A revision carries the schema its identities were taken under.** A `RitualRevision`'s normalization schema names the authored-surface normalizer that produced its normalized digests (`0.6.0` for the consumer-declared surface), not the version the recording build happens to execute. A later surface adds its own normalizer and version; nothing recorded earlier is re-identified.
 - **Normalized identities are schema-scoped.** Each surface's canonical record carries its own Ritual-domain version inside the digested bytes, so identities from two schemas never collide and never match. Semantic comparison, divergence, and automatic history association therefore only ever match within one schema; across a schema change the divergence is necessarily semantic, and a reader says that the schema changed.
 - **Cross-schema advancement is ordinary history.** A revision on a newer schema may descend from, or be advanced onto from, a revision on an older schema of the same Ritual in the same Grimoire and Bloodline — and the reverse. Ancestry and advancement are unchanged by it: the same intra-Grimoire, ancestry-monotonic rules apply ([bloodline-advancement-semantics.md](bloodline-advancement-semantics.md)).
 - **Nothing old is rewritten.** Keeping a lineage never requires re-recording an older revision or rewriting an older observation. Verification re-derives each revision's identities under the normalizer its recorded schema names.
+- **Verification fails closed on a schema the build cannot normalize.** The rule above is general, but this build carries exactly one normalizer, `0.6.0`. A revision whose recorded normalization schema is anything else cannot have its identities re-derived, so `giwri ritual verify` reports it as a located problem naming the revision and its recorded schema, with the same stable `unsupported_schema_version` code the parser gives a document on a schema this build does not accept, and exits 1. It is never silently skipped or treated as verified (owner decision 2026-11-27).
+- **Schema migration is future work.** A later build may offer an explicit, recorded migration: normalizing an older revision's definition under a newer schema as a *new* revision linked to the original, never rewriting the original. No such operation exists yet; it is recorded in `DEFERRED.md`.
 - **Older schemas may be less detailed; that is a fidelity distinction, not a lineage break.** Readers (`ritual status`, `why ritual-revision`, `report`, `why`) render an older-schema revision and its runs with what they actually recorded, say plainly which details that schema does not have, and never fabricate them or refuse the whole lineage for them.
-- **The rule is general.** A future schema joins the same way, with no special case for any particular pair of versions.
+- **The rule is general.** A future schema joins the same way, with no special case for any particular pair of versions; what a given build can *verify* is bounded by the normalizers it carries.
 
 ### Cross-replica convergence is deliberately not identity-level
 
@@ -274,6 +276,8 @@ Therefore longitudinal provenance may need to distinguish:
 The same authored Ritual may elaborate differently under different fixed configuration. Conversely, semantically equivalent authored forms may elaborate to the same normalized graph.
 
 Every graph instance should pin enough information to reconstruct both what the user authored and the exact static graph that execution was permitted to traverse.
+
+On the current consumer-declared surface (`giwri_schema = "0.6.0"`) there is no separate elaborated-graph record: a `GraphInstance` pins the exact definition text it ran (`definition_text`), and the static structure execution may traverse — the dependency graph, loop forest, and execution plan — is recomputed deterministically from that text by validation and published as the static topology document (`giwri graph`). The distinction above remains the conceptual rule for any later surface that elaborates parameterized structure.
 
 ## A graph instance is pinned to a definition revision
 

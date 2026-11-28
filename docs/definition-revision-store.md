@@ -157,16 +157,21 @@ reports **recorded identity changed** instead, naming the same domains. The
 with `diverged_domains` either way, and callers branch on the domain list rather
 than on prose.
 
-**Across a schema change.** Both authored surfaces are tracked (0.5.1 and
-0.6.0), and a Bloodline may span the change (owner decision 2026-11-27,
-[workflow-definition-lineage.md](workflow-definition-lineage.md)). Each
-revision records the normalization schema of the surface it was normalized
+**Across a schema change.** A Bloodline may span an authored-schema change
+(owner decision 2026-11-27, [workflow-definition-lineage.md](workflow-definition-lineage.md)).
+Each revision records the normalization schema of the surface it was normalized
 under, and normalized identities are schema-scoped, so a working file on
 another schema than its Scion is always at level 3 in the `ritual` domain.
 `status` says so: the summary adds `schema <scion> -> <working>`, and the
 `--json` payload carries `schema_change: { scion, working }`, absent when the
 schemas agree. Recording the file is the ordinary way across: the new revision
 descends from the older-schema Scion, and nothing older is re-recorded.
+
+That rule is general, but this build parses and normalizes exactly one
+schema, `0.6.0`, for Ritual documents and `giwri.toml` alike. A working file
+on any other `giwri_schema` is refused with `unsupported_schema_version`
+before any comparison, and a recorded revision on any other normalization
+schema fails `verify` (below).
 
 Level 3 is reported, never silently absorbed into an invented revision. Nothing
 about `giwri ritual status` writes anything. For an unbound path,
@@ -292,6 +297,14 @@ only that this history cannot locally verify where it came from.
   version, so a revision keeps verifying when the build's executed version
   moves). A record whose claims do not hold
   would otherwise go on answering every later divergence comparison with a lie.
+  This build carries only the `0.6.0` normalizer, so a revision whose recorded
+  normalization schema is any other version cannot be re-derived and is
+  reported as a problem with the code `unsupported_schema_version`, naming
+  the revision and its recorded schema. Verification fails closed: such a
+  revision is never skipped or counted as sound (owner decision 2026-11-27).
+  An explicit, recorded migration of an older revision to a newer schema, as
+  a new revision linked to the original and never a rewrite of it, is future
+  work recorded in `DEFERRED.md`.
 
 Each problem carries the same stable machine code the equivalent command failure
 would have carried, and `--json` reports the counts and the whole problem list in

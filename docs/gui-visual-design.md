@@ -14,7 +14,7 @@ The current product architecture already establishes several constraints that th
 - data flows by immutable value reference;
 - retries and revenance are different operations with different identities;
 - Capture and Publish are explicit engine-side mutable-boundary operations;
-- a future Vigil selects among declared continuations and does not mutate the authority of an existing Waking.
+- a future Vigil records one of its declared outcomes and does not mutate the authority of an existing Waking; what runs next is decided by the consumers that declared conditions on those outcomes, never by the Vigil.
 
 The visual design should make those distinctions easier to see, not hide them behind decorative lore.
 
@@ -899,7 +899,7 @@ Examples of valid named outcomes:
 Each action should show both:
 
 - a human-facing label;
-- the exact declared continuation/outcome identity available in technical detail.
+- the exact declared outcome identity available in technical detail.
 
 If the gate accepts structured human input in addition to outcome selection, those fields belong to the declared gate contract and are submitted atomically with the selected outcome.
 
@@ -948,7 +948,7 @@ Dataflow and control must remain visually distinguishable.
 A current working mapping is:
 
 - cyan/blue solid conduit — immutable dataflow;
-- orange/gold or other clearly distinct dashed path — control traversal;
+- orange/gold or other clearly distinct dashed path — control dependency (a consumer's `when` or `again` condition on a producer's outcome, disposition, or exhaustion);
 - purple trace — reuse/revenance/history relationship;
 - green containment or highlight — current/active selection.
 
@@ -977,7 +977,7 @@ Geometric flexibility should yield to **structurally meaningful port families** 
 
 Current examples include:
 
-- all declared Vigil outcome/continuation edges should normally leave the Vigil from one shared side, with the individual outcomes distributed along that side;
+- all dependencies conditioned on a Vigil's declared outcomes should normally attach to the Vigil on one shared side, with the individual outcomes distributed along that side;
 - all Expansion population/member fan-out relations should normally leave the Expansion from one shared side;
 - all Gather population-member observations should normally enter the Gather through one shared side;
 - unrelated inputs, outputs, recurrence, or ordinary dependencies remain free to choose other sides.
@@ -1067,7 +1067,7 @@ EAGE longitudinal statistics may influence both explicit analytical overlays and
 Examples of derived metrics include:
 
 - Summon completion / terminal-disposition rates;
-- branch-selection and edge-traversal probabilities;
+- admission and outcome-label frequencies;
 - node/edge coverage;
 - realized path distributions;
 - retry recovery;
@@ -1091,7 +1091,7 @@ Possible ambient encodings include:
 - phase-jittered or doubled contours for high outcome variance;
 - sparse/incomplete inscription for weak sample support;
 - denser settled linework for well-supported estimates;
-- edge ornament cadence derived from routing probability;
+- edge ornament cadence derived from how often the consumer's condition held;
 - concentric load rings or field density derived from resource demand;
 - violet echo structures derived from exact-reuse or revenance frequency;
 - nested attempt marks derived from retry behavior;
@@ -1230,7 +1230,7 @@ The legend may be **mode-aware**. For example:
 
 - Realized view emphasizes data/control/revenance paths and current state symbols;
 - Schema view additionally explains rank strata, jurisdiction regions, basins, and other derived structural overlays;
-- Empirical view additionally explains failure/variance/support/reuse ornament and routing-frequency marks.
+- Empirical view additionally explains failure/variance/support/reuse ornament and admission-frequency marks.
 
 Color remains redundant with shape, line style, symbol, or text. The legend is an explanation and discovery surface, not a substitute for accessibility.
 
@@ -1288,6 +1288,8 @@ Representative standalone interactive references are kept under [`design/prototy
 - [desktop Ritual viewer](../design/prototypes/desktop-ritual-viewer/index.html).
 
 The preserved prototype files are design evidence and interaction references, not normative semantics or production frontend architecture.
+
+The desktop application (`apps/giwri-desktop`) renders a Ritual from the static topology document that `giwri graph --json` emits for a validated `giwri_schema = "0.6.0"` Ritual (consumer-declared admission plan §7.4). It re-derives no semantics from the authored TOML: nodes, dependencies, loops, cohorts, and claimants come from that document, and its rank strata are computed from the document's acyclic dependency skeleton, the dependency graph with each loop's back-edge dependencies (`again`, `state.previous`, and previous-visit inputs) removed. Layout stays the viewer's own; the document carries no coordinates.
 
 Useful findings so far:
 

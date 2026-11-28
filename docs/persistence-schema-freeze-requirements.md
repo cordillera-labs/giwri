@@ -2,7 +2,7 @@
 
 GIWRI's architecture is specific enough to implement the execution skeleton, history model, logical CAS, RecordRegistry, immutable dataflow model, mutable/immutable filesystem boundary, project-state ancestry/selection model, and local lifecycle/storage administration. The remaining risk is no longer free-form architectural incoherence; it is omitting durable record shapes, violating accepted boundaries during implementation, or failing conformance obligations that would later be expensive to retrofit.
 
-This document is a **schema-freeze checklist**, not a new subsystem proposal. **2026-11-12 amendment:** [conditional outcome sets and causal eligibility](conditional-outcomes-and-causal-eligibility.md) supersedes single-outcome and producer-routed control assumptions for the *planned* 0.6 schema. The reference model is green but durable proof encoding, outcome-selector behavior, mixed dynamic joins, and crash/lineage cases are **not yet frozen**. Sections documenting V1/0.5.1 records remain accurate for historical decoding and are marked as such. The history/persistence questions settled during PR #16 are now frozen by the accepted history, RecordRegistry, and crash-durability documents; broader project-state and execution record requirements below remain implementation-facing obligations where their narrower normative documents do not already freeze the exact answer.
+This document is a **schema-freeze checklist**, not a new subsystem proposal. **2026-11-12 amendment:** [conditional outcome sets and causal eligibility](conditional-outcomes-and-causal-eligibility.md) supersedes single-outcome and producer-routed control assumptions for the 0.6 schema. Durable proof encoding, outcome-selector behavior, mixed dynamic joins, and crash/lineage cases are **not yet frozen**. **2026-11-27:** the producer-routed (0.5.1) control model and its record families — `RouteDecision`, `EdgeObligation`, `JoinDecision`, the producer-routed `TerminalOccurrence` causes, and the 0.5.1 normalized-Ritual, elaborated-graph and static-plan records — have been removed from the codebase, with **no legacy-read support**: nothing decodes, recovers, reports or explains a 0.5.1 history. The consumer-declared families that replace them are listed in §16A. The history/persistence questions settled during PR #16 are now frozen by the accepted history, RecordRegistry, and crash-durability documents; broader project-state and execution record requirements below remain implementation-facing obligations where their narrower normative documents do not already freeze the exact answer.
 
 ## Already-settled architectural commitments
 
@@ -19,7 +19,7 @@ The following are established constraints rather than storage-format questions:
 - **content identity establishes equality/correspondence, never historical provenance by itself; provenance requires an authoritative provenance fact;**
 - causal, structural, lineage, fan-out, and retry relationships are represented explicitly rather than encoded into observation IDs;
 - content digests are BLAKE3 under per-identity-class domain separation; structured canonical values encode as RFC 8785 canonical JSON, raw byte payloads and exact authored definition text digest as raw bytes, and directory state uses versioned Merkle tree records;
-- the **historical** generic Activation terminal-disposition vocabulary is `resolved` / `execution_failed` / `contract_failed` / `input_conflicted` / `publish_ambiguous` / `abandoned` / `skipped` with a registered typed detail layer; planned pull admission retains legacy `skipped` decoding but produces **no new synthetic skipped Activation**; `publish_ambiguous` is legal only for a Publish boundary Activation whose destination may have been partially mutated without a complete confirmed outcome; `pending` is the absence of a disposition record and intermediate Waking lifecycle is inferred from ordinary Waking/`WakingResult` facts rather than a separate transition log;
+- the generic Activation terminal-disposition vocabulary is `resolved` / `execution_failed` / `contract_failed` / `input_conflicted` / `publish_ambiguous` / `abandoned`, plus `cancelled` for a member a fail-fast group stopped, with a registered typed detail layer; `skipped` remains only a reserved spelling (no outcome may use it) and a member of the frozen GatherPopulation schema-1 vocabulary — no admission path produces a `skipped` Activation or an `upstream_not_activated` detail, and a never-admitted Summon simply has no Activation; `publish_ambiguous` is legal only for a Publish boundary Activation whose destination may have been partially mutated without a complete confirmed outcome; `pending` is the absence of a disposition record and intermediate Waking lifecycle is inferred from ordinary Waking/`WakingResult` facts rather than a separate transition log;
 - **the independent frozen `GatherPopulation` schema-1 encoding still carries exactly its existing six-member disposition vocabulary and does not acquire `publish_ambiguous` by implication; boundary-Summon expansion-template eligibility must be settled before that content-identity encoding can change;**
 - gather reuse envelopes are projection-defined, with a minimal default projection of resolved member values plus declared mapped keys;
 - gather persists a semantic `GatherPopulation` canonical value and a UUIDv7-identified provenance manifest as one authoritative manifest→population association; the manifest references the population, and the population is byte-for-byte reproducible from the manifest plus the authoritative record closure it references;
@@ -53,9 +53,9 @@ The following are established constraints rather than storage-format questions:
 - GIWRI records what external authority arbitrary shell code was granted but does not infer a closed external-operation taxonomy or per-operation idempotency from process internals;
 - exact substitution, physical content deduplication, and prior-evidence visibility are separate concepts;
 - divergent branch state never merges implicitly;
-- declared dependency edges remain one producer-to-consumer kind with optional value bindings; **producer-side output policy activates edges only in the implemented V1/0.5.1 contract**, while planned 0.6 uses consumer-declared admission over authoritative results;
-- **requests for additional authority, budget, review, clarification, or other judgment are ordinary typed result values routed by producer output policy and, where human judgment is required, a Vigil; there is no generic escalation operation, `EscalationId`, or escalation-specific durable record family, and a Vigil may select only among declared continuations rather than mutate an already-authorized Waking envelope;**
-- V1 multi-predecessor fan-in is an AND-join over ordinary declared bindings; compatible overlapping immutable projections may assert the same execution-view state, but fan-in never recursively merges divergent immutable tree values;
+- a Summon records facts and never names its consumers: each consumer declares its inputs and admission condition, and the scheduler admits from authoritative recorded facts (consumer-declared admission);
+- **requests for additional authority, budget, review, clarification, or other judgment are ordinary typed result values — artifacts and outcome labels that consumers declare conditions on — and, where human judgment is required, a Vigil; there is no generic escalation operation, `EscalationId`, or escalation-specific durable record family, and a Vigil may select only among declared continuations rather than mutate an already-authorized Waking envelope;**
+- multi-predecessor fan-in is a conjunction of the consumer's declared required inputs; compatible overlapping immutable projections may assert the same execution-view state, but fan-in never recursively merges divergent immutable tree values;
 - **Preserve** makes immutable semantic values durably available under their content identities;
 - **observation is not authority:** observed or preserved bytes acquire historical/semantic standing only through the authoritative record family that owns that meaning; CAS/capture/telemetry presence alone cannot imply success, output resolution, resource-limit cause, or external-effect outcome;
 - **Record** establishes authoritative immutable historical facts/references;
@@ -65,7 +65,7 @@ The following are established constraints rather than storage-format questions:
 - most recorded experimental states may remain unnamed forever while retaining ancestry to their nearest promoted anchor(s);
 - named project-state lineages are represented by immutable selection/lifecycle history, not one last-writer-wins mutable head pointer;
 - concurrent Promotions preserve divergent lineage heads until explicit reconciliation;
-- **Publish** applies selected immutable state to an external mutable filesystem as an engine-side external transition; it is not Waking effect authority. The initial boundary-Summon surface is safe/create-only, has no value slots, may route control outcomes, and uses `publish_ambiguous` when complete destination state cannot be established after mutation may have begun. Promotion does not imply Publish and Publish does not imply Promotion;
+- **Publish** applies selected immutable state to an external mutable filesystem as an engine-side external transition; it is not Waking effect authority. The initial boundary-Summon surface is safe/create-only, has no value slots, settles to a disposition consumers may declare conditions on, and uses `publish_ambiguous` when complete destination state cannot be established after mutation may have begun. Promotion does not imply Publish and Publish does not imply Promotion;
 - merge Publish captures the current destination **as an internal preservation step of the Publish transition**, computes/records a merge result, and only then mutates the destination;
 - force Publish likewise owns its preservation Capture internally: it bypasses reconciliation but not preservation, and GIWRI-controlled displaced state must become recoverable immutable content before being made unreachable;
 - safe/create-only Publish does not perform a ceremonial destination pre-Capture because it never overwrites or deletes existing state; a collision established before mutation is `execution_failed` and leaves that destination unchanged;
@@ -233,7 +233,7 @@ The expected shape is sparse named anchors over a much larger immutable ancestry
 
 ## 9. Activation dataflow records
 
-**Planned 0.6 extension:** Every resolved command Activation may expose an unordered canonical **set of ritual-authored outcome labels** in addition to its one engine-defined disposition. New `ActivationResolution` encodings and exact-reuse witnesses must include/verifiably reconstruct that set, its pinned classification/selector contract, and required evidence. A reused result obtains a current-run resolution but must not change its classifications. Existing singleton-outcome schemas retain their historical decoding.
+**0.6 extension:** Every resolved command Activation may expose an unordered canonical **set of ritual-authored outcome labels** in addition to its one engine-defined disposition. New `ActivationResolution` encodings and exact-reuse witnesses must include/verifiably reconstruct that set, its pinned classification/selector contract, and required evidence. A reused result obtains a current-run resolution but must not change its classifications. `ActivationResolution` schema 4 carries the sorted (possibly empty) `outcomes` set with its exit selection evidence.
 
 A conditional producer not selected in a visit has **no Activation** and no terminal record in that visit. The classifier's resolved fact plus the pinned Ritual and exact scope path establishes authoritative **negative eligibility**. When a consumer admits with a guarded source, its durable `AdmissionDecision` / `ResolvedInputSet` must include the exact classifier fact/lineage basis, the conditional predicate, the resulting selected/absent source identity, and any pinned `Absent` with a negative proof. Recovery must never replace that absence or a failed selected current producer with an older result; ordinary historical optional reads retain their separate bounded causal-latest meaning. The spike's `GuardProof` is a reference model representation **only**, not an approved persisted record member layout.
 
@@ -411,7 +411,7 @@ The first schema must represent at least:
 - a representation from which supplied population helpers can be reproduced by an ordinary Summon without hidden scheduler facts;
 - explicit downstream reconciliation/aggregation/selection rather than implicit merging of divergent member state.
 
-V1 Gather's primitive barrier closes when every authoritative member reaches a terminal disposition representable under the population schema that governs that expansion. Whether that completed population is acceptable for a particular continuation is ordinary downstream computation: all-resolved, minimum-resolved, partial-result consumption, quality gating, tournament selection, or richer logic is expressed through Gather projections and ordinary Summons rather than Gather policy.
+V1 Gather's primitive barrier closes when every authoritative member reaches a terminal disposition representable under the population schema that governs that expansion. Whether that completed population is acceptable for a particular continuation is either a declared Gather count outcome (plan §4.7, §4.9; its cohort result belongs to the planned schema-2 population, not to schema 1) or ordinary downstream computation: partial-result consumption, quality gating, tournament selection, or richer logic is expressed through Gather projections and ordinary Summons. Runtime Expansion/Gather does not exist yet; `giwri awaken` refuses it.
 
 Canonical encodings and digest domains follow the settled contract in requirement 6, and record/type names come from the canonical semantics documents (`ExpansionInstance`, `MappedOccurrence`, `ActivationResolution`, and companions) rather than being invented at persistence time.
 
@@ -421,7 +421,7 @@ For **GatherPopulation schema 1**, terminal disposition is a closed top-level en
 
 - The frozen population vocabulary is exactly `resolved`, `execution_failed`, `contract_failed`, `input_conflicted`, `abandoned`, `skipped`.
 - `publish_ambiguous` is a generic boundary-Activation disposition but is **not representable in GatherPopulation schema 1**. That is a deliberate schema boundary, not an omission to patch locally.
-- Every non-`resolved` population disposition carries a structured detail record with a registered detail code and typed terminal-detail evidence where applicable. Process outcome, contract-validation facts, input-conflict summary/witness references, and structured abandonment/skip reasons belong to this detail layer. Declared-slot candidate evidence is a separate exhaustive semantic map and must not be redundantly copied into terminal detail merely because it informed classification.
+- Every non-`resolved` population disposition carries a structured detail record with a registered detail code and typed terminal-detail evidence where applicable. Process outcome, contract-validation facts, input-conflict summary/witness references, and structured abandonment reasons (and schema 1's `skipped` detail code, which no current run produces) belong to this detail layer. Declared-slot candidate evidence is a separate exhaustive semantic map and must not be redundantly copied into terminal detail merely because it informed classification.
 - `input_conflicted` is explicitly pre-Waking: its durable detail references the authoritative input-conflict fact rather than a `WakingResult`.
 - Detail codes are registered, not free text; the registry is versioned with the schema.
 - ~~When semantic stdout/stderr capture lands, the registered detail layer must widen additively with `stdio_capture_limit_exceeded` under `execution_failed`.~~ **[Discharged 2026-09-05.]** It landed, and the widening was additive as required. `stdio_capture_limit_exceeded` is registered under `execution_failed` and means a stream required as a complete semantic capture exceeded its effective finite capture ceiling, so the Waking cannot resolve that stream as a semantic value. `capture_unenforceable` is registered beside it, also under `execution_failed`, and means the capture transport could not be established at all — a pre-launch refusal in which no payload process ran, which is why it is not `spawn_failed`, on `secret_unresolved`'s reasoning. Per-stream facts on the `WakingResult` identify each stream's mode, whether its capture was complete, whether it was truncated, how many bytes were retained, and the effective ceiling. A diagnostic-only truncation changes no terminal disposition and is deliberately encoded by neither code.
@@ -455,13 +455,11 @@ The persisted representation is **a pure-content semantic value plus an authorit
 
 A future order-sensitive population mode is deliberately deferred; it is not a missing V1 schema decision.
 
-## 16. Edge, output-policy, and fan-in records — historical 0.5.1 V1 contract
+## 16. Fan-in and input-coherence records
 
-Declared edges persist as one record kind: producer, consumer, and an optional value binding (producer output slot, consumer target path, access mode). No separate "order-only" edge class exists; edge class must not appear as a durable discriminator.
+**Superseded (2026-11-27):** this section used to specify the producer-routed edge record, the producer-side output-policy record (disposition → activated edge set), and the AND-join over routed edges. Those records were removed with the 0.5.1 surface; their replacements are in §16A. What follows is the input-coherence law, which is unchanged.
 
-Edge activation is a producer-side declared output policy. The durable policy record maps the **terminal-disposition classes legal for that producer kind** to activated outgoing edge sets, with a default of activate-all-on-`resolved`. Command Summons retain the ordinary Waking-derived vocabulary; Publish boundary Summons additionally admit `publish_ambiguous` for order-only control routing. The record shape must **reserve** deterministic predicates over a declared typed result envelope (evaluated only against recorded resolution values), without implementing a predicate language in V1.
-
-V1 multi-predecessor fan-in is an AND-join. Each incoming binding preserves source resolution/evidence reference, target path/scope, access semantics, and exact immutable value. Input resolution applies the ordinary execution-view materialization algebra:
+A consumer's required inputs are a conjunction: it is admitted once each of them has resolved (plan §5.3). Each incoming binding preserves source resolution/evidence reference, target path/scope, access semantics, and exact immutable value. Input resolution applies the ordinary execution-view materialization algebra:
 
 - disjoint projections coexist;
 - overlapping projections coexist when every process-visible node in their intersection has the same kind and immutable content;
@@ -473,20 +471,53 @@ A coherent overlap creates no new semantic value and is not a merge. A tree valu
 
 When coherence succeeds, the ordinary durable `ResolvedInputSet` records the assembled bindings. When it fails, the Activation instead records a durable input-conflict fact and `input_conflicted` terminal disposition before any Waking exists. The conflict fact must preserve the participating sources/source classes, targets, access modes, exact immutable values, and a deterministic overlap witness. It must be sufficient to explain the conflict without pretending a valid `ResolvedInputSet` existed.
 
-An `input_conflicted` policy may activate ordinary recovery control. Because the conflicted Activation has no `ActivationResolution` or triggering Waking, an edge routed on `input_conflicted` cannot obtain a `from` or `evidence-from` value from that producer; a recovery node binds the divergent operands explicitly from their original producers. The static graph validator should reject producer/disposition/value-source combinations that are guaranteed to be unsatisfiable.
+An `input_conflicted` producer may be handled by a recovery consumer whose `when` names that disposition. Because the conflicted Activation has no `ActivationResolution` or triggering Waking, such a consumer cannot obtain a `from` or `evidence-from` value from that producer; it binds the divergent operands explicitly from their original producers. Static validation refuses a non-optional requirement that no reachable state can satisfy (plan §7.3).
 
-A Publish boundary Summon has no slots and therefore no outgoing value binding. It may still activate order-only successors from its terminal policy, including `publish_ambiguous` diagnosis/notification/review; automatic Publish-to-Publish replay from that disposition is forbidden by the boundary semantics.
+A Publish boundary Summon has no slots and therefore no outgoing value binding. Its disposition, including `publish_ambiguous`, is a fact that diagnosis/notification/review consumers may declare conditions on and read through `<publish>.disposition`; a Publish whose admission an upstream `publish_ambiguous` could satisfy (an automatic re-Publish) is refused by validation.
 
-## 16A. Planned 0.6 consumer admission and conditional fan-in record shape
+## 16A. Consumer admission and conditional fan-in record shape
 
-For the new pull-based control model, the durable authored relation is
-**producer fact dependency + consumer-owned eligibility**, not the
-historical producer policy's disposition→activated-edge-set mapping
-described above. Do **not** migrate that V1 edge activation record into a
-0.6 persistent scheduler protocol merely because its older encoding was
-settled. Unrelated immutable-binding overlap and `input_conflicted`
-semantics from §16 continue to apply after consumer admission has selected
-the inputs.
+The durable authored relation is **producer fact dependency + consumer-owned
+eligibility**. The immutable-binding overlap and `input_conflicted`
+semantics of §16 apply after consumer admission has selected the inputs.
+
+**Landed families** (each independently versioned; `CANONICAL_RECORD_SCHEMA`
+is not bumped; consumer-admission decision log, 2026-11-25 to 2026-11-27):
+
+- `AdmissionDecision` (schema 2): the writing continuation (`owner`); the
+  causal key {scope continuation, consumer, scope path, sorted anchors};
+  the admission kind (`when` / `first_visit` / `again`); the normalized
+  alternative; per-condition evidence (the fact read and its settling fate
+  record); the Activation, its `ResolvedInputSet`, and for a loop entry the
+  visit it mints. Admitted in one registry transaction with that
+  Activation, input set and visit, after every body is preserved. A
+  same-key claim with a different body is a divergent claim.
+- `ResolvedInputSet` with an `admission` member: per authored input, a
+  pinned value with its resolution kind (`same_visit`, `previous_visit`,
+  `enclosing_scope`, `exited_loop`) and optional guard proof, an explicit
+  absence, a given value, or a visit number / limit. A guard proof names the
+  classifier Activation and its settling `ActivationResolution`, the label,
+  and the membership boolean.
+- `ActivationResolution` schema 4: the sorted, possibly empty `outcomes`
+  set with exit selection evidence.
+- `LoopVisit` schema 2: keyed by (scope continuation, loop entry, parent
+  visit or root, ordinal); later visits name the `AdmissionDecision` that
+  continued the loop.
+- `Exhaustion` schema 2: the final visit and its decision-point anchors.
+- `GroupResult`, `GroupStop`, and `MemberClaim` (`launch` / `cancel`, with
+  `stop` and `settlement` defined but not yet written): each carries its
+  owning continuation; `GroupStop` and `GroupResult` share the group
+  occurrence key.
+- An Activation origin `{"kind":"admission","decision":…}`, and a
+  `GraphInstance` marked `"surface":"consumer_declared"`, which records its
+  `definition_text` and carries no normalized-Ritual or elaborated-graph
+  member.
+
+Recovery of a consumer-declared branch follows its own lineage law: decisions
+and Activations name each other, one decision per causal key, every visit
+schema 2 and minted in order by the decision that names it. These families
+are listed for completeness, not frozen: the schema-freeze obligations below
+still apply to them.
 
 A completed classification result makes a **set of outcome labels**
 authoritative as part of a single resolved Activation. Independent
@@ -502,8 +533,8 @@ recovery, and divergent continuation cuts. The classifier has to be
 resolved successfully; absence of a record or a failed classifier is
 *not* evidence that its label was absent. On a completed classifier with
 no matching label, the consuming `ResolvedInputSet` pins an absent
-source and that classifier's identity as the proof, without minting a
-`skipped` Activation. A selected branch that failed or is pending is
+source and that classifier's identity as the proof; no Activation is
+minted for the unselected producer. A selected branch that failed or is pending is
 never replaced from earlier visits.
 
 The selected finite subset of statically named branch sources becomes
@@ -513,7 +544,7 @@ resolve or be handled explicitly through a failure contract. A
 conditioned join with an Expansion/Gather member population requires a
 distinct closure proof before its membership representation is frozen.
 
-**Candidate choices awaiting conformance, not invitations to rederive the architecture:** the [conditional-admission record protocol](conditional-admission-record-freeze.md) now proposes normal-exit-zero successful empty sets, explicitly claimed nonzero exits, unioned selected-slot obligations, selector-source closure, proof-backed negative eligibility, atomic admission, lineage verification, exact-reuse witnesses, and one-vote-per-member cohort counting. The semantic laws are fixed as **implementation targets**, but the exact versioned outcome-set, witness, `AdmissionDecision`, and `ResolvedInputSet` bodies are **not frozen**. Verify the candidate against the [adversarial corpus](conditional-outcomes-and-causal-eligibility.md), current real-binary tests, crash cuts, and history-compatibility decoders before admitting the new record schemas. Staged codecs alone do not satisfy Registry admission or CAS traversal.
+**Candidate choices awaiting conformance, not invitations to rederive the architecture:** the [conditional-admission record protocol](conditional-admission-record-freeze.md) now proposes normal-exit-zero successful empty sets, explicitly claimed nonzero exits, unioned selected-slot obligations, selector-source closure, proof-backed negative eligibility, atomic admission, lineage verification, exact-reuse witnesses, and one-vote-per-member cohort counting. The semantic laws are fixed as **implementation targets**, but the exact versioned outcome-set, witness, `AdmissionDecision`, and `ResolvedInputSet` bodies are **not frozen**. Verify the candidate against the [adversarial corpus](conditional-outcomes-and-causal-eligibility.md), current real-binary tests, and crash cuts before freezing the new record schemas. Staged codecs alone do not satisfy Registry admission or CAS traversal.
 
 ## 17. RitualRevision records — historical identity and CAS body identity settled
 
@@ -596,7 +627,7 @@ The first durable implementation should be treated as proven only when conforman
 11. Interment cannot erase project-state ancestry or cancel independent retention obligations;
 12. old versioned identities remain interpretable/verifiable under the compatibility policy governing the version that promises them; before `1.0.0`, same-build durability remains strict but development representations may refuse cross-version input unless a narrower policy says otherwise; at `1.0.0`, every supported surface declares its own stability and evolution policy rather than inheriting one blanket rule;
 13. arbitrary project/source states branch/merge without depending on external Git history;
-14. every command Activation's exact immutable input routing is reconstructable, including either its coherent `ResolvedInputSet` or the exact conflict evidence that terminalized it as `input_conflicted`;
+14. every command Activation's exact immutable input resolution is reconstructable, including either its coherent `ResolvedInputSet` or the exact conflict evidence that terminalized it as `input_conflicted`;
 15. retry cannot silently consume a newly recorded branch state and an input-conflicted Activation cannot be mistaken for retryable physical execution;
 16. exact substitution remains distinct from content deduplication and produces a current ActivationResolution;
 17. Capture can record external/manual state without a GraphInstance;
@@ -616,13 +647,13 @@ The first durable implementation should be treated as proven only when conforman
 31. every newly authoritative record references only CAS values whose required Preserve durability boundary was already satisfied;
 32. explicitly atomic RecordRegistry record groups recover all-or-nothing, including Grimoire plus initial Root and the terminal record groups required by command and boundary execution semantics;
 33. multi-predecessor fan-in accepts coherent overlapping projections, terminalizes contradictory projections as `input_conflicted` before Waking, and never turns divergent tree values into a recursively merged tree without explicit workflow computation;
-34. an `input_conflicted` recovery path can route control without inventing an output/evidence value from the conflicted Activation, while the original divergent operands remain explicitly bindable from their actual producers;
+34. an `input_conflicted` recovery consumer can be admitted without inventing an output/evidence value from the conflicted Activation, while the original divergent operands remain explicitly bindable from their actual producers;
 35. a resolved classifier's **set** of labels is canonical and source-contract-verifiable, including empty sets and multiple co-holding labels, while failures have no set to interpret as empty;
 36. independent consumer `when` conditions can select multiple branches from one classifier, but overlapping labels of that same completed classifier never admit the **same consumer** more than once;
 37. a conditional current-occurrence input reconstructs the exact classifier fact and selected-source or explicit negative `Absent` proof at each parent-qualified visit, and never falls back to a historical source;
 38. a separate ordinary historical/optional source still supports the intended bounded causal-latest lookup without accidentally inheriting the conditional-source fencing rule;
 39. all subsets of statically named heterogeneous branches reconverge deterministically, including zero selected, selected pending/failed, and independent classifier completion-order permutations;
-40. a cohort member carrying multiple matching labels counts **once** per declared member criterion, not once per label, while existing scalar/legacy population schemas continue decoding unchanged;
+40. a cohort member carrying multiple matching labels counts **once** per declared member criterion, not once per label;
 41. a mixed conditional-branch plus Expansion/Gather join closes exactly the selected finite population with correct mapped occurrence identities and zero cardinality;
 42. crash/recovery and sibling continuations do not infer negative eligibility from missing facts, do not read from unselected lineage cuts, and do not change a pinned `ResolvedInputSet` after admission;
 43. exact reuse verifies and transfers the entire canonical authored outcome set under the same pinned selector/slot contract, preserving a current-run `ActivationResolution` without a fictitious Waking.

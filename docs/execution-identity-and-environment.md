@@ -111,7 +111,7 @@ Neither substitutes for the other. A fresh Activation may have a new UUIDv7 whil
 
 ## M3 run-root provenance
 
-The first M3 execution-provenance slice gives each successful fresh `awaken` a durable `GraphInstance`, one root `ExecutionContinuation`, and a durable `Activation` for every scheduler visit. The root pins the exact loaded `DefinitionText`, the normalized Ritual/fault-overlay/run-metadata identities, the elaborated graph, effective entry selection and versioned non-secret execution-resource defaults, the start/executor/version facts, and the admission Capture observation/tree. Its Capture authority says `InstanceAdmission`; the typed link from GraphInstance to Capture is evidentiary and does not assert that Capture caused the execution.
+The first M3 execution-provenance slice gives each successful fresh `awaken` a durable `GraphInstance`, one root `ExecutionContinuation`, and a durable `Activation` for every scheduler visit. The root pins the exact loaded `DefinitionText`, the normalized fault-overlay and run-metadata identities, effective entry selection and versioned non-secret execution-resource defaults, the start/executor/version facts, and the admission Capture observation/tree. A consumer-declared (0.6) instance is marked `"surface": "consumer_declared"` and records no normalized Ritual or elaborated graph member: the 0.6 surface defines no elaborated graph, and its normalized-definition identity is derived from the pinned `DefinitionText` when a revision association is checked. Its Capture authority says `InstanceAdmission`; the typed link from GraphInstance to Capture is evidentiary and does not assert that Capture caused the execution.
 
 The causal path is explicit rather than reconstructed from timestamps, UUID order, or scheduler arrival order:
 
@@ -120,7 +120,7 @@ GraphInstance -> root ExecutionContinuation -> Activation
                                       Activation -> existing Waking/result facts
 ```
 
-An entry Activation records whether it was selected and whether selection was explicit or the automatic sole-entry rule. Other Activations preserve the complete declared incoming-edge set and the Activation/disposition facts used by the scheduler's AND-join. This includes visits skipped before any Waking. `why graph-instance` answers from those admitted records and retained CAS bytes, not from the current Ritual file.
+An entry Activation records whether it was selected and whether selection was explicit or the automatic sole-entry rule. Every other Activation names the `AdmissionDecision` that admitted it: the matched admission alternative, its anchor facts, the evaluated facts it read, and the `ResolvedInputSet` pinned at admission, including explicit absences. A Summon that is never admitted has no Activation; no synthetic `skipped` Activation is recorded. `why graph-instance` answers from those admitted records and retained CAS bytes, not from the current Ritual file.
 
 Source origin remains distinct from definition identity. A project-relative locator carries its typed path and the exact relation between the loaded bytes and the admission Capture tree, when represented there. An external source carries an `ExternalLocalPath` value: a lossless typed spelling of the caller-supplied machine-local path. That path is not in `EffectiveConfiguration`, does not make the revision association into origin/authorship, and is not a cross-machine locator. If an external path contains non-UTF-8 OS bytes, `why` renders the canonical `%HH` path spelling used by the record codec; literal percent signs are escaped as `%25`.
 
@@ -144,7 +144,7 @@ Conceptually it may include identities such as:
 
 ```text
 exact workflow-definition revision
-canonical elaborated graph
+normalized definition identity
 input/content identities
 normalized effective non-secret configuration
 execution/reuse/retry/resource policy
@@ -172,7 +172,7 @@ The fingerprint is therefore an analytical/provenance dimension, not the authori
 A graph instance should still preserve ordinary immutable facts such as:
 
 - initial creation/start timestamp;
-- exact pinned definition and elaborated graph;
+- exact pinned definition text and its normalized definition identity;
 - effective configuration and policies;
 - workload/input identity;
 - execution treatment/fault campaign;

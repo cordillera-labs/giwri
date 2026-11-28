@@ -1,6 +1,6 @@
 # Semantic values and generic slot model
 
-**Status:** Design proposal for post-V1 value/slot evolution. This document extends, but does not replace, the implemented `0.5.0` authored surface.
+**Status:** Design proposal for post-V1 value/slot evolution. This document extends, but does not replace, the implemented `0.6.0` authored surface.
 **Scope:** Generic semantic values, slot contracts, JSON values, producer adapters, value identity, and the boundary between semantic dataflow and presentation metadata.  
 **Does not implement:** a new `giwri_schema` version, new digest domains, Vigil runtime records, typed harnesses, or GUI behavior.
 
@@ -40,7 +40,7 @@ This is already more general than a filesystem-output model because the slot's i
 However, future GIWRI features need values that are not naturally "files with an interpretation attached later":
 
 - arbitrary JSON objects and scalars;
-- typed result envelopes used by producer output policy;
+- typed result envelopes from which a Summon's declared outcome labels are selected;
 - structured human responses from Vigils;
 - machine-to-machine integration payloads;
 - typed harness results that may never exist as a filesystem path;
@@ -355,10 +355,9 @@ Once accepted, the resulting values are canonicalized/preserved exactly as if th
 
 ## 10. Typed result envelopes
 
-The implemented 0.5.1 architecture reserves typed result-envelope values
-for **producer output policy**. The planned 0.6 architecture instead
-interprets declared result selectors as **consumer-readable semantic
-classification facts**, without producer routing. See
+The 0.6 surface interprets a Summon's declared result selectors as
+**consumer-readable semantic classification facts**: a Summon records its
+outcome labels and never names who consumes them. See
 [conditional outcome sets and causal eligibility](conditional-outcomes-and-causal-eligibility.md).
 
 The generic `json` primitive is a natural substrate for that classification,
@@ -387,8 +386,11 @@ For example:
 json value:
     {"class":"needs_review","budget":3}
 
-typed result policy:
-    if class == "needs_review" -> route to Vigil
+declared outcome on the classifier (its selector contract):
+    outcomes.needs_review = { value = "verdict.class", eq = "needs_review" }
+
+admission condition on the Vigil (the consumer):
+    when = { producer = "classify", outcome = "needs_review" }
 ```
 
 The value substrate should not itself know what `needs_review` means.
@@ -432,7 +434,7 @@ Reclamation, retention claims, residency, synchronization, and archive policy co
 
 ## 13. Compatibility and authored-surface evolution
 
-The current `giwri_schema = "0.5.0"` surface is closed. This proposal was first drafted against `0.3.x`; its JSON-kind compatibility rule applies to the current version as well.
+The current `giwri_schema = "0.6.0"` surface is closed. This proposal was first drafted against `0.3.x`; its JSON-kind compatibility rule applies to the current version as well.
 
 Therefore:
 
