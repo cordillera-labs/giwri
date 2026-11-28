@@ -1797,29 +1797,24 @@ mod tests {
                 .status(Some(("ci", &probe.binding())), "ci.toml", text)
                 .unwrap()
         };
-        let RitualStatus::Tracked { divergence, .. } = status(CONSUMER) else {
-            panic!("the Bloodline selects the 0.6 revision");
-        };
-        assert_eq!(divergence, Divergence::Clean);
-        let RitualStatus::Tracked { divergence, .. } = status(&format!("# moved\n{CONSUMER}"))
-        else {
-            panic!("the Bloodline selects the 0.6 revision");
-        };
-        assert_eq!(divergence, Divergence::TextuallyDiverged);
-        let RitualStatus::Tracked {
+        let tracked = |divergence, working_schema| RitualStatus::Tracked {
+            bound: probe.bound(),
+            scion: Box::new(revision.clone()),
             divergence,
             working_schema,
-            scion,
-            ..
-        } = status(Probe::BASE)
-        else {
-            panic!("the Bloodline selects the 0.6 revision");
         };
-        assert_eq!(working_schema, "0.5.1");
-        assert_eq!(scion.normalization_schema().to_string(), "0.6.0");
+        assert_eq!(status(CONSUMER), tracked(Divergence::Clean, "0.6.0"));
         assert_eq!(
-            divergence,
-            Divergence::SemanticallyDiverged(vec![crate::DivergedDomain::Ritual])
+            status(&format!("# moved\n{CONSUMER}")),
+            tracked(Divergence::TextuallyDiverged, "0.6.0")
+        );
+        // A working file on the older schema: the Scion is the 0.6 revision.
+        assert_eq!(
+            status(Probe::BASE),
+            tracked(
+                Divergence::SemanticallyDiverged(vec![crate::DivergedDomain::Ritual]),
+                "0.5.1"
+            )
         );
         // And back again: a 0.5.1 revision may descend from a 0.6 one.
         let returned = probe.record(&Probe::edited());
