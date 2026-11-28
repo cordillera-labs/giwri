@@ -950,3 +950,116 @@ fn an_unquiescent_branch_overlays_its_unclaimed_facts() {
     assert_eq!(branch["unclaimed"], serde_json::json!([]));
     assert_eq!(branch["leaves"].as_array().unwrap().len(), 2);
 }
+
+/// Two child continuations of one interrupted frontier, as two concurrent
+/// resumes of it make them (a resume of a non-leaf is refused, so the
+/// siblings are admitted directly, exactly as `resume` admits its child).
+fn siblings(root: &Path) -> [giwri_domain::ExecutionContinuationId; 2] {
+    let parent = super::tests::root_continuation(root);
+    let objects = giwri_store::LocalObjectStore::open_existing(root)
+        .unwrap()
+        .unwrap();
+    let content = std::sync::Arc::new(giwri_store::ContentStore::new(objects));
+    let registry = giwri_store::DurableRecordRegistry::create(root, content.clone()).unwrap();
+    let branch = giwri_engine::reconstruct_branch(
+        content.as_ref(),
+        &registry,
+        parent,
+        &giwri_store::Promised::nothing(),
+    )
+    .unwrap();
+    let parent = giwri_domain::RecordId::new(
+        giwri_domain::RecordKind::ExecutionContinuation,
+        parent.as_uuid(),
+    )
+    .unwrap();
+    [(), ()].map(|()| {
+        super::super::resume::admit_child_continuation(
+            content.as_ref(),
+            &registry,
+            &branch,
+            parent,
+            1,
+            root,
+        )
+        .unwrap()
+        .1
+    })
+}
+
+/// Sibling lineages through the command line (plan §5.5 Y1, item 7.1): each
+/// sibling runs the rest of the frontier itself, under keys that name the
+/// same root, so `report`, the overlay and `why graph-instance` show two
+/// branches, each with its own `join` and none of the other's.
+#[test]
+fn sibling_resumes_are_two_branches_that_share_only_their_ancestry() {
+    use super::resume_tests::{child_of, frontier, resume_at};
+    let project = project();
+    let marker = project.path().join("first-ran");
+    let text = frontier(&marker, "");
+    interrupted(project.path(), &text, &marker, &[]);
+    let [left, right] = siblings(project.path());
+    let (left_run, left_sound) = resume_at(project.path(), left).unwrap();
+    let (right_run, right_sound) = resume_at(project.path(), right).unwrap();
+    assert!(left_sound && right_sound, "{left_run:?} {right_run:?}");
+    for run in [&left_run, &right_run] {
+        assert_eq!(super::tests::attempted(run, "join"), ["resolved"]);
+        assert_eq!(super::tests::attempted(run, "seed").len(), 0);
+    }
+    let joins = activations(project.path(), "join");
+    assert_eq!(joins.len(), 2, "one join per sibling lineage");
+
+    let payload = agrees(project.path(), &text);
+    let branches = payload["branches"].as_array().unwrap();
+    let leaf_ids: BTreeSet<String> = [child_of(&left_run), child_of(&right_run)]
+        .iter()
+        .map(|leaf| {
+            giwri_domain::RecordId::new(
+                giwri_domain::RecordKind::ExecutionContinuation,
+                leaf.as_uuid(),
+            )
+            .unwrap()
+            .to_string()
+        })
+        .collect();
+    let overlaid: BTreeSet<String> = branches
+        .iter()
+        .map(|branch| branch["leaf_continuation"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(overlaid, leaf_ids);
+    let mut seen = BTreeSet::new();
+    for branch in branches {
+        let joins: Vec<&str> = branch["activations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|activation| activation["node"] == "join")
+            .map(|activation| activation["activation"].as_str().unwrap())
+            .collect();
+        let [join] = joins.as_slice() else {
+            panic!("one join in each branch: {branch:#}");
+        };
+        assert!(seen.insert((*join).to_owned()), "the branches share a join");
+        assert_eq!(branch["quiescent"], true);
+    }
+    let (report, report_text) = reported(project.path());
+    assert_eq!(report["branches"].as_array().unwrap().len(), 2);
+    for leaf in &leaf_ids {
+        assert!(report_text.contains(leaf.as_str()), "{report_text}");
+    }
+
+    let instance = graph_instance(project.path());
+    let why_text = crate::why_execution_command::run_anchored(
+        false,
+        &held(project.path()),
+        crate::why_execution_command::RecordedQuestion::GraphInstance,
+        &instance,
+    )
+    .unwrap();
+    for leaf in &leaf_ids {
+        assert!(
+            why_text.contains(&format!("branch leaf {leaf}")),
+            "{why_text}"
+        );
+    }
+}

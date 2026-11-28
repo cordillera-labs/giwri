@@ -3334,8 +3334,16 @@ fn render_graph_instance_activation(
     activation: &WhyGraphInstanceActivation,
     indent: &str,
 ) {
+    // The visit path is the one its recorded admission states; a root
+    // Activation has none.
+    let at = activation
+        .provenance
+        .admission
+        .as_ref()
+        .filter(|admission| !admission.scope.is_empty())
+        .map_or_else(String::new, |admission| format!(" at {}", admission.scope));
     lines.push(format!(
-        "{indent}{} '{}' is '{}' (created by {})",
+        "{indent}{} '{}'{at} is '{}' (created by {})",
         activation.activation, activation.summon, activation.state, activation.continuation
     ));
     if let (Some(utc_ms), Some(quality)) = (

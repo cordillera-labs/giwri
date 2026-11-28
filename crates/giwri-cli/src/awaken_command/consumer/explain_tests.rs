@@ -584,6 +584,68 @@ fn an_unhandled_exhaustion_is_an_exhausted_leaf() {
     assert_eq!(why(project.path(), visits[1]).0["kind"], "again");
 }
 
+/// `why graph-instance` names each Activation's visit path (plan item 7.1),
+/// the same path its recorded admission states, and none for a root one.
+#[test]
+fn why_graph_instance_names_each_activations_visit_path() {
+    let project = project();
+    awaken(project.path(), RETRY).expect("the loop exhausts");
+    let instance = graph_instance(project.path());
+    let ask = |json| {
+        crate::why_execution_command::run_anchored(
+            json,
+            &held(project.path()),
+            RecordedQuestion::GraphInstance,
+            &instance,
+        )
+        .unwrap()
+    };
+    let text = ask(false);
+    let visits = activations(project.path(), "attempt");
+    for (activation, path) in visits.iter().zip(["attempt#1", "attempt#2"]) {
+        // The Activation is named as the existing view names it: bare.
+        let line = format!("{} 'attempt' at {path} is ", activation.as_uuid());
+        assert!(text.contains(&line), "{line}\n{text}");
+        assert_eq!(why(project.path(), *activation).0["scope"], path);
+    }
+    // The JSON form already carries the path, in each recorded admission.
+    let payload: Value = serde_json::from_str(&ask(true)).unwrap();
+    let paths: Vec<&str> = payload["payload"]["activations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|activation| {
+            activation["provenance"]["admission"]["scope"]
+                .as_str()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(paths.len(), 2);
+    assert!(paths.contains(&"attempt#1") && paths.contains(&"attempt#2"));
+
+    let root_only = super::super::tests::project();
+    awaken_with(
+        root_only.path(),
+        DECISIONS,
+        &["seed".to_owned()],
+        &[],
+        AssociationRequest::Unlinked,
+    )
+    .expect("the decisions run");
+    let instance = graph_instance(root_only.path());
+    let text = crate::why_execution_command::run_anchored(
+        false,
+        &held(root_only.path()),
+        RecordedQuestion::GraphInstance,
+        &instance,
+    )
+    .unwrap();
+    assert!(
+        !text.contains("' at "),
+        "a root Activation has no path: {text}"
+    );
+}
+
 const GUARDED: &str = r#"
 giwri_schema = "0.6.0"
 [ritual]

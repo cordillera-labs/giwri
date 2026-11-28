@@ -118,7 +118,7 @@ fn attempts_of(root: &Path, summon: &str) -> Vec<(u32, Option<giwri_domain::Waki
 
 /// Two independent consumers of one producer, then a join of both. With one
 /// Activation in flight, `first` runs while `second` waits admitted.
-const FRONTIER: &str = r#"
+pub(super) const FRONTIER: &str = r#"
 giwri_schema = "0.6.0"
 [ritual]
 name = "frontier"
@@ -148,7 +148,7 @@ input = [
 ]
 "#;
 
-fn frontier(marker: &Path, policy: &str) -> String {
+pub(super) fn frontier(marker: &Path, policy: &str) -> String {
     FRONTIER
         .replace("__MARKER__", &marker.display().to_string())
         .replace("__POLICY__", policy)
