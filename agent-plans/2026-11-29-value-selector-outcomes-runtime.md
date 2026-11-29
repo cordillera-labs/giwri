@@ -137,9 +137,9 @@ For a gate whose outcomes all use `value` selectors:
   - `condition_tests.rs:55-66`: the fixture goes back to `value` selectors, the comment "Value-selected outcomes are not executed yet" is removed, and its assertions are unchanged.
   - `reuse_tests.rs`: through the `record_substitution` seam, a value-gate hit admits its consumers the way a fresh result would, and the branch resumes settled.
   - `resume_tests.rs`: an interrupted value gate is relaunched once on `resume` and classified from its own new verdict. A resume of the settled child does no work.
-- [ ] 1.8 **Real-binary tests** _(deferred: case (b) only; every other case is done)_ (new `crates/giwri-cli/tests/consumer_value_outcome_execution.rs`, with fixtures under `tests/fixtures/`):
+- [x] 1.8 **Real-binary tests** (new `crates/giwri-cli/tests/consumer_value_outcome_execution.rs`, with fixtures under `tests/fixtures/`):
   - (a) a file JSON verdict routes the `when` consumers of the selected label only;
-  - (b) a **stdout** JSON slot selects the outcome (fixture 11, "a stdout-selected outcome");
+  - (b) a **stdout** JSON slot selects the outcome (fixture 11, "a stdout-selected outcome"); done 2026-11-29 after the owner allowed a stdout JSON slot (decision log, 2026-11-29 guarded-input entry), with a malformed and a shape-violating stdout verdict refused as for a file;
   - (c) two value labels co-hold, and each consumer is admitted exactly once;
   - (d) no match → `resolved` with an empty set, both label consumers are excluded, and the leaf appears only at quiescence;
   - (e) malformed JSON, and separately a shape violation → `contract_failed` `slot_adapter_failed`, no labels;

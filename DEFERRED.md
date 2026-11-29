@@ -29,12 +29,6 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** The plan's §13 makes runtime Expansion/Gather a non-goal ("only its contract and authored surface are in scope"); each of these needs the runtime that materializes populations.
 - **Status:** Pending
 
-## Stdout JSON slots record an undecodable `WakingResult` (2026-11-29)
-- **Deferred from:** `agent-plans/2026-11-29-value-selector-outcomes-runtime.md` item 1.8, case (b) (a stdout-selected value outcome; the stdout-selected part of fixture 11 in `agent-plans/2026-11-07-consumer-declared-admission.md`).
-- **What remains:** A Summon whose stdout is a semantic `json` slot (`{ stream = "stdout", kind = "json", ... }`) resolves, and its `WakingResult` records the stdout stream's `head` as the slot's `json-value:` digest, but `StreamFact::decode` (`crates/giwri-engine/src/exec_records/stdio.rs`, `optional_stream_digest`) accepts only `file-content:` and, for a semantic stream, `collection-value:`. The CLI driver then panics decoding the governing result (`consumer.rs`, "a WakingResult's own canonical bytes decode"). This happens with or without an outcome contract, so it predates value selectors. Fix: decide whether a semantic stream's `head` may be a `json-value:` digest (an additive decode acceptance of what the encoder already writes) or the encoder must record something else; then add the real-binary stdout-selected test.
-- **Why deferred:** It changes what a persisted `WakingResult` decoder accepts, which the plan excludes and needs an owner decision.
-- **Status:** Pending
-
 ## `feature-loop` fan-out waiting on runtime Expansion/Gather (2026-11-27)
 - **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` item 8.2; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-27 phase 8 entry).
 - **What remains:**
