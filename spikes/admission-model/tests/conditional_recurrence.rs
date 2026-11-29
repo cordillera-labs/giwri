@@ -587,3 +587,64 @@ fn mapped_failure_remains_a_member_of_selected_gather_population() {
     // inspect it; it is not a claim that all mapped members succeeded.
     assert!(state.viol.is_empty(), "{:?}", state.viol);
 }
+
+/// The scope a node is placed in, by its loop entry's name.
+fn scope_of(m: &Model, node: &str) -> Option<String> {
+    m.scope[m.id(node)].map(|l| m.nodes[m.loops[l].entry].name.clone())
+}
+
+#[test]
+fn a_guarded_slot_does_not_lift_its_reader_out_of_the_loop() {
+    let m = model(&s::guarded_gate_slot());
+    assert!(check(&m).accepted(), "{:?}", check(&m).refusals);
+    assert_eq!(scope_of(&m, "report"), Some("round".to_owned()));
+    // The reader runs in every visit: absent on `again`, selected on `done`.
+    let (mut e, mut state) = boot(&m);
+    settle(&mut e, &mut state, "round", "round#1", 0);
+    let again = settle(&mut e, &mut state, "decide", "round#1", 0);
+    let first = one(&e, &state, "report", "round#1");
+    assert_eq!(state.acts[&first].inputs[1], Val::Absent);
+    assert_eq!(
+        state.acts[&first].guards[1],
+        Some(GuardProof {
+            classifier: again,
+            selected: false
+        })
+    );
+    settle(&mut e, &mut state, "round", "round#2", 0);
+    let done = settle(&mut e, &mut state, "decide", "round#2", 1);
+    let second = one(&e, &state, "report", "round#2");
+    assert_eq!(state.acts[&second].inputs[1], Val::Fact(done));
+    assert!(state.viol.is_empty(), "{:?}", state.viol);
+}
+
+#[test]
+fn a_guarded_source_outside_the_readers_scope_is_refused() {
+    let report = check(&model(&s::guarded_source_outside_scope()));
+    assert!(
+        report.has("UnsupportedGuardedInput"),
+        "{:?}",
+        report.refusals
+    );
+}
+
+#[test]
+fn a_guard_classified_by_a_group_member_is_refused() {
+    let report = check(&model(&s::guarded_by_member()));
+    assert!(
+        report.has("PredicateNamesCohortMember"),
+        "{:?}",
+        report.refusals
+    );
+}
+
+#[test]
+fn a_guarded_read_of_the_readers_own_slot_is_refused() {
+    let report = check(&model(&s::guarded_self_read()));
+    assert!(report.has("GuardedSelfRead"), "{:?}", report.refusals);
+    assert!(
+        !report.has("NonOptionalBackEdgeInput"),
+        "{:?}",
+        report.refusals
+    );
+}

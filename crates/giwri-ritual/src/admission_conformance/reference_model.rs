@@ -7,6 +7,7 @@
 //! that exact reuse also feeds a loop through data reads.
 //! `scripts/record-admission-expectations.sh` regenerates it.
 
+use crate::admission_model::NodeKind;
 use crate::consumer_ritual_validation::analyzed;
 use giwri_domain::Disposition;
 use giwri_grammar::{ConsumerRitual, Name};
@@ -111,20 +112,43 @@ fn verdict(
     ritual: &ConsumerRitual,
     alphabets: impl FnOnce(&ConsumerRitual) -> Result<ResultAlphabets, ResultAlphabetError>,
 ) -> (BTreeSet<String>, bool) {
-    let (refusals, unanalyzed) = match analyzed(ritual, alphabets) {
-        Ok((graph, analysis)) => (analysis.refusals(ritual, &graph), false),
-        Err(refusal) => (vec![refusal], true),
+    let (codes, scopes) = verdict_and_scopes(ritual, alphabets);
+    (codes, scopes.is_none())
+}
+
+/// As [`verdict`], with the loop each Summon was placed in, by its entry's
+/// name, when the Ritual was analyzed; a Summon of the root is left out.
+fn verdict_and_scopes(
+    ritual: &ConsumerRitual,
+    alphabets: impl FnOnce(&ConsumerRitual) -> Result<ResultAlphabets, ResultAlphabetError>,
+) -> (BTreeSet<String>, Option<BTreeMap<String, String>>) {
+    let (refusals, scopes) = match analyzed(ritual, alphabets) {
+        Ok((graph, analysis)) => {
+            let model = &analysis.model;
+            let scopes = model
+                .nodes
+                .iter()
+                .zip(&model.scope)
+                .filter(|(node, _)| node.kind == NodeKind::Summon)
+                .filter_map(|(node, scope)| {
+                    let entry = &model.nodes[model.loops[(*scope)?].entry].name;
+                    Some((node.name.to_string(), entry.to_string()))
+                })
+                .collect();
+            (analysis.refusals(ritual, &graph), Some(scopes))
+        }
+        Err(refusal) => (vec![refusal], None),
     };
     let codes = refusals
         .iter()
         .map(|refusal| format!("{:?}", refusal.code()))
         .collect();
-    (codes, unanalyzed)
+    (codes, scopes)
 }
 
 /// Refusals that stop production before it can report what the model does.
 /// Each refuses at least what the model refuses.
-const STRICTER: [&str; 10] = [
+const STRICTER: [&str; 11] = [
     // The production limits of plan section 7.1, over every possible failure.
     "StateSpaceTooLarge",
     // Contracts of the authored surface, which the model has no types for.
@@ -140,6 +164,10 @@ const STRICTER: [&str; 10] = [
     "PredicateNamesCohortMember",
     "UnsafeFailFastMember",
     "UndeliverableInput",
+    // Approved stricter (2026-11-29): a guarded input whose reader,
+    // classifier and source are not in one scope, or whose source has no
+    // producer occurrence to select. The model now refuses it too.
+    "UnsupportedGuardedInput",
 ];
 
 /// How one case's verdict disagrees with the model's, if it does.
@@ -161,7 +189,8 @@ fn disagreement(case: &toml::Value) -> Option<String> {
             return model.is_empty().then_some(unexpected);
         }
     };
-    let (mut given, unanalyzed) = verdict(&ritual, |ritual| model_alphabets(case, ritual));
+    let (mut given, scopes) = verdict_and_scopes(&ritual, |ritual| model_alphabets(case, ritual));
+    let unanalyzed = scopes.is_none();
     let stricter = unanalyzed && given.iter().any(|code| STRICTER.contains(&code.as_str()));
     given.retain(|code| code != "UnsatisfiableAdmission" && code != "PreviousNotAdmitted");
     let agrees = stricter || given == model || (unanalyzed && given.is_subset(&model));
@@ -174,7 +203,19 @@ fn disagreement(case: &toml::Value) -> Option<String> {
     let same_verdict = accepts == model.is_empty() || over_limit;
     let difference =
         format!("{name}: {given:?}, derived {derived:?}, but the model says {model:?}");
-    (!agrees || !same_verdict).then_some(difference)
+    if !agrees || !same_verdict {
+        return Some(difference);
+    }
+    // Where both accept, each Summon is placed in the same loop.
+    let placed: BTreeMap<String, String> = case["scopes"]
+        .as_table()
+        .unwrap()
+        .iter()
+        .map(|(summon, entry)| (summon.clone(), entry.as_str().unwrap().to_owned()))
+        .collect();
+    let misplaced = model.is_empty() && scopes.as_ref().is_some_and(|scopes| *scopes != placed);
+    let misplacement = format!("{name}: placed {scopes:?}, but the model places {placed:?}");
+    misplaced.then_some(misplacement)
 }
 
 #[test]
@@ -209,7 +250,7 @@ fn the_fixture_holds_every_specimen_and_the_default_verdicts() {
         .iter()
         .filter(|case| case["name"].as_str().unwrap().contains('~'))
         .count();
-    assert_eq!((cases.len(), mutations), (309, 179));
+    assert_eq!((cases.len(), mutations), (314, 180));
     let unauthorable: BTreeSet<&str> = cases
         .iter()
         .filter_map(|case| case.get("not_authorable")?.as_str())

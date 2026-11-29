@@ -4,6 +4,7 @@
 name = "again-on-direct-member"
 codes = []
 refined = []
+scopes = { "outer" = "outer", "inner" = "inner", "ic" = "inner", "og" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -92,6 +93,7 @@ slots = []
 name = "again-on-inner-exhaustion"
 codes = []
 refined = []
+scopes = { "outer" = "outer", "inner" = "inner", "ic" = "inner" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -164,6 +166,7 @@ slots = []
 name = "again-on-inner-exit-gate"
 codes = []
 refined = []
+scopes = { "outer" = "outer", "inner" = "inner", "ic" = "inner" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -242,6 +245,7 @@ slots = []
 name = "alphabet-lifting-false"
 codes = []
 refined = []
+scopes = { "job" = "job", "aux" = "job", "g" = "job", "post" = "job", "recover" = "job", "seen" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -336,6 +340,7 @@ slots = []
 name = "alphabet-lifting-nested"
 codes = ["AgainNamesNestedGate", "ScopeInconsistent"]
 refined = ["AgainNamesNestedGate", "ScopeInconsistent"]
+scopes = { "job" = "job", "aux" = "job", "g" = "job", "post" = "job", "recover" = "job", "seen" = "job", "outer" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -445,6 +450,7 @@ slots = ["seed"]
 name = "alphabet-lifting-true"
 codes = []
 refined = []
+scopes = { "job" = "job", "aux" = "job", "g" = "job", "post" = "job", "recover" = "job", "seen" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -544,6 +550,7 @@ slots = []
 name = "alternatives-disagree"
 codes = []
 refined = []
+scopes = { "round" = "round", "review" = "review", "decide" = "review", "fold" = "review", "report" = "round", "judge" = "round" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -645,6 +652,7 @@ slots = []
 name = "any-parallel"
 codes = ["NonExclusiveAlternatives"]
 refined = ["NonExclusiveAlternatives"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -709,6 +717,7 @@ slots = []
 name = "atomic-outcome-any"
 codes = []
 refined = []
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -747,6 +756,7 @@ slots = ["report"]
 name = "back-edge-from-nested-side-branch"
 codes = ["UnboundedCycle", "UndeliverableInput"]
 refined = ["UnboundedCycle", "UndeliverableInput"]
+scopes = { "outer" = "outer", "inner" = "inner", "ic" = "inner", "og" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -836,6 +846,7 @@ slots = ["out"]
 name = "bad-previous"
 codes = ["ProjectionPreviousNotOutput"]
 refined = ["ProjectionPreviousNotOutput"]
+scopes = { "p" = "p" }
 not_authorable = "projection"
 [[case.result]]
 summon = "p"
@@ -847,6 +858,7 @@ slots = []
 name = "bypass-mixed"
 codes = ["UndecidedOptionalInput"]
 refined = ["UndecidedOptionalInput"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "m" = "e", "q" = "e", "h" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -954,6 +966,7 @@ slots = []
 name = "bypass-racing"
 codes = ["UndecidedOptionalInput"]
 refined = ["UndecidedOptionalInput"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "m" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -1044,6 +1057,7 @@ slots = []
 name = "bypass-side-branch"
 codes = []
 refined = []
+scopes = { "e" = "e", "g" = "e", "p" = "e", "m" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -1135,6 +1149,7 @@ slots = []
 name = "bypass-side-reader"
 codes = []
 refined = []
+scopes = { "e" = "e", "g" = "e", "p" = "e", "m" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -1227,6 +1242,7 @@ slots = []
 name = "coding-agent"
 codes = ["UnboundedCycle", "UndeliverableInput"]
 refined = ["UnboundedCycle", "UndeliverableInput"]
+scopes = { "attempt" = "attempt", "code" = "attempt", "review" = "attempt" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -1330,6 +1346,7 @@ slots = ["report"]
 name = "coding-agent"
 codes = []
 refined = []
+scopes = { "attempt" = "attempt", "code" = "attempt", "review" = "attempt" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -1423,6 +1440,7 @@ slots = []
 name = "coding-agent"
 codes = ["UnboundedCycle"]
 refined = ["UnboundedCycle"]
+scopes = { "attempt" = "attempt", "code" = "attempt", "review" = "attempt" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -1516,6 +1534,7 @@ slots = []
 name = "coding-agent-nested"
 codes = []
 refined = []
+scopes = { "prep" = "prep", "attempt" = "attempt", "code" = "attempt", "review" = "attempt", "judge" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -1606,6 +1625,7 @@ slots = []
 name = "coding-agent-retry"
 codes = []
 refined = []
+scopes = { "attempt" = "attempt", "code" = "attempt", "review" = "attempt" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -1664,6 +1684,7 @@ slots = ["verdict", "notes"]
 name = "coding-agent-review-context"
 codes = []
 refined = []
+scopes = { "attempt" = "attempt", "code" = "attempt", "review" = "attempt" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -1757,6 +1778,7 @@ slots = []
 name = "collision"
 codes = ["ProjectionSlotCollision"]
 refined = ["ProjectionSlotCollision"]
+scopes = {  }
 not_authorable = "projection"
 [[case.result]]
 summon = "p"
@@ -1768,6 +1790,7 @@ slots = ["out"]
 name = "conditional-mixed-gather"
 codes = []
 refined = []
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -1866,6 +1889,7 @@ slots = ["joined"]
 name = "conditional-mixed-gather-recurrence"
 codes = []
 refined = []
+scopes = { "classify" = "round", "prepare_collection" = "round", "task" = "round", "static_review" = "round", "join" = "round", "round" = "round", "decide" = "round" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -1996,6 +2020,7 @@ slots = ["verdict"]
 name = "conditional-nested-recurrence"
 codes = []
 refined = []
+scopes = { "outer" = "outer", "inner" = "inner", "classify" = "inner", "security" = "inner", "join" = "inner", "inner_decide" = "inner", "outer_decide" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -2113,6 +2138,7 @@ slots = ["decision"]
 name = "conditional-previous"
 codes = []
 refined = []
+scopes = { "e" = "e", "g" = "e", "p" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -2193,6 +2219,7 @@ slots = []
 name = "conditional-previous-nested"
 codes = []
 refined = []
+scopes = { "e" = "e", "g" = "e", "p" = "e", "q" = "e", "oe" = "oe", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -2295,6 +2322,7 @@ slots = []
 name = "conditional-recurrence-security"
 codes = []
 refined = []
+scopes = { "round" = "round", "classify" = "round", "security" = "round", "join" = "round", "history" = "round", "decide" = "round" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -2394,6 +2422,7 @@ slots = ["verdict"]
 name = "conditional-three-way-fanin"
 codes = []
 refined = []
+scopes = { "round" = "round", "classify" = "round", "security" = "round", "api_review" = "round", "docs_review" = "round", "join" = "round", "decide" = "round" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -2552,6 +2581,7 @@ slots = ["verdict"]
 name = "conditional-three-way-fanin"
 codes = []
 refined = []
+scopes = { "round" = "round", "classify" = "round", "security" = "round", "api_review" = "round", "docs_review" = "round", "join" = "round", "decide" = "round" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -2705,6 +2735,7 @@ slots = ["verdict"]
 name = "conditional-three-way-fanin"
 codes = []
 refined = []
+scopes = { "round" = "round", "classify" = "round", "security" = "round", "api_review" = "round", "docs_review" = "round", "join" = "round", "decide" = "round" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -2858,6 +2889,7 @@ slots = ["verdict"]
 name = "constant-alias"
 codes = ["ExactReuseWithoutVaryingInput"]
 refined = ["ExactReuseWithoutVaryingInput"]
+scopes = { "job" = "job" }
 not_authorable = "projection"
 [[case.result]]
 summon = "job"
@@ -2869,6 +2901,7 @@ slots = []
 name = "deep-consumer"
 codes = []
 refined = []
+scopes = { "outer" = "outer", "side" = "outer", "inner" = "inner", "ic" = "inner", "og" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -2956,6 +2989,7 @@ slots = []
 name = "early-projection"
 codes = []
 refined = []
+scopes = {  }
 not_authorable = "projection"
 [[case.result]]
 summon = "prepare"
@@ -2982,6 +3016,7 @@ slots = []
 name = "exhaustion-route"
 codes = []
 refined = []
+scopes = { "compiler" = "compiler" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -3066,6 +3101,7 @@ slots = []
 name = "exhaustion-route"
 codes = []
 refined = []
+scopes = { "compiler" = "compiler" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -3150,6 +3186,7 @@ slots = []
 name = "fail-fast-group"
 codes = ["MemberReadNotUnderAll", "PredicateNamesCohortMember"]
 refined = ["MemberReadNotUnderAll", "PredicateNamesCohortMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -3249,6 +3286,7 @@ slots = []
 name = "fail-fast-group"
 codes = []
 refined = []
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -3348,6 +3386,7 @@ slots = []
 name = "fail-fast-pair"
 codes = []
 refined = []
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -3430,6 +3469,7 @@ slots = []
 name = "fallback-or-gathered"
 codes = []
 refined = []
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -3492,6 +3532,7 @@ slots = []
 name = "feature"
 codes = []
 refined = []
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review_a" = "implement", "code_review_b" = "implement", "review" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -3714,6 +3755,7 @@ slots = []
 name = "feature"
 codes = []
 refined = []
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review" = "implement", "review" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -3920,6 +3962,7 @@ slots = []
 name = "feature"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent", "UndecidedBackEdgeInput"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent", "UndecidedBackEdgeInput"]
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review" = "implement", "review" = "prep", "escalate" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -4130,6 +4173,7 @@ slots = []
 name = "feature"
 codes = []
 refined = []
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review" = "implement", "review" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -4346,6 +4390,7 @@ slots = []
 name = "feature"
 codes = []
 refined = []
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review" = "implement", "review" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -4557,6 +4602,7 @@ slots = []
 name = "feature"
 codes = []
 refined = []
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review" = "implement", "review" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -4752,6 +4798,7 @@ slots = []
 name = "feature"
 codes = []
 refined = []
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review" = "implement", "review" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -4983,6 +5030,7 @@ slots = []
 name = "feature"
 codes = []
 refined = []
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review" = "implement", "review" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -5183,6 +5231,7 @@ slots = []
 name = "feature"
 codes = []
 refined = []
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review" = "implement", "review" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -5389,6 +5438,7 @@ slots = []
 name = "feature"
 codes = []
 refined = []
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review" = "implement", "review" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -5584,6 +5634,7 @@ slots = []
 name = "feature"
 codes = []
 refined = []
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review" = "implement", "review" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -5789,6 +5840,7 @@ slots = []
 name = "feature"
 codes = []
 refined = []
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review_a" = "implement", "code_review_b" = "implement", "review" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -5984,6 +6036,7 @@ slots = []
 name = "feature"
 codes = []
 refined = []
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review_a" = "implement", "code_review_b" = "implement", "review" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -6211,6 +6264,7 @@ slots = []
 name = "feature"
 codes = []
 refined = []
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review" = "implement", "review" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -6401,6 +6455,7 @@ slots = []
 name = "feature"
 codes = ["ExitNotExclusiveWithAgain", "NonExclusiveAlternatives", "ScopeInconsistent", "UndecidedBackEdgeInput", "UndecidedOptionalInput"]
 refined = ["ExitNotExclusiveWithAgain", "NonExclusiveAlternatives", "ScopeInconsistent", "UndecidedBackEdgeInput", "UndecidedOptionalInput"]
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review" = "implement", "review" = "prep", "escalate" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -6611,6 +6666,7 @@ slots = []
 name = "feature"
 codes = ["ExitNotExclusiveWithAgain", "NonExclusiveAlternatives", "ScopeInconsistent", "UndecidedBackEdgeInput", "UndecidedOptionalInput"]
 refined = ["ExitNotExclusiveWithAgain", "NonExclusiveAlternatives", "ScopeInconsistent", "UndecidedBackEdgeInput", "UndecidedOptionalInput"]
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review" = "implement", "review" = "prep", "escalate" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -6805,6 +6861,7 @@ slots = []
 name = "feature"
 codes = []
 refined = []
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review_a" = "implement", "code_review_b" = "implement", "review" = "prep" }
 not_authorable = "projection"
 [[case.result]]
 summon = "prep"
@@ -6881,6 +6938,7 @@ slots = []
 name = "feature"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent", "UndecidedBackEdgeInput"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent", "UndecidedBackEdgeInput"]
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review" = "implement", "review" = "prep", "escalate" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -7075,6 +7133,7 @@ slots = []
 name = "feature"
 codes = []
 refined = []
+scopes = { "prep" = "prep", "plan" = "plan", "plan_check" = "plan", "implement" = "implement", "unit_tests" = "implement", "integration_tests" = "implement", "e2e_tests" = "implement", "split" = "implement", "code_review" = "implement", "review" = "prep" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -7270,6 +7329,7 @@ slots = []
 name = "final-join"
 codes = []
 refined = []
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -7389,6 +7449,7 @@ slots = []
 name = "gated-lead-in"
 codes = []
 refined = []
+scopes = { "review" = "review", "decide" = "review", "fold" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -7482,9 +7543,252 @@ labels = []
 slots = ["out"]
 
 [[case]]
+name = "guarded-by-member"
+codes = ["PredicateNamesCohortMember"]
+refined = ["PredicateNamesCohortMember"]
+scopes = {  }
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["a", "b", "c"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.summon.a]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.ra = { path = "/out/ra", kind = "file" }
+outcomes.x = { exit = [1] }
+[ritual.summon.b]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.rb = { path = "/out/rb", kind = "file" }
+[ritual.summon.c]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.rc = { path = "/out/rc", kind = "file" }
+[ritual.summon.join]
+command = ["run"]
+input = [{ from = "c.rc", target = "/in/0", access = "read", when = { producer = "a", outcome = "x" } }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.o = { path = "/out/o", kind = "file" }
+[ritual.group.both]
+members = ["a", "b"]
+outcomes.ok = { at-least = 2, of = [{ disposition = "resolved" }] }
+'''
+[[case.result]]
+summon = "a"
+disposition = "resolved"
+labels = ["x"]
+slots = ["ra"]
+[[case.result]]
+summon = "a"
+disposition = "resolved"
+labels = []
+slots = ["ra"]
+[[case.result]]
+summon = "b"
+disposition = "resolved"
+labels = []
+slots = ["rb"]
+[[case.result]]
+summon = "c"
+disposition = "resolved"
+labels = []
+slots = ["rc"]
+[[case.result]]
+summon = "join"
+disposition = "resolved"
+labels = []
+slots = ["o"]
+
+[[case]]
+name = "guarded-gate-slot"
+codes = []
+refined = []
+scopes = { "round" = "round", "decide" = "round", "report" = "round" }
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["round"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.argument.budget_round]
+kind = "json"
+shape = { type = "integer", min = 1, max = 2 }
+[ritual.summon.round]
+command = ["run"]
+max_visits = { from = "invocation.budget_round" }
+again = { producer = "decide", outcome = "again" }
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.context = { path = "/out/context", kind = "file" }
+[ritual.summon.decide]
+command = ["run"]
+input = [{ from = "round.context", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.n = { path = "/out/n", kind = "file" }
+slots.summary = { path = "/out/summary", kind = "file" }
+outcomes.again = { exit = [0] }
+outcomes.done = { exit = [1], slots = ["summary"] }
+[ritual.summon.report]
+command = ["run"]
+input = [{ from = "decide.n", target = "/in/0", access = "read" }, { from = "decide.summary", target = "/in/1", access = "read", when = { producer = "decide", outcome = "done" } }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.r = { path = "/out/r", kind = "file" }
+'''
+[[case.result]]
+summon = "round"
+disposition = "resolved"
+labels = []
+slots = ["context"]
+[[case.result]]
+summon = "decide"
+disposition = "resolved"
+labels = ["again"]
+slots = ["n"]
+[[case.result]]
+summon = "decide"
+disposition = "resolved"
+labels = ["done"]
+slots = ["n", "summary"]
+[[case.result]]
+summon = "report"
+disposition = "resolved"
+labels = []
+slots = ["r"]
+
+[[case]]
+name = "guarded-self-read"
+codes = ["GuardedSelfRead"]
+refined = ["GuardedSelfRead"]
+scopes = {  }
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["classify"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.summon.classify]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.flags = { path = "/out/flags", kind = "file" }
+outcomes.x = { exit = [1] }
+[ritual.summon.me]
+command = ["run"]
+input = [{ from = "classify.flags", target = "/in/0", access = "read" }, { from = "me.o", target = "/in/1", access = "read", when = { producer = "classify", outcome = "x" } }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.o = { path = "/out/o", kind = "file" }
+'''
+[[case.result]]
+summon = "classify"
+disposition = "resolved"
+labels = ["x"]
+slots = ["flags"]
+[[case.result]]
+summon = "classify"
+disposition = "resolved"
+labels = []
+slots = ["flags"]
+[[case.result]]
+summon = "me"
+disposition = "resolved"
+labels = []
+slots = ["o"]
+
+[[case]]
+name = "guarded-source-outside-scope"
+codes = ["UnsupportedGuardedInput"]
+refined = ["UnsupportedGuardedInput"]
+scopes = { "round" = "round", "decide" = "round" }
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["round"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.argument.budget_round]
+kind = "json"
+shape = { type = "integer", min = 1, max = 2 }
+[ritual.summon.round]
+command = ["run"]
+max_visits = { from = "invocation.budget_round" }
+again = { producer = "decide", outcome = "again" }
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.context = { path = "/out/context", kind = "file" }
+[ritual.summon.decide]
+command = ["run"]
+input = [{ from = "round.context", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.notes = { path = "/out/notes", kind = "file" }
+outcomes.again = { exit = [0] }
+outcomes.done = { exit = [1, 2], slots = ["notes"] }
+outcomes.x = { exit = [2], slots = ["notes"] }
+[ritual.summon.sec]
+command = ["run"]
+when = { producer = "decide", outcome = "x" }
+input = [{ from = "decide.notes", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+[ritual.summon.after]
+command = ["run"]
+when = { producer = "decide", outcome = "done" }
+input = [{ from = "decide.notes", target = "/in/0", access = "read" }, { from = "sec.report", target = "/in/1", access = "read", when = { producer = "decide", outcome = "x" } }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.o = { path = "/out/o", kind = "file" }
+'''
+[[case.result]]
+summon = "round"
+disposition = "resolved"
+labels = []
+slots = ["context"]
+[[case.result]]
+summon = "decide"
+disposition = "resolved"
+labels = ["again"]
+slots = []
+[[case.result]]
+summon = "decide"
+disposition = "resolved"
+labels = ["done"]
+slots = ["notes"]
+[[case.result]]
+summon = "decide"
+disposition = "resolved"
+labels = ["done", "x"]
+slots = ["notes"]
+[[case.result]]
+summon = "sec"
+disposition = "resolved"
+labels = []
+slots = ["report"]
+[[case.result]]
+summon = "after"
+disposition = "resolved"
+labels = []
+slots = ["o"]
+
+[[case]]
 name = "independent-conditional-classifiers"
 codes = []
 refined = []
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -7564,6 +7868,7 @@ slots = ["combined"]
 name = "lead-in-chain"
 codes = []
 refined = []
+scopes = { "review" = "review", "decide" = "review", "fold" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -7674,6 +7979,7 @@ slots = ["out"]
 name = "loopless-required-readers"
 codes = ["UnboundedCycle"]
 refined = ["UnboundedCycle"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -7709,6 +8015,7 @@ slots = ["out"]
 name = "mutual-readers"
 codes = []
 refined = []
+scopes = { "e" = "e", "a" = "e", "b" = "e", "g" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -7783,6 +8090,7 @@ slots = []
 name = "mutual-required-readers"
 codes = ["UnboundedCycle"]
 refined = ["UnboundedCycle"]
+scopes = { "e" = "e", "a" = "e", "b" = "e", "g" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -7857,6 +8165,7 @@ slots = []
 name = "nested-back-edge"
 codes = []
 refined = []
+scopes = { "outer" = "outer", "inner" = "inner", "ic" = "inner", "og" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -7936,6 +8245,7 @@ slots = []
 name = "nested-downstream-reader"
 codes = []
 refined = []
+scopes = { "oe" = "oe", "m" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -8024,6 +8334,7 @@ slots = []
 name = "nested-exit"
 codes = []
 refined = []
+scopes = { "outer" = "outer", "inner" = "inner", "ic" = "inner", "og" = "outer", "esc" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -8114,6 +8425,7 @@ slots = ["out"]
 name = "nested-expansion-false"
 codes = []
 refined = []
+scopes = { "inner" = "inner", "w" = "outer", "outer" = "outer", "ic" = "inner", "split" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -8222,6 +8534,7 @@ slots = []
 name = "nested-expansion-true"
 codes = []
 refined = []
+scopes = { "inner" = "inner", "w" = "inner", "outer" = "outer", "split" = "inner", "og" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -8321,6 +8634,7 @@ slots = []
 name = "nested-outer-previous"
 codes = ["OuterVisitUnreachable"]
 refined = ["OuterVisitUnreachable"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -8399,6 +8713,7 @@ slots = ["notes"]
 name = "nested-outer-state"
 codes = []
 refined = []
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -8478,6 +8793,7 @@ slots = ["notes"]
 name = "nested-review-loop"
 codes = []
 refined = []
+scopes = { "round" = "round", "review" = "review", "decide" = "review", "fold" = "review", "judge" = "round" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -8568,6 +8884,7 @@ slots = []
 name = "no-loop"
 codes = ["ProjectionVisitsWithoutLoop"]
 refined = ["ProjectionVisitsWithoutLoop"]
+scopes = {  }
 not_authorable = "projection"
 [[case.result]]
 summon = "p"
@@ -8579,6 +8896,7 @@ slots = ["result"]
 name = "overlapping"
 codes = ["AgainNamesNestedGate", "ScopeInconsistent"]
 refined = ["AgainNamesNestedGate", "ScopeInconsistent"]
+scopes = { "la" = "la", "lb" = "lb", "ga" = "lb", "gb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -8656,6 +8974,7 @@ slots = []
 name = "parallel-previous"
 codes = ["UndecidedBackEdgeInput"]
 refined = ["UndecidedBackEdgeInput"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -8736,6 +9055,7 @@ slots = []
 name = "parallel-siblings"
 codes = ["ParallelSiblingLoops"]
 refined = ["ParallelSiblingLoops"]
+scopes = { "la" = "la", "ga" = "la", "lb" = "lb", "gb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -8821,6 +9141,7 @@ slots = []
 name = "per-visit-cohorts"
 codes = []
 refined = []
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "s1" = "review", "s2" = "review", "tally" = "review", "w" = "review", "tally2" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -8994,6 +9315,7 @@ slots = []
 name = "per-visit-loop"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "relog" = "relog", "rg" = "relog" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -9134,6 +9456,7 @@ slots = []
 name = "per-visit-member"
 codes = ["ExitNotExclusiveWithAgain", "ScopeInconsistent"]
 refined = ["ExitNotExclusiveWithAgain", "ScopeInconsistent"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "q" = "q", "m2" = "q", "gq" = "q" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -9284,6 +9607,7 @@ slots = []
 name = "repair"
 codes = []
 refined = []
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -9358,6 +9682,7 @@ slots = []
 name = "reuse-always-previous"
 codes = []
 refined = []
+scopes = { "job" = "job", "p" = "job", "g" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -9430,6 +9755,7 @@ slots = []
 name = "reuse-conditional-previous"
 codes = ["ExactReuseWithoutVaryingInput"]
 refined = ["ExactReuseWithoutVaryingInput"]
+scopes = { "job" = "job", "p" = "job", "g" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -9502,6 +9828,7 @@ slots = []
 name = "reuse-data-gate"
 codes = []
 refined = ["ExactReuseWithoutVaryingInput"]
+scopes = { "job" = "job", "g" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -9557,6 +9884,7 @@ slots = []
 name = "reuse-data-gate-varying"
 codes = []
 refined = []
+scopes = { "job" = "job", "g" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -9612,6 +9940,7 @@ slots = []
 name = "review-loop"
 codes = ["UndecidedOptionalInput"]
 refined = ["UndecidedOptionalInput"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "lint" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -9722,6 +10051,7 @@ slots = ["out"]
 name = "review-loop"
 codes = []
 refined = []
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -9823,6 +10153,7 @@ slots = ["out"]
 name = "review-loop"
 codes = []
 refined = []
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -9928,6 +10259,7 @@ slots = ["out"]
 name = "review-loop"
 codes = []
 refined = []
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -10027,6 +10359,7 @@ slots = ["out"]
 name = "review-loop"
 codes = []
 refined = []
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review" }
 not_authorable = "projection"
 [[case.result]]
 summon = "prepare"
@@ -10073,6 +10406,7 @@ slots = ["out"]
 name = "review-loop"
 codes = []
 refined = []
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -10173,6 +10507,7 @@ slots = ["out"]
 name = "review-loop"
 codes = []
 refined = []
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review" }
 not_authorable = "projection"
 [[case.result]]
 summon = "prepare"
@@ -10224,6 +10559,7 @@ slots = ["out"]
 name = "review-loop"
 codes = []
 refined = []
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review" }
 not_authorable = "projection"
 [[case.result]]
 summon = "prepare"
@@ -10275,6 +10611,7 @@ slots = ["out"]
 name = "review-loop"
 codes = ["UnboundedCycle"]
 refined = ["UnboundedCycle"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -10375,6 +10712,7 @@ slots = ["out"]
 name = "review-loop"
 codes = []
 refined = []
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "report" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -10474,6 +10812,7 @@ slots = ["out"]
 name = "reviewers"
 codes = []
 refined = []
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -10587,6 +10926,7 @@ slots = []
 name = "same-visit-bypass"
 codes = []
 refined = []
+scopes = { "e" = "e", "g" = "e", "p" = "e", "m" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -10678,6 +11018,7 @@ slots = []
 name = "set-no-vacuous"
 codes = ["OutcomeNamedLikeDisposition"]
 refined = ["OutcomeNamedLikeDisposition"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -10755,6 +11096,7 @@ slots = []
 name = "set-no-vacuous"
 codes = ["OutcomeNamedLikeDisposition"]
 refined = ["OutcomeNamedLikeDisposition"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -10837,6 +11179,7 @@ slots = []
 name = "set-no-vacuous"
 codes = []
 refined = []
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -10913,6 +11256,7 @@ slots = []
 name = "set-no-vacuous"
 codes = ["TrivialCohortThreshold"]
 refined = ["TrivialCohortThreshold"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -10990,6 +11334,7 @@ slots = []
 name = "set-no-vacuous"
 codes = ["CancelledInCohortCriterion"]
 refined = ["CancelledInCohortCriterion"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -11067,6 +11412,7 @@ slots = []
 name = "set-retry-on-broken"
 codes = []
 refined = []
+scopes = { "plan" = "plan", "voter" = "plan" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -11142,6 +11488,7 @@ slots = []
 name = "set-stop-undeclared"
 codes = []
 refined = []
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -11200,6 +11547,7 @@ slots = []
 name = "set-stopped"
 codes = []
 refined = []
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -11268,6 +11616,7 @@ slots = []
 name = "set-unproducible"
 codes = ["UnproducibleCohortLabel"]
 refined = ["UnproducibleCohortLabel"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -11302,6 +11651,7 @@ slots = []
 name = "set-vacuous"
 codes = []
 refined = []
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -11379,6 +11729,7 @@ slots = []
 name = "shards"
 codes = []
 refined = []
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -11444,6 +11795,7 @@ slots = []
 name = "sibling-loops-join-alts"
 codes = ["NonExclusiveAlternatives", "ScopesNotOnOneChain"]
 refined = ["NonExclusiveAlternatives", "ScopesNotOnOneChain"]
+scopes = { "la" = "la", "ga" = "la", "lb" = "lb", "gb" = "lb", "sa" = "la", "sb" = "lb", "join" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -11574,6 +11926,7 @@ slots = []
 name = "sibling-loops-join-exits"
 codes = []
 refined = []
+scopes = { "la" = "la", "ga" = "la", "lb" = "lb", "gb" = "lb", "sa" = "la", "sb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -11703,6 +12056,7 @@ slots = []
 name = "sibling-loops-join-mixed"
 codes = ["UniformLiftingViolated"]
 refined = ["UniformLiftingViolated"]
+scopes = { "la" = "la", "ga" = "la", "lb" = "lb", "gb" = "lb", "sa" = "la", "sb" = "lb", "join" = "la" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -11832,6 +12186,7 @@ slots = []
 name = "sibling-loops-join-sides"
 codes = ["ScopesNotOnOneChain", "UniformLiftingViolated"]
 refined = ["ScopesNotOnOneChain", "UniformLiftingViolated"]
+scopes = { "la" = "la", "ga" = "la", "lb" = "lb", "gb" = "lb", "sa" = "la", "sb" = "lb", "join" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -11961,6 +12316,7 @@ slots = []
 name = "side-branch"
 codes = ["UndeliverableInput"]
 refined = ["UndeliverableInput"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -12071,6 +12427,7 @@ slots = ["out"]
 name = "side-branch"
 codes = []
 refined = []
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -12181,6 +12538,7 @@ slots = ["out"]
 name = "side-branch-chain"
 codes = []
 refined = []
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "log2" = "review", "tally" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -12309,6 +12667,7 @@ slots = []
 name = "side-branch-join"
 codes = ["UniformLiftingViolated"]
 refined = ["UniformLiftingViolated"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "sink" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -12427,6 +12786,7 @@ slots = []
 name = "side-reads-gate"
 codes = []
 refined = []
+scopes = { "e" = "e", "g" = "e", "p" = "e", "m" = "e", "q" = "e", "s" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -12526,6 +12886,7 @@ slots = []
 name = "stateless-retry"
 codes = []
 refined = []
+scopes = { "job" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -12572,6 +12933,7 @@ slots = []
 name = "stateless-retry"
 codes = ["ExactReuseWithoutVaryingInput"]
 refined = ["ExactReuseWithoutVaryingInput"]
+scopes = { "job" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -12619,6 +12981,7 @@ slots = []
 name = "stateless-retry"
 codes = []
 refined = []
+scopes = { "job" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -12666,6 +13029,7 @@ slots = []
 name = "template-cross-visit"
 codes = ["TemplateInputNotAncestor"]
 refined = ["TemplateInputNotAncestor"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "w" = "review", "tally2" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -12805,6 +13169,7 @@ slots = []
 name = "template-cross-visit-opt"
 codes = ["TemplateInputNotAncestor"]
 refined = ["TemplateInputNotAncestor"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "w" = "review", "tally2" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -12944,6 +13309,7 @@ slots = []
 name = "three-level-exit-false"
 codes = []
 refined = []
+scopes = { "outer" = "outer", "mid" = "mid", "inner" = "inner", "ic" = "inner", "mg" = "mid", "og" = "outer", "esc" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -13066,6 +13432,7 @@ slots = ["out"]
 name = "three-level-exit-true"
 codes = []
 refined = []
+scopes = { "outer" = "outer", "mid" = "mid", "inner" = "inner", "ic" = "inner", "mg" = "mid", "og" = "outer", "esc" = "mid" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -13188,6 +13555,7 @@ slots = ["out"]
 name = "transcript"
 codes = []
 refined = []
+scopes = { "review" = "review", "judge" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -13235,6 +13603,7 @@ slots = ["verdict"]
 name = "transitive-bypass"
 codes = []
 refined = []
+scopes = { "e" = "e", "g" = "e", "p" = "e", "k" = "e", "m" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -13336,6 +13705,7 @@ slots = []
 name = "two-branch-lead-in"
 codes = []
 refined = []
+scopes = { "review" = "review", "decide" = "review", "fold" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -13436,6 +13806,7 @@ slots = ["out"]
 name = "unsafe-fail-fast-member"
 codes = ["UnsafeFailFastMember"]
 refined = ["UnsafeFailFastMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -13536,6 +13907,7 @@ slots = []
 name = "votes"
 codes = []
 refined = []
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -13602,6 +13974,7 @@ slots = []
 name = "loopless-required-readers~a-no-input0"
 codes = ["UnboundedCycle"]
 refined = ["UnboundedCycle"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -13637,6 +14010,7 @@ slots = ["out"]
 name = "loopless-required-readers~a-no-input1"
 codes = []
 refined = []
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -13672,6 +14046,7 @@ slots = ["out"]
 name = "stateless-retry~job-exact"
 codes = ["ExactReuseWithoutVaryingInput"]
 refined = ["ExactReuseWithoutVaryingInput"]
+scopes = { "job" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -13719,6 +14094,7 @@ slots = []
 name = "overlapping~ga-flip-input0"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent", "UndeliverableInput", "UngatedAgain"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent", "UndeliverableInput", "UngatedAgain"]
+scopes = { "la" = "la", "lb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -13796,6 +14172,7 @@ slots = []
 name = "stateless-retry~job-no-again"
 codes = ["MaxVisitsWithoutBackEdge"]
 refined = ["MaxVisitsWithoutBackEdge"]
+scopes = { "job" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -13841,6 +14218,7 @@ slots = []
 name = "overlapping~ga-no-input0"
 codes = ["BackEdgeOnNonMember", "ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent", "UngatedAgain"]
 refined = ["BackEdgeOnNonMember", "ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent", "UngatedAgain"]
+scopes = { "la" = "la", "lb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -13918,6 +14296,7 @@ slots = []
 name = "again-on-direct-member~inner-again0"
 codes = ["ExitNotExclusiveWithAgain", "ScopeInconsistent", "UngatedAgain"]
 refined = ["ExitNotExclusiveWithAgain", "ScopeInconsistent", "UngatedAgain"]
+scopes = { "outer" = "outer", "inner" = "inner", "ic" = "inner", "ship" = "inner", "og" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -14006,6 +14385,7 @@ slots = []
 name = "stateless-retry~job-flip-input1"
 codes = ["UndecidedOptionalInput"]
 refined = ["UndecidedOptionalInput"]
+scopes = { "job" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -14053,6 +14433,7 @@ slots = []
 name = "stateless-retry~job-no-max"
 codes = ["BackEdgeWithoutMaxVisits"]
 refined = ["BackEdgeWithoutMaxVisits"]
+scopes = { "job" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -14092,80 +14473,88 @@ labels = []
 slots = []
 
 [[case]]
-name = "nested-back-edge~og-awaits-ic-revise"
+name = "parallel-siblings~ga-awaits-gb-again"
 codes = ["ExitNotExclusiveWithAgain", "ScopeInconsistent"]
 refined = ["ExitNotExclusiveWithAgain", "ScopeInconsistent"]
+scopes = { "la" = "la", "ga" = "la", "lb" = "lb", "gb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
 name = "case"
-entries = ["outer"]
+entries = ["p"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.runtime.networked]
 capabilities = ["network"]
-[ritual.argument.budget_outer]
+[ritual.argument.budget_la]
 kind = "json"
 shape = { type = "integer", min = 1, max = 3 }
-[ritual.argument.budget_inner]
+[ritual.argument.budget_lb]
 kind = "json"
 shape = { type = "integer", min = 1, max = 3 }
-[ritual.summon.outer]
+[ritual.summon.p]
 command = ["run"]
-max_visits = { from = "invocation.budget_outer" }
-again = { producer = "og", outcome = "again" }
-input = [{ from = "project.capture", target = "/in/0", access = "read" }, { from = "ic.notes", target = "/in/1", access = "read", optional = true }]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
-slots.seed = { path = "/out/seed", kind = "file" }
-[ritual.summon.inner]
+slots.x = { path = "/out/x", kind = "file" }
+[ritual.summon.la]
 command = ["run"]
-max_visits = { from = "invocation.budget_inner" }
-again = { producer = "ic", outcome = "revise" }
-state.d = { kind = "file", initial = "outer.seed", previous = "inner.d" }
-input = [{ from = "inner.state.d", target = "/in/0", access = "read" }]
+max_visits = { from = "invocation.budget_la" }
+again = { producer = "ga", outcome = "again" }
+input = [{ from = "p.x", target = "/in/0", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
-slots.d = { path = "/out/d", kind = "file" }
-[ritual.summon.ic]
+slots.y = { path = "/out/y", kind = "file" }
+[ritual.summon.ga]
 command = ["run"]
-input = [{ from = "inner.d", target = "/in/0", access = "read" }]
+when = { producer = "gb", outcome = "again" }
+input = [{ from = "la.y", target = "/in/0", access = "read" }]
+outcomes.again = { exit = [0] }
+outcomes.done = { exit = [1] }
+[ritual.summon.lb]
+command = ["run"]
+max_visits = { from = "invocation.budget_lb" }
+again = { producer = "gb", outcome = "again" }
+input = [{ from = "p.x", target = "/in/0", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
-slots.notes = { path = "/out/notes", kind = "file" }
-outcomes.ready = { exit = [0] }
-outcomes.revise = { exit = [1] }
-[ritual.summon.og]
+slots.y = { path = "/out/y", kind = "file" }
+[ritual.summon.gb]
 command = ["run"]
-when = { producer = "ic", outcome = "revise" }
-input = []
+input = [{ from = "lb.y", target = "/in/0", access = "read" }]
 outcomes.again = { exit = [0] }
 outcomes.done = { exit = [1] }
 '''
 [[case.result]]
-summon = "outer"
+summon = "p"
 disposition = "resolved"
 labels = []
-slots = ["seed"]
+slots = ["x"]
 [[case.result]]
-summon = "inner"
+summon = "la"
 disposition = "resolved"
 labels = []
-slots = ["d"]
+slots = ["y"]
 [[case.result]]
-summon = "ic"
-disposition = "resolved"
-labels = ["ready"]
-slots = ["notes"]
-[[case.result]]
-summon = "ic"
-disposition = "resolved"
-labels = ["revise"]
-slots = ["notes"]
-[[case.result]]
-summon = "og"
+summon = "ga"
 disposition = "resolved"
 labels = ["again"]
 slots = []
 [[case.result]]
-summon = "og"
+summon = "ga"
+disposition = "resolved"
+labels = ["done"]
+slots = []
+[[case.result]]
+summon = "lb"
+disposition = "resolved"
+labels = []
+slots = ["y"]
+[[case.result]]
+summon = "gb"
+disposition = "resolved"
+labels = ["again"]
+slots = []
+[[case.result]]
+summon = "gb"
 disposition = "resolved"
 labels = ["done"]
 slots = []
@@ -14174,6 +14563,7 @@ slots = []
 name = "alphabet-lifting-true~recover-awaits-recover-stop"
 codes = ["BackEdgeOnNonMember", "UnboundedCycle"]
 refined = ["BackEdgeOnNonMember", "UnboundedCycle"]
+scopes = { "job" = "job", "aux" = "job", "g" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -14273,6 +14663,7 @@ slots = []
 name = "nested-outer-state~og-no-when"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -14351,6 +14742,7 @@ slots = ["notes"]
 name = "stateless-retry~job-again0"
 codes = ["UngatedAgain"]
 refined = ["UngatedAgain"]
+scopes = { "job" = "job", "publish_result" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -14397,6 +14789,7 @@ slots = []
 name = "again-on-inner-exhaustion~inner-no-again"
 codes = ["BackEdgeOnNonMember", "ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent"]
 refined = ["BackEdgeOnNonMember", "ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent"]
+scopes = { "outer" = "outer", "inner" = "inner" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -14468,6 +14861,7 @@ slots = []
 name = "overlapping~lb-again0"
 codes = ["AgainNamesNestedGate", "ScopeInconsistent", "UngatedAgain"]
 refined = ["AgainNamesNestedGate", "ScopeInconsistent", "UngatedAgain"]
+scopes = { "la" = "la", "lb" = "lb", "ga" = "lb", "gb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -14545,6 +14939,7 @@ slots = []
 name = "overlapping~la-no-input0"
 codes = ["AgainNamesNestedGate", "ScopeInconsistent"]
 refined = ["AgainNamesNestedGate", "ScopeInconsistent"]
+scopes = { "la" = "la", "lb" = "lb", "ga" = "lb", "gb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -14622,6 +15017,7 @@ slots = []
 name = "overlapping~ga-exact"
 codes = ["AgainNamesNestedGate", "ScopeInconsistent"]
 refined = ["AgainNamesNestedGate", "ExactReuseWithoutVaryingInput", "ScopeInconsistent"]
+scopes = { "la" = "la", "lb" = "lb", "ga" = "lb", "gb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -14700,6 +15096,7 @@ slots = []
 name = "nested-outer-state~ic-flip-input0"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "NonExclusiveAlternatives", "ScopeInconsistent", "UndeliverableInput", "UngatedAgain"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "NonExclusiveAlternatives", "ScopeInconsistent", "UndeliverableInput", "UngatedAgain"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "oe", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -14779,6 +15176,7 @@ slots = ["notes"]
 name = "overlapping~ga-max"
 codes = ["AgainNamesNestedGate", "MaxVisitsWithoutBackEdge", "ScopeInconsistent"]
 refined = ["AgainNamesNestedGate", "MaxVisitsWithoutBackEdge", "ScopeInconsistent"]
+scopes = { "la" = "la", "lb" = "lb", "ga" = "ga", "gb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -14860,6 +15258,7 @@ slots = []
 name = "nested-outer-state~ic-no-input0"
 codes = ["BackEdgeOnNonMember", "ExitNotExclusiveWithAgain", "ExitNotGated", "NonExclusiveAlternatives", "ScopeInconsistent", "UngatedAgain"]
 refined = ["BackEdgeOnNonMember", "ExitNotExclusiveWithAgain", "ExitNotGated", "NonExclusiveAlternatives", "ScopeInconsistent", "UngatedAgain"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "oe", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -14939,6 +15338,7 @@ slots = ["notes"]
 name = "overlapping~lb-flip-input0"
 codes = ["ScopeInconsistent", "UndeliverableInput", "UngatedAgain"]
 refined = ["ScopeInconsistent", "UndeliverableInput", "UngatedAgain"]
+scopes = { "la" = "la", "lb" = "lb", "ga" = "lb", "gb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -15016,6 +15416,7 @@ slots = []
 name = "overlapping~lb-no-input0"
 codes = ["BackEdgeOnNonMember", "ParallelSiblingLoops"]
 refined = ["BackEdgeOnNonMember", "ParallelSiblingLoops"]
+scopes = { "la" = "la", "lb" = "lb", "ga" = "lb", "gb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -15093,6 +15494,7 @@ slots = []
 name = "overlapping~la-no-max"
 codes = ["AgainNamesNestedGate", "BackEdgeWithoutMaxVisits", "ScopeInconsistent"]
 refined = ["AgainNamesNestedGate", "BackEdgeWithoutMaxVisits", "ScopeInconsistent"]
+scopes = { "la" = "la", "lb" = "lb", "ga" = "lb", "gb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -15166,6 +15568,7 @@ slots = []
 name = "any-parallel~a-no-input0"
 codes = ["NonExclusiveAlternatives"]
 refined = ["NonExclusiveAlternatives"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -15230,6 +15633,7 @@ slots = []
 name = "alphabet-lifting-nested~recover-no-when"
 codes = ["AgainNamesNestedGate", "BackEdgeOnNonMember", "NonExclusiveAlternatives", "ScopeInconsistent", "UngatedAgain"]
 refined = ["AgainNamesNestedGate", "BackEdgeOnNonMember", "NonExclusiveAlternatives", "ScopeInconsistent", "UngatedAgain"]
+scopes = { "job" = "job", "aux" = "job", "g" = "job", "post" = "job", "seen" = "job", "outer" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -15338,6 +15742,7 @@ slots = ["seed"]
 name = "alphabet-lifting-nested~recover-when2"
 codes = ["AgainNamesNestedGate", "NonExclusiveAlternatives", "ScopeInconsistent"]
 refined = ["AgainNamesNestedGate", "NonExclusiveAlternatives", "ScopeInconsistent"]
+scopes = { "job" = "job", "aux" = "job", "g" = "job", "post" = "job", "recover" = "job", "seen" = "job", "outer" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -15447,6 +15852,7 @@ slots = ["seed"]
 name = "alphabet-lifting-nested~seen-max"
 codes = ["AgainNamesNestedGate", "ExitNotExclusiveWithAgain", "MaxVisitsWithoutBackEdge", "ScopeInconsistent"]
 refined = ["AgainNamesNestedGate", "ExitNotExclusiveWithAgain", "MaxVisitsWithoutBackEdge", "ScopeInconsistent"]
+scopes = { "job" = "job", "aux" = "job", "g" = "job", "post" = "job", "recover" = "job", "seen" = "seen", "outer" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -15560,6 +15966,7 @@ slots = ["seed"]
 name = "reuse-data-gate~g-flip-input0"
 codes = ["NonExclusiveAlternatives", "UndeliverableInput", "UngatedAgain"]
 refined = ["NonExclusiveAlternatives", "UndeliverableInput", "UngatedAgain"]
+scopes = { "job" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -15615,6 +16022,7 @@ slots = []
 name = "alphabet-lifting-true~recover-no-when"
 codes = ["BackEdgeOnNonMember", "NonExclusiveAlternatives", "UngatedAgain"]
 refined = ["BackEdgeOnNonMember", "NonExclusiveAlternatives", "UngatedAgain"]
+scopes = { "job" = "job", "aux" = "job", "g" = "job", "post" = "job", "seen" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -15713,6 +16121,7 @@ slots = []
 name = "reuse-data-gate-varying~job-again0"
 codes = ["NonExclusiveAlternatives", "UngatedAgain"]
 refined = ["NonExclusiveAlternatives", "UngatedAgain"]
+scopes = { "job" = "job", "g" = "job", "fin" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -15768,6 +16177,7 @@ slots = []
 name = "alphabet-lifting-true~seen-max"
 codes = ["ExitNotExclusiveWithAgain", "MaxVisitsWithoutBackEdge", "ScopeInconsistent"]
 refined = ["ExitNotExclusiveWithAgain", "MaxVisitsWithoutBackEdge", "ScopeInconsistent"]
+scopes = { "job" = "job", "aux" = "job", "g" = "job", "post" = "job", "recover" = "job", "seen" = "seen" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -15871,6 +16281,7 @@ slots = []
 name = "alternatives-disagree~decide-no-input0"
 codes = ["BackEdgeOnNonMember", "ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent", "UngatedAgain", "UniformLiftingViolated"]
 refined = ["BackEdgeOnNonMember", "ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent", "UngatedAgain", "UniformLiftingViolated"]
+scopes = { "round" = "round", "review" = "review", "fold" = "review", "report" = "review", "judge" = "round" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -15972,6 +16383,7 @@ slots = []
 name = "loopless-required-readers~a-flip-input1"
 codes = ["UnboundedCycle", "UndeliverableInput"]
 refined = ["UnboundedCycle", "UndeliverableInput"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -16007,6 +16419,7 @@ slots = ["out"]
 name = "repair~b-flip-input0"
 codes = ["UndeliverableInput"]
 refined = ["UndeliverableInput"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -16078,88 +16491,90 @@ labels = []
 slots = []
 
 [[case]]
-name = "nested-back-edge~inner-again0"
+name = "nested-outer-state~ie-again0"
 codes = ["ExitNotExclusiveWithAgain", "NonExclusiveAlternatives", "ScopeInconsistent", "UngatedAgain"]
 refined = ["ExitNotExclusiveWithAgain", "NonExclusiveAlternatives", "ScopeInconsistent", "UngatedAgain"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
 name = "case"
-entries = ["outer"]
+entries = ["oe"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.runtime.networked]
 capabilities = ["network"]
-[ritual.argument.budget_outer]
+[ritual.argument.budget_oe]
 kind = "json"
-shape = { type = "integer", min = 1, max = 3 }
-[ritual.argument.budget_inner]
+shape = { type = "integer", min = 1, max = 5 }
+[ritual.argument.budget_ie]
 kind = "json"
-shape = { type = "integer", min = 1, max = 3 }
-[ritual.summon.outer]
+shape = { type = "integer", min = 1, max = 5 }
+[ritual.summon.oe]
 command = ["run"]
-max_visits = { from = "invocation.budget_outer" }
+max_visits = { from = "invocation.budget_oe" }
 again = { producer = "og", outcome = "again" }
-input = [{ from = "project.capture", target = "/in/0", access = "read" }, { from = "ic.notes", target = "/in/1", access = "read", optional = true }]
+state.notes = { kind = "tree", initial = "project.capture", previous = "og.notes" }
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
-slots.seed = { path = "/out/seed", kind = "file" }
-[ritual.summon.inner]
+slots.ctx = { path = "/out/ctx", kind = "file" }
+[ritual.summon.ie]
 command = ["run"]
-max_visits = { from = "invocation.budget_inner" }
+max_visits = { from = "invocation.budget_ie" }
 again = { producer = "ic", disposition = "resolved" }
-state.d = { kind = "file", initial = "outer.seed", previous = "inner.d" }
-input = [{ from = "inner.state.d", target = "/in/0", access = "read" }]
+input = [{ from = "oe.ctx", target = "/in/0", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.d = { path = "/out/d", kind = "file" }
 [ritual.summon.ic]
 command = ["run"]
-input = [{ from = "inner.d", target = "/in/0", access = "read" }]
-binding = [{ kind = "create", path = "/out/" }]
-slots.notes = { path = "/out/notes", kind = "file" }
-outcomes.ready = { exit = [0] }
-outcomes.revise = { exit = [1] }
+input = [{ from = "ie.d", target = "/in/0", access = "read" }, { from = "oe.state.notes", target = "/in/1", access = "read" }]
+outcomes.ok = { exit = [1] }
+outcomes.revise = { exit = [0] }
 [ritual.summon.og]
 command = ["run"]
-when = { any = [{ producer = "ic", outcome = "ready" }, { exhausted = "inner" }] }
-input = []
-outcomes.again = { exit = [0] }
-outcomes.done = { exit = [1] }
+when = { any = [{ producer = "ic", outcome = "ok" }, { exhausted = "ie" }] }
+input = [{ from = "oe.ctx", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.notes = { path = "/out/notes", kind = "tree" }
+outcomes.again = { exit = [1] }
+outcomes.done = { exit = [0] }
 '''
 [[case.result]]
-summon = "outer"
+summon = "oe"
 disposition = "resolved"
 labels = []
-slots = ["seed"]
+slots = ["ctx"]
 [[case.result]]
-summon = "inner"
+summon = "ie"
 disposition = "resolved"
 labels = []
 slots = ["d"]
 [[case.result]]
 summon = "ic"
 disposition = "resolved"
-labels = ["ready"]
-slots = ["notes"]
+labels = ["revise"]
+slots = []
 [[case.result]]
 summon = "ic"
 disposition = "resolved"
-labels = ["revise"]
-slots = ["notes"]
-[[case.result]]
-summon = "og"
-disposition = "resolved"
-labels = ["again"]
+labels = ["ok"]
 slots = []
 [[case.result]]
 summon = "og"
 disposition = "resolved"
 labels = ["done"]
-slots = []
+slots = ["notes"]
+[[case.result]]
+summon = "og"
+disposition = "resolved"
+labels = ["again"]
+slots = ["notes"]
 
 [[case]]
 name = "deep-consumer~og-when0"
 codes = ["UniformLiftingViolated"]
 refined = ["UniformLiftingViolated"]
+scopes = { "outer" = "outer", "side" = "outer", "inner" = "inner", "ic" = "inner", "og" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -16247,6 +16662,7 @@ slots = []
 name = "any-parallel~a-max"
 codes = ["MaxVisitsWithoutBackEdge", "NonExclusiveAlternatives"]
 refined = ["MaxVisitsWithoutBackEdge", "NonExclusiveAlternatives"]
+scopes = { "a" = "a" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -16315,6 +16731,7 @@ slots = []
 name = "any-parallel~a-reads-a"
 codes = ["NonExclusiveAlternatives", "UndecidedOptionalInput"]
 refined = ["NonExclusiveAlternatives", "UndecidedOptionalInput"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -16379,6 +16796,7 @@ slots = []
 name = "any-parallel~x-flip-input0"
 codes = ["NonExclusiveAlternatives", "UndeliverableInput"]
 refined = ["NonExclusiveAlternatives", "UndeliverableInput"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -16443,6 +16861,7 @@ slots = []
 name = "reuse-always-previous~job-no-again"
 codes = ["MaxVisitsWithoutBackEdge", "UnboundedCycle", "UndeliverableInput"]
 refined = ["MaxVisitsWithoutBackEdge", "UnboundedCycle", "UndeliverableInput"]
+scopes = { "job" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -16514,6 +16933,7 @@ slots = []
 name = "nested-back-edge~ic-no-input0"
 codes = ["BackEdgeOnNonMember", "ExitNotExclusiveWithAgain", "ExitNotGated", "NonExclusiveAlternatives", "ScopeInconsistent", "UndeliverableInput", "UngatedAgain"]
 refined = ["BackEdgeOnNonMember", "ExitNotExclusiveWithAgain", "ExitNotGated", "NonExclusiveAlternatives", "ScopeInconsistent", "UndeliverableInput", "UngatedAgain"]
+scopes = { "outer" = "outer", "inner" = "inner" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -16593,6 +17013,7 @@ slots = []
 name = "back-edge-from-nested-side-branch~inner-no-max"
 codes = ["BackEdgeWithoutMaxVisits", "UnboundedCycle", "UndeliverableInput"]
 refined = ["BackEdgeWithoutMaxVisits", "UnboundedCycle", "UndeliverableInput"]
+scopes = { "outer" = "outer", "inner" = "inner", "ic" = "inner", "og" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -16678,6 +17099,7 @@ slots = ["out"]
 name = "reuse-conditional-previous~g-no-when"
 codes = ["BackEdgeOnNonMember", "UnboundedCycle", "UndeliverableInput"]
 refined = ["BackEdgeOnNonMember", "UnboundedCycle", "UndeliverableInput"]
+scopes = { "job" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -16749,6 +17171,7 @@ slots = []
 name = "bypass-racing~e-no-again"
 codes = ["MaxVisitsWithoutBackEdge", "UndecidedOptionalInput"]
 refined = ["MaxVisitsWithoutBackEdge", "UndecidedOptionalInput"]
+scopes = { "e" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -16838,6 +17261,7 @@ slots = []
 name = "bypass-racing~e-again0"
 codes = ["NonExclusiveAlternatives", "UndecidedOptionalInput", "UngatedAgain"]
 refined = ["NonExclusiveAlternatives", "UndecidedOptionalInput", "UngatedAgain"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "m" = "e", "q" = "e", "done" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -16928,6 +17352,7 @@ slots = []
 name = "bypass-racing~e-exact"
 codes = ["UndecidedOptionalInput"]
 refined = ["ExactReuseWithoutVaryingInput", "UndecidedOptionalInput"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "m" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -17019,6 +17444,7 @@ slots = []
 name = "bypass-racing~e-no-max"
 codes = ["BackEdgeWithoutMaxVisits", "UndecidedOptionalInput"]
 refined = ["BackEdgeWithoutMaxVisits", "UndecidedOptionalInput"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "m" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -17105,6 +17531,7 @@ slots = []
 name = "bypass-racing~g-flip-input0"
 codes = ["UndecidedOptionalInput", "UndeliverableInput"]
 refined = ["UndecidedOptionalInput", "UndeliverableInput"]
+scopes = { "e" = "e", "p" = "e", "m" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -17195,6 +17622,7 @@ slots = []
 name = "same-visit-bypass~m-when3"
 codes = ["NonExclusiveAlternatives", "UndecidedBackEdgeInput", "UndecidedOptionalInput"]
 refined = ["NonExclusiveAlternatives", "UndecidedBackEdgeInput", "UndecidedOptionalInput"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "m" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -17286,6 +17714,7 @@ slots = []
 name = "bypass-mixed~q-awaits-g-fail"
 codes = ["UndecidedBackEdgeInput", "UndecidedOptionalInput", "UniformLiftingViolated"]
 refined = ["UndecidedBackEdgeInput", "UndecidedOptionalInput", "UniformLiftingViolated"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "m" = "e", "q" = "e", "h" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -17393,6 +17822,7 @@ slots = []
 name = "parallel-previous~done-reads-p"
 codes = ["UndecidedBackEdgeInput", "UndecidedOptionalInput"]
 refined = ["UndecidedBackEdgeInput", "UndecidedOptionalInput"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -17473,6 +17903,7 @@ slots = []
 name = "bypass-racing~q-awaits-g-fail"
 codes = ["UndecidedOptionalInput", "UniformLiftingViolated"]
 refined = ["UndecidedOptionalInput", "UniformLiftingViolated"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "m" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -17564,6 +17995,7 @@ slots = []
 name = "bypass-racing~q-flip-input0"
 codes = ["NonExclusiveAlternatives", "UndecidedOptionalInput", "UndeliverableInput", "UngatedAgain"]
 refined = ["NonExclusiveAlternatives", "UndecidedOptionalInput", "UndeliverableInput", "UngatedAgain"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "m" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -17654,6 +18086,7 @@ slots = []
 name = "bypass-racing~q-no-input0"
 codes = ["BackEdgeOnNonMember", "UndecidedOptionalInput", "UngatedAgain", "UniformLiftingViolated"]
 refined = ["BackEdgeOnNonMember", "UndecidedOptionalInput", "UngatedAgain", "UniformLiftingViolated"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "m" = "e", "done" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -17744,6 +18177,7 @@ slots = []
 name = "reuse-data-gate~g-no-input0"
 codes = ["BackEdgeOnNonMember", "UngatedAgain", "UniformLiftingViolated"]
 refined = ["BackEdgeOnNonMember", "UngatedAgain", "UniformLiftingViolated"]
+scopes = { "job" = "job", "fin" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -17799,6 +18233,7 @@ slots = []
 name = "bypass-side-branch~m-max"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "MaxVisitsWithoutBackEdge", "ScopeInconsistent"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "MaxVisitsWithoutBackEdge", "ScopeInconsistent"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "m" = "m", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -17894,6 +18329,7 @@ slots = []
 name = "bypass-side-branch~p-max"
 codes = ["ExitNotExclusiveWithAgain", "MaxVisitsWithoutBackEdge", "NonExclusiveAlternatives", "ScopeInconsistent", "UndecidedOptionalInput"]
 refined = ["ExitNotExclusiveWithAgain", "MaxVisitsWithoutBackEdge", "NonExclusiveAlternatives", "ScopeInconsistent", "UndecidedOptionalInput"]
+scopes = { "e" = "e", "g" = "e", "p" = "p", "m" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -17989,6 +18425,7 @@ slots = []
 name = "reuse-conditional-previous~p-awaits-job-b"
 codes = ["NonExclusiveAlternatives", "UndecidedBackEdgeInput"]
 refined = ["NonExclusiveAlternatives", "UndecidedBackEdgeInput"]
+scopes = { "job" = "job", "p" = "job", "g" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -18061,6 +18498,7 @@ slots = []
 name = "nested-outer-state~ie-flip-input0"
 codes = ["OverlappingLoops", "UndeliverableInput"]
 refined = ["OverlappingLoops", "UndeliverableInput"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -18140,6 +18578,7 @@ slots = ["notes"]
 name = "nested-outer-previous~ie-no-again"
 codes = ["MaxVisitsWithoutBackEdge", "UniformLiftingViolated"]
 refined = ["MaxVisitsWithoutBackEdge", "UniformLiftingViolated"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "oe", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -18217,6 +18656,7 @@ slots = ["notes"]
 name = "nested-outer-state~ie-no-input0"
 codes = ["OverlappingLoops"]
 refined = ["OverlappingLoops"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -18296,6 +18736,7 @@ slots = ["notes"]
 name = "coding-agent~code-flip-input1"
 codes = ["NonOptionalBackEdgeInput"]
 refined = ["NonOptionalBackEdgeInput"]
+scopes = { "attempt" = "attempt", "code" = "attempt", "review" = "attempt" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -18389,6 +18830,7 @@ slots = []
 name = "nested-outer-previous~oe-no-input0"
 codes = ["OuterVisitUnreachable"]
 refined = ["OuterVisitUnreachable"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -18464,88 +18906,90 @@ labels = ["again"]
 slots = ["notes"]
 
 [[case]]
-name = "nested-back-edge~og-when2"
+name = "nested-outer-state~og-when2"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "NonExclusiveAlternatives", "ScopeInconsistent"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "NonExclusiveAlternatives", "ScopeInconsistent"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
 name = "case"
-entries = ["outer"]
+entries = ["oe"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.runtime.networked]
 capabilities = ["network"]
-[ritual.argument.budget_outer]
+[ritual.argument.budget_oe]
 kind = "json"
-shape = { type = "integer", min = 1, max = 3 }
-[ritual.argument.budget_inner]
+shape = { type = "integer", min = 1, max = 5 }
+[ritual.argument.budget_ie]
 kind = "json"
-shape = { type = "integer", min = 1, max = 3 }
-[ritual.summon.outer]
+shape = { type = "integer", min = 1, max = 5 }
+[ritual.summon.oe]
 command = ["run"]
-max_visits = { from = "invocation.budget_outer" }
+max_visits = { from = "invocation.budget_oe" }
 again = { producer = "og", outcome = "again" }
-input = [{ from = "project.capture", target = "/in/0", access = "read" }, { from = "ic.notes", target = "/in/1", access = "read", optional = true }]
+state.notes = { kind = "tree", initial = "project.capture", previous = "og.notes" }
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
-slots.seed = { path = "/out/seed", kind = "file" }
-[ritual.summon.inner]
+slots.ctx = { path = "/out/ctx", kind = "file" }
+[ritual.summon.ie]
 command = ["run"]
-max_visits = { from = "invocation.budget_inner" }
+max_visits = { from = "invocation.budget_ie" }
 again = { producer = "ic", outcome = "revise" }
-state.d = { kind = "file", initial = "outer.seed", previous = "inner.d" }
-input = [{ from = "inner.state.d", target = "/in/0", access = "read" }]
+input = [{ from = "oe.ctx", target = "/in/0", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.d = { path = "/out/d", kind = "file" }
 [ritual.summon.ic]
 command = ["run"]
-input = [{ from = "inner.d", target = "/in/0", access = "read" }]
-binding = [{ kind = "create", path = "/out/" }]
-slots.notes = { path = "/out/notes", kind = "file" }
-outcomes.ready = { exit = [0] }
-outcomes.revise = { exit = [1] }
+input = [{ from = "ie.d", target = "/in/0", access = "read" }, { from = "oe.state.notes", target = "/in/1", access = "read" }]
+outcomes.ok = { exit = [1] }
+outcomes.revise = { exit = [0] }
 [ritual.summon.og]
 command = ["run"]
-when = { any = [{ producer = "ic", disposition = "resolved" }, { exhausted = "inner" }] }
-input = []
-outcomes.again = { exit = [0] }
-outcomes.done = { exit = [1] }
+when = { any = [{ producer = "ic", disposition = "resolved" }, { exhausted = "ie" }] }
+input = [{ from = "oe.ctx", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.notes = { path = "/out/notes", kind = "tree" }
+outcomes.again = { exit = [1] }
+outcomes.done = { exit = [0] }
 '''
 [[case.result]]
-summon = "outer"
+summon = "oe"
 disposition = "resolved"
 labels = []
-slots = ["seed"]
+slots = ["ctx"]
 [[case.result]]
-summon = "inner"
+summon = "ie"
 disposition = "resolved"
 labels = []
 slots = ["d"]
 [[case.result]]
 summon = "ic"
 disposition = "resolved"
-labels = ["ready"]
-slots = ["notes"]
+labels = ["revise"]
+slots = []
 [[case.result]]
 summon = "ic"
 disposition = "resolved"
-labels = ["revise"]
-slots = ["notes"]
-[[case.result]]
-summon = "og"
-disposition = "resolved"
-labels = ["again"]
+labels = ["ok"]
 slots = []
 [[case.result]]
 summon = "og"
 disposition = "resolved"
 labels = ["done"]
-slots = []
+slots = ["notes"]
+[[case.result]]
+summon = "og"
+disposition = "resolved"
+labels = ["again"]
+slots = ["notes"]
 
 [[case]]
 name = "nested-downstream-reader~ic-no-input0"
 codes = ["BackEdgeOnNonMember", "ExitNotExclusiveWithAgain", "ExitNotGated", "NonExclusiveAlternatives", "ScopeInconsistent", "UndecidedOptionalInput", "UngatedAgain"]
 refined = ["BackEdgeOnNonMember", "ExitNotExclusiveWithAgain", "ExitNotGated", "NonExclusiveAlternatives", "ScopeInconsistent", "UndecidedOptionalInput", "UngatedAgain"]
+scopes = { "oe" = "oe", "m" = "oe", "ie" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -18634,6 +19078,7 @@ slots = []
 name = "conditional-previous~g-flip-input0"
 codes = ["UndeliverableInput", "UngatedAgain"]
 refined = ["UndeliverableInput", "UngatedAgain"]
+scopes = { "e" = "e", "p" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -18711,9 +19156,94 @@ labels = []
 slots = []
 
 [[case]]
+name = "independent-conditional-classifiers~docs-max"
+codes = ["MaxVisitsWithoutBackEdge", "UnsupportedGuardedInput"]
+refined = ["MaxVisitsWithoutBackEdge", "UnsupportedGuardedInput"]
+scopes = { "docs" = "docs" }
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["auth_classify", "docs_classify"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.argument.budget_docs]
+kind = "json"
+shape = { type = "integer", min = 1, max = 3 }
+[ritual.summon.auth_classify]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.flags = { path = "/out/flags", kind = "file" }
+outcomes.auth_changed = { exit = [1] }
+[ritual.summon.docs_classify]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.flags = { path = "/out/flags", kind = "file" }
+outcomes.docs_changed = { exit = [1] }
+[ritual.summon.security]
+command = ["run"]
+when = { producer = "auth_classify", outcome = "auth_changed" }
+input = [{ from = "auth_classify.flags", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+[ritual.summon.docs]
+command = ["run"]
+max_visits = { from = "invocation.budget_docs" }
+when = { producer = "docs_classify", outcome = "docs_changed" }
+input = [{ from = "docs_classify.flags", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+[ritual.summon.join]
+command = ["run"]
+input = [{ from = "security.report", target = "/in/0", access = "read", when = { producer = "auth_classify", outcome = "auth_changed" } }, { from = "docs.report", target = "/in/1", access = "read", when = { producer = "docs_classify", outcome = "docs_changed" } }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.combined = { path = "/out/combined", kind = "file" }
+'''
+[[case.result]]
+summon = "auth_classify"
+disposition = "resolved"
+labels = ["auth_changed"]
+slots = ["flags"]
+[[case.result]]
+summon = "auth_classify"
+disposition = "resolved"
+labels = []
+slots = ["flags"]
+[[case.result]]
+summon = "docs_classify"
+disposition = "resolved"
+labels = ["docs_changed"]
+slots = ["flags"]
+[[case.result]]
+summon = "docs_classify"
+disposition = "resolved"
+labels = []
+slots = ["flags"]
+[[case.result]]
+summon = "security"
+disposition = "resolved"
+labels = []
+slots = ["report"]
+[[case.result]]
+summon = "docs"
+disposition = "resolved"
+labels = []
+slots = ["report"]
+[[case.result]]
+summon = "join"
+disposition = "resolved"
+labels = []
+slots = ["combined"]
+
+[[case]]
 name = "conditional-previous~g-no-input0"
 codes = ["BackEdgeOnNonMember", "UngatedAgain"]
 refined = ["BackEdgeOnNonMember", "UngatedAgain"]
+scopes = { "e" = "e", "p" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -18794,6 +19324,7 @@ slots = []
 name = "nested-expansion-true~inner-reads-w"
 codes = ["TemplateSlotReadOutside", "UndecidedBackEdgeInput"]
 refined = ["TemplateSlotReadOutside", "UndecidedBackEdgeInput"]
+scopes = { "inner" = "inner", "w" = "inner", "outer" = "outer", "split" = "inner", "og" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -18893,6 +19424,7 @@ slots = []
 name = "votes~enact-awaits-voter-no"
 codes = ["PredicateNamesCohortMember"]
 refined = ["PredicateNamesCohortMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -18959,6 +19491,7 @@ slots = []
 name = "votes~enact-reads-voter"
 codes = ["TemplateSlotReadOutside", "UndecidedOptionalInput"]
 refined = ["TemplateSlotReadOutside", "UndecidedOptionalInput"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -19025,6 +19558,7 @@ slots = []
 name = "votes~gather0-trivial"
 codes = ["TrivialCohortThreshold"]
 refined = ["TrivialCohortThreshold"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -19092,6 +19626,7 @@ slots = []
 name = "nested-expansion-true~split-no-input0"
 codes = ["TemplateInputNotAncestor"]
 refined = ["TemplateInputNotAncestor"]
+scopes = { "inner" = "inner", "outer" = "outer", "og" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -19191,6 +19726,7 @@ slots = []
 name = "nested-expansion-true~w-reads-w"
 codes = ["TemplateInputNotAncestor", "TemplateSlotReadOutside", "UndecidedBackEdgeInput"]
 refined = ["TemplateInputNotAncestor", "TemplateSlotReadOutside", "UndecidedBackEdgeInput"]
+scopes = { "inner" = "inner", "w" = "inner", "outer" = "outer", "split" = "inner", "og" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -19290,6 +19826,7 @@ slots = []
 name = "shards~group0-no-fail-fast"
 codes = ["GroupOverExpansionWithoutFailFast"]
 refined = ["GroupOverExpansionWithoutFailFast"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -19353,6 +19890,7 @@ slots = []
 name = "conditional-mixed-gather~static_review-reads-task"
 codes = ["TemplateSlotReadOutside", "UndeliverableInput"]
 refined = ["TemplateSlotReadOutside", "UndeliverableInput"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -19451,6 +19989,7 @@ slots = ["joined"]
 name = "votes~voter-reads-voter"
 codes = ["TemplateInputNotAncestor", "TemplateSlotReadOutside"]
 refined = ["TemplateInputNotAncestor", "TemplateSlotReadOutside"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -19517,6 +20056,7 @@ slots = []
 name = "conditional-previous-nested~e-again2"
 codes = ["ExitNotExclusiveWithAgain", "NonExclusiveAlternatives", "ScopeInconsistent", "UndecidedBackEdgeInput", "UngatedAgain"]
 refined = ["ExitNotExclusiveWithAgain", "NonExclusiveAlternatives", "ScopeInconsistent", "UndecidedBackEdgeInput", "UngatedAgain"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "q" = "e", "oe" = "oe", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -19619,6 +20159,7 @@ slots = []
 name = "conditional-previous-nested~e-no-again"
 codes = ["OuterVisitUnreachable", "UniformLiftingViolated"]
 refined = ["OuterVisitUnreachable", "UniformLiftingViolated"]
+scopes = { "e" = "e", "g" = "oe", "p" = "oe", "q" = "oe", "oe" = "oe", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -19720,6 +20261,7 @@ slots = []
 name = "conditional-previous-nested~p-no-when"
 codes = ["ExitNotExclusiveWithAgain", "NonExclusiveAlternatives", "ScopeInconsistent", "UndecidedBackEdgeInput"]
 refined = ["ExitNotExclusiveWithAgain", "NonExclusiveAlternatives", "ScopeInconsistent", "UndecidedBackEdgeInput"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "q" = "e", "oe" = "oe", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -19821,6 +20363,7 @@ slots = []
 name = "parallel-previous~e-again5"
 codes = ["NonExclusiveAlternatives", "UndecidedBackEdgeInput", "UngatedAgain"]
 refined = ["NonExclusiveAlternatives", "UndecidedBackEdgeInput", "UngatedAgain"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "q" = "e", "done" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -19901,6 +20444,7 @@ slots = []
 name = "conditional-three-way-fanin~decide-max"
 codes = ["MaxVisitsWithoutBackEdge", "UngatedAgain"]
 refined = ["MaxVisitsWithoutBackEdge", "UngatedAgain"]
+scopes = { "round" = "round", "classify" = "round", "security" = "round", "api_review" = "round", "docs_review" = "round", "join" = "round", "decide" = "decide" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -20063,6 +20607,7 @@ slots = ["verdict"]
 name = "mutual-readers~a-max"
 codes = ["BackEdgeOnNonMember", "OuterVisitUnreachable"]
 refined = ["BackEdgeOnNonMember", "OuterVisitUnreachable"]
+scopes = { "e" = "e", "a" = "a", "b" = "e", "g" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -20141,6 +20686,7 @@ slots = []
 name = "parallel-previous~done-no-when"
 codes = ["UndecidedBackEdgeInput"]
 refined = ["UndecidedBackEdgeInput"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "q" = "e", "done" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -20220,6 +20766,7 @@ slots = []
 name = "fail-fast-group~unit-awaits-e2e-fail"
 codes = ["GroupMemberAncestor", "GroupMembersNotCoAdmitted", "MemberReadNotUnderAll", "PredicateNamesCohortMember"]
 refined = ["GroupMemberAncestor", "GroupMembersNotCoAdmitted", "MemberReadNotUnderAll", "PredicateNamesCohortMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -20320,6 +20867,7 @@ slots = []
 name = "fail-fast-pair~integ-awaits-unit-fail"
 codes = ["GroupMemberAncestor", "GroupMembersNotCoAdmitted", "PredicateNamesCohortMember"]
 refined = ["GroupMemberAncestor", "GroupMembersNotCoAdmitted", "PredicateNamesCohortMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -20403,6 +20951,7 @@ slots = []
 name = "fail-fast-pair~next-awaits-unit-fail"
 codes = ["MemberReadNotUnderAll", "PredicateNamesCohortMember"]
 refined = ["MemberReadNotUnderAll", "PredicateNamesCohortMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -20485,6 +21034,7 @@ slots = []
 name = "shards~shard-effects"
 codes = ["EffectfulFailFastMember"]
 refined = ["EffectfulFailFastMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -20551,6 +21101,7 @@ slots = []
 name = "fail-fast-group~e2e-effects"
 codes = ["EffectfulFailFastMember", "MemberReadNotUnderAll", "PredicateNamesCohortMember"]
 refined = ["EffectfulFailFastMember", "MemberReadNotUnderAll", "PredicateNamesCohortMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -20651,6 +21202,7 @@ slots = []
 name = "fail-fast-pair~unit-flip-input0"
 codes = ["GroupMembersNotCoAdmitted", "UndeliverableInput"]
 refined = ["GroupMembersNotCoAdmitted", "UndeliverableInput"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -20733,6 +21285,7 @@ slots = []
 name = "fail-fast-group~e2e-flip-input0"
 codes = ["GroupMembersNotCoAdmitted", "MemberReadNotUnderAll", "PredicateNamesCohortMember", "UndeliverableInput"]
 refined = ["GroupMembersNotCoAdmitted", "MemberReadNotUnderAll", "PredicateNamesCohortMember", "UndeliverableInput"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -20832,6 +21385,7 @@ slots = []
 name = "fail-fast-group~e2e-max"
 codes = ["MaxVisitsWithoutBackEdge", "MemberReadNotUnderAll", "PredicateNamesCohortMember"]
 refined = ["MaxVisitsWithoutBackEdge", "MemberReadNotUnderAll", "PredicateNamesCohortMember"]
+scopes = { "e2e" = "e2e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -20935,6 +21489,7 @@ slots = []
 name = "fail-fast-group~e2e-no-input0"
 codes = ["GroupMembersNotCoAdmitted", "MemberReadNotUnderAll", "PredicateNamesCohortMember"]
 refined = ["GroupMembersNotCoAdmitted", "MemberReadNotUnderAll", "PredicateNamesCohortMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -21034,6 +21589,7 @@ slots = []
 name = "fail-fast-pair~unit-no-input0"
 codes = ["GroupMembersNotCoAdmitted"]
 refined = ["GroupMembersNotCoAdmitted"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -21116,6 +21672,7 @@ slots = []
 name = "fail-fast-group~e2e-reads-e2e"
 codes = ["MemberReadNotUnderAll", "PredicateNamesCohortMember", "UndecidedOptionalInput"]
 refined = ["MemberReadNotUnderAll", "PredicateNamesCohortMember", "UndecidedOptionalInput"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -21215,6 +21772,7 @@ slots = []
 name = "fail-fast-group~unit-reads-e2e"
 codes = ["GroupMemberAncestor", "MemberReadNotUnderAll", "PredicateNamesCohortMember", "UndeliverableInput"]
 refined = ["GroupMemberAncestor", "MemberReadNotUnderAll", "PredicateNamesCohortMember", "UndeliverableInput"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -21314,6 +21872,7 @@ slots = []
 name = "fail-fast-pair~integ-reads-unit"
 codes = ["GroupMemberAncestor", "UndeliverableInput"]
 refined = ["GroupMemberAncestor", "UndeliverableInput"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -21396,6 +21955,7 @@ slots = []
 name = "shards~shard-unsafe"
 codes = ["UnsafeFailFastMember"]
 refined = ["UnsafeFailFastMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -21462,6 +22022,7 @@ slots = []
 name = "fail-fast-group~e2e-unsafe"
 codes = ["MemberReadNotUnderAll", "PredicateNamesCohortMember", "UnsafeFailFastMember"]
 refined = ["MemberReadNotUnderAll", "PredicateNamesCohortMember", "UnsafeFailFastMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -21562,6 +22123,7 @@ slots = []
 name = "fail-fast-pair~next-no-when"
 codes = ["MemberReadNotUnderAll"]
 refined = ["MemberReadNotUnderAll"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -21643,6 +22205,7 @@ slots = []
 name = "fail-fast-group~group0-short"
 codes = ["MemberReadNotUnderAll", "PredicateNamesCohortMember", "UndeliverableInput"]
 refined = ["MemberReadNotUnderAll", "PredicateNamesCohortMember", "UndeliverableInput"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -21742,6 +22305,7 @@ slots = []
 name = "fail-fast-group~group0-trivial"
 codes = ["MemberReadNotUnderAll", "PredicateNamesCohortMember", "TrivialCohortThreshold"]
 refined = ["MemberReadNotUnderAll", "PredicateNamesCohortMember", "TrivialCohortThreshold"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -21842,6 +22406,7 @@ slots = []
 name = "final-join~report-when2"
 codes = ["NonExclusiveAlternatives", "UniformLiftingViolated"]
 refined = ["NonExclusiveAlternatives", "UniformLiftingViolated"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "report" = "review", "archive" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -21961,6 +22526,7 @@ slots = []
 name = "loopless-required-readers~a-max"
 codes = ["MaxVisitsWithoutBackEdge", "UnboundedCycle"]
 refined = ["MaxVisitsWithoutBackEdge", "UnboundedCycle"]
+scopes = { "a" = "a" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -22000,6 +22566,7 @@ slots = ["out"]
 name = "mutual-required-readers~e-no-max"
 codes = ["BackEdgeWithoutMaxVisits", "UnboundedCycle"]
 refined = ["BackEdgeWithoutMaxVisits", "UnboundedCycle"]
+scopes = { "e" = "e", "a" = "e", "b" = "e", "g" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -22070,6 +22637,7 @@ slots = []
 name = "nested-downstream-reader~m-no-input0"
 codes = ["BackEdgeOnNonMember", "ParallelSiblingLoops", "UnboundedCycle", "UndeliverableInput"]
 refined = ["BackEdgeOnNonMember", "ParallelSiblingLoops", "UnboundedCycle", "UndeliverableInput"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -22158,6 +22726,7 @@ slots = []
 name = "votes~voters-fenced"
 codes = ["GatherOutcomesUnderFailFast"]
 refined = ["GatherOutcomesUnderFailFast"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -22228,6 +22797,7 @@ slots = []
 name = "nested-expansion-true~og-awaits-w-approve"
 codes = ["ExitNotGated", "PredicateNamesCohortMember", "ScopeInconsistent"]
 refined = ["ExitNotGated", "PredicateNamesCohortMember", "ScopeInconsistent"]
+scopes = { "inner" = "inner", "w" = "inner", "outer" = "outer", "split" = "inner", "og" = "outer" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -22327,6 +22897,7 @@ slots = []
 name = "nested-outer-previous~ic-awaits-ic-ok"
 codes = ["OuterVisitUnreachable", "UnboundedCycle"]
 refined = ["OuterVisitUnreachable", "UnboundedCycle"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -22406,6 +22977,7 @@ slots = ["notes"]
 name = "nested-outer-previous~ie-again0"
 codes = ["ExitNotExclusiveWithAgain", "NonExclusiveAlternatives", "OuterVisitUnreachable", "ScopeInconsistent", "UngatedAgain"]
 refined = ["ExitNotExclusiveWithAgain", "NonExclusiveAlternatives", "OuterVisitUnreachable", "ScopeInconsistent", "UngatedAgain"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -22484,6 +23056,7 @@ slots = ["notes"]
 name = "nested-outer-previous~ie-exact"
 codes = ["OuterVisitUnreachable"]
 refined = ["ExactReuseWithoutVaryingInput", "OuterVisitUnreachable"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -22563,6 +23136,7 @@ slots = ["notes"]
 name = "nested-outer-previous~ie-no-max"
 codes = ["BackEdgeWithoutMaxVisits", "OuterVisitUnreachable"]
 refined = ["BackEdgeWithoutMaxVisits", "OuterVisitUnreachable"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -22637,6 +23211,7 @@ slots = ["notes"]
 name = "nested-outer-previous~oe-again0"
 codes = ["OuterVisitUnreachable", "UngatedAgain"]
 refined = ["OuterVisitUnreachable", "UngatedAgain"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -22715,6 +23290,7 @@ slots = ["notes"]
 name = "nested-outer-previous~og-awaits-ic-revise"
 codes = ["ExitNotExclusiveWithAgain", "OuterVisitUnreachable", "ScopeInconsistent"]
 refined = ["ExitNotExclusiveWithAgain", "OuterVisitUnreachable", "ScopeInconsistent"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -22793,6 +23369,7 @@ slots = ["notes"]
 name = "nested-outer-previous~og-max"
 codes = ["MaxVisitsWithoutBackEdge", "OuterVisitUnreachable"]
 refined = ["MaxVisitsWithoutBackEdge", "OuterVisitUnreachable"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "og" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -22875,6 +23452,7 @@ slots = ["notes"]
 name = "nested-outer-previous~og-no-when"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent", "UndecidedOptionalInput"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent", "UndecidedOptionalInput"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -22952,6 +23530,7 @@ slots = ["notes"]
 name = "nested-outer-previous~og-when2"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "NonExclusiveAlternatives", "OuterVisitUnreachable", "ScopeInconsistent"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "NonExclusiveAlternatives", "OuterVisitUnreachable", "ScopeInconsistent"]
+scopes = { "oe" = "oe", "ie" = "ie", "ic" = "ie", "og" = "oe" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -23030,6 +23609,7 @@ slots = ["notes"]
 name = "nested-review-loop~decide-no-input0"
 codes = ["BackEdgeOnNonMember", "ExitNotExclusiveWithAgain", "ExitNotGated", "NonExclusiveAlternatives", "ScopeInconsistent", "UngatedAgain", "UniformLiftingViolated"]
 refined = ["BackEdgeOnNonMember", "ExitNotExclusiveWithAgain", "ExitNotGated", "NonExclusiveAlternatives", "ScopeInconsistent", "UngatedAgain", "UniformLiftingViolated"]
+scopes = { "round" = "round", "review" = "review", "fold" = "review", "judge" = "round" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -23120,6 +23700,7 @@ slots = []
 name = "parallel-previous~g-max"
 codes = ["MaxVisitsWithoutBackEdge", "UndecidedBackEdgeInput"]
 refined = ["MaxVisitsWithoutBackEdge", "UndecidedBackEdgeInput"]
+scopes = { "e" = "e", "g" = "g", "p" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -23204,6 +23785,7 @@ slots = []
 name = "parallel-previous~e-no-max"
 codes = ["BackEdgeWithoutMaxVisits", "UndecidedBackEdgeInput"]
 refined = ["BackEdgeWithoutMaxVisits", "UndecidedBackEdgeInput"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -23280,6 +23862,7 @@ slots = []
 name = "parallel-previous~p-exact"
 codes = ["UndecidedBackEdgeInput"]
 refined = ["ExactReuseWithoutVaryingInput", "UndecidedBackEdgeInput"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -23361,6 +23944,7 @@ slots = []
 name = "parallel-previous~g-flip-input0"
 codes = ["UndecidedBackEdgeInput", "UndeliverableInput", "UngatedAgain"]
 refined = ["UndecidedBackEdgeInput", "UndeliverableInput", "UngatedAgain"]
+scopes = { "e" = "e", "p" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -23441,6 +24025,7 @@ slots = []
 name = "parallel-previous~g-no-input0"
 codes = ["BackEdgeOnNonMember", "UndecidedBackEdgeInput", "UngatedAgain"]
 refined = ["BackEdgeOnNonMember", "UndecidedBackEdgeInput", "UngatedAgain"]
+scopes = { "e" = "e", "p" = "e", "q" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -23521,6 +24106,7 @@ slots = []
 name = "parallel-siblings~ga-awaits-ga-done"
 codes = ["ParallelSiblingLoops", "UnboundedCycle"]
 refined = ["ParallelSiblingLoops", "UnboundedCycle"]
+scopes = { "la" = "la", "ga" = "la", "lb" = "lb", "gb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -23607,6 +24193,7 @@ slots = []
 name = "parallel-siblings~p-no-input0"
 codes = ["ParallelSiblingLoops"]
 refined = ["ParallelSiblingLoops"]
+scopes = { "la" = "la", "ga" = "la", "lb" = "lb", "gb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -23692,6 +24279,7 @@ slots = []
 name = "parallel-siblings~ga-flip-input0"
 codes = ["ParallelSiblingLoops", "UndeliverableInput"]
 refined = ["ParallelSiblingLoops", "UndeliverableInput"]
+scopes = { "la" = "la", "lb" = "lb", "gb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -23777,6 +24365,7 @@ slots = []
 name = "parallel-siblings~la-no-again"
 codes = ["MaxVisitsWithoutBackEdge", "ParallelSiblingLoops"]
 refined = ["MaxVisitsWithoutBackEdge", "ParallelSiblingLoops"]
+scopes = { "la" = "la", "lb" = "lb", "gb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -23861,6 +24450,7 @@ slots = []
 name = "parallel-siblings~la-no-max"
 codes = ["BackEdgeWithoutMaxVisits", "ParallelSiblingLoops"]
 refined = ["BackEdgeWithoutMaxVisits", "ParallelSiblingLoops"]
+scopes = { "la" = "la", "ga" = "la", "lb" = "lb", "gb" = "lb" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -23942,6 +24532,7 @@ slots = []
 name = "per-visit-loop~check-exact"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent"]
 refined = ["ExactReuseWithoutVaryingInput", "ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "relog" = "relog", "rg" = "relog" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -24080,14 +24671,15 @@ labels = ["done"]
 slots = []
 
 [[case]]
-name = "per-visit-loop~decide-flip-input0"
+name = "per-visit-loop~check-flip-input0"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent", "UndeliverableInput"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent", "UndeliverableInput"]
+scopes = { "review" = "review", "summarize" = "review", "decide" = "review", "fold" = "review", "log" = "review", "relog" = "relog", "rg" = "relog" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
 name = "case"
-entries = ["prepare"]
+entries = ["prepare", "check"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.runtime.networked]
@@ -24118,12 +24710,12 @@ binding = [{ kind = "create", path = "/out/" }]
 slots.summary = { path = "/out/summary", kind = "file" }
 [ritual.summon.check]
 command = ["run"]
-input = [{ from = "review.notes", target = "/in/0", access = "read" }]
+input = [{ from = "review.notes", target = "/in/0", access = "read", optional = true }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.findings = { path = "/out/findings", kind = "file" }
 [ritual.summon.decide]
 command = ["run"]
-input = [{ from = "summarize.summary", target = "/in/0", access = "read", optional = true }, { from = "check.findings", target = "/in/1", access = "read" }, { from = "review.iteration.number", env = "VALUE_2" }, { from = "review.iteration.max_visits", env = "VALUE_3" }]
+input = [{ from = "summarize.summary", target = "/in/0", access = "read" }, { from = "check.findings", target = "/in/1", access = "read" }, { from = "review.iteration.number", env = "VALUE_2" }, { from = "review.iteration.max_visits", env = "VALUE_3" }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.assessment = { path = "/out/assessment", kind = "file" }
 outcomes.done = { exit = [1] }
@@ -24223,6 +24815,7 @@ slots = []
 name = "per-visit-loop~relog-again0"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent", "UngatedAgain"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent", "UngatedAgain"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "relog" = "relog", "rg" = "relog" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -24363,6 +24956,7 @@ slots = []
 name = "per-visit-loop~relog-flip-input0"
 codes = ["ExitNotGated", "UndeliverableInput"]
 refined = ["ExitNotGated", "UndeliverableInput"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "relog" = "relog", "rg" = "relog" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -24503,6 +25097,7 @@ slots = []
 name = "per-visit-loop~review-no-max"
 codes = ["BackEdgeWithoutMaxVisits", "ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent"]
 refined = ["BackEdgeWithoutMaxVisits", "ExitNotExclusiveWithAgain", "ExitNotGated", "ScopeInconsistent"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "relog" = "relog", "rg" = "relog" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -24639,6 +25234,7 @@ slots = []
 name = "per-visit-loop~review-again0"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "NonExclusiveAlternatives", "ScopeInconsistent", "UngatedAgain"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "NonExclusiveAlternatives", "ScopeInconsistent", "UngatedAgain"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "report" = "review", "log" = "review", "relog" = "relog", "rg" = "relog" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -24779,6 +25375,7 @@ slots = []
 name = "per-visit-loop~review-again1"
 codes = ["ExitNotGated", "ScopeInconsistent"]
 refined = ["ExitNotGated", "ScopeInconsistent"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "relog" = "relog", "rg" = "relog" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -24919,6 +25516,7 @@ slots = []
 name = "per-visit-member~q-exact"
 codes = ["ExitNotExclusiveWithAgain", "ScopeInconsistent"]
 refined = ["ExactReuseWithoutVaryingInput", "ExitNotExclusiveWithAgain", "ScopeInconsistent"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "q" = "q", "m2" = "q", "gq" = "q" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -25067,14 +25665,15 @@ labels = ["done"]
 slots = []
 
 [[case]]
-name = "per-visit-member~decide-flip-input0"
+name = "per-visit-member~check-flip-input0"
 codes = ["ExitNotExclusiveWithAgain", "ScopeInconsistent", "UndeliverableInput"]
 refined = ["ExitNotExclusiveWithAgain", "ScopeInconsistent", "UndeliverableInput"]
+scopes = { "review" = "review", "summarize" = "review", "decide" = "review", "fold" = "review", "log" = "review", "q" = "q", "m2" = "q", "gq" = "q" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
 name = "case"
-entries = ["prepare", "q"]
+entries = ["prepare", "check", "q"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.runtime.networked]
@@ -25105,12 +25704,12 @@ binding = [{ kind = "create", path = "/out/" }]
 slots.summary = { path = "/out/summary", kind = "file" }
 [ritual.summon.check]
 command = ["run"]
-input = [{ from = "review.notes", target = "/in/0", access = "read" }]
+input = [{ from = "review.notes", target = "/in/0", access = "read", optional = true }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.findings = { path = "/out/findings", kind = "file" }
 [ritual.summon.decide]
 command = ["run"]
-input = [{ from = "summarize.summary", target = "/in/0", access = "read", optional = true }, { from = "check.findings", target = "/in/1", access = "read" }, { from = "review.iteration.number", env = "VALUE_2" }, { from = "review.iteration.max_visits", env = "VALUE_3" }]
+input = [{ from = "summarize.summary", target = "/in/0", access = "read" }, { from = "check.findings", target = "/in/1", access = "read" }, { from = "review.iteration.number", env = "VALUE_2" }, { from = "review.iteration.max_visits", env = "VALUE_3" }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.assessment = { path = "/out/assessment", kind = "file" }
 outcomes.done = { exit = [1] }
@@ -25220,6 +25819,7 @@ slots = []
 name = "per-visit-member~review-no-max"
 codes = ["BackEdgeWithoutMaxVisits", "ExitNotExclusiveWithAgain", "ScopeInconsistent"]
 refined = ["BackEdgeWithoutMaxVisits", "ExitNotExclusiveWithAgain", "ScopeInconsistent"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "q" = "q", "m2" = "q", "gq" = "q" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -25366,6 +25966,7 @@ slots = []
 name = "per-visit-member~report-when2"
 codes = ["ExitNotExclusiveWithAgain", "NonExclusiveAlternatives", "ScopeInconsistent"]
 refined = ["ExitNotExclusiveWithAgain", "NonExclusiveAlternatives", "ScopeInconsistent"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "report" = "review", "log" = "review", "q" = "q", "m2" = "q", "gq" = "q" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -25516,6 +26117,7 @@ slots = []
 name = "per-visit-member~review-again1"
 codes = ["ScopeInconsistent"]
 refined = ["ScopeInconsistent"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "q" = "q", "m2" = "q", "gq" = "q" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -25666,6 +26268,7 @@ slots = []
 name = "per-visit-member~review-flip-input0"
 codes = ["ExitNotExclusiveWithAgain", "ScopeInconsistent", "UndecidedOptionalInput"]
 refined = ["ExitNotExclusiveWithAgain", "ScopeInconsistent", "UndecidedOptionalInput"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "q" = "q", "m2" = "q", "gq" = "q" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -25816,6 +26419,7 @@ slots = []
 name = "reuse-always-previous~p-no-when"
 codes = ["BackEdgeOnNonMember", "NonExclusiveAlternatives", "UndeliverableInput", "UngatedAgain"]
 refined = ["BackEdgeOnNonMember", "NonExclusiveAlternatives", "UndeliverableInput", "UngatedAgain"]
+scopes = { "job" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -25887,6 +26491,7 @@ slots = []
 name = "reuse-data-gate~g-max"
 codes = ["MaxVisitsWithoutBackEdge"]
 refined = ["ExactReuseWithoutVaryingInput", "MaxVisitsWithoutBackEdge"]
+scopes = { "job" = "job", "g" = "g" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -25946,6 +26551,7 @@ slots = []
 name = "reuse-data-gate~fin-when2"
 codes = ["NonExclusiveAlternatives"]
 refined = ["ExactReuseWithoutVaryingInput", "NonExclusiveAlternatives"]
+scopes = { "job" = "job", "g" = "job", "fin" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -26001,6 +26607,7 @@ slots = []
 name = "reuse-conditional-previous~g-when3"
 codes = ["ExactReuseWithoutVaryingInput", "NonExclusiveAlternatives", "UndecidedBackEdgeInput"]
 refined = ["ExactReuseWithoutVaryingInput", "NonExclusiveAlternatives", "UndecidedBackEdgeInput"]
+scopes = { "job" = "job", "p" = "job", "g" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -26073,6 +26680,7 @@ slots = []
 name = "reuse-data-gate~job-again0"
 codes = ["NonExclusiveAlternatives", "UngatedAgain"]
 refined = ["ExactReuseWithoutVaryingInput", "NonExclusiveAlternatives", "UngatedAgain"]
+scopes = { "job" = "job", "g" = "job", "fin" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -26128,6 +26736,7 @@ slots = []
 name = "reuse-data-gate~job-no-max"
 codes = ["BackEdgeWithoutMaxVisits"]
 refined = ["BackEdgeWithoutMaxVisits", "ExactReuseWithoutVaryingInput"]
+scopes = { "job" = "job", "g" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -26179,6 +26788,7 @@ slots = []
 name = "reuse-conditional-previous~p-no-when"
 codes = ["ExactReuseWithoutVaryingInput", "NonExclusiveAlternatives", "UndeliverableInput"]
 refined = ["ExactReuseWithoutVaryingInput", "NonExclusiveAlternatives", "UndeliverableInput"]
+scopes = { "job" = "job", "g" = "job" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -26250,6 +26860,7 @@ slots = []
 name = "side-branch-join~check-exact"
 codes = ["UniformLiftingViolated"]
 refined = ["ExactReuseWithoutVaryingInput", "UniformLiftingViolated"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "sink" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -26366,14 +26977,15 @@ labels = []
 slots = []
 
 [[case]]
-name = "side-branch-join~decide-flip-input0"
+name = "side-branch-join~check-flip-input0"
 codes = ["UndeliverableInput", "UniformLiftingViolated"]
 refined = ["UndeliverableInput", "UniformLiftingViolated"]
+scopes = { "review" = "review", "summarize" = "review", "decide" = "review", "fold" = "review", "log" = "review", "sink" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
 name = "case"
-entries = ["prepare"]
+entries = ["prepare", "check"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.runtime.networked]
@@ -26401,12 +27013,12 @@ binding = [{ kind = "create", path = "/out/" }]
 slots.summary = { path = "/out/summary", kind = "file" }
 [ritual.summon.check]
 command = ["run"]
-input = [{ from = "review.notes", target = "/in/0", access = "read" }]
+input = [{ from = "review.notes", target = "/in/0", access = "read", optional = true }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.findings = { path = "/out/findings", kind = "file" }
 [ritual.summon.decide]
 command = ["run"]
-input = [{ from = "summarize.summary", target = "/in/0", access = "read", optional = true }, { from = "check.findings", target = "/in/1", access = "read" }, { from = "review.iteration.number", env = "VALUE_2" }, { from = "review.iteration.max_visits", env = "VALUE_3" }]
+input = [{ from = "summarize.summary", target = "/in/0", access = "read" }, { from = "check.findings", target = "/in/1", access = "read" }, { from = "review.iteration.number", env = "VALUE_2" }, { from = "review.iteration.max_visits", env = "VALUE_3" }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.assessment = { path = "/out/assessment", kind = "file" }
 outcomes.done = { exit = [1] }
@@ -26487,6 +27099,7 @@ slots = []
 name = "side-branch-join~review-no-max"
 codes = ["BackEdgeWithoutMaxVisits", "UniformLiftingViolated"]
 refined = ["BackEdgeWithoutMaxVisits", "UniformLiftingViolated"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "sink" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -26601,6 +27214,7 @@ slots = []
 name = "side-branch-join~sink-max"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "MaxVisitsWithoutBackEdge", "ScopeInconsistent", "UniformLiftingViolated"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "MaxVisitsWithoutBackEdge", "ScopeInconsistent", "UniformLiftingViolated"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "sink" = "sink" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -26723,6 +27337,7 @@ slots = []
 name = "side-branch~check-exact"
 codes = ["UndeliverableInput"]
 refined = ["ExactReuseWithoutVaryingInput", "UndeliverableInput"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -26834,6 +27449,7 @@ slots = ["out"]
 name = "side-reads-gate~e-no-again"
 codes = ["MaxVisitsWithoutBackEdge", "UndeliverableInput"]
 refined = ["MaxVisitsWithoutBackEdge", "UndeliverableInput"]
+scopes = { "e" = "e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -26932,6 +27548,7 @@ slots = []
 name = "side-branch~log-max"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "MaxVisitsWithoutBackEdge", "ScopeInconsistent", "UndeliverableInput"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "MaxVisitsWithoutBackEdge", "ScopeInconsistent", "UndeliverableInput"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "log" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -27046,6 +27663,7 @@ slots = ["out"]
 name = "side-branch~report-max"
 codes = ["ExitNotGated", "MaxVisitsWithoutBackEdge", "UndeliverableInput"]
 refined = ["ExitNotGated", "MaxVisitsWithoutBackEdge", "UndeliverableInput"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "report" = "report", "log" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -27160,6 +27778,7 @@ slots = ["out"]
 name = "side-branch~review-no-max"
 codes = ["BackEdgeWithoutMaxVisits", "UndeliverableInput"]
 refined = ["BackEdgeWithoutMaxVisits", "UndeliverableInput"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -27266,6 +27885,7 @@ slots = ["out"]
 name = "side-reads-gate~s-max"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "MaxVisitsWithoutBackEdge", "ScopeInconsistent", "UndecidedOptionalInput"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "MaxVisitsWithoutBackEdge", "ScopeInconsistent", "UndecidedOptionalInput"]
+scopes = { "e" = "e", "g" = "e", "p" = "e", "m" = "e", "q" = "e", "s" = "s" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -27369,6 +27989,7 @@ slots = []
 name = "template-cross-visit~check-exact"
 codes = ["TemplateInputNotAncestor"]
 refined = ["ExactReuseWithoutVaryingInput", "TemplateInputNotAncestor"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "w" = "review", "tally2" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -27506,14 +28127,15 @@ labels = []
 slots = []
 
 [[case]]
-name = "template-cross-visit~decide-flip-input0"
+name = "template-cross-visit~log-flip-input0"
 codes = ["TemplateInputNotAncestor", "UndeliverableInput"]
 refined = ["TemplateInputNotAncestor", "UndeliverableInput"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
 name = "case"
-entries = ["prepare"]
+entries = ["prepare", "log"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.runtime.networked]
@@ -27546,7 +28168,7 @@ binding = [{ kind = "create", path = "/out/" }]
 slots.findings = { path = "/out/findings", kind = "file" }
 [ritual.summon.decide]
 command = ["run"]
-input = [{ from = "summarize.summary", target = "/in/0", access = "read", optional = true }, { from = "check.findings", target = "/in/1", access = "read" }, { from = "review.iteration.number", env = "VALUE_2" }, { from = "review.iteration.max_visits", env = "VALUE_3" }]
+input = [{ from = "summarize.summary", target = "/in/0", access = "read" }, { from = "check.findings", target = "/in/1", access = "read" }, { from = "review.iteration.number", env = "VALUE_2" }, { from = "review.iteration.max_visits", env = "VALUE_3" }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.assessment = { path = "/out/assessment", kind = "file" }
 outcomes.done = { exit = [1] }
@@ -27565,7 +28187,7 @@ binding = [{ kind = "create", path = "/out/" }]
 slots.out = { path = "/out/out", kind = "file" }
 [ritual.summon.log]
 command = ["run"]
-input = [{ from = "review.notes", target = "/in/0", access = "read" }]
+input = [{ from = "review.notes", target = "/in/0", access = "read", optional = true }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.out = { path = "/out/out", kind = "collection" }
 [ritual.summon.w]
@@ -27648,6 +28270,7 @@ slots = []
 name = "template-cross-visit~fold-max"
 codes = ["MaxVisitsWithoutBackEdge", "TemplateInputNotAncestor"]
 refined = ["MaxVisitsWithoutBackEdge", "TemplateInputNotAncestor"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "fold", "log" = "review", "w" = "review", "tally2" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -27791,6 +28414,7 @@ slots = []
 name = "template-cross-visit~fan-fenced"
 codes = ["GatherOutcomesUnderFailFast", "TemplateInputNotAncestor"]
 refined = ["GatherOutcomesUnderFailFast", "TemplateInputNotAncestor"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "w" = "review", "tally2" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -27934,6 +28558,7 @@ slots = []
 name = "template-cross-visit~fan-grouped"
 codes = ["GroupOverExpansionWithoutFailFast", "TemplateInputNotAncestor"]
 refined = ["GroupOverExpansionWithoutFailFast", "TemplateInputNotAncestor"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "w" = "review", "tally2" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -28076,6 +28701,7 @@ slots = []
 name = "template-cross-visit~gather0-trivial"
 codes = ["TemplateInputNotAncestor", "TrivialCohortThreshold"]
 refined = ["TemplateInputNotAncestor", "TrivialCohortThreshold"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "w" = "review", "tally2" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -28216,6 +28842,7 @@ slots = []
 name = "template-cross-visit~log-max"
 codes = ["ExitNotExclusiveWithAgain", "ExitNotGated", "MaxVisitsWithoutBackEdge", "ScopeInconsistent", "TemplateInputNotAncestor"]
 refined = ["ExitNotExclusiveWithAgain", "ExitNotGated", "MaxVisitsWithoutBackEdge", "ScopeInconsistent", "TemplateInputNotAncestor"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "log" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -28359,6 +28986,7 @@ slots = []
 name = "template-cross-visit~report-when2"
 codes = ["NonExclusiveAlternatives", "TemplateInputNotAncestor"]
 refined = ["NonExclusiveAlternatives", "TemplateInputNotAncestor"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "report" = "review", "log" = "review", "w" = "review", "tally2" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -28498,6 +29126,7 @@ slots = []
 name = "template-cross-visit~review-again0"
 codes = ["NonExclusiveAlternatives", "TemplateInputNotAncestor", "UngatedAgain"]
 refined = ["NonExclusiveAlternatives", "TemplateInputNotAncestor", "UngatedAgain"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "report" = "review", "log" = "review", "w" = "review", "tally2" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -28637,6 +29266,7 @@ slots = []
 name = "template-cross-visit~review-flip-input0"
 codes = ["TemplateInputNotAncestor", "UndecidedOptionalInput"]
 refined = ["TemplateInputNotAncestor", "UndecidedOptionalInput"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "w" = "review", "tally2" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -28776,6 +29406,7 @@ slots = []
 name = "template-cross-visit~review-no-max"
 codes = ["BackEdgeWithoutMaxVisits", "TemplateInputNotAncestor"]
 refined = ["BackEdgeWithoutMaxVisits", "TemplateInputNotAncestor"]
+scopes = { "review" = "review", "summarize" = "review", "check" = "review", "decide" = "review", "fold" = "review", "log" = "review", "w" = "review", "tally2" = "review" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -28911,6 +29542,7 @@ slots = []
 name = "unsafe-fail-fast-member~unit-awaits-e2e-fail"
 codes = ["GroupMemberAncestor", "GroupMembersNotCoAdmitted", "PredicateNamesCohortMember", "UnsafeFailFastMember"]
 refined = ["GroupMemberAncestor", "GroupMembersNotCoAdmitted", "PredicateNamesCohortMember", "UnsafeFailFastMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -29012,6 +29644,7 @@ slots = []
 name = "unsafe-fail-fast-member~e2e-effects"
 codes = ["EffectfulFailFastMember", "UnsafeFailFastMember"]
 refined = ["EffectfulFailFastMember", "UnsafeFailFastMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -29113,6 +29746,7 @@ slots = []
 name = "unsafe-fail-fast-member~e2e-flip-input0"
 codes = ["GroupMembersNotCoAdmitted", "UndeliverableInput", "UnsafeFailFastMember"]
 refined = ["GroupMembersNotCoAdmitted", "UndeliverableInput", "UnsafeFailFastMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -29213,6 +29847,7 @@ slots = []
 name = "unsafe-fail-fast-member~e2e-max"
 codes = ["MaxVisitsWithoutBackEdge", "UnsafeFailFastMember"]
 refined = ["MaxVisitsWithoutBackEdge", "UnsafeFailFastMember"]
+scopes = { "e2e" = "e2e" }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -29317,6 +29952,7 @@ slots = []
 name = "unsafe-fail-fast-member~e2e-no-input0"
 codes = ["GroupMembersNotCoAdmitted", "UnsafeFailFastMember"]
 refined = ["GroupMembersNotCoAdmitted", "UnsafeFailFastMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -29417,6 +30053,7 @@ slots = []
 name = "unsafe-fail-fast-member~e2e-reads-e2e"
 codes = ["UndecidedOptionalInput", "UnsafeFailFastMember"]
 refined = ["UndecidedOptionalInput", "UnsafeFailFastMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -29517,6 +30154,7 @@ slots = []
 name = "unsafe-fail-fast-member~unit-reads-e2e"
 codes = ["GroupMemberAncestor", "UndeliverableInput", "UnsafeFailFastMember"]
 refined = ["GroupMemberAncestor", "UndeliverableInput", "UnsafeFailFastMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -29617,6 +30255,7 @@ slots = []
 name = "unsafe-fail-fast-member~fixit-awaits-e2e-fail"
 codes = ["PredicateNamesCohortMember", "UnsafeFailFastMember"]
 refined = ["PredicateNamesCohortMember", "UnsafeFailFastMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -29717,6 +30356,7 @@ slots = []
 name = "unsafe-fail-fast-member~next-no-when"
 codes = ["MemberReadNotUnderAll", "UnsafeFailFastMember"]
 refined = ["MemberReadNotUnderAll", "UnsafeFailFastMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -29816,6 +30456,7 @@ slots = []
 name = "unsafe-fail-fast-member~group0-short"
 codes = ["UndeliverableInput", "UnsafeFailFastMember"]
 refined = ["UndeliverableInput", "UnsafeFailFastMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
@@ -29916,6 +30557,7 @@ slots = []
 name = "unsafe-fail-fast-member~group0-trivial"
 codes = ["TrivialCohortThreshold", "UnsafeFailFastMember"]
 refined = ["TrivialCohortThreshold", "UnsafeFailFastMember"]
+scopes = {  }
 ritual = '''
 giwri_schema = "0.6.0"
 [ritual]

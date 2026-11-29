@@ -47,11 +47,29 @@ fn codes(r: &Ritual, cfg: Config) -> Vec<&'static str> {
         .collect()
 }
 
+/// The loop each Summon is placed in under the refinement production
+/// follows, by its entry's name; a Summon of the root scope is left out.
+fn scopes(r: &Ritual) -> String {
+    let m = Model::compile(r, &Config::rev8_3_refined());
+    let placed: Vec<String> = m
+        .nodes
+        .iter()
+        .zip(&m.scope)
+        .filter(|(node, _)| node.kind == crate::model::Kind::Summon)
+        .filter_map(|(node, scope)| {
+            let entry = &m.nodes[m.loops[(*scope)?].entry].name;
+            Some(format!("{:?} = {entry:?}", node.name))
+        })
+        .collect();
+    format!("{{ {} }}", placed.join(", "))
+}
+
 fn case(r: &Ritual) -> String {
     let mut out = String::from("[[case]]\n");
     let _ = writeln!(out, "name = {:?}", r.name);
     let _ = writeln!(out, "codes = {:?}", codes(r, Config::default()));
     let _ = writeln!(out, "refined = {:?}", codes(r, Config::rev8_3_refined()));
+    let _ = writeln!(out, "scopes = {}", scopes(r));
     match document(r) {
         Ok(text) => {
             let _ = writeln!(out, "ritual = '''\n{text}'''");

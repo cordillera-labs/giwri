@@ -333,6 +333,55 @@ fn reaches_continuation(m: &Model, x: usize, l: usize) -> bool {
     })
 }
 
+/// A guarded input is decided by its classifier inside one occurrence: the
+/// selected branch delivers the source's value of the reader's current
+/// occurrence. So the reader, its classifier and its source occur in one
+/// scope, the source is a producer's slot or disposition, the reader is not
+/// its own source, and the classifier is no cohort member, whose own result
+/// is not a fact of the occurrence its readers see.
+fn guarded_input(
+    m: &Model,
+    x: usize,
+    i: usize,
+    inp: &crate::model::InputC,
+    classifier: usize,
+    rep: &mut CheckReport,
+) {
+    let name = &m.nodes[x].name;
+    if m.nodes[classifier].group_of.is_some() || m.nodes[classifier].template_of.is_some() {
+        rep.refuse(
+            "PredicateNamesCohortMember",
+            format!(
+                "{name} input {i} is guarded by cohort member {}",
+                m.nodes[classifier].name
+            ),
+        );
+    }
+    let (SrcC::Slot(p, _) | SrcC::Disp(p)) = &inp.src else {
+        rep.refuse(
+            "UnsupportedGuardedInput",
+            format!("{name} input {i}: only a producer's slot or disposition can be guarded"),
+        );
+        return;
+    };
+    if *p == x {
+        rep.refuse(
+            "GuardedSelfRead",
+            format!("{name} input {i}: a guarded input cannot read its own Summon"),
+        );
+        return;
+    }
+    if m.scope[classifier] != m.scope[x] || m.scope[*p] != m.scope[x] {
+        rep.refuse(
+            "UnsupportedGuardedInput",
+            format!(
+                "{name} input {i}, its classifier {} and its source {} must occur in one scope",
+                m.nodes[classifier].name, m.nodes[*p].name
+            ),
+        );
+    }
+}
+
 fn structural(m: &Model, rep: &mut CheckReport) {
     let n = m.nodes.len();
     for x in 0..n {
@@ -346,6 +395,9 @@ fn structural(m: &Model, rep: &mut CheckReport) {
                         node.name
                     ),
                 );
+            }
+            if let Some(guard) = &inp.selected_by {
+                guarded_input(m, x, i, inp, guard.producer(), rep);
             }
             if let SrcC::Slot(p, _) | SrcC::Evidence(p, _) = &inp.src {
                 if m.nodes[*p].template_of.is_some() && node.kind == Kind::Summon {
@@ -2265,8 +2317,10 @@ fn fact_results(
     let mut slots: Vec<&String> = vec![];
     if kind != ScopeAltKind::Record {
         for i in &m.nodes[x].inputs {
+            // A guarded slot is required only when its label holds, so it
+            // does not narrow the results this admission is anchored on.
             if let SrcC::Slot(q, sl) = &i.src {
-                if *q == p && !i.optional && !i.back_edge {
+                if *q == p && !i.optional && !i.back_edge && i.selected_by.is_none() {
                     slots.push(sl);
                 }
             }

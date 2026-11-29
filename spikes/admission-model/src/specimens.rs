@@ -2110,3 +2110,93 @@ pub fn conditional_mixed_gather_recurrence() -> Ritual {
         .out("done", &["verdict"]);
     r
 }
+
+/// C14: a loop gate classifies its own visit, and a reader in the loop
+/// reads one gate slot unconditionally and the label-only one under a
+/// guard. A guarded slot is required only when its label holds, so it does
+/// not narrow the results the reader is anchored on: the reader runs in
+/// every visit, not once outside the loop.
+#[must_use]
+pub fn guarded_gate_slot() -> Ritual {
+    let mut r = Ritual::new("guarded-gate-slot");
+    r.summon("round")
+        .max(2)
+        .again(outcome("decide", "again"))
+        .input("project.capture")
+        .ok(&["context"]);
+    r.summon("decide")
+        .input("round.context")
+        .out("again", &["n"])
+        .out("done", &["n", "summary"]);
+    r.summon("report")
+        .input("decide.n")
+        .require_if("decide.summary", "decide", "done")
+        .ok(&["r"]);
+    r
+}
+
+/// C15: a guarded source in a loop read after the loop exits. The selected
+/// branch must deliver the current occurrence's value, and the reader has
+/// no current occurrence of the loop to select it from.
+#[must_use]
+pub fn guarded_source_outside_scope() -> Ritual {
+    let mut r = Ritual::new("guarded-source-outside-scope");
+    r.summon("round")
+        .max(2)
+        .again(outcome("decide", "again"))
+        .input("project.capture")
+        .ok(&["context"]);
+    r.summon("decide")
+        .input("round.context")
+        .out_set(&["again"], &[])
+        .out_set(&["done"], &["notes"])
+        .out_set(&["done", "x"], &["notes"]);
+    r.summon("sec")
+        .when(outcome("decide", "x"))
+        .input("decide.notes")
+        .ok(&["report"]);
+    r.summon("after")
+        .when(outcome("decide", "done"))
+        .input("decide.notes")
+        .require_if("sec.report", "decide", "x")
+        .ok(&["o"]);
+    r
+}
+
+/// C16: a guard classified by a group member. A member's own result is not
+/// a fact of the occurrence its readers see; only the group's is.
+#[must_use]
+pub fn guarded_by_member() -> Ritual {
+    let mut r = Ritual::new("guarded-by-member");
+    r.summon("a")
+        .input("project.capture")
+        .out_set(&["x"], &["ra"])
+        .out_set(&[], &["ra"]);
+    r.summon("b").input("project.capture").ok(&["rb"]);
+    r.group(
+        "both",
+        &["a", "b"],
+        None,
+        vec![("ok", at_least("2", &["resolved"]))],
+    );
+    r.summon("c").input("project.capture").ok(&["rc"]);
+    r.summon("join").require_if("c.rc", "a", "x").ok(&["o"]);
+    r
+}
+
+/// C17: a guarded read of the reader's own slot. A guard selects a value of
+/// the reader's current occurrence, which its own Activation cannot yet
+/// have produced.
+#[must_use]
+pub fn guarded_self_read() -> Ritual {
+    let mut r = Ritual::new("guarded-self-read");
+    r.summon("classify")
+        .input("project.capture")
+        .out_set(&["x"], &["flags"])
+        .out_set(&[], &["flags"]);
+    r.summon("me")
+        .input("classify.flags")
+        .require_if("me.o", "classify", "x")
+        .ok(&["o"]);
+    r
+}
