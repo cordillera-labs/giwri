@@ -1,7 +1,7 @@
 # Plan: Value-selector outcome contracts on the 0.6 runtime
 
 **Date:** 2026-11-29
-**Status:** In Progress
+**Status:** Complete
 **Scope:** `giwri awaken` and `giwri resume` run a gate whose outcome labels come from a JSON value it produced (`outcomes.<label> = { value = "<slot>.<field…>", <comparison> }`) as well as one whose labels come from its exit code. One outcome contract and one classifier serve both selector families: the live Waking, exact-reuse eligibility, and the reuse key all read the same contract. A value-selected resolution is recorded in the existing `ActivationResolution` schema 4, with `outcome_selection = { kind = "value" }`. Admission, recovery and `why`/`report` already read only the recorded label set, so they do not change. The shipped examples `bounded-review` and `feature-loop` go back to the specimens' JSON verdicts.
 **Consumes:** the classifier policy in `docs/conditional-admission-record-freeze.md:25-48` and `docs/conditional-outcomes-and-causal-eligibility.md:28-35`; the authored rules in `docs/authored-surface-schema.md:452-458`; plan `2026-11-07-consumer-declared-admission.md` §4.2 (`:595-607`), the specimens §2.2 (`:166-169`) and §2.3 (`:279-282`, `:367-370`, `:391-394`), and fixture 11 (`:1493-1500`); the exact-reuse decisions in `2026-11-08-consumer-admission-decision-log.md:593-600`; the reference classifier `spikes/admission-model/src/classification.rs:71-166`.
 **Unblocks:** the value-selector half of the `DEFERRED.md` entry "Examples waiting on 0.6 runtime features" (`DEFERRED.md:32-38`); the stdout-selected part of fixture 11 (plan `:1336`); closing the open-question row at plan `:1824`.
@@ -198,15 +198,15 @@ For a gate whose outcomes all use `value` selectors:
 
 ### Phase 8 — Validation
 
-- [ ] 8.1 Run `scripts/rules-check.sh`.
-- [ ] 8.2 Run `cargo fmt --all --check`.
-- [ ] 8.3 Run `cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic` (or as `scripts/check.sh` invokes it).
-- [ ] 8.4 Run `cargo test --workspace`, plus the spike suite `cargo test --manifest-path spikes/admission-model/Cargo.toml`, which should be unchanged.
-- [ ] 8.5 Run `scripts/duplication.sh` (the classifier and reuse paths must not duplicate selection).
-- [ ] 8.6 Run `scripts/coverage.sh`: 100% lines and functions, and the documented region floor. Removing `NonExitSelector` and `compares` must leave no uncovered arm.
-- [ ] 8.7 Run `scripts/portable-check.sh`.
-- [ ] 8.8 Run `scripts/dylint.sh`.
-- [ ] 8.9 Run gates setsid-detached and poll with one background until-loop. After the final gate, run `cargo clean` in a disposable worktree. Set `**Status:** Complete` only when every non-deferred item is ticked.
+- [x] 8.1 Run `scripts/rules-check.sh`.
+- [x] 8.2 Run `cargo fmt --all --check`.
+- [x] 8.3 Run `cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic` (or as `scripts/check.sh` invokes it).
+- [x] 8.4 Run `cargo test --workspace`, plus the spike suite `cargo test --manifest-path spikes/admission-model/Cargo.toml`, which should be unchanged.
+- [x] 8.5 Run `scripts/duplication.sh` (the classifier and reuse paths must not duplicate selection).
+- [x] 8.6 Run `scripts/coverage.sh`: 100% lines and functions, and the documented region floor. Removing `NonExitSelector` and `compares` must leave no uncovered arm.
+- [x] 8.7 Run `scripts/portable-check.sh`.
+- [x] 8.8 Run `scripts/dylint.sh`.
+- [x] 8.9 Run gates setsid-detached and poll with one background until-loop. After the final gate, run `cargo clean` in a disposable worktree. Set `**Status:** Complete` only when every non-deferred item is ticked.
 
 ## 6. Non-goals
 
