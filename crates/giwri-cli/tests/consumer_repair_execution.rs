@@ -142,10 +142,7 @@ fn d_runs_on_the_file_and_c_is_never_admitted() {
 /// disposition.
 #[test]
 fn c_repairs_a_missing_file_with_the_a_that_b_consumed() {
-    let (project, success, envelope) = run(
-        "true",
-        "grep -q slot_missing in/b-result.json",
-    );
+    let (project, success, envelope) = run("true", "grep -q slot_missing in/b-result.json");
     assert!(success, "{envelope}");
     assert_eq!(
         ran(&envelope),
