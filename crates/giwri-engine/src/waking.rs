@@ -6454,9 +6454,10 @@ mod tests {
         );
         let attempt = outcome_of(&plan);
         assert_eq!(attempt.disposition(), Disposition::Resolved);
-        let Some(ActivationFate::Resolved(resolution)) = attempt.fate() else {
-            panic!("a resolution: {attempt:?}");
-        };
+        let resolution = attempt
+            .fate()
+            .and_then(ActivationFate::resolution)
+            .expect("a resolved gate settles with a resolution");
         let stored = crate::exec_records::ActivationResolutionFacts::decode(
             &resolution.to_canonical_bytes(),
         )

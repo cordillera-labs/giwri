@@ -640,9 +640,7 @@ mod tests {
                     r#""outcomes":{"go":{"comparison":{"operator":"eq","value":"go"},"slots":[],"#,
                     r#""value":"report.decision"},"hold":{"comparison":{"operator":"in","#,
                     r#""values":["hold","wait"]},"slots":["report"],"value":"report.decision"}}"#
-                )),
-            "{}",
-            String::from_utf8(keyed.to_canonical_bytes()).unwrap()
+                ))
         );
         let key = keyed.key();
         assert_ne!(key, body().key());
