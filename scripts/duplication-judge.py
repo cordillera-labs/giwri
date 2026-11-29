@@ -606,10 +606,11 @@ class SourceTree:
         """Where a `mod name;` declaration's file actually lives."""
         directory = os.path.dirname(parent)
         stem = os.path.basename(parent)[: -len(".rs")]
-        # `foo.rs` declares siblings; `foo/mod.rs` and `lib.rs`/`main.rs`
-        # declare children of their own directory.
+        # `foo/mod.rs` and `lib.rs`/`main.rs` declare children of their own
+        # directory; any other `foo.rs` declares children in `foo/`, never
+        # beside itself.
         bases = [directory] if stem in ("mod", "lib", "main") else [
-            directory, os.path.join(directory, stem)
+            os.path.join(directory, stem)
         ]
         resolved = []
         for name in module_names:

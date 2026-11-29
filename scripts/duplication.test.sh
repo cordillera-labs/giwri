@@ -781,8 +781,11 @@ mkdir -p "${multiline_cfg}"
     printf '#[cfg(\n    test\n)]\nmod fixture_mod;\n'
     for i in $(seq 1 20); do printf 'pub const Y%d: usize = %d;\n' "$i" "$i"; done
 } > "${multiline_cfg}/declared.rs"
+# `declared.rs` is not a `mod.rs`, so the child it declares lives in
+# `declared/`, not beside it.
+mkdir -p "${multiline_cfg}/declared"
 for i in $(seq 1 30); do printf 'pub const F%d: usize = %d;\n' "$i" "$i"; done \
-    > "${multiline_cfg}/fixture_mod.rs"
+    > "${multiline_cfg}/declared/fixture_mod.rs"
 
 multiline_cfg_report="${tmp_dir}/multiline-cfg-report.json"
 
@@ -796,10 +799,33 @@ run_judge "${multiline_cfg_report}" "${tmp_dir}/absent-baseline.json" 100 "${mul
 expect_untriaged 'multiline cfg: production after the inline module'
 expect_output 'test 0 lines' 'multiline cfg: production after the inline module'
 
-printf 'fixture_mod.rs 1 11 fixture_mod.rs 1 11\n' | write_report "${multiline_cfg_report}"
+printf 'declared/fixture_mod.rs 1 11 declared/fixture_mod.rs 1 11\n' | write_report "${multiline_cfg_report}"
 run_judge "${multiline_cfg_report}" "${tmp_dir}/absent-baseline.json" 100 "${multiline_cfg}"
 expect_status 0 'multiline cfg: separately-declared module is test code throughout'
 expect_output 'test 10 lines' 'multiline cfg: separately-declared module is test code throughout'
+
+# ---------------------------------------------------------------------------
+# Rust module paths: the children of a non-`mod.rs` file `foo.rs` live in
+# `foo/`, never beside it. A test-gated `mod bar;` in `foo.rs` is
+# `foo/bar.rs`; the sibling `bar.rs` that `lib.rs` declares stays production.
+# ---------------------------------------------------------------------------
+module_paths="${tmp_dir}/module-paths"
+mkdir -p "${module_paths}/foo"
+printf 'pub mod foo;\npub mod bar;\npub mod baz;\n' > "${module_paths}/lib.rs"
+printf '#[cfg(test)]\nmod bar;\n#[cfg(test)]\nmod baz;\n' > "${module_paths}/foo.rs"
+filler "${module_paths}/bar.rs" 40
+filler "${module_paths}/baz.rs" 40
+filler "${module_paths}/foo/bar.rs" 40
+filler "${module_paths}/foo/baz.rs" 40
+module_paths_report="${tmp_dir}/module-paths-report.json"
+printf 'bar.rs 5 15 baz.rs 5 15\n' | write_report "${module_paths_report}"
+run_judge "${module_paths_report}" "${tmp_dir}/absent-baseline.json" 100 "${module_paths}"
+expect_untriaged 'module paths: a sibling of a non-mod.rs file is not its child'
+expect_output 'test 0 lines' 'module paths: the siblings stay production'
+printf 'foo/bar.rs 5 15 foo/baz.rs 5 15\n' | write_report "${module_paths_report}"
+run_judge "${module_paths_report}" "${tmp_dir}/absent-baseline.json" 100 "${module_paths}"
+expect_status 0 'module paths: the children of foo.rs are in foo/'
+expect_output 'test 10 lines' 'module paths: the gated children of foo.rs are test code'
 
 # ---------------------------------------------------------------------------
 # Nested `#[cfg(test)]` modules must have their line spans merged before being
