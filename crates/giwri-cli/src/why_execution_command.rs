@@ -6429,10 +6429,12 @@ mod tests {
                     })
                     .unwrap_or_default();
                 let typed = format!("{kind}:{candidate}");
-                let id = typed.parse::<RecordId>().unwrap_or_else(|_| {
-                    panic!("{what} prints the bare identity {candidate}: {text}")
-                });
-                found.push(id);
+                let id = typed.parse::<RecordId>();
+                assert!(
+                    id.is_ok(),
+                    "{what} prints the bare identity {candidate}: {text}"
+                );
+                found.extend(id);
             }
             at += SHAPE;
         }
