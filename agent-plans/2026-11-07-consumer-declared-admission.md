@@ -1394,9 +1394,10 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 - [x] 5.5 Implement group and Gather validation (§4.7–§4.9), and the template rules.
   - Done (2026-11-28, reconciliation): validation and the template rules are in place; runtime enforcement of the 1,000-member population waits on the Gather runtime (`DEFERRED.md`). See the decision log's 2026-11-28 "Checklist reconciliation (PR 157)" entry.
 - [x] 5.6 Implement the exact-reuse restriction on stateless retry (§4.4).
-- [ ] 5.7 Produce the static topology document (§7.4) from validation's own results, as `giwri-protocol` types with their own version.
+- [x] 5.7 Produce the static topology document (§7.4) from validation's own results, as `giwri-protocol` types with their own version.
   - Progress (2026-11-27, PR 157 slice 7): the definition digest exists. It is the 0.6 normalized-definition identity (`giwri-ritual` `consumer_normalization.rs`), carried as `normalized_definition` in the static document and the runtime overlay (both schema 1, unreleased, changed in place). Remaining: source locations and the location side table (no span-preserving parse). See the decision log's 2026-11-27 slice 7 entry.
   - Still remaining (2026-11-28, reconciliation): source locations and the side table, now owner question 2 of the reconciliation entry (side-table placement against `authored_order_changes_no_byte_of_the_document`). See the decision log's 2026-11-28 "Checklist reconciliation (PR 157)" entry.
+  - Owner decision (2026-11-28): source locations and the location side table are **not needed yet**. Nothing consumes them (no desktop or IDE "jump to definition"; refusals already name key paths). They are not built and not owed. If a consumer appears, emit them as a separate document or flag, so `graph --json` stays byte-stable under formatting edits. Ticked on that basis.
 
 ### Phase 6 — Engine
 
