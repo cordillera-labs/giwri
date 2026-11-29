@@ -1,9 +1,7 @@
 //! Real-binary coverage for value-selected outcome contracts: a gate whose
 //! labels come from a JSON value it produced (plan
-//! `2026-11-29-value-selector-outcomes-runtime.md` item 1.8). Its case (b),
-//! a stdout-selected outcome, is deferred: a resolved Summon with a stdout
-//! `json` slot records a `WakingResult` its own decoder refuses
-//! (`DEFERRED.md`, "Stdout JSON slots record an undecodable `WakingResult`").
+//! `2026-11-29-value-selector-outcomes-runtime.md` item 1.8), from a file or
+//! from its standard output.
 
 #![cfg(unix)]
 
@@ -32,6 +30,36 @@ fn ritual(script: &str, reuse: &str) -> String {
     RITUAL
         .replace("__GATE__", &toml_string(script))
         .replace("__REUSE__", reuse)
+}
+
+/// The fixture with `gate`'s verdict read from its standard output rather
+/// than from a file, and `gate` running `script`.
+fn stdout_ritual(script: &str) -> String {
+    let file = r#"slots.verdict = { path = "/out/verdict.json", kind = "json","#;
+    assert!(RITUAL.contains(file));
+    ritual(script, "").replace(
+        file,
+        r#"slots.verdict = { stream = "stdout", kind = "json","#,
+    )
+}
+
+/// `giwri resume` of the one root continuation finds the run settled.
+fn resumes_with_no_work(root: &Path) {
+    let continuations: Vec<_> = bodies(root, RecordKind::ExecutionContinuation)
+        .iter()
+        .map(|bytes| {
+            giwri_engine::ExecutionContinuationRecord::decode(bytes)
+                .expect("a continuation decodes")
+                .id()
+                .to_string()
+        })
+        .collect();
+    let [continuation] = continuations.as_slice() else {
+        panic!("one root continuation: {continuations:?}");
+    };
+    let (resumed, resume) = giwri_json(root, &["resume", continuation]);
+    assert!(resumed, "{resume}");
+    assert_eq!(resume["payload"]["resume"]["no_work"], true, "{resume}");
 }
 
 /// A gate that writes `verdict` as its JSON verdict and exits 0.
@@ -181,6 +209,47 @@ fn a_file_verdict_routes_only_the_selected_labels_consumers() {
     }
 }
 
+/// (b) A stdout JSON verdict selects the outcome exactly as a file one does,
+/// and the run's records decode, so it resumes settled.
+#[test]
+fn a_stdout_verdict_selects_the_outcome() {
+    let (project, success, envelope) = awaken(&stdout_ritual(
+        r#"printf '%s' '{ "decision" : "go", "score" : 90 }'"#,
+    ));
+    assert!(success, "{envelope}");
+    assert_eq!(resolved(project.path()), Some(labels(&["go", "high"])));
+    for (summon, expected) in [("on_go", 1), ("on_high", 1), ("either", 1), ("on_hold", 0)] {
+        assert_eq!(
+            attempted(&envelope, summon),
+            expected,
+            "{summon}: {envelope}"
+        );
+    }
+    resumes_with_no_work(project.path());
+}
+
+/// A stdout verdict is validated as a file one is: malformed JSON, or JSON
+/// outside the declared shape, is `slot_adapter_failed` with no label set.
+#[test]
+fn a_stdout_verdict_the_adapter_refuses_is_an_adapter_failure() {
+    for script in [
+        "printf 'not json'",
+        r#"printf '%s' '{"decision":"maybe","score":10}'"#,
+    ] {
+        let (project, _, envelope) = awaken(&stdout_ritual(script));
+        assert_eq!(
+            classified(project.path()),
+            (
+                Disposition::ContractFailed,
+                Some(DetailCode::SlotAdapterFailed)
+            ),
+            "{script}: {envelope}"
+        );
+        assert_eq!(resolved(project.path()), None, "{script}");
+        assert_eq!(attempted(&envelope, "either"), 0, "{envelope}");
+    }
+}
+
 /// (c) Two value labels co-hold, and each consumer is admitted exactly
 /// once — `either`, which both admit, included.
 #[test]
@@ -320,21 +389,7 @@ fn a_settled_value_gated_run_resumes_with_no_work_and_explains_its_labels() {
         awaken(&ritual(&writes(r#"{"decision":"go","score":90}"#), ""));
     assert!(success, "{envelope}");
     let root = project.path();
-    let continuations: Vec<_> = bodies(root, RecordKind::ExecutionContinuation)
-        .iter()
-        .map(|bytes| {
-            giwri_engine::ExecutionContinuationRecord::decode(bytes)
-                .expect("a continuation decodes")
-                .id()
-                .to_string()
-        })
-        .collect();
-    let [continuation] = continuations.as_slice() else {
-        panic!("one root continuation: {continuations:?}");
-    };
-    let (resumed, resume) = giwri_json(root, &["resume", continuation]);
-    assert!(resumed, "{resume}");
-    assert_eq!(resume["payload"]["resume"]["no_work"], true, "{resume}");
+    resumes_with_no_work(root);
 
     let instances = bodies(root, RecordKind::GraphInstance);
     let [instance] = instances.as_slice() else {
