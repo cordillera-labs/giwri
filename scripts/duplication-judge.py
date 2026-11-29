@@ -24,9 +24,11 @@ beside the code.
 
 **Two aggregate lines besides.** The **ceiling** fails the check. The
 **baseline** recorded in ``scripts/duplication-baseline.json`` is the second
-line: any rise is warned about even far under the ceiling, so copy-paste creep
-is a sequence of deliberate decisions rather than something nobody ever said yes
-to. A fall asks to be locked in. The ratchet turns one way: ``--update`` refuses
+line: any rise in absolute production duplicate lines fails even far under the
+ceiling, so copy-paste creep is a sequence of deliberate decisions (each
+recorded with ``--update``) rather than something nobody ever said yes to. A
+rise of the percentage alone, with no new duplicate line, is only warned about.
+A fall asks to be locked in. The ratchet turns one way: ``--update`` refuses
 to record a number the check does not accept, and refuses while any occurrence
 is untriaged or any marker is stale or empty — nothing is locked in over an
 undecided clone.
@@ -1133,20 +1135,29 @@ def main(argv: list[str]) -> int:
     absolute_rose = current["production_lines"] > baseline["production_lines"]
     # Two ratchets, two causes, stated separately. Either can trip on its own —
     # the percentage can fall while the absolute count rises, because production
-    # grew — and folding them into one sentence made the warning claim the
-    # percentage rose whenever the line count had, printing the fall back as
-    # `(+-1.0)`.
-    causes = []
-    if verdict == "rose":
-        causes.append(f"production duplication rose {previous}% -> {shown}% (+{delta})")
+    # grew, and the percentage can rise with no new copy, because production
+    # shrank. Any absolute rise fails, however far under the ceiling, so every
+    # copied line is a deliberate, recorded decision; a percentage rise alone
+    # adds no copy and is only warned about.
     if absolute_rose:
-        causes.append(
-            "absolute production duplicate lines rose "
-            f"{baseline['production_lines']} -> {current['production_lines']}"
-        )
-    if causes:
         print(
-            f"\nWARNING: {'; '.join(causes)}. "
+            "\nFAIL: absolute production duplicate lines rose "
+            f"{baseline['production_lines']} -> {current['production_lines']}.\n"
+            "The largest duplicated pairs:",
+            file=sys.stderr,
+        )
+        report_pairs(pairs, sys.stderr)
+        print(
+            "\nIf the new copy wants extracting, extract it. If the two sites really will\n"
+            "diverge, keep them and record the rise deliberately:\n"
+            "  scripts/duplication.sh --update\n"
+            "so the next rise is measured from here.",
+            file=sys.stderr,
+        )
+        return 1
+    if verdict == "rose":
+        print(
+            f"\nWARNING: production duplication rose {previous}% -> {shown}% (+{delta}). "
             f"Under the {ceiling}% ceiling, so this does not fail.\n"
             "The largest duplicated pairs:"
         )

@@ -698,14 +698,19 @@ resulting report against **a per-occurrence obligation and two aggregate lines**
 What fails the check is a production clone nobody decided about: an occurrence
 with no `clone-accepted:` marker beside it (below), a marker with no reason, or
 a marker whose clone is gone. The aggregate ceiling fails the check too. The
-baseline in `scripts/duplication-baseline.json` is the other aggregate line: a
-rise warns even far under the ceiling, so copy-paste creep has to be a sequence
-of deliberate decisions rather than something nobody ever said yes to. An
-aggregate rise still warns rather than fails, and on purpose — two sites that
-read alike today may diverge tomorrow, and a check that forces premature
-abstraction is worse than the duplication it removes — but every occurrence in
-that rise must now carry its reason, so the warning is the *sum* of decisions
-already made rather than a number nobody acted on. A fall asks to be locked in.
+baseline in `scripts/duplication-baseline.json` is the other aggregate line:
+any rise in absolute production duplicate lines **fails** even far under the
+ceiling, so copy-paste creep has to be a sequence of deliberate decisions rather
+than something nobody ever said yes to. The fix is not always extraction — two
+sites that read alike today may diverge tomorrow, and a check that forces
+premature abstraction is worse than the duplication it removes — so a rise whose
+every occurrence carries its reason is accepted by recording it with
+`scripts/duplication.sh --update` in the same change. A warning-only rise was
+tried first and drifted from 348 to 445 lines between 2026-09-29 and 2026-11-29
+with nobody deciding to record it, which is why a rise now fails (owner,
+2026-11-29). A rise of the percentage alone, with no new duplicate line (the
+production denominator shrank), is still only warned about. A fall asks to be
+locked in.
 The ratchet turns one way: `--update` refuses to re-record a number the check
 does not accept, and refuses while any occurrence is untriaged or any marker is
 empty or stale, because a baseline names a state the check accepts. This is the

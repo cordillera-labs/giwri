@@ -13,8 +13,10 @@ set -euo pipefail
 #     it explained was extracted) and is removed. Test-only clones are
 #     reported as mass and never need a marker;
 #   * a CEILING: production duplication past it turns the check red;
-#   * a recorded BASELINE (ratchet): any rise is warned about even far under the
-#     ceiling. A fall asks to be locked in, and the ratchet turns one way —
+#   * a recorded BASELINE (ratchet): any rise in absolute production duplicate
+#     lines fails even far under the ceiling, until it is extracted or recorded
+#     deliberately with --update; a percentage rise with no new duplicate line
+#     is only warned about. A fall asks to be locked in, and the ratchet turns one way —
 #     --update refuses to record an over-ceiling number, and refuses while any
 #     occurrence is untriaged or any marker is stale or empty.
 #

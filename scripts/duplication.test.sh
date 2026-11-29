@@ -315,7 +315,8 @@ run_judge "${simple_report}" "${steady_baseline}" 1.5 "${simple}"
 expect_status 0 'steady'
 expect_output 'steady' 'steady'
 
-# Rose, under the ceiling: exit 0 with a warning naming the largest pairs.
+# The percentage rose with no absolute rise (the production denominator
+# shrank), under the ceiling: exit 0 with a warning naming the largest pairs.
 rose_baseline="${tmp_dir}/rose.json"
 write_baseline "${rose_baseline}" 0.5
 run_judge "${simple_report}" "${rose_baseline}" 1.5 "${simple}"
@@ -370,12 +371,18 @@ else
 fi
 
 # The percentage may fall only because production grew; absolute duplicated
-# production lines are a second ratchet and must still name that rise.
+# production lines are a second ratchet, and any rise of them fails however
+# far under the ceiling, naming the largest pairs and the --update route.
 absolute_baseline="${tmp_dir}/absolute.json"
 write_baseline "${absolute_baseline}" 2.0 19
 run_judge "${simple_report}" "${absolute_baseline}" 1.5 "${simple}"
-expect_status 0 'absolute production rise under ceiling'
-expect_output 'absolute production duplicate lines rose' 'absolute production rise warns'
+expect_status 1 'absolute production rise under ceiling'
+expect_output 'FAIL: absolute production duplicate lines rose 19 -> 20' 'absolute production rise fails'
+expect_output 'alpha.rs' 'absolute production rise names the largest pairs'
+expect_output '--update' 'absolute production rise names the recording route'
+if [[ "${out}" == *"does not fail"* ]]; then
+    fail "absolute production rise: still says it does not fail: ${out}"
+fi
 
 # The ratchet turns one way: --update refuses an over-ceiling number and leaves
 # the recorded baseline exactly as it was.
@@ -657,7 +664,7 @@ expect_output '\u0060\u0060\u0060' 'a fence delimiter in a path cannot close the
 # The two ratchets state their causes independently.
 # ---------------------------------------------------------------------------
 run_judge "${simple_report}" "${absolute_baseline}" 1.5 "${simple}"
-expect_status 0 'absolute-only rise'
+expect_status 1 'absolute-only rise'
 if [[ "${out}" == *"+-"* ]]; then
     fail "absolute-only rise: a percentage fall was printed as a rise: ${out}"
 fi
