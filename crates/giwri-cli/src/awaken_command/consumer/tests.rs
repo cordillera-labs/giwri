@@ -1172,3 +1172,85 @@ fn a_recorded_visit_path_must_stay_inside_the_pinned_plan() {
             .contains("missing LoopVisit")
     );
 }
+
+thread_local! {
+    /// Every projection a run in this thread admitted from, as each fact's
+    /// anchors and reads: the live driver's, then a resume's recovered one.
+    static PROJECTIONS: std::cell::RefCell<Vec<Projected>> = const {
+        std::cell::RefCell::new(Vec::new())
+    };
+}
+
+type Projected = std::collections::HashMap<
+    giwri_domain::RecordId,
+    (Vec<giwri_domain::RecordId>, Vec<giwri_domain::RecordId>),
+>;
+
+pub(super) fn observe_projection(facts: &giwri_engine::consumer_admission::AdmissionProjection) {
+    let projected = facts
+        .ids()
+        .iter()
+        .filter_map(|id| {
+            facts
+                .fact(*id)
+                .map(|fact| (*id, (fact.anchors.clone(), fact.reads.clone())))
+        })
+        .collect();
+    PROJECTIONS.with(|all| all.borrow_mut().push(projected));
+}
+
+const READS: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "reads"
+entries = ["classify"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.a]
+command = ["sh", "-c", "printf a > out/f"]
+when = { producer = "classify", disposition = "resolved" }
+binding = [{ kind = "create", path = "/out/" }]
+slots.f = { path = "/out/f", kind = "file" }
+[ritual.summon.c]
+command = ["sh", "-c", "printf c > out/g"]
+when = { producer = "classify", disposition = "resolved" }
+binding = [{ kind = "create", path = "/out/" }]
+slots.g = { path = "/out/g", kind = "file" }
+[ritual.summon.classify]
+command = ["sh", "-c", "exit __EXIT__"]
+outcomes.pick = { exit = 0 }
+outcomes.elsewhere = { exit = 1 }
+[ritual.summon.selected]
+command = ["sh", "-c", "printf picked > out/report"]
+when = { producer = "classify", outcome = "pick" }
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+[ritual.summon.join]
+command = ["sh", "-c", "cat > /dev/null"]
+when = { any = [{ producer = "classify", outcome = "pick" }, { producer = "classify", outcome = "elsewhere" }] }
+input = [
+  { from = "a.f", target = "/in/f", access = "read" },
+  { from = "selected.report", target = "/in/report", access = "read", when = { producer = "classify", outcome = "pick" } },
+]
+stdin = { from = "c.g" }
+"#;
+
+/// A resumed run reads each recorded admission as the live run admitted it:
+/// every fact anchored and reading what it did, guards and stdin included.
+#[test]
+fn a_recovered_projection_reads_what_the_live_one_did() {
+    let guarded = |exit: &str| READS.replace("__EXIT__", exit);
+    for text in [
+        guarded("0"),
+        guarded("1"),
+        RETRY.to_owned(),
+        NESTED.to_owned(),
+    ] {
+        let project = project();
+        PROJECTIONS.with(|all| all.borrow_mut().clear());
+        awaken(project.path(), &text).expect("the run executes");
+        resume(project.path()).expect("the run is settled");
+        let [live, recovered] = PROJECTIONS.with(|all| all.take()).try_into().unwrap();
+        assert_eq!(recovered, live);
+    }
+}

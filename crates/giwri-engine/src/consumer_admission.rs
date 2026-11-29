@@ -1258,7 +1258,28 @@ enum Resolved {
     Pending,
 }
 
-// clone-accepted: the live reading of a decision's reads, in the scheduler's `PinnedInput` vocabulary; the CLI's recovered reading uses the durable `AdmittedInput` one.
+/// The facts an admission read, from its pinned positions: each position's
+/// producer fact, then the classifier its guard names, each once and in
+/// position order. The live projection and a recovered one both read an
+/// admission's facts here, so a resumed run joins every fact on what the
+/// live run admitted it on.
+pub fn admission_reads<'a>(positions: impl IntoIterator<Item = &'a PinnedInput>) -> Vec<RecordId> {
+    let mut reads = Vec::new();
+    for position in positions {
+        let (fact, guard) = match position {
+            PinnedInput::Fact { fact, guard, .. } => (Some(*fact), guard.as_ref()),
+            PinnedInput::Absent { guard } => (None, guard.as_ref()),
+            _ => (None, None),
+        };
+        for id in fact.into_iter().chain(guard.map(|proof| proof.classifier)) {
+            if !reads.contains(&id) {
+                reads.push(id);
+            }
+        }
+    }
+    reads
+}
+
 impl ConsumerDecision {
     /// The fact this decision records, as the projection reads it; `None`
     /// for a stop, which the projection holds as a marker.
@@ -1266,19 +1287,7 @@ impl ConsumerDecision {
     pub fn fact(&self, plan: &ConsumerExecutionPlan) -> Option<ConsumerFact> {
         match self {
             Self::Admit(admission) => {
-                let mut reads = Vec::new();
-                for input in admission.inputs.iter().chain(&admission.states) {
-                    let (fact, guard) = match input {
-                        PinnedInput::Fact { fact, guard, .. } => (Some(*fact), guard.as_ref()),
-                        PinnedInput::Absent { guard } => (None, guard.as_ref()),
-                        _ => (None, None),
-                    };
-                    for id in fact.into_iter().chain(guard.map(|proof| proof.classifier)) {
-                        if !reads.contains(&id) {
-                            reads.push(id);
-                        }
-                    }
-                }
+                let reads = admission_reads(admission.inputs.iter().chain(&admission.states));
                 Some(ConsumerFact {
                     family: FactFamily::Activation,
                     node: admission.node,

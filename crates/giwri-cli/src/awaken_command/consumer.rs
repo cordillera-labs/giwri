@@ -340,6 +340,8 @@ pub(super) fn run(
         },
     };
     driver.run(&executor, invocation.max_in_flight)?;
+    #[cfg(test)]
+    tests::observe_projection(&driver.facts);
     let outcome = driver.outcome();
     let payload = AwakenPayload {
         entries: entries.iter().map(ToString::to_string).collect(),
@@ -2089,7 +2091,6 @@ fn pinned_input(
     })
 }
 
-// clone-accepted: the recovered reads are derived from the durable `AdmittedInput` vocabulary while the live projection derives them from the scheduler's `PinnedInput`; the two vocabularies differ, and the revenance conformance run proves they agree.
 /// The projection a recovered consumer-declared branch states, rebuilt from
 /// its records alone: what every Activation, exhaustion and cohort result
 /// was admitted on and read, and how each settled — and, for a resumed
@@ -2191,30 +2192,17 @@ fn recovered_projection(
         let set = sets.get(&decision.resolved_inputs()).expect(
             "an AdmissionDecision is admitted in one transaction with the ResolvedInputSet it names, under one owner",
         );
-        let pinned = set.admission().unwrap_or_default();
         // The positions are the inputs, stdin, then a loop entry's states.
-        let declared = plan.nodes()[node].states.len();
-        let split = pinned.len().saturating_sub(declared);
-        let states = pinned[split..]
+        let positions = set
+            .admission()
+            .unwrap_or_default()
             .iter()
-            .map(|pin| match pin {
-                AdmittedInput::Value { fact, .. } => Some(*fact),
-                _ => None,
-            })
-            .collect();
-        let mut reads = Vec::new();
-        for pin in pinned {
-            let (fact, guard) = match pin {
-                AdmittedInput::Value { fact, guard, .. } => (Some(*fact), guard.as_ref()),
-                AdmittedInput::Absent { guard } => (None, guard.as_ref()),
-                _ => (None, None),
-            };
-            for id in fact.into_iter().chain(guard.map(|proof| proof.classifier)) {
-                if !reads.contains(&id) {
-                    reads.push(id);
-                }
-            }
-        }
+            .map(|pin| pinned_input(pin, path_of))
+            .collect::<Result<Vec<_>, _>>()?;
+        let declared = plan.nodes()[node].states.len();
+        let split = positions.len().saturating_sub(declared);
+        let states = positions[split..].iter().map(PinnedInput::fact).collect();
+        let reads = giwri_engine::consumer_admission::admission_reads(&positions);
         let activation = decision.activation();
         node_of.insert(activation, node);
         if let giwri_engine::FrontierState::BoundaryResolved { observation } =
@@ -2263,10 +2251,6 @@ fn recovered_projection(
         if let Some((fate, ..)) = settled {
             fates.insert(activation, (fate, resolution));
         } else {
-            let positions = pinned
-                .iter()
-                .map(|pin| pinned_input(pin, path_of))
-                .collect::<Result<Vec<_>, _>>()?;
             let (inputs, states) = positions.split_at(split);
             unsettled.push(Unsettled {
                 activation,
@@ -2622,6 +2606,8 @@ pub(super) fn resume(
     let invocation_record = &pinned.invocation_record;
     let scheduler = pinned.scheduler().map_err(&refuse)?;
     let recovered = recovered_projection(content, branch, plan, ritual).map_err(&refuse)?;
+    #[cfg(test)]
+    tests::observe_projection(&recovered.facts);
     let decisions = scheduler.decide(&recovered.facts).text().map_err(&refuse)?;
     let entries: Vec<String> = pinned.selected.iter().map(ToString::to_string).collect();
     if decisions.is_empty() && recovered.unsettled.is_empty() {
