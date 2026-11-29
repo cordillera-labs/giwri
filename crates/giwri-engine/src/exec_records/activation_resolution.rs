@@ -1,7 +1,7 @@
 use crate::capture::CaptureRecord;
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, activation_observation_members, body_with_schema,
-    current_timestamp, member, optional_timestamp, parsed, record_identity,
+    current_timestamp, member, optional_timestamp, parsed, record_identity, record_schema,
 };
 use crate::slot_observation::{SlotCandidate, SlotObservation};
 use crate::terminal_disposition::TerminalDisposition;
@@ -548,19 +548,8 @@ impl ActivationResolution {
     }
 }
 
-// clone-accepted: the versioned ActivationResolution decoder must retain its own layout and compatibility checks independently of ReuseDecision's similar schema dispatcher.
 fn resolution_schema(body: &CanonicalJson) -> Result<i32, RecordDecodeError> {
-    let members = body.members().ok_or(RecordDecodeError::NotARecordBody)?;
-    let schema = members
-        .iter()
-        .find(|(name, _)| name == "schema")
-        .map(|(_, value)| value)
-        .ok_or_else(|| RecordDecodeError::MissingMember("schema".to_owned()))?
-        .integral()
-        .ok_or_else(|| RecordDecodeError::UnexpectedShape {
-            member: "schema".to_owned(),
-            expected: "an integer",
-        })?;
+    let schema = record_schema(body)?;
     match schema {
         value if value == i64::from(ActivationResolution::SCHEMA) => {
             Ok(ActivationResolution::SCHEMA)

@@ -188,7 +188,6 @@ pub(crate) struct BodyReader<'body> {
     claimed: RefCell<Vec<bool>>,
 }
 
-// clone-accepted: full-record and projection-record wrappers share a small schema check but deliberately differ in their closed-body verification obligations.
 impl<'body> BodyReader<'body> {
     /// Reads a top-level record body, refusing an unrecognized layout schema.
     ///
@@ -207,11 +206,7 @@ impl<'body> BodyReader<'body> {
         expected_schema: i32,
         read: impl FnOnce(&mut Self) -> Result<T, RecordDecodeError>,
     ) -> Result<T, RecordDecodeError> {
-        let mut reader = Self::new(body.members().ok_or(RecordDecodeError::NotARecordBody)?);
-        let schema = reader.integral("schema")?;
-        if schema != i64::from(expected_schema) {
-            return Err(RecordDecodeError::UnsupportedSchema(schema));
-        }
+        let mut reader = Self::open_checked(body, expected_schema)?;
         let value = read(&mut reader)?;
         reader.close()?;
         Ok(value)
@@ -242,12 +237,21 @@ impl<'body> BodyReader<'body> {
         expected_schema: i32,
         read: impl FnOnce(&mut Self) -> Result<T, RecordDecodeError>,
     ) -> Result<T, RecordDecodeError> {
-        let mut reader = Self::new(body.members().ok_or(RecordDecodeError::NotARecordBody)?);
+        read(&mut Self::open_checked(body, expected_schema)?)
+    }
+
+    /// A reader over a record body that states `expected_schema`, with its
+    /// schema member already claimed.
+    fn open_checked(
+        body: &'body CanonicalJson,
+        expected_schema: i32,
+    ) -> Result<Self, RecordDecodeError> {
+        let reader = Self::new(body.members().ok_or(RecordDecodeError::NotARecordBody)?);
         let schema = reader.integral("schema")?;
         if schema != i64::from(expected_schema) {
             return Err(RecordDecodeError::UnsupportedSchema(schema));
         }
-        read(&mut reader)
+        Ok(reader)
     }
 
     fn new(members: &'body [(String, CanonicalJson)]) -> Self {
@@ -559,6 +563,22 @@ impl EnvelopeReader for BodyReader<'_> {
 /// because that is what the repository's own DRY law asks of a fundamental
 /// identity check: one canonical implementation every caller composes, so a
 /// family cannot quietly acquire a weaker check than its siblings.
+/// The layout schema a record body states, which a family with several
+/// layouts reads before it knows which members to expect.
+pub(crate) fn record_schema(body: &CanonicalJson) -> Result<i64, RecordDecodeError> {
+    body.members()
+        .ok_or(RecordDecodeError::NotARecordBody)?
+        .iter()
+        .find(|(name, _)| name == "schema")
+        .ok_or_else(|| RecordDecodeError::MissingMember("schema".to_owned()))?
+        .1
+        .integral()
+        .ok_or_else(|| RecordDecodeError::UnexpectedShape {
+            member: "schema".to_owned(),
+            expected: "an integer",
+        })
+}
+
 pub(crate) fn record_identity(
     reader: &BodyReader<'_>,
     family: RecordKind,
@@ -852,6 +872,24 @@ pub(crate) fn decode_timestamp(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_schema_is_the_whole_number_its_body_states() {
+        let of = |text: &str| record_schema(&CanonicalJson::parse(text.as_bytes()).unwrap());
+        assert_eq!(of(r#"{"schema":4}"#), Ok(4));
+        assert_eq!(of("[]"), Err(RecordDecodeError::NotARecordBody));
+        assert_eq!(
+            of("{}"),
+            Err(RecordDecodeError::MissingMember("schema".to_owned()))
+        );
+        assert_eq!(
+            of(r#"{"schema":"4"}"#),
+            Err(RecordDecodeError::UnexpectedShape {
+                member: "schema".to_owned(),
+                expected: "an integer",
+            })
+        );
+    }
 
     #[test]
     fn a_body_carries_the_schema_marker_and_sorts_its_members() {

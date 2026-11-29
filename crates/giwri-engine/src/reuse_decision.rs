@@ -39,7 +39,7 @@ use crate::activation::ReuseOutcome;
 use crate::exec_records::{ActivationResolution, first_absent};
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, activation_observation_members, body_with_schema,
-    current_timestamp, member, optional_timestamp, parsed, record_identity,
+    current_timestamp, member, optional_timestamp, parsed, record_identity, record_schema,
 };
 use crate::reuse_key::ReuseKey;
 use giwri_domain::CanonicalJson;
@@ -409,19 +409,8 @@ impl ReuseDecision {
     }
 }
 
-// clone-accepted: the ReuseDecision schema switch owns its layout refusals separately from ActivationResolution's independently versioned decoder.
 fn reuse_decision_schema(body: &CanonicalJson) -> Result<i32, RecordDecodeError> {
-    let members = body.members().ok_or(RecordDecodeError::NotARecordBody)?;
-    let schema = members
-        .iter()
-        .find(|(name, _)| name == "schema")
-        .map(|(_, value)| value)
-        .ok_or_else(|| RecordDecodeError::MissingMember("schema".to_owned()))?
-        .integral()
-        .ok_or_else(|| RecordDecodeError::UnexpectedShape {
-            member: "schema".to_owned(),
-            expected: "an integer",
-        })?;
+    let schema = record_schema(body)?;
     match schema {
         value if value == i64::from(ReuseDecision::SCHEMA) => Ok(ReuseDecision::SCHEMA),
         value if value == i64::from(ReuseDecision::SCHEMA_WITH_OUTCOME_WITNESSES) => {
