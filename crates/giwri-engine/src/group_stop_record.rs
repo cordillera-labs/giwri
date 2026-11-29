@@ -195,39 +195,13 @@ impl GroupStopRecord {
     ///
     /// Refuses malformed/noncanonical bytes, unknown fields, unsupported
     /// schemas, and locally invalid key shapes.
-    // clone-accepted: GroupStop decoder preserves its own canonical key and anchor checks; sharing AdmissionDecision's similar code would couple authority contracts.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let value = parsed(bytes)?;
         let record = BodyReader::of_record_schema(&value, Self::SCHEMA, |reader| {
             let id = record_identity(reader, RecordKind::GroupStop)?;
             let continuation =
                 typed_reference(reader, "continuation", RecordKind::ExecutionContinuation)?;
-            let scope_continuation = typed_reference(
-                reader,
-                "scope_continuation",
-                RecordKind::ExecutionContinuation,
-            )?;
-            let group = reader.named("group", |text| text.parse::<Name>().ok())?;
-            let scope_path = decode_id_array(reader, "scope_path", RecordKind::LoopVisit)?;
-            let anchors = decode_id_array_any(reader, "anchors")?;
-            let key = GroupStopKey::new(scope_continuation, group, scope_path, anchors)?;
-            let raw_anchors = reader
-                .array("anchors")?
-                .iter()
-                .map(|value| value.text().unwrap_or_default().to_owned())
-                .collect::<Vec<_>>();
-            if key
-                .anchors
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                != raw_anchors
-            {
-                return Err(BodyReader::wrong_shape(
-                    "anchors",
-                    "sorted unique common anchor fact identities",
-                ));
-            }
+            let key = decode_occurrence_key(reader)?;
             Ok(Self {
                 id,
                 continuation,
@@ -258,8 +232,8 @@ pub(crate) fn occurrence_key_value(key: &GroupStopKey) -> CanonicalJson {
     ])
 }
 
-/// Reads [`occurrence_key_value`] back, refusing anchors out of order.
-// clone-accepted: the nested-key decoder of the families keyed on a group occurrence reads the same members as GroupStop's flat body, which keeps its own frozen layout.
+/// Reads [`occurrence_key_value`] back, refusing anchors out of order: the
+/// members of a nested key object, or of `GroupStop`'s own flat body.
 pub(crate) fn decode_occurrence_key(
     reader: &BodyReader<'_>,
 ) -> Result<GroupStopKey, RecordDecodeError> {
