@@ -3544,6 +3544,7 @@ fn an_outcome_substitution_without_a_matching_hit_decision_fails_closed() {
         resolution_facts: vec![facts],
         waking_results: Vec::new(),
         reuse_decisions: Vec::new(),
+        resolved_input_sets: Vec::new(),
     };
 
     let failure = validate_selected_substitution_outcomes(&selected, &HashMap::new())
@@ -4021,6 +4022,7 @@ fn consumer_control(
         resolution_facts: Vec::new(),
         waking_results: Vec::new(),
         reuse_decisions: Vec::new(),
+        resolved_input_sets: Vec::new(),
     }
 }
 
@@ -4190,4 +4192,166 @@ fn branch_recovery_classifies_a_well_formed_stdio_fact() {
         .recover(root)
         .expect("an unjoined fragment is inert");
     assert_eq!(recovered.frontier().unresolved().count(), 0);
+}
+
+/// One guarded reader and its classifier, both admitted in one occurrence,
+/// the classifier settled with the outcome set `{pick}`.
+struct GuardedReader {
+    classifier: crate::AdmissionRecord,
+    reader: crate::AdmissionRecord,
+    classification: ActivationResolutionFacts,
+}
+
+impl GuardedReader {
+    fn new() -> Self {
+        let owner = crate::loop_visit_record::tests_support_visit().continuation();
+        let classifier_id = RecordId::generate(RecordKind::Activation);
+        let reader_id = RecordId::generate(RecordKind::Activation);
+        let admit = |consumer, activation| {
+            consumer_decision(
+                RecordId::generate(RecordKind::AdmissionDecision),
+                owner,
+                consumer,
+                crate::AdmissionKind::When,
+                Vec::new(),
+                activation,
+                None,
+            )
+        };
+        let resolution = ActivationResolution::new(
+            RecordId::generate(RecordKind::ActivationResolution),
+            ActivationId::from_uuid(classifier_id.as_uuid()).unwrap(),
+            Basis::Waking(WakingId::generate()),
+            Vec::new(),
+        )
+        .with_outcome_set(
+            std::collections::BTreeSet::from([Name::new("pick").unwrap()]),
+            crate::OutcomeSelectionEvidence::Exit { exit_code: 0 },
+        );
+        Self {
+            classifier: admit("classify", classifier_id),
+            reader: admit("join", reader_id),
+            classification: ActivationResolutionFacts::decode(&resolution.to_canonical_bytes())
+                .unwrap(),
+        }
+    }
+
+    /// The reader's recorded input set: one position guarded by `proof`.
+    fn set(&self, proof: crate::InputGuardProof) -> ResolvedInputSet {
+        let id = self.reader.resolved_inputs();
+        let activation = ActivationId::from_uuid(self.reader.activation().as_uuid()).unwrap();
+        let body = CanonicalJson::object_of_distinct_members(vec![
+            (
+                "activation".to_owned(),
+                CanonicalJson::string(activation.to_string()),
+            ),
+            ("id".to_owned(), CanonicalJson::string(id.to_string())),
+            ("inputs".to_owned(), CanonicalJson::array(Vec::new())),
+            ("schema".to_owned(), CanonicalJson::integer(1)),
+        ])
+        .to_canonical_bytes();
+        let pin = if proof.selected {
+            crate::AdmittedInput::Value {
+                fact: RecordId::generate(RecordKind::Activation),
+                resolution: crate::consumer_admission::InputResolution::SameVisit,
+                guard: Some(proof),
+            }
+        } else {
+            crate::AdmittedInput::Absent { guard: Some(proof) }
+        };
+        ResolvedInputSet::decode(&body)
+            .unwrap()
+            .with_admission(vec![pin])
+            .unwrap()
+    }
+
+    /// The proof the classification states: selected, for `pick`.
+    fn proof(&self) -> crate::InputGuardProof {
+        crate::InputGuardProof {
+            classifier: self.classifier.activation(),
+            classification: self.classification.id(),
+            label: Name::new("pick").unwrap(),
+            selected: true,
+        }
+    }
+
+    fn control(
+        &self,
+        decisions: Vec<crate::AdmissionRecord>,
+        proof: crate::InputGuardProof,
+    ) -> SelectedControlRecords {
+        let mut control = consumer_control(decisions, Vec::new());
+        control.resolution_facts = vec![self.classification.clone()];
+        control.resolved_input_sets = vec![self.set(proof)];
+        control
+    }
+
+    fn verdict(&self, proof: crate::InputGuardProof) -> Result<(), String> {
+        guard_verdict(&self.control(vec![self.classifier.clone(), self.reader.clone()], proof))
+    }
+}
+
+fn guard_verdict(control: &SelectedControlRecords) -> Result<(), String> {
+    validate_guard_proofs(control).map_err(|failure| failure.to_string())
+}
+
+#[test]
+fn a_recovered_guard_proof_states_its_classifiers_own_classification() {
+    let guarded = GuardedReader::new();
+    assert_eq!(guarded.verdict(guarded.proof()), Ok(()));
+    // An unselected label the outcome set does not carry is proven too.
+    let elsewhere = crate::InputGuardProof {
+        label: Name::new("elsewhere").unwrap(),
+        selected: false,
+        ..guarded.proof()
+    };
+    assert_eq!(guarded.verdict(elsewhere), Ok(()));
+    // A decision whose input set is not in the cut proves nothing here.
+    let unrecorded = consumer_control(vec![guarded.reader.clone()], Vec::new());
+    assert_eq!(guard_verdict(&unrecorded), Ok(()));
+
+    // A forged classification: some other resolution than the classifier's.
+    let forged = crate::InputGuardProof {
+        classification: RecordId::generate(RecordKind::ActivationResolution),
+        ..guarded.proof()
+    };
+    let refusal = guarded.verdict(forged).unwrap_err();
+    assert!(refusal.contains("not the recorded resolution"), "{refusal}");
+
+    // A classifier with no admission, or admitted in another occurrence.
+    let alone = guarded.control(vec![guarded.reader.clone()], guarded.proof());
+    let refusal = guard_verdict(&alone).unwrap_err();
+    assert!(refusal.contains("reader's occurrence"), "{refusal}");
+    let owner = guarded.classifier.owner();
+    let elsewhere = crate::AdmissionRecord::new(
+        guarded.classifier.id(),
+        crate::AdmissionParts {
+            owner,
+            key: crate::AdmissionRecordKey::new(
+                owner,
+                Name::new("classify").unwrap(),
+                vec![RecordId::generate(RecordKind::LoopVisit)],
+                Vec::new(),
+            )
+            .unwrap(),
+            kind: crate::AdmissionKind::When,
+            alternative: Vec::new(),
+            evidence: Vec::new(),
+            activation: guarded.classifier.activation(),
+            resolved_inputs: guarded.classifier.resolved_inputs(),
+            visit: None,
+        },
+    )
+    .unwrap();
+    let apart = guarded.control(vec![elsewhere, guarded.reader.clone()], guarded.proof());
+    let refusal = guard_verdict(&apart).unwrap_err();
+    assert!(refusal.contains("reader's occurrence"), "{refusal}");
+
+    // A tampered membership: unselected although the outcome set carries it.
+    let tampered = crate::InputGuardProof {
+        selected: false,
+        ..guarded.proof()
+    };
+    let refusal = guarded.verdict(tampered).unwrap_err();
+    assert!(refusal.contains("outcome set"), "{refusal}");
 }

@@ -154,7 +154,12 @@ For an admission with conditional inputs:
    non-authoritative; recompute from authoritative facts when the
    relevant cut permits it. After admission, recover the *pinned*
    input set and proof rather than re-resolving from newly discovered
-   results.
+   results. Recovery checks each pinned proof against the selected cut
+   without re-deciding it: the proof's `classification` is the
+   classifier's own recorded `ActivationResolution`, the classifier was
+   admitted in the reader's occurrence, and `selected` is the label's
+   membership in that resolution's outcome set. A mismatch is an
+   integrity failure of the branch.
 
 Replaying the same observation in one scope must be idempotent; a
 same-key different semantic body must be detected as conflict. A
@@ -220,7 +225,7 @@ frozen, require:
 | Member co-labels | 0/1/multiple matching labels count one member, under threshold, stop and reduced settlement interleavings |
 | Mixed join | 0/1/2 mapped members + independent ordinary branch, selected/excluded permutations, pending/failed selected member, recurrence boundary |
 | Selector classification | overlapping/empty, missing common/selected slots, exit 0/unclaimed nonzero/claimed nonzero, incompatible reuse contract. The value half is proved on the real binary by `crates/giwri-cli/tests/consumer_value_outcome_execution.rs` (file verdicts, co-holding labels, the empty set, adapter refusal, missing slots, nonzero exit, exact reuse, settled resume) and against the reference model by `giwri-engine` `admission_conformance/consumer_value_outcome_reference.rs` |
-| Negative eligibility | forged boolean, mismatched classifier visit, absent fact, changed classifier result, and substituted stale producer are refused |
+| Negative eligibility | forged boolean, mismatched classifier visit, absent fact, changed classifier result, and substituted stale producer are refused. Recovery refuses a forged classification, a classifier outside the reader's occurrence and a membership boolean its outcome set contradicts (`giwri-engine` `instance_recovery::tests::a_recovered_guard_proof_states_its_classifiers_own_classification`) |
 | Record atomicity | crash before/after CAS Preserve, before/after registry admission; no partial authoritative admission |
 | Lineage isolation | two sibling resumes with different classifier results, same visit ordinal and even equal payload digest never borrow the other's proof |
 | Exact substitution | current ActivationResolution pins the verified full label set and references a reusable source in its selected cut |

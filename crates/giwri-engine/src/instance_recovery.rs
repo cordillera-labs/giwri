@@ -526,6 +526,7 @@ struct SelectedControlRecords {
     resolution_facts: Vec<ActivationResolutionFacts>,
     waking_results: Vec<WakingResultConditionFacts>,
     reuse_decisions: Vec<ReuseDecision>,
+    resolved_input_sets: Vec<ResolvedInputSet>,
 }
 
 impl BranchRecovery {
@@ -1069,6 +1070,7 @@ where
         &continuations,
         pins.root.id(),
     )?;
+    validate_guard_proofs(&control)?;
 
     let branch_history = SelectedHistory {
         content,
@@ -1090,6 +1092,89 @@ where
         group_stops: control.group_stops,
         frontier: branch_frontier,
     })
+}
+
+/// Every guard proof the selected admissions recorded is the classification
+/// it claims (`docs/conditional-admission-record-freeze.md` §3): it names
+/// its classifier's own settling resolution, a classifier admitted in the
+/// reader's occurrence, and the membership that resolution's outcome set
+/// states. A recorded proof is otherwise trusted by every reader of the
+/// position, so a disagreement is an integrity failure, not a re-decision.
+fn validate_guard_proofs(control: &SelectedControlRecords) -> Result<(), RecoveryFailure> {
+    let decisions: HashMap<RecordId, &crate::AdmissionRecord> = control
+        .admission_decisions
+        .iter()
+        .map(|decision| (decision.activation(), decision))
+        .collect();
+    let resolutions: HashMap<ActivationId, &ActivationResolutionFacts> = control
+        .resolution_facts
+        .iter()
+        .map(|facts| (facts.activation(), facts))
+        .collect();
+    let sets: HashMap<RecordId, &ResolvedInputSet> = control
+        .resolved_input_sets
+        .iter()
+        .map(|set| (set.id(), set))
+        .collect();
+    // A loop entry's occurrence is the visit it mints; any other's is the
+    // innermost visit of its key's path.
+    let occurrence = |decision: &crate::AdmissionRecord| {
+        let key = decision.key();
+        let visit = decision
+            .visit()
+            .or_else(|| key.scope_path().last().copied());
+        (key.scope_continuation(), visit)
+    };
+    for reader in &control.admission_decisions {
+        let Some(set) = sets.get(&reader.resolved_inputs()) else {
+            continue;
+        };
+        for (position, pin) in set.admission().unwrap_or_default().iter().enumerate() {
+            let (crate::AdmittedInput::Value {
+                guard: Some(proof), ..
+            }
+            | crate::AdmittedInput::Absent { guard: Some(proof) }) = pin
+            else {
+                continue;
+            };
+            let refuse = |why: String| {
+                invalid_branch(format!(
+                    "AdmissionDecision {} position {position}: its guard proof {why}",
+                    reader.id()
+                ))
+            };
+            let classifier = ActivationId::from_uuid(proof.classifier.as_uuid())
+                .expect("a guard proof's classifier is an Activation identity");
+            let Some(classified) = resolutions
+                .get(&classifier)
+                .filter(|facts| facts.id() == proof.classification)
+            else {
+                return Err(refuse(format!(
+                    "names {}, which is not the recorded resolution of classifier {}",
+                    proof.classification, proof.classifier
+                )));
+            };
+            let together = decisions
+                .get(&proof.classifier)
+                .is_some_and(|admitted| occurrence(admitted) == occurrence(reader));
+            if !together {
+                return Err(refuse(format!(
+                    "names classifier {}, which was not admitted in the reader's occurrence",
+                    proof.classifier
+                )));
+            }
+            let member = classified
+                .outcomes()
+                .is_some_and(|outcomes| outcomes.contains(&proof.label));
+            if member != proof.selected {
+                return Err(refuse(format!(
+                    "states selected = {} for '{}', but the outcome set of {} says {member}",
+                    proof.selected, proof.label, proof.classification
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The lineage law of a branch: every admitted Activation and its
@@ -1507,6 +1592,7 @@ struct BranchOwnership {
     /// branch, decoded once here and reused rather than read a second time.
     waking_results: HashMap<RecordId, WakingResultConditionFacts>,
     reuse_decisions: HashMap<RecordId, ReuseDecision>,
+    resolved_input_sets: HashMap<RecordId, ResolvedInputSet>,
     admission_decisions: HashMap<RecordId, crate::AdmissionRecord>,
     group_stops: HashMap<RecordId, crate::GroupStopRecord>,
     loop_visits: HashMap<RecordId, crate::LoopVisitRecord>,
@@ -1641,13 +1727,15 @@ impl BranchOwnership {
                         ResolvedInputSet::decode,
                         super::input_resolution::ResolvedInputSet::id,
                     )?;
-                    OwnerFact {
+                    let fact = OwnerFact {
                         owner: value.continuation().map(continuation_record_id),
                         activation: Some(value.activation()),
                         legacy_root_owner: true,
                         joined_record: None,
                         other_joined_record: None,
-                    }
+                    };
+                    ownership.resolved_input_sets.insert(registered.id(), value);
+                    fact
                 }
                 RecordKind::ReuseDecision => {
                     let value = decode_admitted_identity(
@@ -2032,6 +2120,11 @@ fn selected_control_records(
             selected,
             RecordKind::ReuseDecision,
             &ownership.reuse_decisions,
+        ),
+        resolved_input_sets: decoded_by_ownership(
+            selected,
+            RecordKind::ResolvedInputSet,
+            &ownership.resolved_input_sets,
         ),
     }
 }
