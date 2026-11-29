@@ -204,11 +204,12 @@ fn optional_stream_digest(
     reader
         .named(member, |value| {
             let digest = value.parse::<ContentDigest>().ok()?;
-            let allowed = match digest.domain() {
-                DigestDomain::FileContent => true,
-                DigestDomain::CollectionValue | DigestDomain::JsonValue => semantic,
-                _ => false,
-            };
+            let value_domain = matches!(
+                digest.domain(),
+                DigestDomain::CollectionValue | DigestDomain::JsonValue
+            );
+            let allowed =
+                digest.domain() == DigestDomain::FileContent || (semantic && value_domain);
             allowed.then_some(digest)
         })
         .map(Some)

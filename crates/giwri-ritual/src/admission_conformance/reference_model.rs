@@ -203,10 +203,7 @@ fn disagreement(case: &toml::Value) -> Option<String> {
     let same_verdict = accepts == model.is_empty() || over_limit;
     let difference =
         format!("{name}: {given:?}, derived {derived:?}, but the model says {model:?}");
-    if !agrees || !same_verdict {
-        return Some(difference);
-    }
-    // Where both accept, each Summon is placed in the same loop.
+    // Where both accept, each Summon is placed in the same loop too.
     let placed: BTreeMap<String, String> = case["scopes"]
         .as_table()
         .unwrap()
@@ -215,7 +212,10 @@ fn disagreement(case: &toml::Value) -> Option<String> {
         .collect();
     let misplaced = model.is_empty() && scopes.as_ref().is_some_and(|scopes| *scopes != placed);
     let misplacement = format!("{name}: placed {scopes:?}, but the model places {placed:?}");
-    misplaced.then_some(misplacement)
+    let differs = !agrees || !same_verdict;
+    differs
+        .then_some(difference)
+        .or(misplaced.then_some(misplacement))
 }
 
 #[test]
