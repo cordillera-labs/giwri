@@ -1440,7 +1440,7 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 - [x] 9.1 Run the repository architecture checks, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` (pedantic, per workspace lints), and `cargo test --workspace`.
 - [x] 9.2 Run `scripts/coverage.sh`, the duplication ratchet, `scripts/portable-check.sh`, and `scripts/dylint.sh`. Fix all failures.
   - Done (2026-11-28, reconciliation): 9.1 and 9.2 green at `72a206d1`; see the decision log's 2026-11-28 "Checklist reconciliation (PR 157)" entry. 9.3 needs a push, which was not authorized.
-- [ ] 9.3 Run CI, including the quality preflight and screenshot jobs that a grammar change requires.
+- [x] 9.3 Run CI, including the quality preflight and screenshot jobs that a grammar change requires. (CI green on all three workflows, CI, Desktop screenshot and Admission Reference Model, at 686737b3, 2026-11-28.)
 
 ## 11. Reference fixtures
 
