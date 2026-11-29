@@ -169,6 +169,7 @@ fn admission_code(code: ConsumerRefusalCode) -> &'static str {
         ConsumerRefusalCode::OverlappingLoops => "overlapping_loops",
         ConsumerRefusalCode::ParallelSiblingLoops => "parallel_sibling_loops",
         ConsumerRefusalCode::NonOptionalBackEdgeInput => "non_optional_back_edge_input",
+        ConsumerRefusalCode::GuardedSelfRead => "guarded_self_read",
         ConsumerRefusalCode::OuterVisitUnreachable => "outer_visit_unreachable",
         ConsumerRefusalCode::UndeliverableInput => "undeliverable_input",
         ConsumerRefusalCode::PreviousVisitUnstable => "previous_visit_unstable",
@@ -809,6 +810,7 @@ mod tests {
                 ConsumerRefusalCode::NonOptionalBackEdgeInput,
                 "non_optional_back_edge_input",
             ),
+            (ConsumerRefusalCode::GuardedSelfRead, "guarded_self_read"),
             (
                 ConsumerRefusalCode::OuterVisitUnreachable,
                 "outer_visit_unreachable",

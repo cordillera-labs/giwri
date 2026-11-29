@@ -426,7 +426,7 @@ input = [
 ]
 ```
 
-The classifier is an unconditional requirement. Once it has resolved, a source whose label holds in the reader's own occurrence is required, and the reader waits for it; a source whose label does not hold is pinned **absent**, with the classifier's resolution as the proof. The guarded source is bound to the reader's exact current occurrence: the walk never continues into an earlier visit to replace an excluded or failed source, and a failed or pending classifier proves nothing. So `summary` runs after `classify`, reading exactly the reviews that were selected, from zero to both ([conditional outcomes](conditional-outcomes-and-causal-eligibility.md) §3). A guarded input is required semantic data: `optional = true` and `evidence-from` are refused beside its `when`. Validation refuses a guarded input whose reader, classifier, and source are not in one scope, or whose source is not a producer's slot or disposition. This `input.when` spelling is not yet frozen.
+The classifier is an unconditional requirement. Once it has resolved, a source whose label holds in the reader's own occurrence is required, and the reader waits for it; a source whose label does not hold is pinned **absent**, with the classifier's resolution as the proof. The guarded source is bound to the reader's exact current occurrence: the walk never continues into an earlier visit to replace an excluded or failed source, and a failed or pending classifier proves nothing. So `summary` runs after `classify`, reading exactly the reviews that were selected, from zero to both ([conditional outcomes](conditional-outcomes-and-causal-eligibility.md) §3). A guarded input is required semantic data: `optional = true` and `evidence-from` are refused beside its `when`. Validation refuses a guarded input whose reader, classifier, and source are not in one scope, whose source is not a producer's slot or disposition, whose source is its own Summon (`guarded_self_read`), or whose classifier is a group or Expansion member. A guarded source does not narrow the classifier results its reader is placed on: `report` reading a loop gate's `n` unconditionally and its `done`-only `summary` under `when = { producer = "decide", outcome = "done" }` runs in every visit of the loop, with `summary` absent on the visits `decide` says `again`. This `input.when` spelling is not yet frozen.
 
 ## Declared outcomes
 
@@ -770,8 +770,16 @@ a producer's slot, disposition, or retained evidence; a template used by more
 than one Expansion, or one that declares its own admission; a group member that
 belongs to two groups, enters a loop, or lives in another scope than the other
 members; a guarded input whose reader, classifier, and source are not in one
-scope; and a guarded input whose source is not a producer's slot or
-disposition.
+scope; a guarded input whose source is not a producer's slot or disposition;
+and a guarded input whose classifier is a member of a group or Expansion
+(`predicate_names_cohort_member`, as for any predicate).
+
+A guarded input may not read its own Summon's slot or disposition: the guard
+selects a value of the reader's current occurrence, which its own Activation
+has not produced, and `optional = true` is refused beside `when`, so the
+earlier-visit read an unguarded self-read is told to declare is not available
+either. Validation refuses it as `guarded_self_read`, not as the
+`non_optional_back_edge_input` an unguarded self-read gets.
 
 ## Worked example
 

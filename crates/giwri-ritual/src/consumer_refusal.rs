@@ -45,6 +45,7 @@ pub enum ConsumerRefusalCode {
     OverlappingLoops,
     ParallelSiblingLoops,
     NonOptionalBackEdgeInput,
+    GuardedSelfRead,
     OuterVisitUnreachable,
     UndeliverableInput,
     PreviousVisitUnstable,

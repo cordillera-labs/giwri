@@ -166,6 +166,14 @@ fn check_inputs(name: &Name, summon: &ConsumerSummon) -> Result<(), ConsumerRefu
             },
             ConsumerInputSource::Evidence(slot) => &slot.producer == name,
         };
+        // A guarded input cannot be optional, so it is not told to be.
+        if reads_itself && input.when.is_some() {
+            return Err(ConsumerRefusal::new(
+                Code::GuardedSelfRead,
+                location,
+                "a guarded input selects a value of its reader's current occurrence, so it cannot read its own Summon's output or an earlier visit of it",
+            ));
+        }
         if reads_itself && !input.optional() {
             return Err(ConsumerRefusal::new(
                 Code::NonOptionalBackEdgeInput,

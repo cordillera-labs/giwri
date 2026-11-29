@@ -256,6 +256,27 @@ fn an_input_is_declared_once_and_never_reads_its_own_current_output() {
             &[&summon("a", &own)],
         );
     }
+    // A guarded input may not be optional, so it is not told to be: a guard
+    // selects a value of the reader's current occurrence, which its own
+    // Activation has not produced.
+    for own in ["a.f", "a.disposition"] {
+        let guarded = format!(
+            "{FILE}input = [{{ from = \"{own}\", target = \"/in/f\", access = \"read\", when = {{ producer = \"g\", outcome = \"x\" }} }}]\n"
+        );
+        let refusal = validate(&format!(
+            "{HEAD}{}{}",
+            summon("g", GATE),
+            summon("a", &guarded)
+        ))
+        .unwrap_err();
+        assert_eq!(
+            (refusal.code(), refusal.location()),
+            (Code::GuardedSelfRead, "ritual.summon.a.input[0]"),
+            "{refusal}"
+        );
+        assert!(refusal.message().contains("own"), "{refusal}");
+        assert!(!refusal.message().contains("optional"), "{refusal}");
+    }
     assert_refused(
         Code::NonOptionalBackEdgeInput,
         "ritual.summon.a.stdin",
