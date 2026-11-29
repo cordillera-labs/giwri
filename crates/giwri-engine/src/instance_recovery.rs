@@ -1145,7 +1145,7 @@ fn validate_guard_proofs(control: &SelectedControlRecords) -> Result<(), Recover
             };
             let classifier = ActivationId::from_uuid(proof.classifier.as_uuid())
                 .expect("a guard proof's classifier is an Activation identity");
-            let Some(classified) = resolutions
+            let Some(resolution) = resolutions
                 .get(&classifier)
                 .filter(|facts| facts.id() == proof.classification)
             else {
@@ -1163,7 +1163,7 @@ fn validate_guard_proofs(control: &SelectedControlRecords) -> Result<(), Recover
                     proof.classifier
                 )));
             }
-            let member = classified
+            let member = resolution
                 .outcomes()
                 .is_some_and(|outcomes| outcomes.contains(&proof.label));
             if member != proof.selected {

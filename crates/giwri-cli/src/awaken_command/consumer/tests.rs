@@ -1250,7 +1250,10 @@ fn a_recovered_projection_reads_what_the_live_one_did() {
         PROJECTIONS.with(|all| all.borrow_mut().clear());
         awaken(project.path(), &text).expect("the run executes");
         resume(project.path()).expect("the run is settled");
-        let [live, recovered] = PROJECTIONS.with(|all| all.take()).try_into().unwrap();
+        let [live, recovered] = PROJECTIONS
+            .with(std::cell::RefCell::take)
+            .try_into()
+            .unwrap();
         assert_eq!(recovered, live);
     }
 }
