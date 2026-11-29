@@ -96,9 +96,6 @@ when = { any = [
 input = [
   { from = "a.context", target = "/in/context", access = "read" },          # the A that B consumed
   { from = "b.disposition", target = "/in/b-result.json", access = "read" }, # B's recorded result
-  # The file B wrote and the engine rejected. Present under `slot_kind_mismatch`;
-  # absent under `slot_missing`, because then B wrote nothing.
-  { evidence-from = "b.file", target = "/in/b-candidate.json", access = "read", optional = true },
 ]
 # C declares no slots. Its success ends that path as a `success` leaf, and B's failure is handled.
 ```
@@ -106,7 +103,6 @@ input = [
 - **D** runs when `b.file` exists. **C** runs when B finished without a valid one. B names neither.
 - **`a.context` in C** resolves to the A Activation that B consumed (§5.4), never "the latest A".
 - **`b.disposition`** is B's recorded result as a json fact: disposition, detail, and outcome (§4.1). It is not a slot B wrote.
-- **`evidence-from b.file`** is the rejected candidate (§4.1). It is optional, because it exists only under one of C's two alternatives.
 - **Unhandled crash.** If B crashes (`execution_failed`), neither C nor D can run. D is closed, not waiting. The path ends in a `failure` leaf for B, annotated with the gap (§6): *"`b` ended `execution_failed`. `d` required `b.file`. No Summon handles this outcome."*
 
 ### 2.2 The review loop
@@ -1059,7 +1055,7 @@ For a Summon `C`, take each alternative `A` of its `when`, or the single implici
   - an Activation's origin (`ActivationOrigin::IncomingEdges`, `scheduler.rs:424-434`; `provenance.rs:1943-1951`; `activation_origin`, `scheduler.rs:1995`), and `ActivationRecord.obligations` (`provenance.rs:1949, 2233-2252`), which becomes the `AdmissionDecision` reference;
   - `LoopVisit` carries, which today require `previous`'s origin to be exactly the previous `LoopVisit` (`loop_visit_record.rs:713-723`). They must accept a `previous` source resolved through a nested loop's exiting visit (F5);
   - input-resolution projections (`input_resolution.rs:267`);
-  - `TerminalOccurrence`. It **stays a recorded family**: `report`'s dedup across sibling lineages (contract `:164`) and verification need recorded leaves. It is written when quiescence decides a fact is final-unclaimed (§6). Its path tokens (`terminal_occurrence_record.rs:55-77`), its `cohort` field, and its cause variants `ExhaustedRoute`, `ClosedRoute`, and `BlockedJoin` (`:82-101, 308, 334, 405-488`) are replaced by causes naming an `Exhaustion`, a closed claimant, or a stranded co-requirement. Only the live frontier is derived.
+  - `TerminalOccurrence`. **Withdrawn (owner, 2026-11-28).** No leaf is recorded. Every leaf is derived at quiescence from immutable recorded facts and the pinned definition (§6), and `report` and verification read that derivation. A recorded copy would be a second source of truth that could disagree with it. The producer-routed family was removed with the push model.
 - **Removed:** `EdgeObligation`, whose live frontier is now derived (§6); `RouteDecision`; and `JoinDecision`, which becomes an `AdmissionDecision` whose anchor spans several producers.
 - **New fact records:** `GroupResult`, `GroupStop`, `Exhaustion`, the schema-2 Gather resolution, and the fail-fast **launch claim** and **cancel claim** on a member's final-record key (§4.8). A launched member's **member stop claim** and **member settlement claim** are separate records on the same group-occurrence/member arbitration key; the settlement claim binds durable private staging and stable final record identities. Claim ordering is decided under per-continuation serialization and the group-occurrence mutex; incompatible claims found after a merge are divergence (§4.8, Q7).
 - **Owning continuation (Y1).** Every new family, `AdmissionDecision` included, records the continuation that wrote it, beside its causal key. Landed recovery places every control record in a lineage by its own continuation field (`BranchOwnership::read`, `crates/giwri-engine/src/instance_recovery.rs:2343-2560`), and keeps only lineage members (`compose_segments`, `:2933`; `selected_records`, `:1160-1168`). The causal key keeps the scope continuation, so a resume recognizes an existing decision. Lineage membership uses the owner, so two resumes from one frontier, which share a scope continuation, never see each other's `GroupStop`. "Same key, different body" compares the semantic body, excluding the owner and the record UUID.
@@ -1416,10 +1412,10 @@ The blind Y1/Y3 re-review was completed on 2026-11-09. It found no correctness d
 - [x] 6.5 Verify the terminal classification contract for **all matching named outcome labels**, successful empty sets, claimed nonzero exits, and unioned outcome-specific slots; encode canonical outcome sets and gate-selector evidence in resolutions/reuse witnesses while preserving historical singleton decoding.
   - Remaining (2026-11-25): classification, schema-4 outcome sets and exit selection evidence are implemented; reuse witnesses are not, because 0.6 exact reuse is refused.
   - Done (2026-11-27, PR 157 slice 1b): 0.6 exact reuse runs. The reuse key binds the canonical exit-selector contract; a classified source is eligible only when its recorded exit re-derives its label set and slots under the requesting contract; a hit substitutes the label set and selecting exit (schema-4 resolution) and records a `ReuseDecision` with outcome witnesses (schema 2). Value-selector outcome sets stay refused when a plan is built (row "value gate selection" below). See the decision log's 2026-11-27 entry.
-- [ ] 6.6 Remove `RouteDecision`, `EdgeObligation`, and `JoinDecision`. Re-key the dependent families (§5.5), and implement the derived frontier and leaf classification (§6).
+- [x] 6.6 Remove `RouteDecision`, `EdgeObligation`, and `JoinDecision`. Re-key the dependent families (§5.5), and implement the derived frontier and leaf classification (§6).
   - Progress (2026-11-27, PR 157 slice 2): the derived frontier and leaf classification (§6) are implemented (`ConsumerScheduler::frontier`). The removal and re-key remain.
   - Unblocked (2026-11-27, PR 157 slice 7): 0.6 Rituals are tracked and recorded, and 0.6 runs link to revisions. The removal must keep the 0.5.1 normalizer (document parse and `normalized_ritual_record`) for history: recorded 0.5.1 revisions are verified by re-deriving their identities, and the owner decision of 2026-11-27 forbids re-recording them. See the decision log's slice 7 entry for the remaining 0.5.1 dependencies.
-  - Progress (2026-11-28, reconciliation): the removal and re-key landed with the push-model removal (`09b3fe2f`…`a78a90c1`; re-key in `11dbe3ef`). Open: §5.5 still keeps `TerminalOccurrence` as a recorded family, while the build derives every leaf and records none (owner question 3). See the decision log's 2026-11-28 "Checklist reconciliation (PR 157)" entry.
+  - Progress (2026-11-28, reconciliation): the removal and re-key landed with the push-model removal (`09b3fe2f`…`a78a90c1`; re-key in `11dbe3ef`). Owner decision 2026-11-28: §5.5's recorded `TerminalOccurrence` is withdrawn, so leaves are derived only, as built. Ticked. See the decision log's 2026-11-28 "Checklist reconciliation (PR 157)" entry.
 
 ### Phase 7 — Command line
 
@@ -1458,7 +1454,7 @@ Fixture numbers are stable identifiers cited by tests and the decision log. Numb
 
 1. **Repair** (§2.1). Cover:
    - D on success;
-   - C under each alternative, receiving the exact A that B consumed and `b.disposition`, with the evidence present under `slot_kind_mismatch` and absent under `slot_missing`;
+   - C under each alternative, receiving the exact A that B consumed and `b.disposition`;
    - the unhandled-crash `failure` leaf with its annotation.
 3. **Fan-out without enumeration.** Three consumers of one artifact run in parallel. The producer declares nothing.
 4. **Joins.** A fork-join resolves within one cohort. An unprovable join is refused. A stranded sibling is a `blocked` leaf.

@@ -182,13 +182,12 @@ fn the_repair_ritual_is_described_as_authored() {
             "a>b input a.context",
             "a>c input a.context",
             "b>c input b.disposition",
-            "b>c optional_input b.file",
             "b>c when ",
             "b>d input b.file",
         ])
     );
     // The two `when` alternatives are two edges over one producer.
-    assert_eq!(document["edges"].as_array().unwrap().len(), 7);
+    assert_eq!(document["edges"].as_array().unwrap().len(), 6);
     let repair = entry(&document, "nodes", "id", "c");
     assert_eq!(repair["alternatives"].as_array().unwrap().len(), 2);
     for (alternative, code) in [(0, "slot_kind_mismatch"), (1, "slot_missing")] {
@@ -207,7 +206,7 @@ fn the_repair_ritual_is_described_as_authored() {
     assert_eq!(
         case(&document, "b", "contract_failed"),
         (
-            lines(&["c admission", "c read"]),
+            lines(&["c admission"]),
             "some".to_owned(),
             "failure".to_owned()
         )

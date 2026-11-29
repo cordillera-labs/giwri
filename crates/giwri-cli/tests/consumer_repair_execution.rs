@@ -139,12 +139,12 @@ fn d_runs_on_the_file_and_c_is_never_admitted() {
 
 /// `b` writes nothing: `c` is admitted under the `slot_missing`
 /// alternative, reads the `a` that `b` consumed and `b`'s recorded
-/// disposition, and its optional evidence is recorded absent.
+/// disposition.
 #[test]
 fn c_repairs_a_missing_file_with_the_a_that_b_consumed() {
     let (project, success, envelope) = run(
         "true",
-        "grep -q slot_missing in/b-result.json && test ! -e in/b-candidate.json",
+        "grep -q slot_missing in/b-result.json",
     );
     assert!(success, "{envelope}");
     assert_eq!(
@@ -174,7 +174,7 @@ fn c_repairs_a_missing_file_with_the_a_that_b_consumed() {
     assert_eq!(inputs[0]["fact"]["of"], "a");
     assert_eq!(inputs[0]["resolution"], "same_visit");
     assert_eq!(inputs[1]["fact"]["of"], "b");
-    assert_eq!(inputs[2]["kind"], "absent");
+    assert_eq!(inputs.len(), 2, "{admission:#}");
     // The `a` that `c` reads is the one `b` consumed.
     let (_, b) = giwri_json(
         project.path(),
@@ -194,9 +194,9 @@ fn c_repairs_a_missing_file_with_the_a_that_b_consumed() {
 }
 
 /// `b` writes a directory where its file slot is: `c` is admitted under
-/// the `slot_kind_mismatch` alternative and reads that detail. (Whether the
-/// rejected candidate is retained as evidence is an open question in the
-/// 2026-11-28 decision-log entry, so it is not asserted here.)
+/// the `slot_kind_mismatch` alternative and reads that detail. A
+/// kind-mismatched candidate is not retained, so `c` reads no evidence
+/// (owner, 2026-11-28).
 #[test]
 fn c_repairs_a_file_of_the_wrong_kind() {
     let (project, success, envelope) = run(

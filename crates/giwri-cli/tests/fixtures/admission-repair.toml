@@ -34,8 +34,5 @@ when = { any = [
 input = [
   { from = "a.context", target = "/in/context", access = "read" },          # the A that B consumed
   { from = "b.disposition", target = "/in/b-result.json", access = "read" }, # B's recorded result
-  # The file B wrote and the engine rejected. Present under `slot_kind_mismatch`;
-  # absent under `slot_missing`, because then B wrote nothing.
-  { evidence-from = "b.file", target = "/in/b-candidate.json", access = "read", optional = true },
 ]
 # C declares no slots. Its success ends that path as a `success` leaf, and B's failure is handled.

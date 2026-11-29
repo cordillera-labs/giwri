@@ -111,11 +111,6 @@
               "by": "admission",
               "claimant": "c",
               "covers": "some"
-            },
-            {
-              "by": "read",
-              "claimant": "c",
-              "covers": "some"
             }
           ],
           "claimed": "some",
@@ -240,14 +235,6 @@
       "back_edge": false,
       "kind": "input",
       "reads": "b.disposition",
-      "source": "b",
-      "target": "c"
-    },
-    {
-      "back_edge": false,
-      "evidence": true,
-      "kind": "optional_input",
-      "reads": "b.file",
       "source": "b",
       "target": "c"
     },
@@ -381,7 +368,7 @@
       "scope": null
     }
   ],
-  "normalized_definition": "normalized-definition:b3:d0f3173ecf4e529d368437f9324f85f3bffc6302c2fd675b5de4861dbead58ea",
+  "normalized_definition": "normalized-definition:b3:b7130f6d3dad1310c8c45f8310ec564dac74c11ce6219def51ae1808e6bac267",
   "ritual": "repair-example",
   "topology_schema": 1
 }
