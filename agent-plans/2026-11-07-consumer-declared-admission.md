@@ -1454,11 +1454,12 @@ For every fixture, assert:
 
 Vary the completion order, and assert identical admissions and inputs, apart from the timing-dependent inputs listed by §7.3.
 
+Fixture numbers are stable identifiers cited by tests and the decision log. Number 2 (acyclic parity) was removed on 2026-11-28: it compared against the producer-routed engine, which no longer exists.
+
 1. **Repair** (§2.1). Cover:
    - D on success;
    - C under each alternative, receiving the exact A that B consumed and `b.disposition`, with the evidence present under `slot_kind_mismatch` and absent under `slot_missing`;
    - the unhandled-crash `failure` leaf with its annotation.
-2. **Acyclic parity.** Migrated acyclic fixtures admit exactly today's Activations.
 3. **Fan-out without enumeration.** Three consumers of one artifact run in parallel. The producer declares nothing.
 4. **Joins.** A fork-join resolves within one cohort. An unprovable join is refused. A stranded sibling is a `blocked` leaf.
 5. **Review loop** (§2.2). Cover:
