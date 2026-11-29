@@ -282,13 +282,8 @@ fn gate_outcome_record(outcome: &GateOutcome) -> CanonicalJson {
             )),
         )],
         GateSelector::Value { path, comparison } => {
-            let mut spelled = path.slot.to_string();
-            for field in &path.fields {
-                spelled.push('.');
-                spelled.push_str(field.as_str());
-            }
             vec![
-                member("value", CanonicalJson::string(spelled)),
+                member("value", CanonicalJson::string(path.to_string())),
                 member("comparison", exact_comparison_record(comparison)),
             ]
         }

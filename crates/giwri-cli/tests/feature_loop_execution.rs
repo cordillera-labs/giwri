@@ -154,6 +154,59 @@ fn inputs_of(root: &Path, decision: &AdmissionRecord) -> serde_json::Value {
     why["payload"]["provenance"]["admission"]["inputs"].clone()
 }
 
+/// Each recorded resolution of `summon`: its label set and how it was
+/// selected (spelled for sorting), sorted.
+fn selections(root: &Path, summon: &str) -> Vec<(Vec<String>, String)> {
+    let activations: Vec<_> = family(
+        root,
+        RecordKind::Activation,
+        giwri_engine::ActivationRecord::decode,
+    )
+    .into_iter()
+    .filter(|activation| activation.summon().as_str() == summon)
+    .map(|activation| activation.id().as_uuid())
+    .collect();
+    let mut found: Vec<_> = family(
+        root,
+        RecordKind::ActivationResolution,
+        giwri_engine::ActivationResolutionFacts::decode,
+    )
+    .into_iter()
+    .filter(|facts| activations.contains(&facts.activation().as_uuid()))
+    .map(|facts| {
+        (
+            facts
+                .outcomes()
+                .into_iter()
+                .flatten()
+                .map(ToString::to_string)
+                .collect(),
+            format!("{:?}", facts.outcome_selection()),
+        )
+    })
+    .collect();
+    found.sort();
+    found
+}
+
+/// `count` value-selected resolutions of `summon` with each of `labels`.
+fn valued(labels: &[(&[&str], usize)]) -> Vec<(Vec<String>, String)> {
+    let mut expected: Vec<_> = labels
+        .iter()
+        .flat_map(|(labels, count)| {
+            std::iter::repeat_n(
+                (
+                    labels.iter().map(|label| (*label).to_owned()).collect(),
+                    format!("{:?}", Some(giwri_engine::OutcomeSelectionEvidence::Value)),
+                ),
+                *count,
+            )
+        })
+        .collect();
+    expected.sort();
+    expected
+}
+
 #[test]
 fn one_scripted_feature_round_plans_retries_and_delivers() {
     let (project, success, envelope) = run(&[]);
@@ -189,6 +242,19 @@ fn one_scripted_feature_round_plans_retries_and_delivers() {
             (2..=3).contains(&attempted(&envelope, suite)),
             "{suite}: {envelope}"
         );
+    }
+
+    // Every agent gate selects its labels from its JSON verdict.
+    for (summon, expected) in [
+        ("plan_check", valued(&[(&["ready"], 1), (&["revise"], 1)])),
+        ("review_api", valued(&[(&["approve"], 2)])),
+        (
+            "review_core",
+            valued(&[(&["approve"], 1), (&["changes"], 1)]),
+        ),
+        ("review", valued(&[(&["accept"], 1)])),
+    ] {
+        assert_eq!(selections(root, summon), expected, "{summon}");
     }
 
     // Both inner loops are nested in the one feature round.

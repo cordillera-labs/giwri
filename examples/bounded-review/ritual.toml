@@ -59,11 +59,9 @@ binding = [{ kind = "create", path = "/out/" }]
 slots.findings = { path = "/out/findings.txt", kind = "file" }
 
 [ritual.summon.decide]                 # gate: "is the plan done?"
-# A gate answers with an outcome label. The plan's §2.2 selects the label
-# from `assessment.verdict` with a value selector; the runtime does not run
-# value selectors yet, so this gate claims its exit code instead and still
-# writes the same assessment.
-command = ["/bin/sh", "-c", "if [ \"$ROUND\" -lt \"$APPROVE_ROUND\" ]; then verdict=revise; else verdict=done; fi; printf '{\"verdict\":\"%s\",\"round\":%s,\"of\":%s}\\n' \"$verdict\" \"$ROUND\" \"$MAX_ROUNDS\" > out/assessment.json; test \"$verdict\" = done || exit 10"]
+# A gate answers with an outcome label, selected from the JSON assessment it
+# writes: `assessment.verdict` is `revise` or `done`.
+command = ["/bin/sh", "-c", "if [ \"$ROUND\" -lt \"$APPROVE_ROUND\" ]; then verdict=revise; else verdict=done; fi; printf '{\"verdict\":\"%s\",\"round\":%s,\"of\":%s}\\n' \"$verdict\" \"$ROUND\" \"$MAX_ROUNDS\" > out/assessment.json"]
 input = [
   { from = "summarize.summary", target = "/in/summary.txt", access = "read" },
   { from = "check.findings", target = "/in/findings.txt", access = "read" },
@@ -73,8 +71,8 @@ input = [
 ]
 binding = [{ kind = "create", path = "/out/" }]
 slots.assessment = { path = "/out/assessment.json", kind = "json", shape = { type = "object", fields = { verdict = { type = "enum", values = ["revise", "done"] }, round = { type = "integer", min = 1, max = 10 }, of = { type = "integer", min = 1, max = 10 } } } }
-outcomes.revise = { exit = 10 }
-outcomes.done = { exit = 0 }
+outcomes.revise = { value = "assessment.verdict", eq = "revise" }
+outcomes.done = { value = "assessment.verdict", eq = "done" }
 
 [ritual.summon.fold]
 command = ["/bin/sh", "-c", "mkdir -p out/plan; cat in/plan/plan.md > out/plan/plan.md; printf '\\nRevision: round %s\\n' \"$ROUND\" >> out/plan/plan.md"]

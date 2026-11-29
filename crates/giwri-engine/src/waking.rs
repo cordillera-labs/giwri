@@ -140,8 +140,8 @@ use crate::terminal::{
 use crate::terminal_disposition::TerminalDisposition;
 use crate::view_assembly::{AssemblyError, assemble, composed_envelope_scopes};
 use giwri_domain::{
-    ClockQuality, DigestDomain, ExecutorInstanceId, ObservationDuration, ObservationTimestamp,
-    RecordId, RecordKind, WakingId,
+    CanonicalJson, ClockQuality, DigestDomain, ExecutorInstanceId, ObservationDuration,
+    ObservationTimestamp, RecordId, RecordKind, WakingId,
 };
 use giwri_grammar::{Disposition, Name, StreamName};
 use giwri_ritual::EffectiveRuntime;
@@ -979,13 +979,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             slots,
         )
         .in_continuation(plan.continuation());
-        // An outcome-classified source lends its whole label set and the
-        // exit that selected it, which the lookup re-derived under this
+        // An outcome-classified source lends its whole label set and its
+        // selection evidence, which the lookup re-derived under this
         // Activation's own contract before choosing it.
         let resolution = match found.classification() {
-            Some((outcomes, exit_code)) => {
-                resolution.with_exit_outcome_set(outcomes.clone(), exit_code)
-            }
+            Some((outcomes, evidence)) => resolution.with_outcome_set(outcomes.clone(), evidence),
             None => resolution,
         };
         record_substitution(self.content, self.registry, decision, &resolution)
@@ -1473,13 +1471,9 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let classification = if drained.iter().any(|(_, observed)| observed.breached()) {
             TerminalClassification::detailed(DispositionDetail::stdio_capture_limit_exceeded())
         } else if let Some(contract) = plan.outcome_contract() {
-            let classified = crate::classify_exit_outcome_set(
-                &outcome,
-                &candidates,
-                contract.common_slots(),
-                contract.outcomes(),
-            )
-            .expect("an OutcomeContract is refused at construction unless it classifies");
+            let values = selector_values(target, contract, &candidates)?;
+            let classified = crate::classify_outcome_set(&outcome, &candidates, contract, &values)
+                .expect("merged candidates observe each declared slot once");
             outcome_set = classified
                 .outcomes
                 .zip(classified.selection)
@@ -1532,19 +1526,18 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
 
         let fate = Self::fate(plan, waking, &classification, &result).map(|fate| {
             match (fate, outcome_set) {
-                (
-                    ActivationFate::Resolved(_),
-                    Some((set, crate::OutcomeSelectionEvidence::Exit { exit_code }, slots)),
-                ) => ActivationFate::Resolved(
-                    ActivationResolution::new(
-                        plan.mint_record(RecordKind::ActivationResolution),
-                        plan.activation(),
-                        crate::Basis::Waking(waking.waking()),
-                        slots,
+                (ActivationFate::Resolved(_), Some((set, evidence, slots))) => {
+                    ActivationFate::Resolved(
+                        ActivationResolution::new(
+                            plan.mint_record(RecordKind::ActivationResolution),
+                            plan.activation(),
+                            crate::Basis::Waking(waking.waking()),
+                            slots,
+                        )
+                        .with_outcome_set(set, evidence)
+                        .in_continuation(plan.continuation()),
                     )
-                    .with_exit_outcome_set(set, exit_code)
-                    .in_continuation(plan.continuation()),
-                ),
+                }
                 (fate, _) => fate,
             }
         });
@@ -2461,6 +2454,34 @@ pub fn retained_evidence(attempt: &Attempt) -> &[HarvestedValue] {
 #[must_use]
 pub fn observed_slots(attempt: &Attempt) -> &[SlotObservation] {
     attempt.result().candidates()
+}
+
+/// The canonical JSON of each satisfied selector source of `contract`,
+/// loaded through the store that just preserved it, for classification.
+///
+/// A source that is not satisfied is left out: it is a common slot, so the
+/// classifier reports its own unsatisfied detail. A load that fails is this
+/// side failing to observe the attempt, never a contract failure.
+fn selector_values<Q: PhysicalObjectStore>(
+    target: &ContentStore<Q>,
+    contract: &crate::OutcomeContract,
+    candidates: &[SlotObservation],
+) -> Result<BTreeMap<Name, CanonicalJson>, ObservationFailure> {
+    let sources = contract.selector_sources();
+    let mut values = BTreeMap::new();
+    for candidate in candidates
+        .iter()
+        .filter(|observed| sources.contains(observed.slot()))
+        .filter_map(SlotObservation::candidate)
+    {
+        let bytes = target
+            .load(&candidate.value())
+            .map_err(SlotObservationError::Storage)?;
+        let value =
+            CanonicalJson::parse(&bytes).expect("the JSON adapter preserves only canonical JSON");
+        values.insert(candidate.slot().clone(), value);
+    }
+    Ok(values)
 }
 
 #[cfg(test)]
@@ -6225,8 +6246,10 @@ mod tests {
             )],
         );
         let resolution = match classification {
-            Some((labels, exit_code)) => resolution
-                .with_exit_outcome_set(labels.iter().map(|label| name(label)).collect(), exit_code),
+            Some((labels, exit_code)) => resolution.with_outcome_set(
+                labels.iter().map(|label| name(label)).collect(),
+                crate::OutcomeSelectionEvidence::Exit { exit_code },
+            ),
             None => resolution,
         };
         let body = store
@@ -6307,8 +6330,7 @@ mod tests {
                 )
             })
             .collect();
-        let contract =
-            crate::OutcomeContract::new(plan.slots(), outcomes).expect("an exit contract");
+        let contract = crate::OutcomeContract::new(plan.slots(), outcomes);
         plan.classified_by(contract)
     }
 
@@ -6393,24 +6415,75 @@ mod tests {
         );
     }
 
+    /// A gate whose labels come from the JSON value it wrote: `go` and
+    /// `high` on the verdict's fields, `hold` also requiring `notes`.
+    fn value_gated(script: &str) -> ActivationPlan {
+        let plan = shell(
+            script,
+            concat!(
+                "slots.verdict = { path = \"/dist/verdict.json\", kind = \"json\", shape = ",
+                "{ type = \"object\", fields = { decision = { type = \"enum\", values = ",
+                "[\"go\", \"hold\"] }, score = { type = \"integer\", min = 0, max = 100 } } } }\n",
+                "slots.notes = { path = \"/dist/notes\", kind = \"file\" }\n",
+            ),
+        );
+        let gate = |text: &str| {
+            giwri_grammar::GateOutcome::from_authored(&toml::from_str(text).unwrap(), "outcome")
+                .unwrap()
+        };
+        let outcomes = BTreeMap::from([
+            (name("go"), gate("value='verdict.decision'\neq='go'")),
+            (
+                name("hold"),
+                gate("value='verdict.decision'\neq='hold'\nslots=['notes']"),
+            ),
+            (name("high"), gate("value='verdict.score'\nge=80")),
+        ]);
+        let contract = crate::OutcomeContract::new(plan.slots(), outcomes);
+        plan.classified_by(contract)
+    }
+
+    /// A value-selected gate runs, and its resolution is schema 4 with its
+    /// whole label set and value selection evidence, accepted by the
+    /// terminal group check that recorded it. A nonzero exit records an
+    /// execution failure and no resolution.
     #[test]
-    fn a_non_exit_selector_is_refused_before_any_process_runs() {
-        let plan = shell("exit 0", "");
-        let outcomes = BTreeMap::from([(
-            name("ok"),
-            giwri_grammar::GateOutcome {
-                selector: giwri_grammar::GateSelector::Value {
-                    path: giwri_grammar::OutputPath {
-                        slot: name("verdict"),
-                        fields: Vec::new(),
-                    },
-                    comparison: giwri_grammar::ValueComparison::Lt(1),
-                },
-                slots: None,
-            },
-        )]);
-        assert!(crate::OutcomeContract::new(plan.slots(), outcomes).is_err());
-        assert!(plan.outcome_contract().is_none());
+    fn a_value_selected_gate_records_its_label_set_with_value_evidence() {
+        let plan = value_gated(
+            "printf '{\\\"decision\\\":\\\"go\\\",\\\"score\\\":90}' > dist/verdict.json",
+        );
+        let attempt = outcome_of(&plan);
+        assert_eq!(attempt.disposition(), Disposition::Resolved);
+        let Some(ActivationFate::Resolved(resolution)) = attempt.fate() else {
+            panic!("a resolution: {attempt:?}");
+        };
+        let stored = crate::exec_records::ActivationResolutionFacts::decode(
+            &resolution.to_canonical_bytes(),
+        )
+        .expect("the resolution reads back");
+        assert_eq!(
+            stored.outcomes(),
+            Some(&BTreeSet::from([name("go"), name("high")]))
+        );
+        assert_eq!(
+            stored.outcome_selection(),
+            Some(crate::OutcomeSelectionEvidence::Value)
+        );
+        assert_eq!(resolution.slots().len(), 1, "only the verdict is required");
+
+        let failed = outcome_of(&value_gated(
+            "printf '{\\\"decision\\\":\\\"go\\\",\\\"score\\\":1}' > dist/verdict.json; exit 1",
+        ));
+        assert_eq!(failed.disposition(), Disposition::ExecutionFailed);
+        assert_eq!(
+            failed
+                .result()
+                .classification()
+                .detail()
+                .map(DispositionDetail::code),
+            Some(DetailCode::NonzeroExit)
+        );
+        assert!(matches!(failed.fate(), Some(ActivationFate::Terminal(_))));
     }
 
     /// One accessor answers where an Activation's values are, however it
@@ -6531,8 +6604,7 @@ mod tests {
             [(name("fail"), exit(1)), (name("pass"), exit(0))]
                 .into_iter()
                 .collect(),
-        )
-        .expect("an exit contract");
+        );
         plan.classified_by(contract)
     }
 

@@ -9,7 +9,7 @@
 
 use crate::{TerminalEvidence, WakingResultConditionFacts};
 use giwri_domain::{CanonicalJson, Disposition};
-use giwri_grammar::{AdmissionValueSource, DetailEvidence, DetailTest, Name, ValueComparison};
+use giwri_grammar::{AdmissionValueSource, DetailEvidence, DetailTest, Name};
 use giwri_ritual::AdmissionCondition;
 use std::collections::BTreeMap;
 
@@ -36,7 +36,7 @@ pub fn observed_condition_holds(
                 && outputs
                     .and_then(|outputs| outputs.get(&reference.slot))
                     .and_then(|value| project(value, &path.fields))
-                    .is_some_and(|value| compares(value, comparison))
+                    .is_some_and(|value| comparison.accepts(value))
         }
         AdmissionCondition::Disposition {
             disposition: expected,
@@ -57,8 +57,9 @@ pub fn observed_condition_holds(
     }
 }
 
-/// The value at `fields` beneath `value`, when every one is a member.
-fn project<'a>(value: &'a CanonicalJson, fields: &[Name]) -> Option<&'a CanonicalJson> {
+/// The value at `fields` beneath `value`, when every one is a member: the one
+/// projection `when` value tests and value outcome selectors share.
+pub(crate) fn project<'a>(value: &'a CanonicalJson, fields: &[Name]) -> Option<&'a CanonicalJson> {
     fields.iter().try_fold(value, |value, field| {
         value.members().and_then(|members| {
             members
@@ -67,20 +68,6 @@ fn project<'a>(value: &'a CanonicalJson, fields: &[Name]) -> Option<&'a Canonica
                 .map(|(_, value)| value)
         })
     })
-}
-
-/// Validation admits only scalar comparisons, so equality decides `eq` and
-/// `in`, and an ordering holds only on an integral value.
-fn compares(actual: &CanonicalJson, comparison: &ValueComparison) -> bool {
-    let ordered = |holds: &dyn Fn(i64) -> bool| actual.integral().is_some_and(holds);
-    match comparison {
-        ValueComparison::Eq(expected) => actual == expected,
-        ValueComparison::In(expected) => expected.iter().any(|candidate| actual == candidate),
-        ValueComparison::Lt(threshold) => ordered(&|value| value < *threshold),
-        ValueComparison::Le(threshold) => ordered(&|value| value <= *threshold),
-        ValueComparison::Gt(threshold) => ordered(&|value| value > *threshold),
-        ValueComparison::Ge(threshold) => ordered(&|value| value >= *threshold),
-    }
 }
 
 /// The governing classification carries `detail`'s code, and the evidence
@@ -110,7 +97,7 @@ fn evidence_matches(actual: &TerminalEvidence, expected: &DetailEvidence) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use giwri_grammar::{AdmissionValuePath, SlotRef};
+    use giwri_grammar::{AdmissionValuePath, SlotRef, ValueComparison};
 
     fn name(text: &str) -> Name {
         Name::new(text).unwrap()
@@ -188,6 +175,43 @@ mod tests {
             comparison: seven(),
         };
         assert!(!holds(&invocation, resolved));
+    }
+
+    /// A `when` value test and an outcome value selector are one projection
+    /// and one comparison: the test holds exactly where
+    /// `ValueComparison::accepts` holds on the projected field.
+    #[test]
+    fn a_value_test_is_the_shared_projection_and_comparison() {
+        let nested = CanonicalJson::parse(br#"{"a":{"b":{"c":3}}}"#).unwrap();
+        let fields = [name("a"), name("b"), name("c")];
+        assert_eq!(project(&nested, &fields), Some(&CanonicalJson::integer(3)));
+        assert_eq!(
+            project(&nested, &fields[..1])
+                .and_then(CanonicalJson::members)
+                .map(<[_]>::len),
+            Some(1)
+        );
+        assert_eq!(project(&nested, &[name("a"), name("x")]), None);
+        let outputs = BTreeMap::from([(name("verdict"), nested.clone())]);
+        for comparison in [
+            ValueComparison::Eq(CanonicalJson::integer(3)),
+            ValueComparison::In(vec![CanonicalJson::integer(2), CanonicalJson::integer(4)]),
+            ValueComparison::Lt(3),
+            ValueComparison::Le(3),
+            ValueComparison::Gt(2),
+            ValueComparison::Ge(4),
+        ] {
+            assert_eq!(
+                observed_condition_holds(
+                    &value_test(&["a", "b", "c"], comparison.clone()),
+                    Disposition::Resolved,
+                    Some(&outputs),
+                    None
+                ),
+                comparison.accepts(&CanonicalJson::integer(3)),
+                "{comparison:?}"
+            );
+        }
     }
 
     #[test]

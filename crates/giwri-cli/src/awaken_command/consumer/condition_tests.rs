@@ -52,7 +52,7 @@ input = [{ from = "review.notes", target = "/in/notes.json", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.findings = { path = "/out/findings.json", kind = "file" }
 [ritual.summon.decide]
-command = ["sh", "-c", "case \"$ROUND\" in __REVISE__) v=revise ;; *) v=done ;; esac; printf '{\"verdict\":\"%s\"}' \"$v\" > out/assessment.json; test \"$v\" = done || exit 10"]
+command = ["sh", "-c", "case \"$ROUND\" in __REVISE__) v=revise ;; *) v=done ;; esac; printf '{\"verdict\":\"%s\"}' \"$v\" > out/assessment.json"]
 input = [
   { from = "summarize.summary", target = "/in/summary.json", access = "read" },
   { from = "check.findings", target = "/in/findings.json", access = "read" },
@@ -60,9 +60,8 @@ input = [
 ]
 binding = [{ kind = "create", path = "/out/" }]
 slots.assessment = { path = "/out/assessment.json", kind = "json", shape = { type = "object", fields = { verdict = { type = "enum", values = ["revise", "done"] } } } }
-# Value-selected outcomes are not executed yet; the exit carries the verdict.
-outcomes.revise = { exit = 10 }
-outcomes.done = { exit = 0 }
+outcomes.revise = { value = "assessment.verdict", eq = "revise" }
+outcomes.done = { value = "assessment.verdict", eq = "done" }
 [ritual.summon.fold]
 command = ["sh", "-c", "mkdir -p out/plan && printf '%s' \"$(($(cat in/plan/v) + 1))\" > out/plan/v"]
 when = { producer = "decide", outcome = "revise" }

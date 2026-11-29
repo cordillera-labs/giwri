@@ -212,7 +212,6 @@ mod entry_selection;
 mod exec_records;
 mod execution_view;
 mod exhaustion_record;
-mod exit_gate_classification;
 mod git_provenance;
 mod group_stop_record;
 mod harvest;
@@ -228,6 +227,7 @@ mod member_arbitration;
 mod member_recovery;
 mod name_acquisition;
 mod observed_condition;
+mod outcome_set_classification;
 mod process_environment;
 mod projection;
 mod provenance;
@@ -350,7 +350,7 @@ mod hermetic_least_authority_conformance;
 mod hermetic_store_least_authority_conformance;
 
 pub use activation::{
-    ActivationPlan, AttemptCoordinates, OutcomeContract, ReuseOutcome, plan_reuse,
+    ActivationPlan, AttemptCoordinates, OutcomeContract, OutcomeSelectors, ReuseOutcome, plan_reuse,
 };
 pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
 pub use observed_condition::observed_condition_holds;
@@ -497,8 +497,8 @@ pub use runtime_cache_reclamation::{
     provider_cache_root_anchored, stage_reclamation,
 };
 
-pub use exit_gate_classification::{
-    OutcomeSetExitClassification, OutcomeSetExitError, classify_exit_outcome_set,
+pub use outcome_set_classification::{
+    OutcomeSetClassification, OutcomeSetError, classify_outcome_set,
 };
 pub use projection::{ImmutableValue, ValueError};
 pub use secret_placement::{

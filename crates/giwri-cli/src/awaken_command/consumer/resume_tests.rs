@@ -623,3 +623,62 @@ fn an_unresolved_publish_holds_the_branch() {
         1
     );
 }
+
+/// A value gate whose verdict depends on whether it has run before: its
+/// first attempt says `stop` and creates the marker, which cuts the run
+/// before its result is recorded; a relaunch says `go`.
+const VALUE_GATE: &str = r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "value-gate"
+entries = ["gate"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.gate]
+command = ["sh", "-c", "if [ -e '__MARKER__' ]; then v=go; else v=stop; fi; printf '{\"decision\":\"%s\"}' \"$v\" > out/verdict.json; : > '__MARKER__'"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.verdict = { path = "/out/verdict.json", kind = "json", shape = { type = "object", fields = { decision = { type = "enum", values = ["go", "stop"] } } } }
+outcomes.go = { value = "verdict.decision", eq = "go" }
+outcomes.stop = { value = "verdict.decision", eq = "stop" }
+[ritual.summon.on_go]
+command = ["true"]
+when = { producer = "gate", outcome = "go" }
+[ritual.summon.on_stop]
+command = ["true"]
+when = { producer = "gate", outcome = "stop" }
+"#;
+
+/// An interrupted value gate is relaunched once on `resume` and classified
+/// from its own new verdict, never the interrupted attempt's; resuming the
+/// settled child does no work.
+#[test]
+fn an_interrupted_value_gate_is_relaunched_and_classified_from_its_new_verdict() {
+    let project = project();
+    let marker = project.path().join("gate-ran");
+    let text = VALUE_GATE.replace("__MARKER__", &marker.display().to_string());
+    interrupted(project.path(), &text, &marker, &[]);
+    assert_eq!(attempts_of(project.path(), "gate").len(), 1);
+
+    let (resumed, sound) = resume(project.path()).expect("the gate resumes");
+    assert!(sound, "{resumed:?}");
+    assert_eq!(attempted(&resumed, "gate"), ["resolved"]);
+    assert_eq!(attempted(&resumed, "on_go"), ["resolved"]);
+    assert_eq!(attempted(&resumed, "on_stop").len(), 0);
+    assert_eq!(attempts_of(project.path(), "gate").len(), 2);
+    let selections: Vec<_> = bodies(project.path(), RecordKind::ActivationResolution)
+        .iter()
+        .map(|bytes| giwri_engine::ActivationResolutionFacts::decode(bytes).unwrap())
+        .filter_map(|facts| facts.outcomes().cloned().zip(facts.outcome_selection()))
+        .collect();
+    assert_eq!(
+        selections,
+        [(
+            std::collections::BTreeSet::from([giwri_grammar::Name::new("go").unwrap()]),
+            giwri_engine::OutcomeSelectionEvidence::Value
+        )]
+    );
+
+    let (again, _) = resume_at(project.path(), child_of(&resumed)).expect("the child is settled");
+    assert!(again.resume.as_ref().unwrap().no_work);
+    assert_eq!(again.visits.len(), 0);
+}

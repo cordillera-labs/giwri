@@ -92,8 +92,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 type SlotValues = Vec<(Name, ContentDigest)>;
 
 /// What a schema-4 classifier resolution states about its classification:
-/// its whole authored label set and the exit code that selected it.
-type Classification = (BTreeSet<Name>, i32);
+/// its whole authored label set and how it was selected.
+type Classification = (BTreeSet<Name>, OutcomeSelectionEvidence);
 
 /// One resolution's values and, when it was classified, its classification:
 /// the vector witnesses are counted over.
@@ -207,14 +207,14 @@ impl Substitution {
         &self.values
     }
 
-    /// The label set and selecting exit code the source was classified
+    /// The label set and selection evidence the source was classified
     /// with, when the requesting Activation is classified by an outcome
     /// contract.
     #[must_use]
-    pub fn classification(&self) -> Option<(&BTreeSet<Name>, i32)> {
+    pub fn classification(&self) -> Option<(&BTreeSet<Name>, OutcomeSelectionEvidence)> {
         self.classification
             .as_ref()
-            .map(|(outcomes, exit_code)| (outcomes, *exit_code))
+            .map(|(outcomes, evidence)| (outcomes, *evidence))
     }
 
     /// How many distinct slot-value vectors the eligible sources held.
@@ -228,10 +228,13 @@ impl Substitution {
 ///
 /// `contract` is the requesting Activation's outcome contract. Key equality
 /// already proves a source was classified under the same canonical selector
-/// contract; a source is still eligible only when its recorded exit selection
+/// contract; a source is still eligible only when its recorded selection
 /// evidence re-derives, under `contract`, exactly the label set and slots it
-/// recorded (the reference model's `compatible_reuse`). An unclassified
-/// request accepts only unclassified sources.
+/// recorded (the reference model's `compatible_reuse`): an exit source from
+/// its recorded exit, a value source from its own recorded selector-source
+/// values. A value source whose selector source is not resident is absent
+/// (`source_absent`), as any other absent value is. An unclassified request
+/// accepts only unclassified sources.
 ///
 /// # Errors
 ///
@@ -296,8 +299,13 @@ where
             let Some((source, values, recorded)) = resolutions.get(&(activation, waking)) else {
                 continue;
             };
-            let Reproduced::Lends(classification) = reproduced(contract, values, recorded) else {
-                continue;
+            let classification = match reproduced(content, *source, contract, values, recorded)? {
+                Reproduced::Ineligible => continue,
+                Reproduced::Absent => {
+                    absent = true;
+                    continue;
+                }
+                Reproduced::Lends(classification) => classification,
             };
             if first_absent_value(content, values)?.is_some() {
                 absent = true;
@@ -353,6 +361,9 @@ const fn refusal(unconfined: bool, absent: bool) -> MissReason {
 enum Reproduced {
     /// It is not the classification the requesting contract gives it.
     Ineligible,
+    /// Re-deriving it needs a selector-source value this store cannot
+    /// produce.
+    Absent,
     /// It is, and it lends this classification (none when unclassified).
     Lends(Option<Classification>),
 }
@@ -361,30 +372,67 @@ enum Reproduced {
 /// gives it, and if so what it lends.
 ///
 /// An unclassified request takes only an unclassified source. A classified
-/// one takes only a source whose exit selection evidence, under `contract`,
+/// one takes only a source whose selection evidence, under `contract`,
 /// re-derives exactly its recorded label set and exactly the slots it
-/// resolved — the selection evidence is what is checked, never trusted.
-fn reproduced(
+/// resolved — the selection evidence is what is checked, never trusted. An
+/// exit source re-derives from its recorded exit; a value source from the
+/// selector-source values its own resolution records, loaded through the
+/// trusted content store.
+///
+/// # Errors
+///
+/// A store that refuses, or a resident selector-source value that is not
+/// JSON, is a history this lookup could not read — never a miss.
+fn reproduced<P: PhysicalObjectStore>(
+    content: &ContentStore<P>,
+    source: RecordId,
     contract: Option<&OutcomeContract>,
     values: &SlotValues,
     recorded: &Recorded,
-) -> Reproduced {
-    match (contract, recorded) {
-        (None, None) => Reproduced::Lends(None),
-        (Some(contract), Some((outcomes, Some(OutcomeSelectionEvidence::Exit { exit_code })))) => {
-            let resolved: BTreeSet<&Name> = values.iter().map(|(slot, _)| slot).collect();
-            match contract.classify_exit(*exit_code) {
-                Some((labels, required))
-                    if labels == *outcomes
-                        && required.iter().collect::<BTreeSet<_>>() == resolved =>
-                {
-                    Reproduced::Lends(Some((labels, *exit_code)))
-                }
-                _ => Reproduced::Ineligible,
+) -> Result<Reproduced, LookupFailure> {
+    let (contract, outcomes, evidence) = match (contract, recorded) {
+        (None, None) => return Ok(Reproduced::Lends(None)),
+        (Some(contract), Some((outcomes, Some(evidence)))) => (contract, outcomes, *evidence),
+        _ => return Ok(Reproduced::Ineligible),
+    };
+    let (code, selected) = match evidence {
+        OutcomeSelectionEvidence::Exit { exit_code } if contract.selector_sources().is_empty() => {
+            (exit_code, BTreeMap::new())
+        }
+        OutcomeSelectionEvidence::Value if !contract.selector_sources().is_empty() => {
+            let sources = contract.selector_sources();
+            let read: SlotValues = values
+                .iter()
+                .filter(|(slot, _)| sources.contains(slot))
+                .cloned()
+                .collect();
+            if first_absent_value(content, &read)?.is_some() {
+                return Ok(Reproduced::Absent);
             }
+            let mut selected = BTreeMap::new();
+            for (slot, value) in read {
+                let bytes = content.load(&value)?;
+                let json = giwri_domain::CanonicalJson::parse(&bytes).map_err(|cause| {
+                    LookupFailure::Unreadable {
+                        record: source,
+                        cause: cause.into(),
+                    }
+                })?;
+                selected.insert(slot, json);
+            }
+            (0, selected)
+        }
+        _ => return Ok(Reproduced::Ineligible),
+    };
+    let resolved: BTreeSet<&Name> = values.iter().map(|(slot, _)| slot).collect();
+    Ok(match contract.select(code, &selected) {
+        Some((labels, required))
+            if labels == *outcomes && required.iter().collect::<BTreeSet<_>>() == resolved =>
+        {
+            Reproduced::Lends(Some((labels, evidence)))
         }
         _ => Reproduced::Ineligible,
-    }
+    })
 }
 
 /// How many distinct slot-value vectors the eligible sources held.
@@ -648,9 +696,50 @@ mod tests {
                 RecordId::generate(giwri_domain::RecordKind::ActivationResolution),
                 values,
                 |resolution| {
-                    resolution.with_exit_outcome_set(
+                    resolution.with_outcome_set(
                         labels.iter().map(|label| name(label)).collect(),
-                        exit_code,
+                        OutcomeSelectionEvidence::Exit { exit_code },
+                    )
+                },
+            )
+        }
+
+        /// Admits a schema-4 value-classified resolution: a JSON `verdict`
+        /// preserved as `verdict`'s bytes (unless `resident` is false, when
+        /// they are named but never preserved), the file `values`, and
+        /// `labels` with value evidence.
+        fn resolve_valued(
+            &self,
+            waking: &Waking,
+            verdict: &[u8],
+            resident: bool,
+            values: &[(&str, &[u8])],
+            labels: &[&str],
+        ) -> RecordId {
+            let verdict = if resident {
+                self.content
+                    .preserve(DigestDomain::JsonValue, verdict)
+                    .expect("the verdict preserves")
+                    .digest()
+            } else {
+                ContentDigest::compute(DigestDomain::JsonValue, verdict)
+            };
+            self.resolve_waking_as(
+                waking,
+                RecordId::generate(giwri_domain::RecordKind::ActivationResolution),
+                values,
+                |resolution| {
+                    let mut slots = resolution.slots().to_vec();
+                    slots.push(SlotCandidate::new(name("verdict"), SlotKind::Json, verdict));
+                    ActivationResolution::new(
+                        resolution.id(),
+                        resolution.activation(),
+                        resolution.basis(),
+                        slots,
+                    )
+                    .with_outcome_set(
+                        labels.iter().map(|label| name(label)).collect(),
+                        OutcomeSelectionEvidence::Value,
                     )
                 },
             )
@@ -751,7 +840,190 @@ mod tests {
             .into_iter()
             .collect(),
         )
-        .expect("an exit contract")
+    }
+
+    /// `pass` on `verdict.ok = true`, `fail` on `false` requiring `log`;
+    /// `verdict` is the common selector source.
+    fn value_contract() -> OutcomeContract {
+        let slot = |kind| giwri_grammar::SummonSlot {
+            kind,
+            adapter: None,
+            shape: None,
+        };
+        let gate = |text: &str| {
+            giwri_grammar::GateOutcome::from_authored(&toml::from_str(text).unwrap(), "outcome")
+                .unwrap()
+        };
+        OutcomeContract::new(
+            &BTreeMap::from([
+                (name("verdict"), slot(SlotKind::Json)),
+                (name("log"), slot(SlotKind::File)),
+            ]),
+            BTreeMap::from([
+                (name("pass"), gate("value='verdict.ok'\neq=true")),
+                (
+                    name("fail"),
+                    gate("value='verdict.ok'\neq=false\nslots=['log']"),
+                ),
+            ]),
+        )
+    }
+
+    /// A value-classified source lends its label set with value evidence
+    /// only when the requesting contract re-derives, from the source's own
+    /// recorded verdict, exactly its labels and resolved slots.
+    #[test]
+    fn a_value_classified_source_is_eligible_only_when_its_verdict_reproduces() {
+        let contract = value_contract();
+        let shared = key(b"a value contract");
+        let fixture = Fixture::new();
+        let source = fixture.resolve_valued(
+            &fixture.exact_attempt(shared),
+            br#"{"ok":false}"#,
+            true,
+            &[("log", b"l")],
+            &["fail"],
+        );
+        let (answer, found) = fixture.find_under(shared, Some(&contract));
+        assert_eq!(
+            answer,
+            ReuseAnswer::Hit {
+                source,
+                witnesses: 1
+            }
+        );
+        let found = found.expect("an eligible source");
+        assert_eq!(
+            found.classification(),
+            Some((
+                &BTreeSet::from([name("fail")]),
+                OutcomeSelectionEvidence::Value
+            ))
+        );
+        // The substitution lends a schema-4 resolution with that evidence.
+        let (labels, evidence) = found.classification().expect("classified");
+        let substituted = ActivationResolution::of_substitution(
+            RecordId::generate(giwri_domain::RecordKind::ActivationResolution),
+            ActivationId::generate(),
+            found.source(),
+            Vec::new(),
+        )
+        .with_outcome_set(labels.clone(), evidence);
+        let stored = ActivationResolutionFacts::decode(&substituted.to_canonical_bytes())
+            .expect("the substitution reads back");
+        assert_eq!(stored.outcomes(), Some(&BTreeSet::from([name("fail")])));
+        assert_eq!(
+            stored.outcome_selection(),
+            Some(OutcomeSelectionEvidence::Value)
+        );
+        // An exit contract takes no value-classified source.
+        assert_eq!(fixture.find_under(shared, Some(&self::contract())).1, None);
+
+        for (verdict, values, labels) in [
+            // A recorded label set the verdict does not select.
+            (
+                &br#"{"ok":false}"#[..],
+                &[("log", &b"l"[..])][..],
+                &["pass"][..],
+            ),
+            // A selected label's slot that was not resolved.
+            (&br#"{"ok":false}"#[..], &[][..], &["fail"][..]),
+            // A slot resolved that the selection does not require.
+            (
+                &br#"{"ok":true}"#[..],
+                &[("log", &b"l"[..])][..],
+                &["pass"][..],
+            ),
+        ] {
+            let fixture = Fixture::new();
+            fixture.resolve_valued(
+                &fixture.exact_attempt(shared),
+                verdict,
+                true,
+                values,
+                labels,
+            );
+            assert_eq!(
+                fixture.find_under(shared, Some(&contract)),
+                (
+                    ReuseAnswer::Miss {
+                        reason: MissReason::NoSource
+                    },
+                    None
+                ),
+                "{labels:?}"
+            );
+        }
+    }
+
+    /// Owner decision 3: a value-selected source whose verdict is no longer
+    /// resident is absent, exactly like any other absent value.
+    #[test]
+    fn a_value_source_whose_verdict_is_not_resident_is_source_absent() {
+        let shared = key(b"a value contract");
+        let fixture = Fixture::new();
+        fixture.resolve_valued(
+            &fixture.exact_attempt(shared),
+            br#"{"ok":true}"#,
+            false,
+            &[],
+            &["pass"],
+        );
+        assert_eq!(
+            fixture.find_under(shared, Some(&value_contract())).0,
+            ReuseAnswer::Miss {
+                reason: MissReason::SourceAbsent
+            }
+        );
+    }
+
+    /// A resident verdict that is not JSON is a history this build cannot
+    /// read, never a miss.
+    #[test]
+    fn a_value_source_whose_verdict_does_not_parse_is_unreadable() {
+        let shared = key(b"a value contract");
+        let fixture = Fixture::new();
+        let source = fixture.resolve_valued(
+            &fixture.exact_attempt(shared),
+            b"not json",
+            true,
+            &[],
+            &["pass"],
+        );
+        let failure = find_substitution(
+            &fixture.content,
+            &fixture.registry,
+            shared,
+            Some(&value_contract()),
+        )
+        .expect_err("an unreadable verdict is not a miss");
+        assert!(
+            matches!(failure, LookupFailure::Unreadable { record, .. } if record == source),
+            "{failure}"
+        );
+    }
+
+    /// Two value sources with one verdict and one value vector are one
+    /// witness: their labels and evidence are derived from the values, so
+    /// they cannot differ.
+    #[test]
+    fn value_witnesses_count_values_labels_and_evidence() {
+        let shared = key(b"a value contract");
+        let fixture = Fixture::new();
+        for log in [&b"same"[..], b"same", b"other"] {
+            fixture.resolve_valued(
+                &fixture.exact_attempt(shared),
+                br#"{"ok":false}"#,
+                true,
+                &[("log", log)],
+                &["fail"],
+            );
+        }
+        let (answer, _) = fixture.find_under(shared, Some(&value_contract()));
+        assert!(
+            matches!(answer, ReuseAnswer::Hit { witnesses: 2, .. }),
+            "{answer:?}"
+        );
     }
 
     /// Plan item 6.5: a classified source lends its label set and selecting
@@ -779,7 +1051,10 @@ mod tests {
         let found = found.expect("an eligible source");
         assert_eq!(
             found.classification(),
-            Some((&BTreeSet::from([name("fail")]), 1))
+            Some((
+                &BTreeSet::from([name("fail")]),
+                OutcomeSelectionEvidence::Exit { exit_code: 1 }
+            ))
         );
         // An unclassified request takes no classified source.
         assert_eq!(fixture.find(shared).1, None);

@@ -1117,9 +1117,7 @@ impl<'r> Driver<'r, '_> {
             plan = plan.reading(stdin.value().content());
         }
         if let Some(outcomes) = &summon.control.outcomes {
-            plan = plan.classified_by(
-                OutcomeContract::new(&summon.slots, outcomes.clone()).refused_at(&location)?,
-            );
+            plan = plan.classified_by(OutcomeContract::new(&summon.slots, outcomes.clone()));
         }
         Ok(Job {
             fact: activation_id,

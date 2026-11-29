@@ -20,14 +20,10 @@ Three loops nest: `prep` is one feature round per visit, and in each round
 as its state, and both inner loops restart at visit 1 with fresh budgets and
 no previous-visit inputs.
 
-Two parts of the plan's specimen are not in this example yet:
-
-- **Fan-out.** The specimen splits the change into review groups and fans one
-  review out per group through an Expansion and a Gather. Expansion is not
-  implemented, so this example reviews with a static group of two reviewers.
-- **Value selectors.** The specimen's gates select their labels from a JSON
-  verdict. The runtime does not run value selectors yet, so each gate here
-  claims exit codes for its labels instead, and still writes its verdict.
+One part of the plan's specimen is not in this example yet: **fan-out**. The
+specimen splits the change into review groups and fans one review out per
+group through an Expansion and a Gather. Expansion is not implemented, so this
+example reviews with a static group of two reviewers.
 
 ## Running it
 

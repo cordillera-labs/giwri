@@ -297,14 +297,19 @@ impl ActivationResolution {
         self
     }
 
-    /// Records the complete set of authored labels an exit classified, and
-    /// the physical exit code that classified it (schema 4). An empty set is
-    /// a successful classification with no label, never a failure.
+    /// Records the complete set of authored labels a contract classified,
+    /// and how it selected them (schema 4): the physical exit code for an
+    /// exit contract, the value kind for a value contract. An empty set is a
+    /// successful classification with no label, never a failure.
     #[must_use]
-    pub fn with_exit_outcome_set(mut self, outcomes: BTreeSet<Name>, exit_code: i32) -> Self {
+    pub fn with_outcome_set(
+        mut self,
+        outcomes: BTreeSet<Name>,
+        selection: OutcomeSelectionEvidence,
+    ) -> Self {
         self.outcome = None;
         self.outcomes = Some(outcomes);
-        self.outcome_selection = Some(OutcomeSelectionEvidence::Exit { exit_code });
+        self.outcome_selection = Some(selection);
         self
     }
 
@@ -843,7 +848,10 @@ mod outcome_set_tests {
     #[test]
     fn a_classified_set_round_trips_as_schema_four_including_the_empty_set() {
         for labels in [BTreeSet::new(), BTreeSet::from([name("api"), name("auth")])] {
-            let classified = resolution().with_exit_outcome_set(labels.clone(), 1);
+            let classified = resolution().with_outcome_set(
+                labels.clone(),
+                OutcomeSelectionEvidence::Exit { exit_code: 1 },
+            );
             assert_eq!(classified.outcomes(), Some(&labels));
             assert_eq!(classified.outcome(), None);
             let bytes = classified.to_canonical_bytes();
@@ -869,21 +877,30 @@ mod outcome_set_tests {
         let facts = ActivationResolutionFacts::decode(&plain.to_canonical_bytes()).unwrap();
         assert_eq!(facts.outcomes(), None);
         let singleton = resolution()
-            .with_exit_outcome_set(BTreeSet::from([name("x")]), 0)
+            .with_outcome_set(
+                BTreeSet::from([name("x")]),
+                OutcomeSelectionEvidence::Exit { exit_code: 0 },
+            )
             .with_exit_outcome(name("pass"), 0);
         assert_eq!(singleton.outcomes(), None);
         let text = String::from_utf8(singleton.to_canonical_bytes()).unwrap();
         assert!(text.contains("\"schema\":3"), "{text}");
         assert_eq!(
             resolution()
-                .with_exit_outcome_set(BTreeSet::new(), 0)
+                .with_outcome_set(
+                    BTreeSet::new(),
+                    OutcomeSelectionEvidence::Exit { exit_code: 0 }
+                )
                 .with_outcome(name("pass"))
                 .outcomes(),
             None
         );
         assert_eq!(
             resolution()
-                .with_exit_outcome_set(BTreeSet::new(), 0)
+                .with_outcome_set(
+                    BTreeSet::new(),
+                    OutcomeSelectionEvidence::Exit { exit_code: 0 }
+                )
                 .with_value_outcome(name("pass"))
                 .outcomes(),
             None
@@ -892,7 +909,10 @@ mod outcome_set_tests {
 
     #[test]
     fn a_malformed_schema_or_selection_is_refused() {
-        let classified = resolution().with_exit_outcome_set(BTreeSet::from([name("a")]), 7);
+        let classified = resolution().with_outcome_set(
+            BTreeSet::from([name("a")]),
+            OutcomeSelectionEvidence::Exit { exit_code: 7 },
+        );
         let text = String::from_utf8(classified.to_canonical_bytes()).unwrap();
         let decode = |from: &str, to: &str| {
             let mutated = text.replacen(from, to, 1);
@@ -942,8 +962,10 @@ mod outcome_set_tests {
 
     #[test]
     fn a_malformed_outcome_set_is_refused() {
-        let classified =
-            resolution().with_exit_outcome_set(BTreeSet::from([name("a"), name("b")]), 0);
+        let classified = resolution().with_outcome_set(
+            BTreeSet::from([name("a"), name("b")]),
+            OutcomeSelectionEvidence::Exit { exit_code: 0 },
+        );
         let text = String::from_utf8(classified.to_canonical_bytes()).unwrap();
         let unsorted = text.replace("[\"a\",\"b\"]", "[\"b\",\"a\"]");
         assert!(ActivationResolutionFacts::decode(unsorted.as_bytes()).is_err());

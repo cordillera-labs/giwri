@@ -454,7 +454,10 @@ fn an_unhandled_exhaustion_and_a_failed_gate_leave_their_visits_as_facts() {
     );
 
     let failed = super::super::tests::project();
-    let text = review("3", "*", "1", "done").replace("test \\\"$v\\\" = done || exit 10", "exit 3");
+    let text = review("3", "*", "1", "done").replace(
+        "> out/assessment.json\"]",
+        "> out/assessment.json; exit 3\"]",
+    );
     assert_ne!(text, review("3", "*", "1", "done"), "the gate now fails");
     awaken(failed.path(), &text).expect("the loop runs");
     let payload = agrees(failed.path(), &text);

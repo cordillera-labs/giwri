@@ -42,11 +42,12 @@ use crate::reuse_key::ReuseKey;
 use crate::terminal::AttemptAuthority;
 use crate::view_assembly::ViewSpec;
 use giwri_domain::{
-    ActivationId, ContentDigest, ExecutionContinuationId, RecordId, RecordKind, WakingId,
+    ActivationId, CanonicalJson, ContentDigest, ExecutionContinuationId, RecordId, RecordKind,
+    WakingId,
 };
 use giwri_grammar::{
-    AmbiguousRetry, AuthoredDuration, Capability, ConsumerSummon, DiagnosticCapture, Name,
-    ReusePolicy, RuntimeDefinition, SecretRequirement, StreamName, SummonSlot,
+    AmbiguousRetry, AuthoredDuration, Capability, ConsumerSummon, DiagnosticCapture, GateSelector,
+    Name, ReusePolicy, RuntimeDefinition, SecretRequirement, StreamName, SummonSlot,
 };
 use giwri_sandbox::{CaptureMode, SandboxKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -254,67 +255,101 @@ pub struct ActivationPlan {
     outcome_contract: Option<OutcomeContract>,
 }
 
-/// A consumer-declared Summon's exit-selector outcome contract (§4.2): the
-/// slots every resolution requires, and each label's selector and extra
-/// slots. A Waking under a contract is classified into its whole outcome set.
+/// Each label's selector and its outcome-specific slots, sorted; an absent
+/// slot list and an empty one alike.
+pub type OutcomeSelectors = BTreeMap<Name, (GateSelector, BTreeSet<Name>)>;
+
+/// A consumer-declared Summon's outcome contract (§4.2): the slots every
+/// resolution requires, and each label's selector and extra slots. A Waking
+/// under a contract is classified into its whole outcome set.
+///
+/// One contract serves both selector families. Validation has already
+/// refused a gate mixing them and a value selector reading a label's own
+/// slot, so a contract is total: [`Self::new`] cannot refuse, and
+/// [`Self::select`] is the one place a label set is derived — by the live
+/// classifier and by exact reuse re-deriving a source's classification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutcomeContract {
     common_slots: BTreeSet<Name>,
-    outcomes: BTreeMap<Name, giwri_grammar::GateOutcome>,
-    /// Each label's exit codes and outcome-specific slots, as the selector
-    /// contract states them canonically.
-    selectors: BTreeMap<Name, (BTreeSet<i32>, BTreeSet<Name>)>,
+    selectors: OutcomeSelectors,
 }
 
 impl OutcomeContract {
-    /// The contract of a Summon declaring `slots` and `outcomes`.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a non-exit selector, the one refusal classification would
-    /// otherwise make after the process ran: the common slots are the
-    /// declared slots no label names, so they cannot overlap a label's.
+    /// The contract of a Summon declaring `slots` and `outcomes`: the
+    /// common slots are the declared slots no label names.
+    #[must_use]
     pub fn new(
         slots: &BTreeMap<Name, SummonSlot>,
         outcomes: BTreeMap<Name, giwri_grammar::GateOutcome>,
-    ) -> Result<Self, crate::OutcomeSetExitError> {
-        let mut conditional = BTreeSet::new();
-        let mut selectors = BTreeMap::new();
-        for (name, outcome) in &outcomes {
-            let giwri_grammar::GateSelector::Exit(codes) = &outcome.selector else {
-                return Err(crate::OutcomeSetExitError::NonExitSelector(name.clone()));
-            };
-            let specific: BTreeSet<Name> = outcome.slots.iter().flatten().cloned().collect();
-            conditional.extend(specific.iter().cloned());
-            selectors.insert(name.clone(), (codes.clone(), specific));
-        }
-        Ok(Self {
+    ) -> Self {
+        let selectors: OutcomeSelectors = outcomes
+            .into_iter()
+            .map(|(name, outcome)| {
+                let specific = outcome.slots.into_iter().flatten().collect();
+                (name, (outcome.selector, specific))
+            })
+            .collect();
+        let conditional: BTreeSet<&Name> = selectors
+            .values()
+            .flat_map(|(_, specific)| specific)
+            .collect();
+        Self {
             common_slots: slots
                 .keys()
-                .filter(|slot| !conditional.contains(*slot))
+                .filter(|slot| !conditional.contains(slot))
                 .cloned()
                 .collect(),
-            outcomes,
             selectors,
-        })
+        }
     }
 
-    /// Each label's exit codes and outcome-specific slots, sorted; an absent
-    /// slot list and an empty one alike.
+    /// Each label's selector and outcome-specific slots.
     #[must_use]
-    pub const fn selectors(&self) -> &BTreeMap<Name, (BTreeSet<i32>, BTreeSet<Name>)> {
+    pub const fn selectors(&self) -> &OutcomeSelectors {
         &self.selectors
     }
 
-    /// What this contract classifies a resolved exit `code` as: its whole
-    /// matching label set and the slots that set requires, or `None` for an
-    /// unclaimed nonzero exit, which resolves nothing.
+    /// The slots value selectors read: the values a caller loads before
+    /// [`Self::select`]. Empty for an exit contract.
     #[must_use]
-    pub fn classify_exit(&self, code: i32) -> Option<(BTreeSet<Name>, BTreeSet<Name>)> {
+    pub fn selector_sources(&self) -> BTreeSet<Name> {
+        self.selectors
+            .values()
+            .filter_map(|(selector, _)| match selector {
+                GateSelector::Value { path, .. } => Some(path.slot.clone()),
+                GateSelector::Exit(_) => None,
+            })
+            .collect()
+    }
+
+    /// What this contract classifies a completed process as: its whole
+    /// matching label set and the slots that set requires, or `None` when
+    /// it resolves nothing — an unclaimed nonzero exit of an exit contract,
+    /// and any nonzero exit of a value contract.
+    ///
+    /// `values` holds the value of each selector source the process
+    /// produced. A source absent from it matches nothing; it is still a
+    /// common slot, so its absence is a contract failure, never an empty set.
+    #[must_use]
+    pub fn select(
+        &self,
+        code: i32,
+        values: &BTreeMap<Name, CanonicalJson>,
+    ) -> Option<(BTreeSet<Name>, BTreeSet<Name>)> {
+        let by_value = !self.selector_sources().is_empty();
+        if by_value && code != 0 {
+            return None;
+        }
         let labels: BTreeSet<Name> = self
             .selectors
             .iter()
-            .filter(|(_, (codes, _))| codes.contains(&code))
+            .filter(|(_, (selector, _))| match selector {
+                GateSelector::Exit(codes) => codes.contains(&code),
+                GateSelector::Value { path, comparison } => values
+                    .get(&path.slot)
+                    .and_then(|value| crate::observed_condition::project(value, &path.fields))
+                    .is_some_and(|value| comparison.accepts(value)),
+            })
             .map(|(label, _)| label.clone())
             .collect();
         if code != 0 && labels.is_empty() {
@@ -327,16 +362,22 @@ impl OutcomeContract {
         Some((labels, required))
     }
 
+    /// The evidence a selection under this contract records: the exit code
+    /// for an exit contract, the value kind for a value contract (whose
+    /// witness is the source slot's recorded value).
+    #[must_use]
+    pub fn evidence(&self, code: i32) -> crate::OutcomeSelectionEvidence {
+        if self.selector_sources().is_empty() {
+            crate::OutcomeSelectionEvidence::Exit { exit_code: code }
+        } else {
+            crate::OutcomeSelectionEvidence::Value
+        }
+    }
+
     /// The slots every resolution requires.
     #[must_use]
     pub const fn common_slots(&self) -> &BTreeSet<Name> {
         &self.common_slots
-    }
-
-    /// Each label's selector and outcome-specific slots.
-    #[must_use]
-    pub const fn outcomes(&self) -> &BTreeMap<Name, giwri_grammar::GateOutcome> {
-        &self.outcomes
     }
 }
 
@@ -940,5 +981,105 @@ mod tests {
             b"the declared value",
         );
         assert_eq!(declared.reading(value).stdin_value(), Some(value));
+    }
+
+    fn gate_outcome(text: &str) -> giwri_grammar::GateOutcome {
+        giwri_grammar::GateOutcome::from_authored(&toml::from_str(text).unwrap(), "outcome")
+            .unwrap()
+    }
+
+    fn declared(slots: &[&str]) -> BTreeMap<Name, SummonSlot> {
+        slots
+            .iter()
+            .map(|slot| {
+                (
+                    Name::new(*slot).unwrap(),
+                    SummonSlot {
+                        adapter: None,
+                        kind: giwri_grammar::SlotKind::Json,
+                        shape: None,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn names(names: &[&str]) -> BTreeSet<Name> {
+        names.iter().map(|name| Name::new(*name).unwrap()).collect()
+    }
+
+    /// One contract serves both families: an exit contract selects by code,
+    /// a value contract by its sources' values, and each names the slots
+    /// its selection requires.
+    #[test]
+    fn a_contract_selects_by_exit_or_by_value() {
+        let exits = OutcomeContract::new(
+            &declared(&["flags", "log"]),
+            BTreeMap::from([
+                (Name::new("pass").unwrap(), gate_outcome("exit=[0,3]")),
+                (
+                    Name::new("fail").unwrap(),
+                    gate_outcome("exit=1\nslots=['log']"),
+                ),
+            ]),
+        );
+        assert!(exits.selector_sources().is_empty());
+        assert_eq!(exits.common_slots(), &names(&["flags"]));
+        let none = BTreeMap::new();
+        assert_eq!(
+            exits.select(3, &none),
+            Some((names(&["pass"]), names(&["flags"])))
+        );
+        assert_eq!(
+            exits.select(1, &none),
+            Some((names(&["fail"]), names(&["flags", "log"])))
+        );
+        assert_eq!(
+            exits.select(0, &none).map(|(labels, _)| labels),
+            Some(names(&["pass"]))
+        );
+        assert_eq!(exits.select(9, &none), None, "an unclaimed nonzero exit");
+
+        let values = OutcomeContract::new(
+            &declared(&["verdict", "notes"]),
+            BTreeMap::from([
+                (
+                    Name::new("go").unwrap(),
+                    gate_outcome("value='verdict.level'\nge=2\nslots=['notes']"),
+                ),
+                (
+                    Name::new("stop").unwrap(),
+                    gate_outcome("value='verdict.level'\nlt=2"),
+                ),
+            ]),
+        );
+        assert_eq!(values.selector_sources(), names(&["verdict"]));
+        assert_eq!(values.common_slots(), &names(&["verdict"]));
+        let level = |level: i64| {
+            BTreeMap::from([(
+                Name::new("verdict").unwrap(),
+                giwri_domain::CanonicalJson::parse(format!("{{\"level\":{level}}}").as_bytes())
+                    .unwrap(),
+            )])
+        };
+        assert_eq!(
+            values.select(0, &level(3)),
+            Some((names(&["go"]), names(&["notes", "verdict"])))
+        );
+        assert_eq!(
+            values.select(0, &level(1)),
+            Some((names(&["stop"]), names(&["verdict"])))
+        );
+        assert_eq!(
+            values.select(1, &level(3)),
+            None,
+            "a value gate requires exit 0"
+        );
+        assert_eq!(
+            values.select(0, &BTreeMap::new()),
+            Some((BTreeSet::new(), names(&["verdict"]))),
+            "an absent source selects nothing and is still required"
+        );
+        assert_eq!(values.selectors().len(), 2);
     }
 }

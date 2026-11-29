@@ -143,6 +143,59 @@ fn admission_in_visit<'a>(
         .expect("the Summon was admitted in that visit")
 }
 
+/// Each recorded resolution of `summon`: its label set and how it was
+/// selected (spelled for sorting), sorted.
+fn selections(root: &Path, summon: &str) -> Vec<(Vec<String>, String)> {
+    let activations: Vec<_> = family(
+        root,
+        RecordKind::Activation,
+        giwri_engine::ActivationRecord::decode,
+    )
+    .into_iter()
+    .filter(|activation| activation.summon().as_str() == summon)
+    .map(|activation| activation.id().as_uuid())
+    .collect();
+    let mut found: Vec<_> = family(
+        root,
+        RecordKind::ActivationResolution,
+        giwri_engine::ActivationResolutionFacts::decode,
+    )
+    .into_iter()
+    .filter(|facts| activations.contains(&facts.activation().as_uuid()))
+    .map(|facts| {
+        (
+            facts
+                .outcomes()
+                .into_iter()
+                .flatten()
+                .map(ToString::to_string)
+                .collect(),
+            format!("{:?}", facts.outcome_selection()),
+        )
+    })
+    .collect();
+    found.sort();
+    found
+}
+
+/// `count` value-selected resolutions of `summon` with each of `labels`.
+fn valued(labels: &[(&[&str], usize)]) -> Vec<(Vec<String>, String)> {
+    let mut expected: Vec<_> = labels
+        .iter()
+        .flat_map(|(labels, count)| {
+            std::iter::repeat_n(
+                (
+                    labels.iter().map(|label| (*label).to_owned()).collect(),
+                    format!("{:?}", Some(giwri_engine::OutcomeSelectionEvidence::Value)),
+                ),
+                *count,
+            )
+        })
+        .collect();
+    expected.sort();
+    expected
+}
+
 #[test]
 fn shipped_bounded_review_revises_twice_and_exits_on_its_gate() {
     let project = shipped_bounded_review();
@@ -176,6 +229,11 @@ fn shipped_bounded_review_revises_twice_and_exits_on_its_gate() {
             .iter()
             .all(|visit| visit["attempted"] == true),
         "{payload}"
+    );
+    // `decide` selects its label from its JSON assessment.
+    assert_eq!(
+        selections(root, "decide"),
+        valued(&[(&["done"], 1), (&["revise"], 2)])
     );
     let [leaf] = outcome["leaves"].as_array().expect("leaves").as_slice() else {
         panic!("one terminal leaf: {payload}")

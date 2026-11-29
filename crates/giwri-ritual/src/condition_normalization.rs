@@ -12,7 +12,11 @@ use giwri_grammar::{AttemptTest, DetailEvidence, DetailTest, PreLaunchMatch, Val
 /// The canonical record of a comparison whose ordering thresholds are already
 /// known to be exact, as every parsed threshold is; one that is not would be
 /// clamped rather than refused.
-pub(crate) fn exact_comparison_record(comparison: &ValueComparison) -> CanonicalJson {
+///
+/// The one encoder of a comparison: the normalized definition and the
+/// exact-reuse key of a value-selected Activation both spell it here.
+#[must_use]
+pub fn exact_comparison_record(comparison: &ValueComparison) -> CanonicalJson {
     let Ok(record) = comparison_record_with(comparison, |threshold| {
         Ok::<_, std::convert::Infallible>(CanonicalJson::saturating_integer(i128::from(threshold)))
     });

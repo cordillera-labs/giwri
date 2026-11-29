@@ -79,6 +79,7 @@ pub use cohort_validation::{
     CohortAnalysis, CohortGap, MemberResult, analyze_cohort_outcomes, fail_fast_fires,
     matches_stop_on, settle_cohort,
 };
+pub use condition_normalization::exact_comparison_record;
 pub use consumer_budget::{
     ConsumerWorkCeiling, ConsumerWorkError, LoopBudgetError, MAX_CONSUMER_ACTIVATIONS,
     MAX_CONSUMER_LOOP_DEPTH, analyze_work_ceiling, validate_loop_budgets,

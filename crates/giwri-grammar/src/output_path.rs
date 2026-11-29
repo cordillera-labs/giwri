@@ -27,6 +27,17 @@ impl OutputPath {
     }
 }
 
+/// `slot[.field...]`, the authored spelling [`OutputPath::parse`] reads.
+impl std::fmt::Display for OutputPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.slot.as_str())?;
+        for field in &self.fields {
+            write!(f, ".{}", field.as_str())?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -42,5 +53,12 @@ mod tests {
         assert_eq!(OutputPath::parse("verdict").unwrap().fields, Vec::new());
         assert!(OutputPath::parse("").is_err());
         assert!(OutputPath::parse("verdict..value").is_err());
+    }
+
+    #[test]
+    fn a_path_displays_as_the_spelling_it_parses_from() {
+        for spelled in ["verdict", "verdict.score.value"] {
+            assert_eq!(OutputPath::parse(spelled).unwrap().to_string(), spelled);
+        }
     }
 }

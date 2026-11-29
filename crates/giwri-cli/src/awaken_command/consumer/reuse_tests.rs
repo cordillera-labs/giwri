@@ -119,11 +119,13 @@ fn recorded<T>(root: &Path, kind: RecordKind, decode: impl Fn(&[u8]) -> T) -> Ve
 }
 
 /// Answer `second`'s launch with `first`'s classified resolution, recorded
-/// as the executor records a hit.
+/// as the executor records a hit: `first` was classified with `evidence`,
+/// and the substitution lends it.
 fn substitute_second_from_first(
     plan: &ActivationPlan,
     content: &ContentStore<LocalObjectStore>,
     registry: &DurableRecordRegistry,
+    evidence: OutcomeSelectionEvidence,
 ) -> Option<ActivationOutcome> {
     if plan.summon().as_str() != "second" {
         return None;
@@ -151,11 +153,7 @@ fn substitute_second_from_first(
         })
         .find(|(facts, _)| facts.activation().as_uuid() == first.id().as_uuid())
         .expect("first resolved");
-    let exit_code = 1;
-    assert_eq!(
-        facts.outcome_selection(),
-        Some(OutcomeSelectionEvidence::Exit { exit_code })
-    );
+    assert_eq!(facts.outcome_selection(), Some(evidence));
     let key = ReuseKey::of_recorded(
         &ContentDigest::compute(DigestDomain::ReuseKey, b"the shared contract").to_string(),
     )
@@ -179,7 +177,7 @@ fn substitute_second_from_first(
         slots,
     )
     .in_continuation(plan.continuation())
-    .with_exit_outcome_set(facts.outcomes().unwrap().clone(), exit_code);
+    .with_outcome_set(facts.outcomes().unwrap().clone(), evidence);
     giwri_engine::record_substitution(content, registry, &decision, &resolution).unwrap();
     Some(ActivationOutcome::Substituted {
         decision: Box::new(decision),
@@ -191,7 +189,14 @@ fn substitute_second_from_first(
 fn an_exact_hit_admits_its_consumers_as_a_fresh_result_would_and_resumes_settled() {
     let project = project();
     let (payload, sound) = {
-        let _hooked = Hooked::with(Box::new(substitute_second_from_first));
+        let _hooked = Hooked::with(Box::new(|plan, content, registry| {
+            substitute_second_from_first(
+                plan,
+                content,
+                registry,
+                OutcomeSelectionEvidence::Exit { exit_code: 1 },
+            )
+        }));
         awaken(project.path(), REUSED).expect("the reused run executes")
     };
     assert!(sound, "{payload:?}");
@@ -236,5 +241,64 @@ fn an_exact_miss_runs_physically_records_why_and_resumes_settled() {
             reason: MissReason::WeakRuntimeIdentity
         }));
     let (resumed, _) = resume(project.path()).expect("the missed branch is settled");
+    assert_eq!(leaves(&resumed), leaves(&payload));
+}
+
+/// [`REUSED`] with value-selected gates: each writes a `fail` verdict and
+/// exits 0.
+fn value_reused() -> String {
+    let verdict = r#"printf '{\"pass\":false}' > out/verdict.json"#;
+    REUSED
+        .replace(
+            "printf found > out/report; exit 1",
+            &format!("printf found > out/report; {verdict}"),
+        )
+        .replace(
+            "slots.report = { path = \"/out/report\", kind = \"file\" }\noutcomes.fail = { exit = 1 }\noutcomes.pass = { exit = 0 }",
+            "slots.report = { path = \"/out/report\", kind = \"file\" }\nslots.verdict = { path = \"/out/verdict.json\", kind = \"json\", shape = { type = \"object\", fields = { pass = { type = \"boolean\" } } } }\noutcomes.fail = { value = \"verdict.pass\", eq = false }\noutcomes.pass = { value = \"verdict.pass\", eq = true }",
+        )
+}
+
+/// A value-gate hit lends its label set with value evidence, admits its
+/// consumers as a fresh result would, and resumes settled.
+#[test]
+fn a_value_gate_hit_admits_its_consumers_as_a_fresh_result_would_and_resumes_settled() {
+    let text = value_reused();
+    assert_eq!(
+        text.matches("value = \"verdict.pass\"").count(),
+        4,
+        "{text}"
+    );
+    let project = project();
+    let (payload, sound) = {
+        let _hooked = Hooked::with(Box::new(|plan, content, registry| {
+            substitute_second_from_first(plan, content, registry, OutcomeSelectionEvidence::Value)
+        }));
+        awaken(project.path(), &text).expect("the reused run executes")
+    };
+    assert!(sound, "{payload:?}");
+    for summon in ["first", "second", "fresh", "reused"] {
+        assert_eq!(attempted(&payload, summon), ["resolved"], "{summon}");
+    }
+    let second = payload
+        .visits
+        .iter()
+        .find(|visit| visit.summon == "second")
+        .unwrap();
+    assert!(!second.attempted, "a substitution runs no process");
+    let substituted = recorded(project.path(), RecordKind::ActivationResolution, |bytes| {
+        ActivationResolutionFacts::decode(bytes).unwrap()
+    });
+    assert_eq!(
+        substituted
+            .iter()
+            .filter(|facts| facts.outcome_selection() == Some(OutcomeSelectionEvidence::Value))
+            .count(),
+        2,
+        "first's own resolution and second's substitution: {substituted:?}"
+    );
+
+    let (resumed, _) = resume(project.path()).expect("the substituted branch is settled");
+    assert!(resumed.resume.as_ref().unwrap().no_work);
     assert_eq!(leaves(&resumed), leaves(&payload));
 }

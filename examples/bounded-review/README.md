@@ -14,17 +14,12 @@ needs one, the condition under which it runs:
   afterwards. `max_visits` comes from the invocation's `max_rounds`.
 - `summarize` and `check` both read the visit's notes, so they run in
   parallel; `decide` reads both, so it waits for both.
-- `decide` is the gate. It answers `revise` or `done` with an outcome label,
-  and writes its assessment either way.
+- `decide` is the gate. It writes a JSON assessment, and its outcome label,
+  `revise` or `done`, is selected from the assessment's `verdict`.
 - `fold` runs only on `revise`, and only when another visit can follow: its
   output feeds nothing but the next visit, so it is *continuation-only*.
 - `report` is the loop's exit. It runs on `done`, or on the loop's
   `Exhaustion` when the last round still said `revise`.
-
-The plan's specimen selects `decide`'s label from `assessment.verdict` with a
-value selector. The runtime does not run value selectors yet, so this
-example's `decide` claims exit codes for its labels instead (`done` is exit 0,
-`revise` exit 10). The control flow is the specimen's.
 
 Run it from this directory with the built `giwri` binary and the normal
 sandbox:
