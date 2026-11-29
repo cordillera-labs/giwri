@@ -25,16 +25,21 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
   - *GatherPopulation schema 2* (item 2.3). Specify it in `docs/gather-population-record-encoding.md` with schema 1 kept frozen and readable, then add its record round trip and owner placement across sibling resumes (the item 1.3 remainder).
   - *Fixture 16* (item 1.1): the Expansion/Gather fixture, as a real-binary test.
   - *Runtime population ceiling* (item 5.5): validation bounds an expansion's declared population, but the 1,000-member population must also be enforced when a population is materialized.
-  - The `examples/feature-loop` fan-out restoration is tracked separately, under "Examples waiting on 0.6 runtime features".
+  - The `examples/feature-loop` fan-out restoration is tracked separately, under "`feature-loop` fan-out waiting on runtime Expansion/Gather".
 - **Why deferred:** The plan's §13 makes runtime Expansion/Gather a non-goal ("only its contract and authored surface are in scope"); each of these needs the runtime that materializes populations.
 - **Status:** Pending
 
-## Examples waiting on 0.6 runtime features (2026-11-27)
+## Stdout JSON slots record an undecodable `WakingResult` (2026-11-29)
+- **Deferred from:** `agent-plans/2026-11-29-value-selector-outcomes-runtime.md` item 1.8, case (b) (a stdout-selected value outcome; the stdout-selected part of fixture 11 in `agent-plans/2026-11-07-consumer-declared-admission.md`).
+- **What remains:** A Summon whose stdout is a semantic `json` slot (`{ stream = "stdout", kind = "json", ... }`) resolves, and its `WakingResult` records the stdout stream's `head` as the slot's `json-value:` digest, but `StreamFact::decode` (`crates/giwri-engine/src/exec_records/stdio.rs`, `optional_stream_digest`) accepts only `file-content:` and, for a semantic stream, `collection-value:`. The CLI driver then panics decoding the governing result (`consumer.rs`, "a WakingResult's own canonical bytes decode"). This happens with or without an outcome contract, so it predates value selectors. Fix: decide whether a semantic stream's `head` may be a `json-value:` digest (an additive decode acceptance of what the encoder already writes) or the encoder must record something else; then add the real-binary stdout-selected test.
+- **Why deferred:** It changes what a persisted `WakingResult` decoder accepts, which the plan excludes and needs an owner decision.
+- **Status:** Pending
+
+## `feature-loop` fan-out waiting on runtime Expansion/Gather (2026-11-27)
 - **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` item 8.2; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-27 phase 8 entry).
 - **What remains:**
-  - *Value selectors.* `examples/bounded-review` (§2.2) and `examples/feature-loop` (§2.3) claim exit codes for their gate labels (`outcomes.done = { exit = 0 }`, `outcomes.revise = { exit = 10 }`), because `giwri awaken` refuses value-selector outcome contracts. When it runs them, select the labels from the gates' JSON verdicts as the specimens do, and drop the examples' notes about it.
-  - *Fan-out.* `examples/feature-loop` reviews with a static group (`review_api`, `review_core`, group `code_reviews`) where §2.3 has `split`, the `code_reviews` Expansion and the `code_review_results` Gather. Restore them when runtime Expansion/Gather lands.
-- **Why deferred:** Both are runtime features outside phase 8; the examples keep the specimens' control flow without them.
+  - `examples/feature-loop` reviews with a static group (`review_api`, `review_core`, group `code_reviews`) where §2.3 has `split`, the `code_reviews` Expansion and the `code_review_results` Gather. Restore them when runtime Expansion/Gather lands.
+- **Why deferred:** Runtime Expansion/Gather is outside phase 8; the example keeps the specimen's control flow without it. (The value-selector half of this entry was closed by `agent-plans/2026-11-29-value-selector-outcomes-runtime.md`: both examples select their gate labels from JSON verdicts again.)
 - **Status:** Pending
 
 ## `--events` and a GraphInstance handle for 0.6 runs (2026-11-27)

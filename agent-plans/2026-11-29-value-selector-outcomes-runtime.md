@@ -1,7 +1,7 @@
 # Plan: Value-selector outcome contracts on the 0.6 runtime
 
 **Date:** 2026-11-29
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** `giwri awaken` and `giwri resume` run a gate whose outcome labels come from a JSON value it produced (`outcomes.<label> = { value = "<slot>.<field…>", <comparison> }`) as well as one whose labels come from its exit code. One outcome contract and one classifier serve both selector families: the live Waking, exact-reuse eligibility, and the reuse key all read the same contract. A value-selected resolution is recorded in the existing `ActivationResolution` schema 4, with `outcome_selection = { kind = "value" }`. Admission, recovery and `why`/`report` already read only the recorded label set, so they do not change. The shipped examples `bounded-review` and `feature-loop` go back to the specimens' JSON verdicts.
 **Consumes:** the classifier policy in `docs/conditional-admission-record-freeze.md:25-48` and `docs/conditional-outcomes-and-causal-eligibility.md:28-35`; the authored rules in `docs/authored-surface-schema.md:452-458`; plan `2026-11-07-consumer-declared-admission.md` §4.2 (`:595-607`), the specimens §2.2 (`:166-169`) and §2.3 (`:279-282`, `:367-370`, `:391-394`), and fixture 11 (`:1493-1500`); the exact-reuse decisions in `2026-11-08-consumer-admission-decision-log.md:593-600`; the reference classifier `spikes/admission-model/src/classification.rs:71-166`.
 **Unblocks:** the value-selector half of the `DEFERRED.md` entry "Examples waiting on 0.6 runtime features" (`DEFERRED.md:32-38`); the stdout-selected part of fixture 11 (plan `:1336`); closing the open-question row at plan `:1824`.
@@ -65,7 +65,9 @@ For a gate whose outcomes all use `value` selectors:
 - `CANONICAL_RECORD_SCHEMA`, normalization, `RitualRevision` identity: unchanged.
 - **Reuse key: content changes, layout does not.** A value-classified Activation's `outcomes` key member needs a value-selector spelling (Owner decision 1). Unclassified and exit-classified keys stay byte-identical, so `REUSE_KEY_LAYOUT` stays 3, by the same reasoning as decision log `:595`. A value-gated key has never existed, because awaken refused value gates.
 
-## 3. Owner decisions needed
+## 3. Owner decisions
+
+**Owner answers (2026-11-29, "Execute it"):** all three recommendations below are approved as written. (1) The reuse key spells a value selector as `{label: {"comparison": <normalization's exact_comparison_record>, "slots": [...], "value": "<slot>.<field…>"}}`, reusing normalization's encoder; the exit spelling is unchanged and `REUSE_KEY_LAYOUT` stays 3. (2) Value-selection evidence is `{"kind":"value"}` with no stored copy of the compared value; no schema bump. (3) Reuse lookup keeps today's check order (classification before residency); a value-selected source whose verdict JSON is no longer resident is `source_absent`.
 
 1. **How the reuse key spells a value selector.** Recommendation: `{label: {"comparison": <comparison record>, "slots": [sorted outcome-specific slots], "value": "<slot>.<field…>"}}`.
    - The comparison record is built by the normalization's own `exact_comparison_record` (`crates/giwri-ritual/src/condition_normalization.rs:15-44`), made `pub` and called from the key, not re-encoded.
@@ -101,7 +103,7 @@ For a gate whose outcomes all use `value` selectors:
 
 ### Phase 1 — Tests first (red)
 
-- [ ] 1.1 **Classifier unit tests** (`crates/giwri-engine/src/admission_conformance/consumer_outcome_set_classification.rs`). Value family:
+- [x] 1.1 **Classifier unit tests** (`crates/giwri-engine/src/admission_conformance/consumer_outcome_set_classification.rs`). Value family:
   - no match → `resolved`, `[]`, `Value` evidence;
   - one match;
   - overlap → union of labels and slots;
@@ -114,28 +116,28 @@ For a gate whose outcomes all use `value` selectors:
   - `DuplicateObservation` still refused.
   
   The existing exit-family tests stay unchanged and green. The test pinning `NonExitSelector` (`:198-199`) is replaced.
-- [ ] 1.2 **Reference-model agreement** (new `crates/giwri-engine/src/admission_conformance/consumer_value_outcome_reference.rs`). Port every case of `spikes/admission-model/tests/outcome_classification.rs:45-180` that the production surface can express, with the same inputs. Assert the same disposition, detail, labels and exposed slots. For `compatible_reuse`, assert that reuse is not allowed across a renamed label or a forged label set, and that canonical reordering is allowed. Cases the surface refuses statically (`selector_cannot_depend_on_outcome_specific_slot`) are asserted against `validate_consumer_gate`.
-- [ ] 1.3 **`OutcomeContract` and reuse-key tests** (`activation.rs` and `reuse_key.rs` tests):
+- [x] 1.2 **Reference-model agreement** (new `crates/giwri-engine/src/admission_conformance/consumer_value_outcome_reference.rs`). Port every case of `spikes/admission-model/tests/outcome_classification.rs:45-180` that the production surface can express, with the same inputs. Assert the same disposition, detail, labels and exposed slots. For `compatible_reuse`, assert that reuse is not allowed across a renamed label or a forged label set, and that canonical reordering is allowed. Cases the surface refuses statically (`selector_cannot_depend_on_outcome_specific_slot`) are asserted against `validate_consumer_gate`.
+- [x] 1.3 **`OutcomeContract` and reuse-key tests** (`activation.rs` and `reuse_key.rs` tests):
   - `new` accepts a value contract;
   - `select` for both families;
   - the canonical bytes of a value contract's `outcomes` member are pinned;
   - the existing exit-classified and unclassified key digests are pinned unchanged;
   - two value contracts that differ only in comparison, operand, path or outcome-specific slots give different keys;
   - authoring order does not change the key.
-- [ ] 1.4 **Waking tests** (`waking.rs` tests). A value-gated plan runs, and its schema-4 `ActivationResolution` decodes with `outcomes` and `Value` evidence. `record_terminal`'s group check accepts it. Replace `a_non_exit_selector_is_refused_before_any_process_runs` (`:6397-6414`) with this test. A value gate's nonzero exit records `execution_failed` and no resolution.
-- [ ] 1.5 **Reuse engine tests** (`reuse_lookup.rs`, `reuse_decision.rs`):
+- [x] 1.4 **Waking tests** (`waking.rs` tests). A value-gated plan runs, and its schema-4 `ActivationResolution` decodes with `outcomes` and `Value` evidence. `record_terminal`'s group check accepts it. Replace `a_non_exit_selector_is_refused_before_any_process_runs` (`:6397-6414`) with this test. A value gate's nonzero exit records `execution_failed` and no resolution.
+- [x] 1.5 **Reuse engine tests** (`reuse_lookup.rs`, `reuse_decision.rs`):
   - a value-classified source is found and lends its labels with `Value` evidence;
   - a source whose recorded labels the requesting contract does not reproduce is skipped (`no_source`);
   - a source with different resolved slots is skipped;
   - a non-resident source value → `source_absent` (Owner decision 3);
   - two sources with equal values but different evidence count as two witnesses;
   - the substituted resolution is schema 4 with the source's labels and `Value` evidence.
-- [ ] 1.6 **Shared projection and comparison regression** (`observed_condition.rs` tests): the existing `when` value-test cases pass through `ValueComparison::accepts` and the shared projection helper.
-- [ ] 1.7 **CLI in-process tests** (`crates/giwri-cli/src/awaken_command/consumer/`):
+- [x] 1.6 **Shared projection and comparison regression** (`observed_condition.rs` tests): the existing `when` value-test cases pass through `ValueComparison::accepts` and the shared projection helper.
+- [x] 1.7 **CLI in-process tests** (`crates/giwri-cli/src/awaken_command/consumer/`):
   - `condition_tests.rs:55-66`: the fixture goes back to `value` selectors, the comment "Value-selected outcomes are not executed yet" is removed, and its assertions are unchanged.
   - `reuse_tests.rs`: through the `record_substitution` seam, a value-gate hit admits its consumers the way a fresh result would, and the branch resumes settled.
   - `resume_tests.rs`: an interrupted value gate is relaunched once on `resume` and classified from its own new verdict. A resume of the settled child does no work.
-- [ ] 1.8 **Real-binary tests** (new `crates/giwri-cli/tests/consumer_value_outcome_execution.rs`, with fixtures under `tests/fixtures/`):
+- [ ] 1.8 **Real-binary tests** _(deferred: case (b) only; every other case is done)_ (new `crates/giwri-cli/tests/consumer_value_outcome_execution.rs`, with fixtures under `tests/fixtures/`):
   - (a) a file JSON verdict routes the `when` consumers of the selected label only;
   - (b) a **stdout** JSON slot selects the outcome (fixture 11, "a stdout-selected outcome");
   - (c) two value labels co-hold, and each consumer is admitted exactly once;
@@ -146,7 +148,7 @@ For a gate whose outcomes all use `value` selectors:
   - (h) a matching label's outcome-specific slot is missing → `contract_failed`;
   - (i) `reuse = "exact"` on a value gate runs, and its `ReuseDecision` records a key and the `weak_runtime_identity` miss (decision log `:599`);
   - (j) `giwri resume` of the settled run reports no work, and `giwri why activation` on the gate prints its recorded label set.
-- [ ] 1.9 **The shipped examples, as tests** (`crates/giwri-cli/tests/bounded_review_execution.rs`, `feature_loop_execution.rs`, `feature_loop_overlay.rs`):
+- [x] 1.9 **The shipped examples, as tests** (`crates/giwri-cli/tests/bounded_review_execution.rs`, `feature_loop_execution.rs`, `feature_loop_overlay.rs`):
   - assert that each value gate's resolutions carry `Value` evidence and the scripted labels: `decide`; `plan_check`, `review_api`, `review_core` and `review`;
   - update any pinned slot or target names (for example `notes.md` → `notes.json`);
   - assert that the walkthrough leaves and visit counts are unchanged.
@@ -155,29 +157,29 @@ For a gate whose outcomes all use `value` selectors:
 
 ### Phase 2 — One contract, one classifier
 
-- [ ] 2.1 Make `OutcomeContract` family neutral (§4): an infallible `new`, `select`, `selector_sources`. Delete `OutcomeSetExitError::NonExitSelector`, its `Display` arm and its test.
-- [ ] 2.2 Replace `classify_exit_outcome_set` with `classify_outcome_set` and rename `OutcomeSetExitClassification`/`OutcomeSetExitError` to match. Update `lib.rs` re-exports and every caller.
-- [ ] 2.3 Make the projection helper shared. Delete `observed_condition::compares` in favour of `ValueComparison::accepts`.
+- [x] 2.1 Make `OutcomeContract` family neutral (§4): an infallible `new`, `select`, `selector_sources`. Delete `OutcomeSetExitError::NonExitSelector`, its `Display` arm and its test.
+- [x] 2.2 Replace `classify_exit_outcome_set` with `classify_outcome_set` and rename `OutcomeSetExitClassification`/`OutcomeSetExitError` to match. Update `lib.rs` re-exports and every caller.
+- [x] 2.3 Make the projection helper shared. Delete `observed_condition::compares` in favour of `ValueComparison::accepts`.
 
 ### Phase 3 — Live classification and recording
 
-- [ ] 3.1 In `waking.rs`, load the JSON of satisfied selector-source candidates and classify through `classify_outcome_set`. Record the result with `with_outcome_set(set, evidence)`.
-- [ ] 3.2 Replace `ActivationResolution::with_exit_outcome_set` with `with_outcome_set(set, OutcomeSelectionEvidence)` at every caller.
-- [ ] 3.3 In `consumer.rs:1119-1123`, drop the `.refused_at` around `OutcomeContract::new`.
+- [x] 3.1 In `waking.rs`, load the JSON of satisfied selector-source candidates and classify through `classify_outcome_set`. Record the result with `with_outcome_set(set, evidence)`.
+- [x] 3.2 Replace `ActivationResolution::with_exit_outcome_set` with `with_outcome_set(set, OutcomeSelectionEvidence)` at every caller.
+- [x] 3.3 In `consumer.rs:1119-1123`, drop the `.refused_at` around `OutcomeContract::new`.
 
 ### Phase 4 — Exact reuse
 
-- [ ] 4.1 Reuse key: add the value spelling decided in Owner decision 1. Make `exact_comparison_record` `pub` and add `Display for OutputPath`, which the normalization then also uses.
-- [ ] 4.2 Reuse lookup: generalize `Classification`; make `reproduced` re-derive value evidence through `OutcomeContract::select`, reading source values with the trusted content-store load; apply the residency rule from Owner decision 3; make substitution lend the evidence it found.
+- [x] 4.1 Reuse key: add the value spelling decided in Owner decision 1. Make `exact_comparison_record` `pub` and add `Display for OutputPath`, which the normalization then also uses.
+- [x] 4.2 Reuse lookup: generalize `Classification`; make `reproduced` re-derive value evidence through `OutcomeContract::select`, reading source values with the trusted content-store load; apply the residency rule from Owner decision 3; make substitution lend the evidence it found.
 
 ### Phase 5 — Static model check (no code change expected)
 
-- [ ] 5.1 Confirm that `command_failure_dispositions` (`consumer_cohort.rs:244-260`), the result alphabet (`admission_results.rs:356-410`) and the reference-model conformance suite still pass unchanged. A divergence here is a finding: stop and report it. Do not adjust anything to absorb it.
+- [x] 5.1 Confirm that `command_failure_dispositions` (`consumer_cohort.rs:244-260`), the result alphabet (`admission_results.rs:356-410`) and the reference-model conformance suite still pass unchanged. A divergence here is a finding: stop and report it. Do not adjust anything to absorb it.
 
 ### Phase 6 — Examples back to JSON verdicts
 
-- [ ] 6.1 `examples/bounded-review/ritual.toml:63-77`: `decide` writes its assessment and exits 0. Change `outcomes.revise`/`outcomes.done` to `{ value = "assessment.verdict", eq = … }` as in §2.2. Remove the comment at `:63-65`. In `README.md:24-27`, remove the paragraph about claiming exit codes.
-- [ ] 6.2 `examples/feature-loop/ritual.toml`:
+- [x] 6.1 `examples/bounded-review/ritual.toml:63-77`: `decide` writes its assessment and exits 0. Change `outcomes.revise`/`outcomes.done` to `{ value = "assessment.verdict", eq = … }` as in §2.2. Remove the comment at `:63-65`. In `README.md:24-27`, remove the paragraph about claiming exit codes.
+- [x] 6.2 `examples/feature-loop/ritual.toml`:
   - `plan_check` gains `slots.verdict` (`{ ready: boolean }`) and `ready`/`revise` value selectors (`:84-91`, §2.3 `:279-282`);
   - `review_api` and `review_core` write `notes.json` (`{ approve: boolean }`) with `approve`/`changes` value selectors (`:156-174`, §2.3 `:367-370`);
   - `review`'s inputs read the `.json` notes;
@@ -185,14 +187,14 @@ For a gate whose outcomes all use `value` selectors:
   - all scripted gates exit 0, and the test suites keep their exit selectors, as in the specimen.
   
   In `README.md:28-30`, remove the "Value selectors" note and keep the fan-out note.
-- [ ] 6.3 Run both example walkthroughs from their READMEs with the release binary. Update any printed outcome lines that changed.
+- [x] 6.3 Run both example walkthroughs from their READMEs with the release binary. Update any printed outcome lines that changed.
 
 ### Phase 7 — Documentation
 
-- [ ] 7.1 `docs/authored-surface-schema.md`: remove "value-selector outcome contracts" from the refusal list (`:22`); remove the examples' exit-code workaround sentence (`:25`); replace `:460` with the runtime statement (both families classify, value selection is recorded as `{kind = "value"}`, reuse re-derives it).
-- [ ] 7.2 `docs/conditional-admission-record-freeze.md:222`: note on the "Selector classification" row the real-binary tests from 1.8 that now prove the value half.
-- [ ] 7.3 `DEFERRED.md:32-38`: remove the *Value selectors* bullet. Keep the *Fan-out* bullet. Retitle and reword the entry so it tracks only the fan-out.
-- [ ] 7.4 Decision log (`agent-plans/2026-11-08-consumer-admission-decision-log.md`): add an entry recording the owner answers from §3, the record/identity statement from §2, and the closure of plan `:1824`. In the consumer-admission plan, update the progress notes at `:1336` (the stdout-selected part of fixture 11 is done) and `:1433`, and mark the row at `:1824` resolved.
+- [x] 7.1 `docs/authored-surface-schema.md`: remove "value-selector outcome contracts" from the refusal list (`:22`); remove the examples' exit-code workaround sentence (`:25`); replace `:460` with the runtime statement (both families classify, value selection is recorded as `{kind = "value"}`, reuse re-derives it).
+- [x] 7.2 `docs/conditional-admission-record-freeze.md:222`: note on the "Selector classification" row the real-binary tests from 1.8 that now prove the value half.
+- [x] 7.3 `DEFERRED.md:32-38`: remove the *Value selectors* bullet. Keep the *Fan-out* bullet. Retitle and reword the entry so it tracks only the fan-out.
+- [x] 7.4 Decision log (`agent-plans/2026-11-08-consumer-admission-decision-log.md`): add an entry recording the owner answers from §3, the record/identity statement from §2, and the closure of plan `:1824`. In the consumer-admission plan, update the progress notes at `:1336` (the stdout-selected part of fixture 11 is done) and `:1433`, and mark the row at `:1824` resolved.
 
 ### Phase 8 — Validation
 

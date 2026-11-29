@@ -219,7 +219,7 @@ frozen, require:
 | --- | --- |
 | Member co-labels | 0/1/multiple matching labels count one member, under threshold, stop and reduced settlement interleavings |
 | Mixed join | 0/1/2 mapped members + independent ordinary branch, selected/excluded permutations, pending/failed selected member, recurrence boundary |
-| Selector classification | overlapping/empty, missing common/selected slots, exit 0/unclaimed nonzero/claimed nonzero, incompatible reuse contract |
+| Selector classification | overlapping/empty, missing common/selected slots, exit 0/unclaimed nonzero/claimed nonzero, incompatible reuse contract. The value half is proved on the real binary by `crates/giwri-cli/tests/consumer_value_outcome_execution.rs` (file verdicts, co-holding labels, the empty set, adapter refusal, missing slots, nonzero exit, exact reuse, settled resume) and against the reference model by `giwri-engine` `admission_conformance/consumer_value_outcome_reference.rs` |
 | Negative eligibility | forged boolean, mismatched classifier visit, absent fact, changed classifier result, and substituted stale producer are refused |
 | Record atomicity | crash before/after CAS Preserve, before/after registry admission; no partial authoritative admission |
 | Lineage isolation | two sibling resumes with different classifier results, same visit ordinal and even equal payload digest never borrow the other's proof |
