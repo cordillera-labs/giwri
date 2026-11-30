@@ -425,14 +425,50 @@ mod tests {
                 let stopped = arbiter.stop(&key, fates).unwrap();
                 (admitting.join().unwrap().unwrap(), stopped)
             });
-            assert_eq!(stopped.len(), 1, "a launched member is stopped either way");
-            match admitted {
-                WakingAdmission::Admitted(()) => assert!(request.is_requested()),
-                WakingAdmission::Stopped(fate) => {
-                    assert_eq!(fate, stopped[0].1);
-                    assert!(!request.is_requested());
-                }
+            one_order_held(&admitted, &stopped, &request);
+        }
+    }
+
+    /// What either serialization of a stop and an admission leaves behind.
+    /// The race above cannot choose which order it gets, so the serial test
+    /// below drives both through this same check.
+    fn one_order_held(
+        admitted: &WakingAdmission<()>,
+        stopped: &[(RecordId, RecordId)],
+        request: &StopRequest,
+    ) {
+        assert_eq!(stopped.len(), 1, "a launched member is stopped either way");
+        match admitted {
+            WakingAdmission::Admitted(()) => assert!(request.is_requested()),
+            WakingAdmission::Stopped(fate) => {
+                assert_eq!(*fate, stopped[0].1);
+                assert!(!request.is_requested());
             }
+        }
+    }
+
+    #[test]
+    fn both_serial_orders_satisfy_the_race_check() {
+        for stop_first in [false, true] {
+            let arbiter = GroupArbiter::new();
+            let key = key();
+            let racer = member();
+            arbiter.dispatched(&key, racer);
+            let request = StopRequest::new();
+            let admit = || {
+                arbiter
+                    .admit_waking(&key, racer, &request, || Ok::<_, ()>(()))
+                    .unwrap()
+            };
+            let (admitted, stopped) = if stop_first {
+                let stopped = arbiter.stop(&key, fates).unwrap();
+                (admit(), stopped)
+            } else {
+                let admitted = admit();
+                (admitted, arbiter.stop(&key, fates).unwrap())
+            };
+            assert_eq!(matches!(admitted, WakingAdmission::Stopped(_)), stop_first);
+            one_order_held(&admitted, &stopped, &request);
         }
     }
 
