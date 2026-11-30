@@ -366,9 +366,10 @@ jobs:
     # Failed preflight or real smoke tests withhold the expensive desktop
     # build and dependency installation; docs-only skips desktop as before.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
-    # Stands in for a desktop capability label: the job needs the WebKitGTK
-    # development libraries, and a runner without them fails the gate.
-    runs-on: [self-hosted, linux, kernel-sandbox]
+    # The job needs the Tauri / WebKitGTK build libraries. Runners that carry
+    # them advertise `tauri-build`, checked when the runner image is built
+    # (cordillera-labs/setup-scripts ci-runner/README.md).
+    runs-on: [self-hosted, linux, tauri-build]
     steps:
       - uses: actions/checkout@v7
       - name: Node for the desktop application
