@@ -42,8 +42,9 @@ jobs:
   screenshot:
     name: native-tauri-screenshot
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
-    # As for the CI desktop job: stands in for a desktop capability label.
-    runs-on: [self-hosted, linux, kernel-sandbox]
+    # As for the CI desktop job. The capture runs the app under Xvfb, which
+    # tauri-build includes (setup-scripts, ci-runner/README.md).
+    runs-on: [self-hosted, linux, tauri-build]
     env:
       # Secrets cannot be referenced directly from a step-level `if`; expose
       # only presence/value to this same-repository job and gate on env below.

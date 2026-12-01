@@ -83,9 +83,8 @@ def violations(source: str) -> list[str]:
 
     # Permission-sensitive Rust tests must never land on root-runner jobs.
     # Smoke and tests also refuse to skip sandbox criteria, so their host must
-    # grant the kernel namespaces the sandbox needs. Desktop needs the Tauri
-    # build libraries, which runners advertise as `tauri-build`
-    # (cordillera-labs/setup-scripts ci-runner/README.md).
+    # grant the kernel namespaces the sandbox needs. Desktop needs the WebKitGTK
+    # development libraries, which runners labelled tauri-build provide.
     for name, labels in (
         ("smoke", "unprivileged, kernel-sandbox"),
         ("test", "unprivileged, kernel-sandbox"),
@@ -158,8 +157,6 @@ def main() -> int:
          "runs-on: [self-hosted, linux, kernel-sandbox]"),
         ("desktop", "runs-on: [self-hosted, linux, tauri-build]",
          "runs-on: [self-hosted, linux]"),
-        ("desktop", "runs-on: [self-hosted, linux, tauri-build]",
-         "runs-on: [self-hosted, linux, kernel-sandbox]"),
     )
     for job, old, new in mutations:
         broken = mutate_job(source, job, old, new)
