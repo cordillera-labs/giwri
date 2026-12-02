@@ -252,7 +252,16 @@ anything else.** A resolved Runtime realization
 ([`runtime-environment-and-secret-semantics.md`](runtime-environment-and-secret-semantics.md))
 states where its executable userspace is held on this executor and where the
 realized process sees it, and the sandbox specification carries that statement
-verbatim. A provider whose userspace *is* a root filesystem states one projection
+verbatim. "Where it is held" is a pathname the separately executed helper resolves
+for itself, so it must be one that means the same thing there: the engine's
+caches beneath an anchored project are rooted at that anchor's
+`/proc/self/fd/<n>` name, which resolves against the helper's own descriptor
+table, and the OCI provider therefore states the kernel's current name for the
+root it walked to (no-follow beneath the engine-composed remainder), confirmed to
+still resolve to that directory. The specification refuses any host path beneath
+`/proc/self` or `/proc/thread-self` before anything is launched. The helper
+resolving that name again is the same point-in-time binding every other source
+path it is given has. A provider whose userspace *is* a root filesystem states one projection
 at `/`; because the sandbox root is the engine-owned tmpfs the pivot is performed
 from, that form cannot be mounted there and is projected instead as the tree's own
 top-level entries — `/bin`, `/etc`, `/lib`, `/usr` — each bound read-only, with a

@@ -819,6 +819,14 @@ impl ProjectAnchor {
     /// not a name to *record*: [`Self::path`] is what an operator spelled and
     /// what a durable record or a refusal should say, because a record naming a
     /// file descriptor of a process that has since exited explains nothing.
+    ///
+    /// Nor is it a name to hand to another *program*. Every path derived from
+    /// it — the materialization cache's, the runtime cache's — inherits the
+    /// `/proc/self` prefix, and a separately executed program resolves that
+    /// against its own descriptor table. The sandbox helper is the standing
+    /// case: a runtime root it is told to project must be named by
+    /// [`giwri_threshold::anchored_walk::Directory::exported_path`] instead,
+    /// and `SandboxSpec::validate` refuses a `/proc/self` name outright.
     #[must_use]
     pub fn descriptor_path(&self) -> PathBuf {
         self.held.descriptor_path()

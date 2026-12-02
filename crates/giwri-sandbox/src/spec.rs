@@ -1313,6 +1313,13 @@ fn refused(detail: impl Into<String>) -> SandboxError {
 /// Every path crossing the boundary must be absolute — the helper's working
 /// directory is its own business — and nameable, because the request encoding
 /// is text and a path that cannot be spelled cannot be authorized.
+///
+/// And it must mean the same thing on the far side. The helper is a separately
+/// executed program, so a name beneath `/proc/self` or `/proc/thread-self` —
+/// a held descriptor's `/proc/self/fd/<n>` is the standing case — is resolved
+/// against the *helper's* descriptor table, where it names nothing or
+/// something else entirely. Refusing it here says so before anything is
+/// launched, rather than as a setup failure deep inside root construction.
 fn absolute_utf8<'path>(path: &'path Path, subject: &str) -> Result<&'path str, SandboxError> {
     let Some(spelled) = path.to_str() else {
         return Err(refused(format!(
@@ -1321,6 +1328,15 @@ fn absolute_utf8<'path>(path: &'path Path, subject: &str) -> Result<&'path str, 
     };
     if !path.is_absolute() {
         return Err(refused(format!("{subject} is relative: {spelled}")));
+    }
+    if ["/proc/self", "/proc/thread-self"]
+        .iter()
+        .any(|own| path.starts_with(own))
+    {
+        return Err(refused(format!(
+            "{subject} names this process's own descriptor table, which the separately \
+             executed sandbox helper would resolve against its own: {spelled}"
+        )));
     }
     Ok(spelled)
 }
@@ -1594,6 +1610,43 @@ mod tests {
         assert_eq!(
             refusal(&routed_error),
             "an output routing is relative: err.log"
+        );
+    }
+
+    /// A name that resolves through this process's descriptor table means
+    /// something else in the separately executed helper, so it is refused
+    /// wherever a host path crosses — the runtime projection source an
+    /// anchored project's cache once handed over is the standing case.
+    #[test]
+    fn a_path_through_this_processs_own_descriptors_cannot_cross_the_boundary() {
+        let descriptor = "/proc/self/fd/3/.giwri/runtime/roots/sha256-00";
+        let projected = spec().projecting(vec![RuntimeProjection::new(
+            PathBuf::from(descriptor),
+            PathBuf::from("/"),
+        )]);
+        assert_eq!(
+            refusal(&projected),
+            format!(
+                "the runtime projection at / names this process's own descriptor table, which \
+                 the separately executed sandbox helper would resolve against its own: \
+                 {descriptor}"
+            )
+        );
+        let scope = spec().granting(vec![ScopeGrant::new(
+            view_path("/app"),
+            PathBuf::from("/proc/thread-self/fd/4/view"),
+            Writability::ReadOnly,
+        )]);
+        assert!(refusal(&scope).starts_with("/app names this process's own descriptor table"));
+        let unrelated = spec().granting(vec![ScopeGrant::new(
+            view_path("/app"),
+            PathBuf::from("/proc/selfish/view"),
+            Writability::ReadOnly,
+        )]);
+        assert_eq!(
+            unrelated.validate(),
+            Ok(()),
+            "only the process's own names are refused"
         );
     }
 

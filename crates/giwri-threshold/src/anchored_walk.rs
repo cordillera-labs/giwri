@@ -582,9 +582,52 @@ impl Directory {
     /// `exec` — the descriptor is inherited across the first and `FD_CLOEXEC`
     /// only acts on the second, so the name still resolves at the moment the
     /// child uses it however the descriptor is flagged.
+    ///
+    /// After `exec` it means nothing of the kind. `/proc/self` is resolved
+    /// against the *reading* process's descriptor table, so a program that
+    /// reads this name — from an argument, a request, a file — resolves it
+    /// against whatever that program has open at the same number: usually
+    /// nothing, sometimes a pipe, never this directory. A name that will be
+    /// read by another program is [`Self::exported_path`]'s, not this.
     #[must_use]
     pub fn descriptor_path(&self) -> PathBuf {
         PathBuf::from(format!("/proc/self/fd/{}", self.held.as_raw_fd()))
+    }
+
+    /// An ordinary absolute pathname that resolves, now, to this very
+    /// directory — for handing to a separately executed program, which
+    /// [`Self::descriptor_path`] cannot be handed to.
+    ///
+    /// The name is the kernel's own current name for the held descriptor, so
+    /// it is not the spelling anything was opened by and cannot have been
+    /// redirected before this was asked: it is where the held directory *is*.
+    /// It is then confirmed by [`Self::still_names`], which refuses a directory
+    /// that has been removed (the kernel names it with a ` (deleted)` suffix
+    /// that resolves to nothing, or to a stranger) and one whose name was taken
+    /// over between the two reads.
+    ///
+    /// That is the strongest a pathname can be, and it is weaker than a
+    /// descriptor in exactly the way [`Self::still_names`] states: the program
+    /// that receives it resolves it again, and a rename after this returns is
+    /// not seen here. A crossing that can carry the descriptor itself should.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal of the read, and an
+    /// `InvalidData` refusal when the kernel's name for the directory is not an
+    /// absolute pathname that still resolves to it.
+    pub fn exported_path(&self) -> io::Result<PathBuf> {
+        let named = std::fs::read_link(self.descriptor_path())?;
+        if named.is_absolute() && self.still_names(&named) {
+            return Ok(named);
+        }
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "the held directory is no longer reachable by the name the kernel gives it ({})",
+                named.display()
+            ),
+        ))
     }
 
     /// What is at `name` inside this directory, without following a link there.
@@ -1517,6 +1560,17 @@ impl AnchoredDirectory {
         Ok(self.last())
     }
 
+    /// [`Directory::exported_path`] of the held leaf, after the chain above it
+    /// has been re-verified: the name a separately executed program can be
+    /// handed for the directory this walk reached.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::proven`] and [`Directory::exported_path`].
+    pub fn exported_path(&self) -> io::Result<PathBuf> {
+        self.proven()?.exported_path()
+    }
+
     /// An exclusive or shared advisory lock on `name` beneath this directory,
     /// created there if it is not there yet.
     ///
@@ -1695,6 +1749,44 @@ mod tests {
             "the changed parent is a refusal"
         );
         assert!(sentinel.exists(), "the link target was never listed");
+    }
+
+    /// The exported name is where the held directory is now — not the
+    /// spelling it was opened by, and not this process's descriptor alias —
+    /// and a directory that is no longer anywhere is refused rather than
+    /// named.
+    #[test]
+    fn an_exported_path_names_the_held_directory_wherever_it_now_is() {
+        let root = TempDir::new().expect("a temporary root");
+        let canonical = fs::canonicalize(root.path()).expect("a canonical root");
+        fs::create_dir(canonical.join("held")).expect("the fixture directory");
+
+        let project = Directory::open(root.path()).expect("the root opens");
+        let anchor = AnchoredDirectory::open(&project.descriptor_path())
+            .expect("the descriptor name opens")
+            .descend(OsStr::new("held"))
+            .expect("descends");
+        assert_eq!(
+            anchor.exported_path().expect("an exported name"),
+            canonical.join("held"),
+            "an anchor spelled through /proc/self/fd exports an ordinary name"
+        );
+
+        let held = Directory::open(&canonical.join("held")).expect("the directory opens");
+        fs::rename(canonical.join("held"), canonical.join("moved")).expect("renamed");
+        assert_eq!(
+            held.exported_path().expect("an exported name"),
+            canonical.join("moved"),
+            "the name is the directory's current one"
+        );
+
+        fs::remove_dir(canonical.join("moved")).expect("removed");
+        assert_eq!(
+            held.exported_path()
+                .expect_err("a removed directory has no name")
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
     }
 
     /// Identity answers absence as `None`, and carries any other refusal as
